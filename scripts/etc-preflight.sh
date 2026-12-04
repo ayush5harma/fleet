@@ -13,7 +13,7 @@
 #      system-update this used to run AFTER the switch, so the breakage always
 #      surfaced on the NEXT rebuild; that step now runs BEFORE the switch, so
 #      the same rebuild re-links the file and the loop is closed.
-#   2. The employer's MDM agent appends a PMG block (SC-12285) and leaves a
+#   2. A managed Mac's MDM agent appends its own block and leaves a
 #      /etc/zshenv.bak.<epoch> behind each time — observed 2026-08-04, -08-07
 #      and -08-10, i.e. roughly every third day. Nothing local can stop it,
 #      which is why renaming the file by hand never held for more than a few
