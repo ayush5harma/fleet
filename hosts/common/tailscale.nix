@@ -10,10 +10,10 @@
 # tailnet, so the phone has one fixed 100.x address for it at home and away.
 #
 # Coexistence with NetBird, measured on the personal Mac before this was written:
-# NetBird's utun100 holds 100.66.142.218 and routes 100.66.0.0/16; tailscaled
-# routes 100.64.0.0/10. Longest prefix wins, so NetBird peers keep NetBird and
-# every other 100.64/10 address goes to Tailscale. The one collision is a tailnet
-# node assigned an address inside 100.66.0.0/16; the admin console can re-address
+# NetBird's utun100 holds an address in a /16 overlay inside 100.64.0.0/10 and
+# routes that /16; tailscaled routes all of 100.64.0.0/10. Longest prefix
+# wins, so NetBird peers keep NetBird and every other 100.64/10 address goes to Tailscale. The one collision is a tailnet
+# node assigned an address inside NetBird's /16; the admin console can re-address
 # such a node. selective-vpn already excludes 100.64.0.0/10 from sing-box.
 #
 # DNS is left alone on purpose: `overrideLocalDns` would make 100.100.100.100 the

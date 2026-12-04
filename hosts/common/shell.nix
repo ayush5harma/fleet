@@ -11,7 +11,7 @@
       NIXPKGS_ALLOW_UNFREE = "1";
 
       # Declared here so it survives scripts/etc-preflight.sh discarding the
-      # block the employer's MDM agent appends to /etc/zshenv (SC-12285) — see
+      # block an MDM agent appends to /etc/zshenv (on a managed Mac) — see
       # CLAUDE.md, "Two non-Nix writers materialise `/etc/zshenv`, so every
       # rebuild runs a preflight". nix-darwin renders this into set-environment,
       # which /etc/zshenv sources for every shell: the same reach the agent's
