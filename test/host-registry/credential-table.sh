@@ -111,6 +111,14 @@ i=0
 for h in $REG_HOSTS; do
   i=$((i + 1))
   r="$(nix eval --raw "$W#darwinConfigurations.\"$h\".config.sc.role" 2>/dev/null)"
+  # The rows are the private work layer's declaration (private/work), which
+  # the public tree does not have: there only the rule below that holds for
+  # any host runs (2026-12-04, issue #301).
+  if [ ! -d "$W/private/work" ]; then
+    skip "declared Mac $i (role $r): the pinned rows are the private work layer's, absent from this tree"
+    is "declared Mac $i: no failed assertion about its credentials" "$(broken "$W" "$h")" "[]"
+    continue
+  fi
   got="$(table "$W" "$h")"
   if [ "$r" = work ]; then want="$want_held"; what="every row held, TablePro on"; else want="$want_unheld"; what="every name known, none held, TablePro off"; fi
   # Compared by digest: a host's declaration is private to its tree.

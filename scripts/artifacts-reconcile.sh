@@ -9,8 +9,7 @@
 # WHY. Until 2026-09-08 the SessionEnd hook wrote every published artifact as
 # <root>/<project-slug>/<tool-supplied basename>.html, so one report published
 # from two checkouts became two identical terse files in two folders
-# ("prod004-storage-plan.html" twice). See "The artifacts folder is flat" in
-# .claude/rules/claude-code.md; scripts/lib/artifacts.sh defines the name.
+# ("prod004-storage-plan.html" twice). scripts/lib/artifacts.sh defines the name.
 #
 # WHAT IT TOUCHES, exactly. In each root, every first-level subfolder except
 # morning-brief/ (its own publisher, and a stable path the brief's pinned

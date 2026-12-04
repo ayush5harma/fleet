@@ -51,8 +51,7 @@
 # and test/agentic-clis sources it too).
 #
 # What is NOT here, because it cannot be offline: that an unauthenticated
-# native server opens no browser tab. That was measured by hand on 2026-09-20
-# and is recorded in .claude/rules/mcp.md and the diagnosis note --
+# native server opens no browser tab. That was measured by hand on 2026-09-20 --
 # `claude -p --strict-mcp-config --mcp-config` naming all three unauthenticated
 # servers left Safari at 5 tabs before and 5 after, where a single
 # `claude mcp list` against the old mcp-remote config took it from 5 to 7.

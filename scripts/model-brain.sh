@@ -248,7 +248,7 @@ probe_claude() {
   printf '{"mcpServers":{}}\n' > "$mcp"
   # The default identity is reached by UNSETTING the variable: set to
   # ~/.claude, even exactly, Claude Code picks a hash-suffixed Keychain item
-  # and reports logged out (.claude/rules/claude-code.md, two identities).
+  # and reports logged out.
   local identity=(-u CLAUDE_CONFIG_DIR)
   [ "$dir" = "$HOME/.claude" ] || identity=(CLAUDE_CONFIG_DIR="$dir")
   # run_bounded sends the child's own stdout to /dev/null, so the shell it

@@ -33,8 +33,15 @@ if ! nix eval --impure --raw --file "$T/summary.nix" > "$T/s.json" 2> "$T/err"; 
   exit 1
 fi
 q() { jq -c "$2" "$T/s.json" | sed "s/^null\$/null/"; }   # q <label> <path>
+# declared <role>: a host of that role is in the registry. Each half needs one;
+# without it (the public tree's stand-in registry has no work Mac) that half
+# is skipped and named, and a registry with neither is a failure.
+declared() { [ "$(jq -r ".$1 != null" "$T/s.json")" = true ]; }
+skip() { printf '  SKIP  %s\n' "$1"; }
+declared personal || declared work || bad "the registry declares neither a personal nor a work Mac"
 
 for host in personal work; do
+  if ! declared "$host"; then skip "the $host Mac: the registry declares no host of role $host"; continue; fi
   echo "================ $host: the switch on ================"
   p=".$host.on"
   home="$(jq -r "$p.home" "$T/s.json")"
@@ -96,26 +103,39 @@ for host in personal work; do
 done
 
 echo "================ the personal Mac only: agy and Codex ================"
+if declared personal; then
+# The three accounts are the declared personal Mac's own (its host folder); a
+# personal Mac that declares none, as the public tree's stand-in, has no alias
+# and nothing to prepare, so those pins are skipped (2026-12-04, issue #301).
+if [ "$(q . '.personal.on.agyAccounts | length')" != 0 ]; then
 is "one agy alias per declared account" "$(q . '.personal.on.aliases.agy')" '["agy-primary","agy-secondary","agy-tertiary"]'
 is "an agy alias runs the profile launcher with --" "$(q . '.personal.on.aliases["agy-secondary"]')" '"agy-profile run secondary --"'
-is "agy-profile is on PATH" "$(jq -r '.personal.on.scripts | index(".local/bin/agy-profile") != null' "$T/s.json")" "true"
 is "the agy profiles are prepared at the switch" "$(q . '.personal.on.activation.agyProfiles')" "true"
+else skip "the personal Mac's agy aliases and profile step: it declares no agy account"; fi
+is "agy-profile is on PATH" "$(jq -r '.personal.on.scripts | index(".local/bin/agy-profile") != null' "$T/s.json")" "true"
 is "the agy fleet rule is linked" "$(q . '.personal.on.agyRule')" "true"
 is "the Codex agent files are rendered at the switch, not linked from the store" \
    "$(jq -r '[(.personal.on.codexAgentFiles | length), .personal.on.activation.codexAgents] | map(tostring) | join(",")' "$T/s.json")" "0,true"
 is "with the switch off the Codex agent files are the repo's, linked" "$(jq -r '.personal.off.codexAgentFiles | length' "$T/s.json")" "3"
+else skip "agy and Codex on the personal Mac: the registry declares no host of role personal"; fi
+if declared work; then
 is "the work Mac has no agy alias, script or profile step" \
    "$(jq -r '[(.work.on.aliases.agy | length), (.work.on.scripts | index(".local/bin/agy-profile") != null), .work.on.activation.agyProfiles, .work.on.agyRule] | map(tostring) | join(",")' "$T/s.json")" "0,false,false,false"
+else skip "no agy on the work Mac: the registry declares no host of role work"; fi
 
 echo "================ the installed fleet wrapper ================"
-w="$(jq -r '.personal.on.fleetWrapper' "$T/s.json")"
-wk="$(jq -r '.work.on.fleetWrapper' "$T/s.json")"
-is "both Macs get the same wrapper" "$w" "$wk"
+# The wrapper is checked on the personal Mac's evaluation, or the work Mac's
+# where the registry declares no personal one.
+first=personal; declared personal || first=work
+w="$(jq -r ".$first.on.fleetWrapper" "$T/s.json")"
+if declared personal && declared work; then
+  is "both Macs get the same wrapper" "$w" "$(jq -r '.work.on.fleetWrapper' "$T/s.json")"
+else skip "both Macs get the same wrapper: the registry declares only the $first Mac"; fi
 case "$w" in /nix/store/*-fleet/bin/fleet) ok "it is a store file named fleet" ;; *) bad "unexpected wrapper path: $w" ;; esac
 # Build the derivation of the same expression the modules use (fleet-bin.nix
 # over the host's pkgs and the flake's scripts/), taken from the SAME evaluation
 # as the linked path, and require it to be the very path the configuration links.
-drv="$(jq -r '.personal.on.fleetBin.drv' "$T/s.json")"; built="$(jq -r '.personal.on.fleetBin.out' "$T/s.json")"
+drv="$(jq -r ".$first.on.fleetBin.drv" "$T/s.json")"; built="$(jq -r ".$first.on.fleetBin.out" "$T/s.json")"
 nix-store -r "$drv" >/dev/null 2>&1
 if [ "$built" = "$w" ] && [ -x "$w" ]; then
   ok "the wrapper builds"

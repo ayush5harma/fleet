@@ -13,7 +13,7 @@
 # is the one recurring moment these two can run where they work. Both refuse
 # with a distinct status and one quiet line where they cannot list the hive
 # (exit 3), so a session that has no grant costs a log line and nothing else.
-# See .claude/rules/fleet.md and hosts/common/home/fleet.nix.
+# See hosts/common/home/fleet.nix.
 #
 # NEVER BLOCKS EXIT. The hook detaches in a new session (perl setsid, as
 # switch-drive-jobs does; nohup where perl is missing), with stdin, stdout and

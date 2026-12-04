@@ -1,6 +1,7 @@
 """The quota pace policy as pure functions: no I/O, no clock, plain dicts in and out.
 
-Implements "The quota policy" of .claude/rules/fleet.md. The caller reads the
+An account's week is planned along one line: hold_percent used at drain_hours
+before the reset, 100 at the reset. The caller reads the
 files and the clock (cmd_quota.py) and hands over numbers, so every rule below
 is tested by building a dict and a pinned `now`.
 

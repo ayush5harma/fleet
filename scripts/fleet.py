@@ -4,7 +4,7 @@
 Claude Code, Codex and agy can all run a shell command, so shared state is
 reached through this command and not through a server that would have to stay
 up. Each subcommand is one file, lib/fleetlib/cmd_<name>.py, found by name:
-adding a command adds a file and edits nothing shared (.claude/rules/fleet.md).
+adding a command adds a file and edits nothing shared.
 
     fleet help
     fleet <command> [args...]

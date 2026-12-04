@@ -2,7 +2,7 @@
 # Offload large local files into a Google Drive folder, leaving a symlink at the
 # original path so existing references still resolve.
 #
-# See "Disk offload / GC" in .claude/rules/clouds.md. Saves space only when
+# Saves space only when
 # two things hold: Drive is in "Stream files" mode (a "Mirror files" folder
 # is ALSO local, so a move frees nothing), and the move genuinely relocates
 # bytes (local -> FileProvider is a copy+delete, so large files take a while).

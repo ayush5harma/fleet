@@ -35,7 +35,7 @@ in {
     ".local/bin/archive-conversation"   = { source = "${scriptsDir}/archive-conversation.sh"; executable = true; };
     # SCRIPTS rather than aliases (2026-09-20): a tmux command runs through no
     # interactive shell, so the Claude identity the `claude` alias sets has to
-    # be passed explicitly. See .claude/rules/remote-shell.md.
+    # be passed explicitly.
     ".local/bin/codex-session"          = { source = "${scriptsDir}/codex-session.sh"; executable = true; };
     ".local/bin/claude-session"         = { source = "${scriptsDir}/claude-session.sh"; executable = true; };
     ".local/bin/tmux-gui-server"        = { source = "${scriptsDir}/tmux-gui-server.sh"; executable = true; };
@@ -105,8 +105,7 @@ in {
     ".local/bin/health-snapshot"        = { source = "${scriptsDir}/health-snapshot.sh"; executable = true; };
     # Routes small classify/title/summarise/commit-message jobs to Apple's
     # on-device Foundation Models CLI (`fm`, /usr/bin/fm) instead of an
-    # Anthropic model. See claude-rules/model-routing.md and
-    # .claude/rules/claude-code.md.
+    # Anthropic model. See claude-rules/model-routing.md.
     ".local/bin/fm-task"                = { source = "${scriptsDir}/fm-task.sh"; executable = true; };
     # Shared on both hosts: it discovers which provider CLIs are actually
     # present, so a Mac without the Codex and agy toggles degrades to Claude/fm
@@ -116,14 +115,14 @@ in {
     # host can reach) and serves the delegate tiers; `model-brain show` says
     # what was chosen and why. See claude-rules/model-routing.md.
     ".local/bin/model-brain"            = { source = "${scriptsDir}/model-brain.sh"; executable = true; };
-    # The one path in this repo neither real Mac can exercise. See
-    # .claude/rules/fresh-mac-vm.md.
+    # The one path in this repo neither real Mac can exercise: it boots a
+    # throwaway macOS guest with tart and runs the bootstrap inside it.
     ".local/bin/fresh-mac-vm"           = { source = "${scriptsDir}/fresh-mac-vm.sh"; executable = true; };
     # The keychain shim and the load-command editor live in the input's lib/,
     # which the script resolves relative to its OWN real path -- it readlink
     # -f's $0 first, so this store symlink finds <input>/lib/ and nothing needs
-    # to be copied out. See .claude/rules/installers.md, "iOS apps are
-    # installed by `ipa-install-on-mac`, not PlayCover (2026-09-06)".
+    # to be copied out. iOS apps are installed by this tool, not PlayCover
+    # (2026-09-06).
     ".local/bin/ipa-install-on-mac"     = { source = "${sideProjects.ipaInstall}/bin/ipa-install-on-mac"; executable = true; };
     ".local/bin/mail-mailboxes"         = { source = "${scriptsDir}/mail-mailboxes.sh"; executable = true; };
     # Both Drive accounts are mounted on both hosts, so this belongs everywhere.

@@ -45,8 +45,8 @@
 #
 # Output is {"decision": "block", "reason": ...}: for UserPromptSubmit that
 # stops the prompt before the model sees it and shows the reason to the person
-# (measured 2026-12-01 with a one-hook settings file under `claude -p`: see
-# .claude/rules/fleet.md). Exit status is always 0.
+# (measured 2026-12-01 with a one-hook settings file under `claude -p`: zero
+# turns, zero cost). Exit status is always 0.
 set -u
 [ "${CLAUDE_CODE_ENTRYPOINT:-cli}" = cli ] || exit 0
 [ "${SC_FLEET_OVER:-}" = 1 ] && exit 0

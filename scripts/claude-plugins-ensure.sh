@@ -2,7 +2,7 @@
 # claude-plugins-ensure: make sure the MARKETPLACE plugins this flake
 # declares (hosts/common/home/claude-dev.nix's `marketplacePlugins`) are
 # installed, without this repo becoming a second writer on state Claude Code
-# owns. See .claude/rules/claude-code.md's plugin paragraph and the header
+# owns. See the header
 # of claude-dev.nix's `packs` list, which is the OTHER kind of plugin (a
 # folder under ~/.claude/skills carrying its own .claude-plugin/plugin.json,
 # auto-loaded with no marketplace involved at all) this repo also declares.
@@ -56,8 +56,7 @@
 # by living under ~/.claude/skills rather than inside any one project.
 #
 # ONE CONFIG DIR: CLAUDE_CONFIG_DIR is explicitly UNSET, never set to the
-# literal default path (.claude/rules/claude-code.md, "Two Claude Code
-# identities, one shared brain": setting it even to the default path selects
+# literal default path (setting it even to the default path selects
 # a different, hash-suffixed Keychain item). Unset resolves to ~/.claude,
 # the real directory `plugins` names for BOTH identities -- it is a
 # `sharedDirs` entry in claude.nix, so ~/.claude-personal/plugins is a

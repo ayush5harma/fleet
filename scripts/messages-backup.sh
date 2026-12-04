@@ -35,7 +35,7 @@
 # that cannot run at all, and it is logged as such.
 #
 # READING ~/Library/Messages IS TCC-GATED, SO THE SWITCH IS THE RUN THAT WORKS.
-# This is the same wall the hive tar hit (.claude/rules/clouds.md): a launchd
+# This is the same wall the hive tar hit: a launchd
 # agent's program is /bin/sh, which holds no Full Disk Access and has no
 # responsible app to inherit one from, so the weekly resilience-backup run can
 # stat the folder and read nothing in it. The copy that actually happens is the

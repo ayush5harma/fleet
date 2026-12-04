@@ -429,7 +429,7 @@ if [ "$provider" = auto ]; then
 fi
 
 # agy never runs "as before". A bare `agy` is agy on the real home, the primary
-# account, which is never used automatically (.claude/rules/fleet.md, Accounts):
+# account, which is never used automatically:
 # the one safe way to start it is the routed branch above, which names an
 # automatic account and runs it through `agy-profile run` after `agy-profile
 # check`. With no such answer (fleet paused, slow, missing, or an answer that

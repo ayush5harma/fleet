@@ -9,7 +9,7 @@
 # `defaults`, which is safe while Terminal is running (the owner runs the
 # switch from it): see that script for what it keeps and verifies. The tmux
 # keys that go with it are hosts/common/home/tmux-keys.conf, appended to
-# tmux.conf in shell.nix; the cheat sheet is in .claude/rules/remote-shell.md.
+# tmux.conf in shell.nix; the cheat sheet is the header of tmux-keys.conf.
 { lib, pkgs, scriptsDir, ... }:
 let
   profileName = "Warp Dark";

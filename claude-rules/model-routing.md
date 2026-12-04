@@ -21,5 +21,6 @@ router picks the tool, login, model and effort. Never write a model id.
   past half, resume a large session from its summary.
 - Watch the status line: context bar, `direct NNNK`, the 5h and 7d windows and
   the fleet word: `hold` stops automatic work, `drain` spends freely.
-- Detail (arms, the on-device model's limits, the guard's shapes): system-config's
-  `.claude/rules/claude-code.md` and `agentic-clis.md`.
+- Detail (arms, the on-device model's limits, the guard's shapes): the
+  comments in `scripts/agent-arm.sh`, `scripts/fm-task.sh` and
+  `scripts/claude-delegation-guard.sh`.

@@ -50,6 +50,15 @@ unset _env_host
 HOSTKEY="$(claude_auth_hostkey "$(sc_host)")"
 
 GATE_FILE="${SC_SECRETS_GATE_FILE:-/var/db/system-config/secrets-gate.off}"
+# No file at all is a repository that keeps no secrets (a flake made from
+# template/starter/ starts that way), so there is nothing to restore and
+# nothing to wait for: `pending` says how to start one. -e and -L, so an
+# iCloud-evicted or dangling file is still a read that failed, not "none".
+if [ ! -e "$SECRETS_ENC" ] && [ ! -L "$SECRETS_ENC" ]; then
+  echo "  restore-secrets: no secrets.env.age in $(dirname "$SECRETS_ENC"): nothing to restore (secrets-init starts one)"
+  secrets_record_none
+  exit 0
+fi
 secrets_load; rc=$?
 secrets_record "$rc"
 if [ "$rc" -ne 0 ]; then

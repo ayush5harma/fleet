@@ -2,8 +2,7 @@
 # claude-launch: start Claude Code with a display name taken from context,
 # and resume a large session from a summary.
 #
-# NAMING. See "Auto mode is the default permission mode..." in
-# .claude/rules/claude-code.md for why this exists: Claude Code names an
+# NAMING. Claude Code names an
 # interactive session "<directory>-<n>" unless `-n` is passed at launch, and
 # only the user can `/rename` it later. So the name is decided HERE, once:
 # the prompt, when given, slugified to its first five words ("fix the dock
@@ -84,8 +83,8 @@
 # place on its weekly line), `claude-personal` and `claude-extended` name one.
 # personal is CLAUDE_CONFIG_DIR=~/.claude-personal; extended is the variable
 # UNSET, never ~/.claude (an explicit value, even the default path, selects a
-# different Keychain item and reports logged out: "Two Claude Code identities"
-# in .claude/rules/claude-code.md). `fleet route --role think --interactive`
+# different Keychain item and reports logged out).
+# `fleet route --role think --interactive`
 # answers with the login, a model and effort (applied only when the caller
 # named none) and an MCP server list (applied as --mcp-config with
 # --strict-mcp-config unless the caller passed their own). A resume keeps the
@@ -102,8 +101,7 @@
 # session as before, one line on stderr; for `auto` "as before" is the personal
 # login, which is what the `claude` alias always meant (lib/fleet-ask.sh).
 #
-# RESUME. See "Every resume of a large session starts from a summary" in
-# .claude/rules/claude-code.md for the policy and the measurements. An
+# RESUME. An
 # interactive `-c` or `-r <session>` above the resume token threshold always
 # starts from a summary: claude-resume-compact measures the transcript that
 # resume will load, and above threshold a headless `claude -p --resume <id>
@@ -517,8 +515,7 @@ export CLAUDE_SESSION_MODEL="$session_model"
 # interactive session was recorded against `.../versions/2.1.261`. That is
 # literally what System Settings then lists: rows named "2.1.261" and
 # "2.1.273", one per update, each needing its own click and each dead the
-# moment the next build lands. Inheriting the terminal's grants (see "Permissions
-# that survive Claude Code updates" in .claude/rules/claude-code.md) stops the
+# moment the next build lands. Inheriting the terminal's grants stops the
 # session NEEDING its own grant; it does not stop macOS writing the row.
 #
 # So every exec below runs Anthropic's own ClaudeCode.app executable instead.

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Asserts the project-scoped guard that keeps Claude Code out of
 # app-sources.custom.json (2026-09-20): the owner's self-hosted installer
-# URLs stay private from the model, per .claude/rules/installers.md and the
-# README's "Adding a custom installer" section.
+# URLs stay private from the model, per the README's "Adding a custom
+# installer" section.
 #
 # What this checks, and why there is no hook to test: `.claude/settings.json`
 # carries three `Read` deny rules for the file (bare, `./`-relative and

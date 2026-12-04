@@ -116,12 +116,10 @@ CLAUDE_JSON="${HOME}/.claude.json"
 # Second Claude Code identity (the personal account via the `claude` alias,
 # CLAUDE_CONFIG_DIR=~/.claude-personal) needs its own copy of the merged
 # server set — it reads MCP from its own .claude.json, not .mcp.json, and
-# that file can't be symlinked to the default one (see "Two Claude Code
-# identities" in .claude/rules/claude-code.md).
+# that file can't be symlinked to the default one (it also carries oauthAccount).
 CLAUDE_PERSONAL_JSON="${HOME}/.claude-personal/.claude.json"
 # Copilot CLI/IntelliJ configs are no longer generated (dropped 2026-08-22)
-# since their last copies inline live secrets; see "MCP configs are
-# regenerated on every rebuild" in .claude/rules/mcp.md — retired below.
+# since their last copies inline live secrets; retired below.
 # Zed was managed until 2026-12-01; the settings file this script wrote for it is
 # only retired now (retire_stale_configs).
 ZED_SETTINGS="${HOME}/.config/zed/settings.json"
@@ -177,8 +175,7 @@ fi
 echo "  Registry: $REGISTRY_FILE"
 
 # ── Retire configs that hold a token nothing rotates any more ───────────────
-# Each is a copy outside the secrets-edit -> mcp-refresh rotation
-# ("MCP configs are regenerated on every rebuild", .claude/rules/mcp.md):
+# Each is a copy outside the secrets-edit -> mcp-refresh rotation:
 #   - the LEGACY agy path, on every host: agy 1.2.7 reads config/
 #     mcp_config.json and nothing reads antigravity-cli/mcp.json, whose
 #     leftover inlined a live GH_TOKEN and a Prometheus password
@@ -246,9 +243,7 @@ retire_stale_configs() {
 rm -f "$HOME/.cache/system-config/mcp-config.secrets-missing" 2>/dev/null
 
 # Grafana MCP: generated configs invoke the LAUNCHER (resolves the service
-# account token at run time, no secret baked in), not the raw binary — see
-# "Grafana MCP: Nix binary + launch-time token + startup preflight" in
-# .claude/rules/mcp.md.
+# account token at run time, no secret baked in), not the raw binary.
 MCP_GRAFANA_LAUNCHER="${HOME}/.local/bin/mcp-grafana-launcher"
 # The same for every other server that needs a credential (GitHub, Prometheus):
 # `mcp-secret-launcher <profile> -- <command> ...` reads the secrets when the
@@ -318,7 +313,7 @@ unset _mr_floor _mr_seen
 # client since 2026-11-30 (Atlassian removes /v1/mcp on 2027-03-01); that move
 # started each client's grant and each mcp-remote cache cold, so each
 # re-authorises once. The agy and Codex Groww entries keep the slashless URL on
-# purpose: the md5 of the URL IS the mcp-remote cache key (.claude/rules/mcp.md), so
+# purpose: the md5 of the URL IS the mcp-remote cache key, so
 # changing it there would strand that cached grant.
 ATLASSIAN_MCP_URL="https://mcp.atlassian.com/v2/mcp"
 INDMONEY_MCP_URL="https://mcp.indmoney.com/mcp"
@@ -680,10 +675,9 @@ codex_config_toml() {
 #
 # Five servers (CDP browsers, claude-safari, local Elasticsearch) were dropped
 # fleet-wide 2026-08-30; a re-added chrome-devtools-mcp must NOT be named
-# "claude-in-chrome" (Claude Code reserves it and silently drops the server —
-# see "MCP configs are regenerated on every rebuild" in .claude/rules/mcp.md).
+# "claude-in-chrome" (Claude Code reserves it and silently drops the server).
 #
-# Safari (2026-09-09; see .claude/rules/safari.md). Both Safari
+# Safari (2026-09-09). Both Safari
 # registrations live in the shared registry shipped with this switch. `claude-safari` is the extension
 # bridge -- the user's OWN window and profile, logins included, the active tab
 # of the last-focused window; its stdio child finds the resident hub

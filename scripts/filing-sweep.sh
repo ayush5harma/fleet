@@ -9,10 +9,8 @@
 # item's own mtime -- so the dump is chronological and a name never collides
 # with a different day's.
 #
-# See "The inboxes empty themselves, weekly" in .claude/rules/clouds.md for
-# the design and the 16 scratch assertions behind it. The rest of this header
-# is what a reader of the code here needs; the reasons that belong to one
-# decision sit at that decision.
+# This header is what a reader of the code here needs; the reasons that
+# belong to one decision sit at that decision.
 #
 # THE INBOXES, and their ages (sc.filing in hosts/common/sc.nix, rendered to
 # paths.env so this script and filing-system's report can never disagree):

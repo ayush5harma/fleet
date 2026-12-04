@@ -26,8 +26,7 @@
 #     by hand", never "nothing at risk" (review round 2, M4).
 #   - HOME: non-hidden items outside the allowlist (Github, Library, Pictures,
 #     Applications, the cloud-linked Desktop and Documents, the Downloads
-#     inbox and the local-by-design Downloads.local hold of
-#     .claude/rules/clouds.md, and google-cloud-sdk, which tools-update.sh
+#     inbox and the local-by-design Downloads.local hold, and google-cloud-sdk, which tools-update.sh
 #     installs); an empty stock folder (Movies, Music, Public) holds nothing
 #     and is not named. sc.eraseReady.homeAllow adds names (paths.env
 #     SC_ERASE_HOME_ALLOW).
@@ -367,7 +366,7 @@ in_cloud() {
   return 1
 }
 # google-cloud-sdk is tools-update.sh's install of Google's tarball (nixpkgs'
-# cannot build on this macOS; .claude/rules/tools.md): rebuilt, not authored.
+# cannot build on this macOS): rebuilt, not authored.
 # SC_ERASE_HOME_ALLOW is the host's sc.eraseReady.homeAllow, names joined by
 # "|" (a name cannot hold one; the option's type refuses it).
 allow="|Github|Library|Pictures|Applications|Desktop|Documents|Downloads|Downloads.local|google-cloud-sdk|${SC_ERASE_HOME_ALLOW:-}|"

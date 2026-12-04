@@ -40,8 +40,19 @@ if [ -z "${AGE_KEY_FILE:-}" ]; then
   unset _sec_k
 fi
 # The clone is the one place it lives; before the clone exists (a fresh Mac)
-# error messages still name where it should be.
-: "${SECRETS_ENC:=$HOME/Github/system-config/secrets.env.age}"
+# error messages still name where it should be. The clone is where paths.env
+# declares it (SC_SYSTEM_REPO, the owner file's repoDir), read here because
+# most callers source this before loading paths.env: a flake made from
+# template/starter/ is cloned elsewhere, and the fixed path sent its
+# restore-secrets to a directory that does not exist (2026-12-04).
+if [ -z "${SECRETS_ENC:-}" ]; then
+  _sec_repo="${SC_SYSTEM_REPO:-}"
+  if [ -z "$_sec_repo" ] && [ -r "${SC_PATHS_ENV:-/etc/system-config/paths.env}" ]; then
+    _sec_repo="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'\$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" | head -1)"
+  fi
+  SECRETS_ENC="${_sec_repo:-$HOME/Github/system-config}/secrets.env.age"
+  unset _sec_repo
+fi
 
 # Print a one-line status to stderr and return non-zero if either file is missing.
 # Callers decide whether that's fatal or a soft warning.
@@ -257,6 +268,16 @@ _secrets_age_failure() {
 
 secrets_failure_kind() {  # secrets_failure_kind <rc>
   case "$1" in 1|2|6|7|8) echo unavailable ;; *) echo failed ;; esac
+}
+
+# `none`: the repository has no secrets.env.age, so there was nothing to read
+# (restore-secrets). Not a failure; `pending` says how to start one.
+secrets_record_none() {
+  mkdir -p "$(dirname "$SECRETS_STATUS_FILE")" 2>/dev/null || return 0
+  printf 'none\n' > "$SECRETS_STATUS_FILE.tmp.$$" 2>/dev/null \
+    && mv -f "$SECRETS_STATUS_FILE.tmp.$$" "$SECRETS_STATUS_FILE" 2>/dev/null \
+    || rm -f "$SECRETS_STATUS_FILE.tmp.$$" 2>/dev/null
+  return 0
 }
 
 secrets_record() {  # secrets_record <rc>: write or clear SECRETS_STATUS_FILE

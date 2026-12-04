@@ -1,0 +1,162 @@
+# A stranger's first switch, on a fresh Mac (issue #301).
+#
+# template/starter/README.md is the whole of what someone who has never seen
+# this repository is given. This job follows it on a GitHub-hosted macOS
+# runner, which is a Mac nobody has configured: install Determinate Nix,
+# `nix flake init -t` the starter, fill in the registry and the owner file
+# with the runner's own user and host and invented accounts, evaluate, then
+# `sudo nix run <fleet>#darwin-rebuild -- switch`. It then checks the switch
+# by its effects, not its exit status: the system profile is the new
+# generation, paths.env names the declared host, and commands the modules
+# install resolve on the user's login PATH.
+#
+# Two departures from the README, both so the run tests THIS commit rather
+# than the published fleet: the template comes from the checkout, and the
+# starter's `fleet` input is pointed at the checkout (`path:`), so the lock
+# it writes pins the commit under test and fleet's own flake.lock below it.
+#
+# What a runner cannot do is a human's: an Apple Account, the App Store, an
+# iCloud or Google Drive mount. The host the job writes turns off the
+# features that copy into those (hosts/common/sc.nix); everything else stays
+# at the starter's defaults, so the switch exercises what a stranger gets.
+#
+# Runs on the public repository, where macOS minutes are free; the private
+# one reaches it through scripts/public-export.sh.
+name: starter-e2e
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "e2e/**"]
+permissions:
+  contents: read
+concurrency:
+  group: starter-e2e-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  switch:
+    name: starter flake, first switch on a fresh Mac
+    runs-on: macos-26
+    timeout-minutes: 300
+    env:
+      STARTER: ${{ github.workspace }}/../my-macs
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/determinate-nix-action@dc616ff0f765e3d16f5719801515cdfbddd37cd2 # v3.24.4
+
+      - name: nix flake init -t (the checkout's template)
+        run: |
+          mkdir -p "$STARTER" && cd "$STARTER"
+          nix flake init -t "path:$GITHUB_WORKSPACE"
+          ls -la . hosts
+
+      - name: fill in registry.nix and owner.nix, as the README says
+        run: |
+          cd "$STARTER"
+          host="$(scutil --get LocalHostName | sed 's/[^A-Za-z0-9-]/-/g')"
+          user="$(id -un)"
+          echo "HOST=$host" >> "$GITHUB_ENV"
+          echo "host: $host  user: $user"
+          cat > registry.nix <<EOF
+          {
+            $host = {
+              role = "personal";
+              system = "aarch64-darwin";
+              user = "$user";
+              claudeAccount = "ci@example.com";
+              personalAccount = "ci@example.com";
+            };
+          }
+          EOF
+          cat > owner.nix <<'EOF'
+          {
+            labelPrefix = "org.example.ci";
+            workAccount = "work@example.com";
+            timeZone    = "Europe/London";
+            repoDir     = "my-macs";
+            repoUrl     = "https://github.com/example/my-macs.git";
+            git = {
+              name  = "CI";
+              email = "ci@example.com";
+            };
+          }
+          EOF
+          mv hosts/my-mac "hosts/$host"
+          # The starter's default.nix, with the features that need a human's
+          # Apple Account, App Store, iCloud or Drive turned off (fleet's
+          # hosts/common/sc.nix). appInstallers: the App Store and Xcode
+          # entries need a signed-in person; on a runner `mas get` sat out
+          # its 15-minute bound and failed the essential install step.
+          cat > "hosts/$host/default.nix" <<'EOF'
+          { inputs, ... }: {
+            imports = [ inputs.self.darwinModules.default ];
+            sc.features = {
+              icloudMirror = false;
+              icloudFiling = false;
+              safariIosExport = false;
+              messagesBackup = false;
+              appInstallers = false;
+            };
+          }
+          EOF
+          # The commit under test, not the published fleet.
+          sed -i '' "s#github:ayush5harma/fleet#path:$GITHUB_WORKSPACE#" flake.nix
+          grep -n 'fleet.url' flake.nix
+
+      - name: git init && git add -A
+        run: |
+          cd "$STARTER"
+          git init -q -b main
+          git add -A
+          git status --short
+
+      - name: evaluate
+        run: |
+          cd "$STARTER"
+          nix eval ".#darwinConfigurations.$HOST.system.drvPath"
+
+      - name: switch (sudo nix run fleet#darwin-rebuild -- switch)
+        # A step that hangs keeps its log until it ends; this ends it.
+        timeout-minutes: 120
+        run: |
+          cd "$STARTER"
+          set -o pipefail
+          sudo nix run "path:$GITHUB_WORKSPACE#darwin-rebuild" -- switch --flake ".#$HOST" 2>&1 \
+            | tee "$RUNNER_TEMP/switch.log"
+
+      - name: verify by effect
+        run: |
+          cd "$STARTER"
+          rc=0
+          # check NAME CMD...: PASS when CMD succeeds.
+          check() { local n="$1"; shift; if "$@"; then echo "PASS  $n"; else echo "FAIL  $n"; rc=1; fi; }
+          built="$(nix build --no-link --print-out-paths ".#darwinConfigurations.$HOST.system")"
+          current="$(readlink /run/current-system)"
+          echo "built:   $built"; echo "current: $current"
+          check "/run/current-system is the new system" test "$built" = "$current"
+          check "paths.env exists" test -f /etc/system-config/paths.env
+          check "paths.env declares SC_HOST='$HOST'" grep -qx "SC_HOST='$HOST'" /etc/system-config/paths.env
+          check "paths.env declares the role" grep -qx "SC_ROLE='personal'" /etc/system-config/paths.env
+          # The last activation step writes this, unless an essential step failed.
+          check "activation.complete was written" test -f "$HOME/.cache/system-config/activation.complete"
+          check "no vendor app was installed (appInstallers off)" test ! -d "$HOME/.local/state/nix-app-installer/installed"
+          # A new login shell, as the user: what someone opening Terminal gets.
+          for c in nix-switch secrets-doctor pending-setup fleet; do
+            p="$(zsh -l -c "command -v $c" 2>/dev/null)"
+            echo "  $c -> ${p:-not found}"
+            check "$c on the login PATH" test -n "$p"
+          done
+          exit "$rc"
+
+      - name: the switch's warnings
+        if: always()
+        run: |
+          f="$RUNNER_TEMP/switch.log"
+          [ -f "$f" ] || exit 0
+          grep -nE 'WARNING|warning:|ERROR|error:|FAILED|failed' "$f" | head -200 || true
+          echo "---- the activation record"
+          ls -la /var/db/system-config 2>/dev/null || true
+          cat "$HOME/.cache/system-config/activation.complete" 2>/dev/null || echo "no activation.complete"
+          echo "---- activation.warnings (the steps that failed, as \`pending\` reads them)"
+          cat "$HOME/.cache/system-config/activation.warnings" 2>/dev/null || echo "none"

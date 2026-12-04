@@ -136,7 +136,7 @@ in {
       #      lands this on a Mac with Remote Login off is what proves it, and
       #      `pending` names it if it did not take.
       #   2. `/usr/sbin/systemsetup -setremotelogin on`, which is FDA-gated --
-      #      measured for this repo in .claude/rules/fresh-mac-vm.md, and the
+      #      measured in the fresh-Mac VM harness, and the
       #      reason the VM harness provisions Remote Login through tart's
       #      options instead. Kept as the fallback because it is also what the
       #      Sharing pane itself drives, so it sets the state a human would

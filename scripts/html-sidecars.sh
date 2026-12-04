@@ -85,7 +85,7 @@
 #
 # WHY THE SWITCH AND NOT A LAUNCHD AGENT. A launchd agent cannot list the
 # Drive mount: lstat succeeds and every read is refused (the hive tar,
-# .claude/rules/clouds.md, 2026-09-20), and on 2026-09-27 the weekly
+# 2026-09-20), and on 2026-09-27 the weekly
 # filing-sweep agent reported "0 held" where the same sweep run from a
 # terminal held 13. home.activation runs in the terminal that holds Full Disk
 # Access, so every nix-switch runs this (the --sidecars drive job,

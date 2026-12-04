@@ -182,6 +182,11 @@ DRIVE_WAIT="${BOOTSTRAP_DRIVE_WAIT:-$HANDOVER_WAIT}"
 # Both come from the environment, so a non-number would turn the `[ -lt ]`
 # tests below into "integer expression expected" and an arbitrary branch.
 case "$HANDOVER_WAIT" in ''|*[!0-9]*) HANDOVER_WAIT=1800 ;; esac
+# How long iCloud is given to LIST the age key or the SSH folder before this
+# Mac is taken to keep no secrets (step_icloud). The real-iCloud proof had
+# both delivered within a minute of the sign-in (2026-09-13).
+SECRETS_GRACE="${BOOTSTRAP_SECRETS_GRACE:-180}"
+case "$SECRETS_GRACE" in ''|*[!0-9]*) SECRETS_GRACE=180 ;; esac
 case "$DRIVE_WAIT" in ''|*[!0-9]*) DRIVE_WAIT=$HANDOVER_WAIT ;; esac
 # Written by the LAST activation step (hosts/common/activation.nix, mkOrder
 # 1600, as the user); `managed` reads it. See the comment there.
@@ -384,6 +389,13 @@ step_handover() {
   say "  is skippable, --auths offers them again any time."
 }
 
+# Either the age key or the SSH folder, at either spelling, listed at all:
+# metadata only, so an evicted stub counts as there.
+icloud_has_secrets() {
+  [ -e "$ICLOUD_SYSTEM/age-key.txt" ] || [ -e "$ICLOUD/age-key.txt" ] \
+    || [ -d "$ICLOUD_SYSTEM/SSH" ] || [ -d "$ICLOUD/SSH" ]
+}
+
 step_icloud() {
   hdr "iCloud essentials"
   # Not fatal until HANDOVER_WAIT has passed: on a fresh Mac the Apple Account
@@ -397,7 +409,23 @@ step_icloud() {
     while [ ! -d "$ICLOUD" ] && [ "$i" -lt "$HANDOVER_WAIT" ]; do sleep 5; i=$((i + 5)); done
     [ -d "$ICLOUD" ] || { say "  still no iCloud Drive after $((HANDOVER_WAIT / 60)) min -- sign in, then re-run."; exit 1; }
   fi
-  local agekey sshdir
+  local agekey sshdir g=0
+  # A Mac whose fleet keeps no secrets (a fork's or a starter flake's first
+  # Mac) has neither the key nor the SSH folder, and the switch needs neither.
+  # iCloud lists a folder's entries well before it delivers their bytes, so a
+  # short grace tells "nothing there" from "not listed yet"; once either one
+  # is there, both are waited for below, as before.
+  while ! icloud_has_secrets && [ "$g" -lt "$SECRETS_GRACE" ]; do sleep 2; g=$((g + 2)); done
+  if ! icloud_has_secrets; then
+    say "  No age key and no SSH folder in $ICLOUD_SYSTEM: this Mac has no secrets"
+    say "  yet, and the switch needs none. The clone must then be reachable without"
+    say "  an SSH key (an https repoUrl). To keep secrets later, run secrets-init on"
+    say "  this first Mac: it makes the key and secrets.env.age. A later Mac takes"
+    say "  the key from iCloud, never a second secrets-init, which would make a new"
+    say "  key that cannot read the file."
+    ok "no secrets to fetch"
+    return 0
+  fi
   agekey="$(ic_pick age-key.txt)"
   # Both spellings are requested: on a fresh Mac neither exists yet, and the
   # one iCloud will deliver depends on whether the other Macs have taken the
@@ -763,6 +791,7 @@ step_ssh() {
   # and a skip-if-exists re-run then kept it for good.
   local f n copied=0 mode sshdir dst
   sshdir="$(ic_pick SSH)"
+  [ -d "$sshdir" ] || { ok "no SSH folder in iCloud: nothing to seed (step_icloud said why)"; return 0; }
   for f in "$sshdir"/*; do
     [ -f "$f" ] || continue
     n=$(basename "$f"); dst="$HOME/.ssh/$n"
@@ -1165,7 +1194,7 @@ act_consents() {
   pause_enter
   say "   - Safari > Settings > Extensions: enable 'Claude for Safari' + Always Allow."
   say "     (Needs the wrapper app, which tools-update builds once Xcode + a"
-  say "      signing cert exist — see the consent table in docs/fresh-mac.html.)"
+  say "      signing cert exist — see the consent table in docs/quickstart.md.)"
 }
 # The apple and apple-events MCP servers (generate-mcp-config.sh) reach
 # Reminders, Calendars and Contacts through EventKit and Mail, Notes and
@@ -1386,7 +1415,7 @@ run_auths() {
   fi
   auth_step "Drive HTML Viewer for $(drive_who) (Apps Script API + clasp)" viewer_ok act_viewer
   say ""
-  say "Reference: the consent table in docs/fresh-mac.html lists what each unlock gains."
+  say "Reference: the consent table in docs/quickstart.md lists what each unlock gains."
 }
 
 # The steps that need what the SECOND switch builds: the rebuilt Claude for

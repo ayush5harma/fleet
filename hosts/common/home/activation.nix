@@ -72,7 +72,7 @@ in {
   # viewer link beside every page in this host's Drive (2026-09-27);
   # hive-backup and messages: the copies only a switch can make, because the
   # reads are TCC-gated and a process forked from the switch inherits the
-  # terminal's Full Disk Access (.claude/rules/clouds.md). messages is gated
+  # terminal's Full Disk Access. messages is gated
   # inside the script (SC_MESSAGES_BACKUP), where `pending` reads the policy.
   config.sc.driveJobs = [ "--filing" "--sidecars" "--hive-backup" "--messages" ];
 
@@ -165,7 +165,7 @@ in {
     '';
 
     # ── Install / update external CLI tools (24h cache) ───────────────────────
-    # See .claude/rules/tools.md, "External CLI tools are 24h-cached".
+    # The tools-update step re-checks upstream at most once in 24 hours.
     # SAFARI_USER_AGENT threads the flake's Chrome-UA pin down to
     # tools-update.sh -> build-app.sh, which bakes it into the Claude for
     # Safari extension's generated ua-chrome.js. `env` survives only to carry

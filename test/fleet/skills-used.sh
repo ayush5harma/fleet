@@ -147,7 +147,11 @@ for f in "$REPO"/hosts/*/claude-skills-keep.json; do
   n_host=$((n_host + 1))
   is "a host's file holds nothing but names and counts ($n_host)" "$(jqs '[.skills, .agents, .slash | to_entries[] | .value | type] | unique | join(",")' "$f")" "number"
 done
-if [ "$n_host" -ge 1 ]; then ok "at least one host has measured itself"; else bad "at least one host has measured itself"; fi
+# The measurements live in the owner's host folders, which the exported tree
+# (no public-tree.json: the export deletes it) does not carry (2026-12-04, #301).
+if [ "$n_host" -ge 1 ]; then ok "at least one host has measured itself"
+elif [ ! -f "$REPO/public-tree.json" ]; then printf '  SKIP  at least one host has measured itself: the exported tree carries no host folder of the owner\n'
+else bad "at least one host has measured itself"; fi
 
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -24,8 +24,6 @@
 #                      config.json)
 #   SVPN_RESOLVER_DIR  default /etc/resolver
 #   SVPN_API           default https://api.nordvpn.com
-#
-# Measured facts and design reasons: .claude/rules/selective-vpn.md.
 
 set -uo pipefail
 

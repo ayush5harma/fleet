@@ -1,5 +1,5 @@
 { lib, osConfig, pkgs, scriptsDir, userHome, ... }: let
-  # What `fleet` reads at run time (.claude/rules/fleet.md, "Accounts"): the
+  # What `fleet` reads at run time: the
   # flake declares the accounts, the policy numbers and the role table, and
   # this module renders them where scripts/lib/fleetlib/common.py looks
   # (~/.config/system-config/fleet/). One writer, so a hand edit is overwritten
@@ -10,7 +10,7 @@
   # Both Claude logins are on both Macs and both may take automatic work. Their
   # config dirs are for READING each login's files: the extended login is
   # reached by unsetting CLAUDE_CONFIG_DIR, never by setting it to ~/.claude
-  # (.claude/rules/claude-code.md, "Two Claude Code identities").
+  # (two identities, one shared brain).
   accounts = {
     claude = [
       { name = "personal"; config_dir = "~/.claude-personal"; alias = "claude-personal"; automatic = true; }

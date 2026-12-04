@@ -157,8 +157,8 @@ fi
 
 # The router decides the login, and the model and effort when the caller named
 # neither. A login on the personal side is the variable set, the extended one
-# the variable UNSET, never ~/.claude (.claude/rules/claude-code.md, "Two
-# Claude Code identities"). Everything here is skipped when fleet is not
+# the variable UNSET, never ~/.claude (an explicit value, even the default
+# path, selects a different Keychain item and reports logged out). Everything here is skipped when fleet is not
 # answering, and the dispatch is then what it was.
 routed_login=""
 if declare -F sc_fleet_ready >/dev/null 2>&1 && sc_fleet_ready; then

@@ -42,8 +42,7 @@
 # WHY NOT launchd. Only claude-hive has an agent, and the rest cannot have
 # one: reading the Drive mount and ~/Library/Messages is TCC-gated, and a
 # launchd agent has no responsible app to inherit a grant from (the reason
-# resilienceHive and messagesBackup moved into the switch on 2026-09-20,
-# .claude/rules/clouds.md). A process forked from the switch keeps the
+# resilienceHive and messagesBackup moved into the switch on 2026-09-20). A process forked from the switch keeps the
 # terminal app as its responsible process even after setsid and after its
 # parent exits -- measured 2026-10-07: a child detached exactly as --detach
 # does it, reparented to launchd (PPID 1) in its own session, read the first

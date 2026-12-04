@@ -26,7 +26,6 @@
 # mosh. mosh synchronises screen STATE rather than streaming output, and that
 # panel is a multi-column redraw; tmux underneath is what makes scrollback work
 # at all over mosh, but its fidelity for that specific panel was not tested.
-# .claude/rules/remote-shell.md records this as open.
 set -uo pipefail
 
 SESSION="claude"

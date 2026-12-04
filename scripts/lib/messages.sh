@@ -74,8 +74,7 @@ messages_backup_mounted() {
 #
 # The personal role's module turns the option on because the destination is
 # the personal Drive's `[01] Personal` area, which the work Drive does not
-# have and which `filing-system` is forbidden to create there
-# (.claude/rules/clouds.md).
+# have and which `filing-system` is forbidden to create there.
 messages_backup_declared() {
   [ "${SC_MESSAGES_BACKUP:-0}" = 1 ]
 }

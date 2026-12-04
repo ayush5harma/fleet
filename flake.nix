@@ -43,8 +43,7 @@
     # the same text" was the reason for, and flake.lock -- which both Macs read
     # and which the switch now commits -- gives that guarantee just as well
     # while letting `nix-switch` move it. It was 78 commits behind on the day
-    # the pin came off, ending at a clean 0.6.10 release commit. See
-    # .claude/rules/claude-code.md, "Development tasks".
+    # the pin came off, ending at a clean 0.6.10 release commit.
     agentSkills = { url = "github:addyosmani/agent-skills"; flake = false; };
 
     # FWC SwiftUI Skills (FloWritesCode, MIT, 332 stars 2026-09-21): Agent
@@ -510,8 +509,7 @@
         # a 0-byte copy of a 778 MB .dmg.
         installersCache = "${userHome}/.cache/system-config/installers";
 
-        # The numbered filing tree (see .claude/rules/clouds.md, "The Jeff Su
-        # filing tree is reconciled by script, in every root"). The PERSONAL tree
+        # The numbered filing tree, reconciled by script in every root. The PERSONAL tree
         # is iCloud's Documents/; the work one hangs off the work account on
         # every host, because that material is the company's. ONE capture folder
         # for stills and recordings, because macOS has a single capture location

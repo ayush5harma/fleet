@@ -23,11 +23,12 @@ eq()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 -- got '$2', want '$3'"; 
 
 mkdir -p "$T/bin"
 cat > "$T/release.json" <<'JSON'
-{"tag_name":"v0.82.2","assets":[
- {"name":"BigQueryDriverPlugin-0.82.2.zip","browser_download_url":"https://x/BigQueryDriverPlugin-0.82.2.zip"},
- {"name":"TablePro-0.82.2-dSYMs.zip","browser_download_url":"https://x/TablePro-0.82.2-dSYMs.zip"},
- {"name":"TablePro-0.82.2.dmg","browser_download_url":"https://x/TablePro-0.82.2.dmg"},
- {"name":"TablePro-0.82.2.tar.xz","browser_download_url":"https://x/TablePro-0.82.2.tar.xz"}]}
+{"tag_name":"v0.89.0","assets":[
+ {"name":"BigQueryDriverPlugin-0.89.0.zip","browser_download_url":"https://x/BigQueryDriverPlugin-0.89.0.zip"},
+ {"name":"TablePro-0.89.0-arm64-dSYMs.zip","browser_download_url":"https://x/TablePro-0.89.0-arm64-dSYMs.zip"},
+ {"name":"TablePro-0.89.0-arm64.dmg","browser_download_url":"https://x/TablePro-0.89.0-arm64.dmg"},
+ {"name":"TablePro-0.89.0-arm64.tar.xz","browser_download_url":"https://x/TablePro-0.89.0-arm64.tar.xz"},
+ {"name":"TablePro-0.89.0-x86_64.dmg","browser_download_url":"https://x/TablePro-0.89.0-x86_64.dmg"}]}
 JSON
 cat > "$T/bin/curl" <<'EOF2'
 #!/bin/bash
@@ -66,8 +67,8 @@ export PATH="$T/bin:$PATH"
 unset GITHUB_TOKEN GH_TOKEN
 ASSET="$(jq -r '..|objects|select(.repo? == "TableProApp/TablePro")|.asset' "$W/app-sources.json")"
 
-echo "================ 1. the manifest pattern matches the real v0.82.2 asset list"
-eq "TablePro resolves to the dmg only" "$(resolve_github TableProApp/TablePro "$ASSET")" "https://x/TablePro-0.82.2.dmg"
+echo "================ 1. the manifest pattern matches the real v0.89.0 asset list (per-arch dmgs again, 2026-12-04)"
+eq "TablePro resolves to the arm64 dmg only" "$(resolve_github TableProApp/TablePro "$ASSET")" "https://x/TablePro-0.89.0-arm64.dmg"
 eq "the entry is the dmg, not the retired zip" "$(jq -r '[.. | objects | keys[]? | select(test("TablePro"))] | join(" ")' "$W/app-sources.json")" "common/TablePro.dmg"
 
 echo "================ 2. no token anywhere: unauthenticated, as before"
@@ -107,7 +108,7 @@ rm -rf "$T/jobs"; mkdir -p "$T/jobs"   # what cleanup_fetch does with JOBS_DIR
 echo "================ 3c. a rejected token (401) retries once without it; xtrace never prints it"
 : > "$T/argv"; : > "$T/hdr"
 got="$(STUB_CURL_401=1 STUB_GH_TOKEN="tok-FAKE-401" resolve_github TableProApp/TablePro "$ASSET" 2>/dev/null)"
-eq "401 with a token still resolves, unauthenticated" "$got" "https://x/TablePro-0.82.2.dmg"
+eq "401 with a token still resolves, unauthenticated" "$got" "https://x/TablePro-0.89.0-arm64.dmg"
 case "$(tail -1 "$T/argv")" in *" -H "*) bad "the last call carried no header" ;; *) ok "the last call carried no header" ;; esac
 tr_out="$(set -x; STUB_GH_TOKEN="tok-FAKE-XTRACE" resolve_github TableProApp/TablePro "$ASSET" 2>&1 >/dev/null)"
 case "$tr_out" in *tok-FAKE-XTRACE*) bad "xtrace does not print the token" ;; *) ok "xtrace does not print the token" ;; esac

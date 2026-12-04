@@ -3,10 +3,10 @@
 # resilience_dest_root, SC_RESILIENCE_DEST: icloud -> the iCloud backups root, the
 # other provider from a hive kept in Drive; drive -> this Mac's own Drive, with a
 # real local dir when it is not mounted; not said -> nothing is written). The
-# personal role declares the first and the work role the second. See "Weekly resilience
-# backups" in .claude/rules/clouds.md for why (git bundles of system-config +
-# historical Plans, tars of claude-hive and ~/.claude settings+skills, the age
-# key excluded by default — RESILIENCE_INCLUDE_AGE_KEY=1 overrides). Runs from a
+# personal role declares the first and the work role the second. It writes
+# git bundles of system-config + historical Plans and tars of claude-hive and
+# ~/.claude settings+skills; the age key is excluded by default
+# (RESILIENCE_INCLUDE_AGE_KEY=1 overrides). Runs from a
 # launchd agent (hosts/common/home/services.nix, Sun 04:30) and by hand as
 # `resilience-backup`. Retention: last RESILIENCE_KEEP (default 8) snapshots per
 # host. Log: ~/.cache/system-config/resilience-backup.log
@@ -65,7 +65,7 @@
 # hive succeeds while every read is refused, and `claude-hive.tgz` was an empty
 # 124-byte archive in every snapshot from 2026-07-26 to 2026-09-20 while the run
 # logged "COMPLETED WITH WARNINGS". Extended attributes and dataless stubs were
-# both refuted; the measurement is in .claude/rules/clouds.md and beside
+# both refuted; the measurement is beside
 # pack_hive below. Granting /bin/sh Full Disk Access would grant every shell
 # script on the Mac, so the agent is not fixable.
 #

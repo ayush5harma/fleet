@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # fleet-ask: how a launcher asks `fleet` a question without ever being slowed
 # or stopped by the answer. Sourced by claude-launch, claude-task and
-# agent-arm (.claude/rules/fleet.md, rule 8: fail open).
+# agent-arm (fail open).
 #
 # A launcher that cannot get an answer behaves as it did before fleet
 # existed, so every way of not getting one collapses into "not ready" or a

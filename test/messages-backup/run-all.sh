@@ -30,8 +30,7 @@
 # against the real database -- see the PR.
 #
 # What is NOT here, because it cannot be: a real `nix-switch` (the activation
-# context is a launchd re-parenting, not this terminal -- see
-# .claude/rules/clouds.md), the weekly launchd agent, and anything touching the
+# context is a launchd re-parenting, not this terminal), the weekly launchd agent, and anything touching the
 # real ~/Library/Messages or the real Drive.
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1

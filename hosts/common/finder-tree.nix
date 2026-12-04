@@ -8,10 +8,9 @@
 # into Finder's sidebar. It lived twice, copied, in hosts/*/default.nix; what
 # genuinely differs between the hosts is options now.
 #
-# ".claude/rules/clouds.md" carries the reasoning: the Jeff Su filing tree,
-# ~/Downloads as a local inbox (a symlink there broke AirDrop and the Dock
-# stack on 2026-09-05), why the personal tree is iCloud, and the 47 checks
-# behind the refusal. ftLib below carries what each guard measured.
+# The reasoning: the Jeff Su filing tree, ~/Downloads as a local inbox (a
+# symlink there broke AirDrop and the Dock stack on 2026-09-05), and why the
+# personal tree is iCloud. ftLib below carries what each guard measured.
 #
 # EVERYTHING IS GATED ON THE CLOUD MOUNT. On a fresh Mac the flake runs before
 # Drive for Desktop exists, and an unguarded `mkdir -p` into the mount path
@@ -117,7 +116,7 @@ let
           # identical-content link would cost the only real copy. (3) A
           # counterpart with no local bytes: cmp READS it, and a dataless
           # Drive/iCloud stub blocks forever or fails with "Resource deadlock
-          # avoided" (clouds.md) — here as root inside the set -e activate
+          # avoided" — here as root inside the set -e activate
           # script with no timeout. Anything skipped stays a leftover.
           [ "$ft_f" -ef "$2/$ft_f" ] && continue
           [ -f "$2/$ft_f" ] || continue

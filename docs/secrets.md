@@ -1,0 +1,137 @@
+# Secrets
+
+fleet keeps every credential in one file, `secrets.env.age`, next to
+`flake.nix`, encrypted with [age](https://age-encryption.org). The file is
+committed; the key that opens it never is.
+
+## The two halves
+
+| Half | Where it lives | Who has it |
+| --- | --- | --- |
+| `secrets.env.age`, the ciphertext | The repository, beside `flake.nix` (`$SC_SYSTEM_REPO/secrets.env.age`) | Anyone who can read your clone or its remote |
+| `age-key.txt`, the age identity | iCloud Drive, `Documents/[90] System/age-key.txt` (`SC_AGE_KEY` in `/etc/system-config/paths.env`) | Every Mac signed in to your iCloud |
+
+The separation is deliberate: the ciphertext travels with git, the key with
+iCloud, so neither service alone can read your secrets. The key is never
+copied into the repository, the Nix store or a log.
+
+The plaintext format is dotenv: `KEY=VALUE`, one per line, values taken
+literally. The loader (`scripts/lib/secrets.sh`) parses the decrypted text
+line by line and never evaluates it, so a value containing `$(...)` or a
+backtick is stored and exported as text. Keep each value on one line; base64
+a multi-line file first (`base64 < file | tr -d '\n'`).
+[`secrets.env.example`](../secrets.env.example) lists the keys the shipped
+modules read.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `secrets-init` | Creates the age key in iCloud Drive if there is none (reusing one that exists), then creates `secrets.env.age` from `secrets.env.example`, or re-encrypts the existing file. Plaintext is held in a temporary file that is overwritten and removed on exit. |
+| `secrets-edit` | Decrypts into a private temporary directory, opens `$EDITOR`, re-encrypts to the same recipient, and overwrites and removes the plaintext on every exit path. A missing file starts from `secrets.env.example`. |
+| `secrets-edit --set KEY=VALUE ...` | Sets keys without an editor. |
+| `secrets-edit --set-stdin KEY` | Sets one key from the first line of stdin, so the value never reaches the command line (where `ps` would show it). Prefer it for anything sensitive. |
+| `secrets-doctor` | Reports whether the key is present and readable, whether the file decrypts, which expected variables are set or blank, and whether the files derived from them are in place. Run it first when anything about secrets looks wrong. |
+| `sync-credentials` | Restores, checks and captures the local-only credential files this Mac declares (below). |
+
+All of these are installed on `PATH` by the first switch; before that, run
+them as `bash scripts/<name>.sh` from the clone.
+
+## What reads the secrets
+
+- **A switch.** Before anything changes, the `secrets-decrypt` step runs
+  `restore-secrets --check` to prove the file decrypts. Later in the same
+  switch, `restore-secrets` writes `~/.kube/config` from `KUBECONFIG_B64` and
+  this Mac's Claude Code login snapshots (if the file holds any), and
+  `sync-credentials` restores the declared credential files a Mac has never
+  held.
+- **MCP servers.** Servers that need a token (GitHub and Prometheus in the
+  shipped registry) start through `mcp-secret-launcher`, which reads the
+  token from the file when the server starts. No generated MCP configuration
+  holds a secret.
+- **The AWS CLI.** `~/.aws/config` uses `credential_process`, which reads the
+  AWS keys from the file on demand.
+
+## Local-only credential files
+
+Some tools keep a credential in a file no flake output can recreate (an
+`.npmrc`, a tool's login file). Declare each one in a role module or a Mac's
+own folder:
+
+```nix
+sc.credentials.files = [ { name = "npmrc"; path = ".npmrc"; } ];
+```
+
+Each declared file travels as one secret, `CRED_<NAME>_B64` (the base64 of
+its exact bytes). The declarations are rendered to
+`/etc/system-config/credential-table`, which `sync-credentials` reads:
+
+- every switch restores a declared file this Mac has never held, and never
+  overwrites a live one;
+- `sync-credentials --capture` stores the live files that changed into
+  `secrets.env.age` (one re-encryption, values on stdin only); commit the
+  file afterwards;
+- `sync-credentials --check` compares the live file with its secret by
+  sha256 and prints states only; `pending` reports drift.
+
+`held = false` on a row declares a credential this Mac must not have;
+`sc.credentials.dirs` keeps a directory at a mode. None is built in.
+
+## Starting your own
+
+A fork or a starter flake has no `secrets.env.age`: the published repository
+carries none. On your first Mac, after its first switch:
+
+```sh
+secrets-init                      # mints age-key.txt in iCloud Drive and encrypts secrets.env.example
+secrets-edit                      # fill in the values you use; leave the rest blank
+git add secrets.env.age && git commit -m "Add encrypted secrets"
+secrets-doctor
+```
+
+`secrets-init` writes the key to `Documents/[90] System/age-key.txt` in
+iCloud Drive, mode 600. Your other Macs get the same key from iCloud; the
+bootstrapper waits for it. **Run `secrets-init` once, on one Mac.** On a Mac
+that joins an existing set it would mint a second key, which cannot read the
+committed file. If the key is not on a Mac yet, wait for iCloud or copy it
+from a Mac that has it.
+
+Back the key up somewhere other than iCloud as well (a password manager, for
+example): losing it makes `secrets.env.age` unreadable for good.
+
+## Without secrets
+
+A Mac with no `secrets.env.age`, no key, or neither, still switches:
+
+- the `secrets-decrypt` step treats a missing file or key as "not readable
+  yet" and lets the switch continue, and `restore-secrets` skips its work;
+- a repository with no `secrets.env.age` at all is reported as having no
+  secrets yet (status `none`): the switch prints a short note saying to run
+  `secrets-init` on the first Mac only, and `pending` carries one item with
+  the same instruction. The file is looked for in the clone the switch runs
+  from (`SC_SYSTEM_REPO`, from the environment or `paths.env`);
+- with a file but no key, a `SECRETS:` banner names what is missing, and
+  `pending` lists it after every switch until both exist;
+- `~/.kube/config`, the Claude login snapshots and declared credential files
+  are not written, and MCP servers that need a token fail to start.
+
+What does stop a switch is a file that the key on this Mac cannot decrypt (a
+different key, or a damaged key or file): the switch refuses before anything
+changes, so a wrong key is noticed instead of silently producing empty
+configuration. `secrets-doctor` says which; to switch or roll back anyway
+while you fix it, create the override file and remove it afterwards:
+
+```sh
+sudo touch /var/db/system-config/secrets-gate.off   # a failed decrypt only warns
+sudo rm /var/db/system-config/secrets-gate.off      # back to normal
+```
+
+## Rules for contributors
+
+- Never commit plaintext, a key, or a token, and never put a secret in a
+  command line, a log or a test fixture. Tests use throwaway keys they
+  generate themselves.
+- A new secret a module needs goes into `secrets.env.example` as an empty
+  `KEY=` line with a comment saying what reads it.
+- Read a secret through `scripts/lib/secrets.sh` (`secrets_load`,
+  `secrets_get`), never by decrypting the file yourself.

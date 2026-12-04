@@ -1,6 +1,6 @@
 # A worked example for the model-routing table's Caliper row
-# (evaluated 2026-09-21, ~/.cache/system-config/agent-tools/eval-2026-09-21.md
-# and .claude/rules/claude-code.md): is the agent-skills pack's
+# (evaluated 2026-09-21, ~/.cache/system-config/agent-tools/eval-2026-09-21.md):
+# is the agent-skills pack's
 # `git-workflow-and-versioning` skill (agentSkills, hosts/common/home/
 # claude-dev.nix) worth its tokens on a commit-message task, or does the base
 # agent do just as well without it?

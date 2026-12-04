@@ -90,6 +90,13 @@ DECLARED="SC_HOST='alpha'
 SC_USERNAME='labuser'"
 OWNER='{ labelPrefix = "org.example.lab"; }'
 
+echo "================ 0. the harness parses under the bash a Mac ships"
+# A runner with no Nix profile resolves `bash` to /bin/bash 3.2, which once
+# failed on the whole file (a here-document inside $( ), 2026-12-04).
+if [ -x /bin/bash ]; then
+  if err="$(/bin/bash -n "$SUT" 2>&1)"; then ok "/bin/bash parses fresh-mac-vm.sh"; else bad "/bin/bash parses fresh-mac-vm.sh: $err"; fi
+fi
+
 echo "================ 1. the guest is this Mac's declared host and account"
 world 1 "$DECLARED" "$OWNER"; vm status
 is   "status exits 0"                         "$rc" "0"

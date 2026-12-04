@@ -181,7 +181,7 @@ resolve_path() {
 
 # in_cloud: status 0 when the path, as written or as it resolves, sits in a
 # Google Drive or iCloud folder. A profile holds a sign-in and sqlite files,
-# and neither may sync (.claude/rules/fleet.md, rule 6).
+# and neither may sync.
 in_cloud() {
   local p
   for p in "$1" "$(resolve_path "$1")"; do

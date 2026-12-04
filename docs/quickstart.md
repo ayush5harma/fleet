@@ -1,0 +1,245 @@
+# Quickstart: from a fresh Mac to a first switch
+
+Two routes. **A** keeps fleet as a flake input and holds only your own files;
+**B** is a fork of the whole repository. Both need an Apple-silicon Mac, an
+administrator account, and a network connection. Read the
+[README](../README.md) first for what each route gives you.
+
+Nothing below erases or repartitions anything. A switch replaces the files
+nix-darwin and Home Manager manage (`/etc/zshrc`, your shell dotfiles, launchd
+agents) and installs the apps the manifests declare, so try it on a Mac you
+can afford to reconfigure.
+
+## Before either route
+
+1. **Pick the account.** Every path the flake computes starts at
+   `/Users/<user>`, and `user` in your registry must be this account's short
+   name (`id -un`). Use an administrator account.
+2. **Name the Mac.** The registry key is the Mac's hostname
+   (`scutil --get LocalHostName`). You can pick a new name instead; the first
+   switch renames the Mac to its registry key.
+3. **iCloud Drive (recommended).** Sign in to iCloud in System Settings, turn
+   iCloud Drive on, and turn **Desktop & Documents Folders** off: the flake
+   links `~/Documents` and `~/Desktop` into a filing tree of its own, and it
+   refuses to convert them while iCloud owns them. The age key for
+   [secrets](secrets.md) also lives in iCloud Drive.
+4. **Full Disk Access for your terminal.** System Settings > Privacy &
+   Security > Full Disk Access, turn your terminal app on. The first switch
+   writes defaults that macOS protects. macOS quits the terminal when you
+   grant it; reopen it.
+5. **Command Line Tools** (git, and the Swift compiler a few small apps are
+   built with):
+
+   ```sh
+   xcode-select --install
+   ```
+
+6. **Determinate Nix.** Follow
+   [Determinate Systems' installer](https://docs.determinate.systems/), whose
+   documented command is:
+
+   ```sh
+   curl -fsSL https://install.determinate.systems/nix | sh -s -- install
+   ```
+
+   Open a new terminal afterwards so `nix` is on your `PATH`.
+
+## Route A: the starter template
+
+```sh
+mkdir my-macs && cd my-macs
+nix flake init -t github:ayush5harma/fleet
+git init && git add -A
+```
+
+This writes `flake.nix`, `owner.nix`, `registry.nix` and `hosts/my-mac/`
+([`template/starter/`](../template/starter/README.md) in this repository).
+
+1. Edit `owner.nix`: a launchd label prefix you will keep (reverse DNS), a
+   Google account for work material (any address of yours that no host uses
+   as its `personalAccount` if you have no employer), your time zone, where
+   you keep the clone and its remote, and your git name and email.
+2. Edit `registry.nix`: rename the `my-mac` key to your hostname, and set
+   `user`, `role` (`personal`, `work`, or a label of your own),
+   `claudeAccount` and `personalAccount`.
+3. Rename `hosts/my-mac/` to `hosts/<hostname>/`, or delete it to take
+   fleet's shared modules with no overrides. Then `git add -A` again: a flake
+   sees tracked files only.
+4. Evaluate. An error names the file and the field.
+
+   ```sh
+   nix eval .#darwinConfigurations.<hostname>.system.drvPath
+   ```
+
+5. Switch, with the nix-darwin revision fleet's lock pins:
+
+   ```sh
+   sudo nix run github:ayush5harma/fleet#darwin-rebuild -- switch --flake .#<hostname>
+   ```
+
+6. Open a new terminal and run `pending`, which lists what only you can do
+   (sign-ins, privacy grants, the secrets key).
+
+Later switches use the same `darwin-rebuild` line from this directory;
+`nix flake update fleet` moves fleet and everything it pins. The upkeep
+commands fleet installs (`nix-switch`, `tools-update`, `clone-repos`) and
+`scripts/bootstrap.sh` expect to run from a clone of fleet itself, so they
+are for route B.
+
+## Route B: a fork
+
+### The first Mac
+
+1. Fork `ayush5harma/fleet` on GitHub and clone it where `hosts/owner.nix`
+   will say it lives (`repoDir`, relative to your home directory; the example
+   is `Github/fleet`):
+
+   ```sh
+   git clone https://github.com/<you>/fleet.git ~/Github/fleet
+   cd ~/Github/fleet
+   ```
+
+2. Edit `hosts/owner.nix` (fields as in route A, plus `repoUrl`: your fork's
+   URL, which a fresh Mac clones from) and `hosts/registry.nix` (rename the
+   `example` entry to your hostname and fill in its fields). Each file's
+   header comment explains every field.
+3. Rename the per-Mac folder, or delete it to take the shared modules and
+   your role's defaults alone:
+
+   ```sh
+   git mv hosts/example hosts/<hostname>
+   ```
+
+4. Review what the shipped choices would install: `hosts/roles/<role>.nix`
+   (which toggles your role turns on), `app-sources.json` (vendor apps on
+   every Mac), `repos.json` (repositories `clone-repos` checks out) and
+   `mcp-registry.json` (MCP servers). Trim what you do not want.
+5. Check the configuration without building it:
+
+   ```sh
+   nix flake check --no-build
+   ```
+
+   The `bootstrap-block` check fails until the host block in
+   `scripts/bootstrap.sh` matches your registry; its error prints the lines to
+   paste between `# BEGIN host registry` and `# END host registry`. Paste
+   them and run the check again.
+6. Commit, so the flake sees every file:
+
+   ```sh
+   git add -A && git commit -m "My Macs"
+   ```
+
+7. Switch. This is the command the bootstrapper itself runs for a first
+   switch; it builds what `flake.lock` pins, asks for your password once, and
+   renames the Mac to `<hostname>`:
+
+   ```sh
+   SC_HOST=<hostname> bash scripts/nix-switch.sh --no-update
+   ```
+
+   If it stops at "setting up /run via /etc/synthetic.conf", restart the Mac
+   once and run it again. The output is saved in
+   `~/.cache/system-config/nix-switch.log`.
+8. Open a new terminal. `nix-switch`, `pending`, `nix-check` and the other
+   commands in the README are now on your `PATH`. Run `pending` and work
+   through what it lists.
+9. Create your secrets key and file with `secrets-init`, then commit
+   `secrets.env.age` ([secrets](secrets.md) explains both, and what the switch
+   does until you have them).
+
+From now on, `nix-switch` updates the inputs and rebuilds;
+`nix-switch --no-update` rebuilds exactly what the lock pins.
+
+### Every later Mac: the bootstrapper
+
+`scripts/bootstrap.sh` takes a fresh Mac from "signed in to iCloud" to a
+configured system in one resumable run: it waits for Full Disk Access and the
+Google Drive accounts the host declares, installs the Command Line Tools,
+Rosetta and Determinate Nix, restores `~/.ssh` from iCloud, clones your fork,
+offers the Xcode sign-in, runs the first switch, and then walks the one-time
+sign-ins. Re-run the same command after any interruption; it skips what it
+can prove is done.
+
+It needs, before it starts:
+
+- The Mac declared in `hosts/registry.nix`, committed and pushed (README,
+  "Adding a machine"). The bootstrapper refuses an undeclared Mac, and asks
+  which declared host this Mac is when its name matches none.
+- The age key (`age-key.txt`) and an SSH key (`SSH/id_ed25519` or
+  `SSH/id_rsa`) in iCloud Drive under `Documents/[90] System/`. `secrets-init`
+  puts the key there on your first Mac; copy an SSH key into
+  `Documents/[90] System/SSH/` from that Mac yourself. The bootstrapper waits
+  for them (`BOOTSTRAP_SECRETS_GRACE`, 180 s by default, for iCloud to list
+  them). When neither exists it says so and continues without secrets; when
+  one exists, the old rules apply and it waits for what is missing.
+
+Every switch publishes the current bootstrapper to iCloud Drive at
+`Documents/[03] Reference Docs/bootstrap.sh`, so on the new Mac, once iCloud
+is signed in:
+
+```sh
+bash "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Documents/[03] Reference Docs/bootstrap.sh"
+```
+
+Or fetch it from your fork (a public fork, or any URL you can reach):
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/<you>/fleet/main/scripts/bootstrap.sh
+bash bootstrap.sh
+```
+
+Afterwards:
+
+```sh
+bash ~/Github/fleet/scripts/bootstrap.sh --status   # the whole checklist, changes nothing
+bash ~/Github/fleet/scripts/bootstrap.sh --auths    # the one-time sign-ins again
+secrets-doctor
+pending
+```
+
+`bootstrap.sh --switch` runs one more lock-pinned switch, `--rosetta` retries
+Rosetta alone, and `--help` prints the full description. Exit status 75 means
+"restart this Mac, then run me again": macOS could not create `/nix` on this
+boot.
+
+## When something fails
+
+- A build failure changes nothing: fix the error and run the same command.
+- Activation runs many independent steps; a failed step is reported and the
+  rest go on. Only two stop a switch before anything changes: the `/etc`
+  preflight and a secrets file that the key present on this Mac cannot
+  decrypt ([secrets](secrets.md) has the override).
+- `pending` names the steps the last switch could not run.
+
+## Permissions macOS asks for (the consent table)
+
+macOS has no headless grant for any of these: each is one click by a person.
+`scripts/bootstrap.sh --auths` opens each pane in turn, and
+`scripts/bootstrap.sh --status` and `pending` report what is still open.
+Both read the system privacy database, which a terminal with Full Disk Access
+can read. Without that access a row shows as `[ ? ]` (unknown), never as
+open. A few consents macOS hides from every reader (Automation, Reminders,
+Calendars, Contacts, Bluetooth, Notifications, the Safari extension) stay
+`[ ? ]` for good.
+
+| Consent | What it gains |
+|---|---|
+| Full Disk Access for the terminal you switch from | The first switch's writes to protected preferences and any backup that reads protected folders; a launchd agent cannot hold this grant itself |
+| `claude-tcc grant`: Full Disk Access, Accessibility and Screen Recording for Claude Code and for the terminal | Agent sessions that read protected folders and drive the screen, under one identity that survives Claude Code updates |
+| Accessibility for `WorkflowServiceRunner.xpc` | Keyboard shortcuts that run Shortcuts actions (the Mail filing keys) |
+| Screen Recording for the terminal | Tools built on `screencapture` |
+| Screen Recording and Accessibility for AgenticScreens; Automation for Safari and System Events | Agent screens (`agent-screen selftest` checks them all); offered only when AgenticScreens is installed |
+| Automation prompts during the first switch (System Events, Mail, Google Chrome) | The generated wallpaper, the Mail filing mailboxes, and Chrome web apps on a host that declares them |
+| Reminders, Calendars, Contacts, and Automation for Mail, Notes and Messages | The `apple` and `apple-events` MCP servers. Raise each prompt once by asking a session for counts only (lists, calendars, contacts, mailboxes, folders, chats) without opening any item |
+| Safari > Settings > Extensions > Claude for Safari: enable, Always Allow | The in-page chat panel and the per-site user agent; needs the wrapper app, which `tools-update` builds once Xcode and a signing certificate exist |
+| Apple Account > iCloud > Optimize Mac Storage | Lets macOS move cloud files off the disk; nothing declarative can set it |
+
+## App installers
+
+The flake installs vendor apps from `app-sources.json` (downloads from
+upstream, the Mac App Store through `mas`, Xcode). That needs an App Store
+sign-in and takes time. `sc.features.appInstallers` (on by default) turns
+the whole pipeline off for a host: set it to `false` in the host's
+`default.nix` for a first switch, a headless Mac or CI. The repository's own
+`starter-e2e` workflow does exactly that on a fresh GitHub macOS runner.

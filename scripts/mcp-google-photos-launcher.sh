@@ -49,7 +49,7 @@ STATE_ROOT="$HOME/.local/state/google-photos-mcp"
 BIN="$HOME/.local/share/google-photos-mcp/current/.venv/bin/google-photos-mcp"
 
 # /usr/bin/stat by absolute path: a Nix coreutils stat earlier on PATH reads -f
-# as "filesystem status" (.claude/rules/claude-code.md, activation PATH).
+# as "filesystem status" (an activation PATH puts GNU coreutils first).
 mode_of() { /usr/bin/stat -f '%Lp' "$1" 2>/dev/null; }
 
 # The physical path of one that may not exist yet: the nearest existing

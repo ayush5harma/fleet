@@ -12,8 +12,7 @@
 # Team ID and no cdhash, so a row it creates is named "Claude Code" and
 # survives every update. `claude-tcc path --refresh` relinks that hardlink to
 # whatever the updater last moved `~/.local/bin/claude` to and prints it, in
-# one process. The whole story is "Permissions that survive Claude Code
-# updates" and the paragraph after it in .claude/rules/claude-code.md.
+# one process.
 #
 # Five call sites need this answer (claude-launch, claude-team,
 # claude-resume-compact, archive-conversation, mcp-auth-warm), and
