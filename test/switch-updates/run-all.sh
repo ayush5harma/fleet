@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+#
+# The offline suites for the 2026-09-20 "every nix-switch updates everything"
+# change.
+#
+#   bash test/switch-updates/run-all.sh
+#
+# Both suites build their own world under `mktemp -d` -- scratch git
+# repositories, a scratch $HOME, a scratch flake whose only input is another
+# local git repository -- so nothing here needs root, the network, a Google
+# account, the system profile or a real switch. Both ASSERT and exit non-zero
+# on a failure, so this runner's exit status is theirs.
+#
+#   relock-commit.sh   the whole decision table of scripts/relock-commit.sh:
+#                      lock unchanged / changed, tree clean / dirty / with a
+#                      STAGED second file / with untracked files, branch main
+#                      or not, origin reachable or not, --no-push, --dry-run,
+#                      no checkout at all -- plus the two guarantees it owes,
+#                      that the commit holds flake.lock ALONE and that nothing
+#                      is pushed that was not asked for -- and, since
+#                      2026-10-21, the rejected push: rebased onto the moved
+#                      origin/main and retried once, or left local with a
+#                      `pending` marker (both Macs relocked, other local work);
+#                      and that a local ref named origin/main, a replace ref,
+#                      a graft or a hook-staged file never gets a human
+#                      commit pushed
+#   self-sync.sh       the checkout fast-forward nix-switch starts with: only
+#                      on a clean main tracking origin and strictly behind;
+#                      every other state one warning line, nothing changed;
+#                      judged against refs/remotes/origin/main as stored
+#   output-layer.sh    the output layer (#199): fake terminal vs pipe, the summary,
+#                      the step policy, offline fallback (F8), red failures (F9),
+#                      the activation marker (F21)
+#   switch-steps.sh    which flag combinations make nix-switch run the
+#                      external-tools step (the 24h cache came OFF that path),
+#                      that a FAILED BUILD restores flake.lock and names the
+#                      input that had moved, that a failed or interrupted
+#                      activation restores it too and a working one keeps it
+#                      (through fixtures/fake-sudo: nothing runs as root), that
+#                      a Ctrl-C during the input update or tools-update ends
+#                      the run (fixtures/swallow-int, which handles SIGINT the
+#                      way nix does), that the installed symlink defers to
+#                      the checkout's driver, that a checkout behind origin is
+#                      fast-forwarded and handed to the pulled script once,
+#                      numbered as one run, and that the Repos step's report
+#                      (fixtures: a clone-repos stub) reaches the summary
+#
+# What is NOT here, because it cannot be: a real `nix-switch` (it activates a
+# system profile as root), a real push to the real origin, and tools-update
+# itself -- PR #68 owns its per-tool blocks.
+set -u
+cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
+
+# The suites call BSD tools by absolute path where it matters, but they also
+# run plain git, nix and touch: seed a PATH that has the Nix profile, the
+# Determinate daemon's own bin and /usr/bin, the way a login shell here does.
+export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+SUITES="relock-commit.sh self-sync.sh switch-steps.sh render-contract.sh output-layer.sh"
+LOGDIR="$(mktemp -d)"
+rc=0
+
+for s in $SUITES; do
+  printf '=== %-20s ' "$s"
+  if bash "$s" > "$LOGDIR/$s.out" 2>&1; then
+    printf 'GREEN  (%s)\n' "$(tail -1 "$LOGDIR/$s.out")"
+  else
+    rc=1
+    printf 'RED\n'
+    sed 's/^/    /' "$LOGDIR/$s.out"
+  fi
+done
+
+printf '\nfull output: %s\n' "$LOGDIR"
+exit "$rc"

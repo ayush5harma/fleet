@@ -1,0 +1,14 @@
+#!/bin/sh
+# A command interrupted by a Ctrl-C that handles it the way nix does (review
+# round 2, M2): it catches SIGINT and exits 1, and takes a moment to unwind, so
+# the tee and renderer it pipes into have died of the signal before it is
+# reaped -- the order that made nix-switch carry on. The Ctrl-C is `kill -INT
+# 0`: the signal goes to this process group, the switch's own (the suite runs
+# each switch in a group of its own), the way a terminal sends it to the whole
+# foreground job. $1 is the line it prints first.
+trap 'sleep 1; exit 1' INT
+echo "${1:-working}"
+kill -INT 0
+# Reached only if the signal never arrived: fail, and never hang.
+sleep 5
+exit 2

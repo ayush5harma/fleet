@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# sc_claude_bin: the ONE definition of which Claude Code executable anything on
+# this fleet execs.
+#
+# WHY IT EXISTS. macOS TCC keys a bare executable by its ABSOLUTE PATH, and the
+# native installer names every build after its version, so a grant answered by
+# a session running `~/.local/share/claude/versions/2.1.278` is recorded under
+# that name -- which is why the Full Disk Access pane listed rows called
+# "2.1.261" and "2.1.273". Anthropic's own `ClaudeCode.app` is the same binary
+# (its Contents/MacOS/claude is a HARDLINK to the current version) at a path
+# with no version in it, under a bundle id whose requirement is identifier +
+# Team ID and no cdhash, so a row it creates is named "Claude Code" and
+# survives every update. `claude-tcc path --refresh` relinks that hardlink to
+# whatever the updater last moved `~/.local/bin/claude` to and prints it, in
+# one process. The whole story is "Permissions that survive Claude Code
+# updates" and the paragraph after it in .claude/rules/claude-code.md.
+#
+# Five call sites need this answer (claude-launch, claude-team,
+# claude-resume-compact, archive-conversation, mcp-auth-warm), and
+# three copies of "resolve it, bound it, fall back" would have drifted -- the
+# same argument as lib/filing.sh and lib/messages.sh.
+#
+# IT NEVER FAILS A LAUNCH, AND NEVER HANGS ONE. Every failure answers `claude`
+# and every caller can use that unchanged: no claude-tcc on this Mac, no
+# bundle, an npm or Nix install with no versions/ tree, a `claude` shadowed
+# earlier on PATH. The call is bounded at SC_CLAUDE_BIN_TIMEOUT (10 s), polled
+# at 20 ms so the bound costs at most 20 ms on top of the call's own ~50 --
+# because `pending-setup.sh` already learned on this same binary that an
+# unbounded read can hang for 35 minutes (the fresh-Mac guest), and here that
+# would be a session start with no output and no way out but Ctrl-C, including
+# one reached over mosh from the phone. It always returns 0, so a caller under
+# `set -e` is safe.
+#
+# PATH IS NOT ASSUMED. Two of the callers run from activation or launchd,
+# where home-manager's PATH is store-only -- no /usr/bin and no ~/.local/bin
+# (the lesson in "home-manager's activation PATH is store-only" in the rule) --
+# so a bare `command -v claude-tcc` would answer nothing there and the whole
+# mechanism would silently do nothing. The probe is PATH, then the deployed
+# absolute path, then this library's own sibling script, which is the store
+# copy when the caller runs from the store and the clone when it runs from a
+# checkout.
+#
+# THE MEMO ONLY REACHES A CALLER THAT DOES NOT USE `$( )` (PR #64 review). The
+# answer is cached in SC_CLAUDE_BIN, but a command substitution is a SUBSHELL,
+# so `x="$(sc_claude_bin)"` throws the cache away with the subshell every time.
+# That is harmless where a script resolves once into a variable and reuses it
+# (claude-launch, claude-team), and it is a real
+# per-item cost where a loop calls the function again -- so a caller in that
+# shape calls `sc_claude_bin >/dev/null` (a redirect is NOT a subshell) and
+# reads SC_CLAUDE_BIN, which archive-conversation's titler does.
+#
+# IT IS DELIBERATELY NOT EXPORTED. A child process started much later -- a
+# `claude-launch` run from inside a long-lived session -- must do its own
+# refresh: an inherited path would pin that child to the bundle as it stood
+# hours ago, which is the older-build failure this mechanism exists to prevent.
+# The one caller that exports it on purpose, for the length of one command
+# whose workers are separate processes, is `archive-conversation --backfill`,
+# and it says so where it does it.
+#
+# AN ABSOLUTE ANSWER CAN GO STALE UNDER A LONG-LIVED CALLER, AND THAT IS THE
+# CALLER'S JOB (PR #64 review). The BUNDLE path is stable -- only its hardlink
+# moves -- but a FALLBACK answer is `~/.local/share/claude/versions/<x.y.z>`,
+# which the next update DELETES. A long-lived caller holding one would call a file that no
+# longer exists and, with stderr dropped, report an empty fleet for ever. So
+# a caller that keeps the answer re-checks `[ -x ]` before each use and drops back to
+# the bare name, which is what it ran before this mechanism existed.
+
+# Fills the ARRAY _SC_TCC_CMD with the command that runs claude-tcc, or
+# returns 1. An array and not a string (PR #64 review): the sibling branch is
+# two words, and a string would have been word-split at every space -- so a
+# checkout or a $HOME containing one would have run `bash /Users/a`, printed
+# nothing, and silently disabled the whole mechanism, with its stderr dropped
+# by every caller so nothing would have said why.
+_sc_claude_tcc_cmd() {
+  local self sib
+  _SC_TCC_CMD=()
+  if command -v claude-tcc >/dev/null 2>&1; then _SC_TCC_CMD=(claude-tcc); return 0; fi
+  if [ -x "$HOME/.local/bin/claude-tcc" ]; then _SC_TCC_CMD=("$HOME/.local/bin/claude-tcc"); return 0; fi
+  self="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")"
+  sib="$self/../claude-tcc.sh"
+  [ -r "$sib" ] && { _SC_TCC_CMD=(bash "$sib"); return 0; }
+  return 1
+}
+
+sc_claude_bin() {
+  [ -n "${SC_CLAUDE_BIN:-}" ] && { printf '%s\n' "$SC_CLAUDE_BIN"; return 0; }
+  SC_CLAUDE_BIN="claude"
+
+  local out bin p n=0
+  _sc_claude_tcc_cmd || { printf '%s\n' "$SC_CLAUDE_BIN"; return 0; }
+  out="$(mktemp "${TMPDIR:-/tmp}/sc-claude-bin.XXXXXX" 2>/dev/null)" \
+    || { printf '%s\n' "$SC_CLAUDE_BIN"; return 0; }
+
+  # The child gets its OWN PROCESS GROUP so the bound can take the whole tree
+  # with it (PR #64 review; PR #40 taught this repo the same lesson through
+  # `run_bounded` in lib/proc.sh). The named hazard here is a wedged
+  # `codesign`, which is a GRANDchild: killing the pid alone leaves it running
+  # past the timeout. `run_bounded` itself is not reused because it polls once
+  # a second, and this call sits on the path of every session start, where 20
+  # ms of granularity is the difference between a bound that costs nothing and
+  # one that doubles the call.
+  if [ -x /usr/bin/perl ]; then
+    /usr/bin/perl -e 'setpgrp; exec {$ARGV[0]} @ARGV or exit 127' \
+      "${_SC_TCC_CMD[@]}" path --refresh >"$out" 2>/dev/null &
+  else
+    "${_SC_TCC_CMD[@]}" path --refresh >"$out" 2>/dev/null &
+  fi
+  p=$!
+  while kill -0 "$p" 2>/dev/null && [ "$n" -lt "$(( ${SC_CLAUDE_BIN_TIMEOUT:-10} * 50 ))" ]; do
+    sleep 0.02; n=$((n + 1))
+  done
+  kill -9 -- "-$p" 2>/dev/null || kill -9 "$p" 2>/dev/null
+  wait "$p" 2>/dev/null
+  bin="$(cat "$out" 2>/dev/null)"
+  rm -f "$out"
+  [ -n "$bin" ] && [ -x "$bin" ] && SC_CLAUDE_BIN="$bin"
+
+  printf '%s\n' "$SC_CLAUDE_BIN"
+  return 0
+}

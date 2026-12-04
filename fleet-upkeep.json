@@ -1,0 +1,46 @@
+{
+  "_comment": [
+    "Standing work for fleet spare run: taken one at a time, only when the queue is empty, and only while a",
+    "Claude account is in drain or catch-up. id names the entry, cadence is daily, weekly, <N>h or <N>d, enabled",
+    "turns it on, repo is where the session runs. No model is named here: the router chooses.",
+    "Every prompt says the run is unattended and uses worktrees and draft pull requests only. The first two",
+    "entries are read-only. The other three are off until the owner turns them on."
+  ],
+  "entries": [
+    {
+      "id": "repo-map",
+      "enabled": true,
+      "cadence": "weekly",
+      "repo": "~/Github/system-config",
+      "prompt": "This runs unattended on allowance that would otherwise expire unused. Work only in your own git worktree and open draft pull requests only: never push to a default branch, never merge, never delete a file or a branch you did not create. You change no file in any repository. Refresh the map of each repository that had an agent session in the last seven days. `fleet sessions --json` lists the sessions on this Mac with their repository and start time; take the repositories with a session started in the last seven days. For each one, read its top-level layout, its README, its CLAUDE.md or AGENTS.md, its entry points and the command that runs its tests, and write a map of at most 40 lines: where things live, how to run the checks, what to leave alone. Write each map to <SC_HIVE_DIR>/fleet/maps/<repository name>.md, taking SC_HIVE_DIR from /etc/system-config/paths.env, or to ~/.cache/system-config/fleet/maps/ when that folder cannot be written. File each one with `fleet finding add --repo <path> --commit <HEAD sha> --question \"what is where in this repository\" --summary \"<one line>\" --path <the map file>`. Finish with the list of repositories refreshed and the paths of the maps, nothing else."
+    },
+    {
+      "id": "memory-proposals",
+      "enabled": true,
+      "cadence": "weekly",
+      "repo": "~/Github/system-config",
+      "prompt": "This runs unattended on allowance that would otherwise expire unused. Work only in your own git worktree and open draft pull requests only: never push to a default branch, never merge, never delete a file or a branch you did not create. You change no file in any repository. Propose merges and removals for the memory folders, and delete nothing. For each project, run `fleet memory index` and `fleet memory check`, then read the topic files and look for the same fact written twice, a fact a newer file or the code it describes contradicts, and an index line whose file is missing or a file the index does not list. Write one proposal file, <SC_HIVE_DIR>/fleet/memory-proposals/<today's date>.md (SC_HIVE_DIR from /etc/system-config/paths.env; ~/.cache/system-config/fleet/memory-proposals/ when that cannot be written). Each proposal is the files involved, the action (merge A into B, remove A, or fix an index line) and the reason in one sentence. The owner applies a proposal by hand; you apply none and edit no memory file. Finish with the proposal file's path and the number of proposals."
+    },
+    {
+      "id": "second-review",
+      "enabled": false,
+      "cadence": "weekly",
+      "repo": "~/Github/system-config",
+      "prompt": "This runs unattended on allowance that would otherwise expire unused. Work only in your own git worktree and open draft pull requests only: never push to a default branch, never merge, never delete a file or a branch you did not create. Give a second review to the changes merged in the last seven days, as a reviewer who did not write them. For each repository that had an agent session in that time (`fleet sessions --json`), list the pull requests merged in the last seven days with `gh pr list --state merged`, and read each diff. Record only what matters: a bug, a missing test, a broken rule of that repository, as path:line, what is wrong and why. Write the findings to one file and file it with `fleet finding add`. If a fix is clearly warranted, make it in your own worktree and open a draft pull request. Never comment on or approve a pull request. Finish with the findings file's path and the count."
+    },
+    {
+      "id": "test-gaps",
+      "enabled": false,
+      "cadence": "weekly",
+      "repo": "~/Github/system-config",
+      "prompt": "This runs unattended on allowance that would otherwise expire unused. Work only in your own git worktree and open draft pull requests only: never push to a default branch, never merge, never delete a file or a branch you did not create. Fill test gaps. Among the repositories that had an agent session in the last seven days (`fleet sessions --json`), find behaviour that changed in that time and has no test, and pick at most three gaps. For each, in its own worktree and branch, write the test first and see it fail for the right reason, then make it pass without changing the behaviour under test, run the repository's own check, and open a draft pull request. If a gap needs a change to the code under test, describe it in the pull request and leave the test failing and marked. Finish with the pull request links, nothing else."
+    },
+    {
+      "id": "model-scoring",
+      "enabled": false,
+      "cadence": "weekly",
+      "repo": "~/Github/system-config",
+      "prompt": "This runs unattended on allowance that would otherwise expire unused. Work only in your own git worktree and open draft pull requests only: never push to a default branch, never merge, never delete a file or a branch you did not create. You change no file in any repository. Score the models on the fixed task set. `fleet rank show --json` lists, per role, the candidate models in order and the task set they are scored on. If it names no fixed task set, stop and file a finding saying that none is declared. Otherwise run each candidate on that role's tasks through `agent-arm`, check each result by the check the task set declares, and record every run with `fleet run record` including --checks pass or fail. File the scores per role and model with `fleet finding add`. Finish with the scores as a table of role, model, passes and runs."
+    }
+  ]
+}

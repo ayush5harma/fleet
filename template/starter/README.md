@@ -1,0 +1,51 @@
+# My Macs on fleet
+
+A flake of your own that builds your Macs from
+[fleet](https://github.com/ayush5harma/fleet)'s modules. You keep three
+things here: who you are, which Macs you have, and what each one overrides.
+
+```sh
+mkdir my-macs && cd my-macs
+nix flake init -t github:ayush5harma/fleet
+git init && git add -A
+```
+
+## Fill it in
+
+1. `owner.nix`: your launchd label prefix (reverse DNS, kept for good), your
+   work Google account, time zone, where you will clone this repository and
+   its remote, and your git identity.
+2. `registry.nix`: one entry per Mac. The key is the Mac's hostname
+   (`scutil --get LocalHostName`); `user` is your short name (`id -un`).
+3. `hosts/<hostname>/`: rename `hosts/my-mac/` to match. `default.nix` and
+   `home.nix` import everything fleet's Macs share; the comments in each show
+   how to pick slices instead. Delete the folder to take the whole set with
+   no overrides.
+
+Every field is checked when the flake evaluates, and an error names the file
+and the field.
+
+## Check and switch
+
+With Nix installed (fleet expects Determinate Nix's daemon):
+
+```sh
+nix eval .#darwinConfigurations.<hostname>.system.drvPath   # evaluates
+# applies, with the nix-darwin revision fleet's lock pins
+sudo nix run github:ayush5harma/fleet#darwin-rebuild -- switch --flake .#<hostname>
+```
+
+`nix flake update fleet` moves fleet and everything it pins.
+
+## What stays fleet's
+
+The scripts, the shared modules, the roles (`personal`, `work`), the MCP
+registry and the published `bootstrap.sh` come from fleet at the revision
+your `flake.lock` pins. To change those, fork fleet instead and point the
+`fleet` input at your fork.
+
+The commands fleet installs for day-to-day upkeep -- `nix-switch`,
+`bootstrap`, `tools-update`, `clone-repos` -- expect the clone they run
+from to BE fleet (its `scripts/`, its `repos.json`). From a starter flake,
+switch with the `darwin-rebuild` line above; to use those commands, work
+from a fork of fleet instead of this starter.

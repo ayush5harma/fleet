@@ -1,0 +1,39 @@
+{
+  "_comment": [
+    "Repository manifest: which repositories live under ~/Github on which",
+    "Mac. This is the public example; the published tree carries it as",
+    "repos.json. scripts/clone-repos.sh reads it on every nix-switch (in the",
+    "background) and once at the end of a fresh-Mac bootstrap, and",
+    "hosts/common/sc.nix derives each GitHub owner's side from it at",
+    "evaluation, so the file must exist even when it lists nothing.",
+    "",
+    "Scopes under \"repos\", applied in this order, a later one winning a name:",
+    "  common      every Mac",
+    "  <role>      Macs whose role (hosts/registry.nix) is that label",
+    "  <hostname>  one Mac only",
+    "Each entry is <directory name under ~/Github>: <clone URL>.",
+    "",
+    "\"sides\" maps a role label to the scopes whose repositories are that",
+    "side's: git-wip-backup writes a repository's unpushed work only into its",
+    "own side's Drive. With \"cloneEveryScope\": true every Mac clones every",
+    "scope \"sides\" names; false clones common, the Mac's role and its host.",
+    "",
+    "What a run does with an entry: clone it when the directory is missing;",
+    "otherwise fetch the checked-out branch's upstream and fast-forward it",
+    "only when the tree is clean and strictly behind. Dirty, diverged and",
+    "detached checkouts are reported and never touched.",
+    "",
+    "Leave this repository itself out: bootstrap clones it and nix-switch",
+    "fast-forwards it."
+  ],
+  "cloneEveryScope": false,
+  "sides": {
+    "personal": [ "common", "personal" ]
+  },
+  "repos": {
+    "common": {},
+    "personal": {
+      "stay-awake": "https://github.com/ayush5harma/stay-awake.git"
+    }
+  }
+}

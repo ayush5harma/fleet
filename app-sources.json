@@ -1,0 +1,208 @@
+{
+  "_comment": [
+    "Installer manifest for what EVERY Mac gets: keys are common/<file>. A Mac's",
+    "own apps are declared the same way in hosts/<host>/app-sources.json",
+    "(2026-12-03): {\"apps\": {\"<file>\": {...}}, \"unmanaged\": {...}}, read as",
+    "<host>/<file> and unmanaged.<host>. Together the files are the source of",
+    "truth for which apps exist on which Mac. Every nix-switch",
+    "(2026-09-06) asks upstream for the latest build of each entry,",
+    "downloads into a LOCAL, TEMPORARY cache (~/.cache/system-config/",
+    "installers/<key>) only a build not already installed from that exact",
+    "upstream fingerprint, installs it, records it, and deletes the download.",
+    "Nothing persists in any cloud. Removing an entry uninstalls the app (to",
+    "Trash) on the next switch; adding one installs it. Nothing is ever",
+    "reinstalled while its record says the installed build is current.",
+    "An entry that needs Apple's sign-in (resolver xcodes) belongs in THIS file:",
+    "xcode-signin and bootstrap look for it here and nowhere else.",
+    "",
+    "Refresh paths:",
+    "  - every `darwin-rebuild switch` (activation) runs fetch-installers.sh",
+    "    --auto --no-manual then install-apps.sh, bounded and offline-safe.",
+    "  - the weekly launchd agent `installer-refresh` (Saturday) pre-fetches",
+    "    into the same cache so the next switch does not wait on a download.",
+    "  - `update-apps` runs the fetch in your terminal (walking `manual`",
+    "    entries with the browser-assisted flow); `install-apps` installs.",
+    "",
+    "resolver: direct  -> use 'url' verbatim (vendor 'latest' links)",
+    "          github  -> latest release of 'repo', first asset matching",
+    "                     'asset' regex; optional 'zip_app' repacks the zip so",
+    "                     the bundle inside is named <zip_app>.app",
+    "          appcast -> newest enclosure in Sparkle 'appcast' matching the",
+    "                     dest's extension (optional 'asset' regex narrows first)",
+    "          xcodes  -> latest Xcode ('channel': prerelease|release) through",
+    "                     Apple's sign-in gate via the `xcodes` CLI. Sign in",
+    "                     ONCE interactively (`xcodes download",
+    "                     --latest-prerelease`) to store the Apple ID session",
+    "                     in Keychain; unattended runs reuse it.",
+    "          scrape  -> fetch 'url' as a PAGE, take the first link matching the",
+    "                     'asset' regex (relative hrefs resolved against 'url').",
+    "                     For sources with no appcast and no stable latest URL —",
+    "                     (a CI directory whose filename carries a build number).",
+    "          adobe   -> Adobe's Creative Cloud desktop app: the version from the",
+    "                     feature feed the app polls (ccdConfig.xml), the CDN path",
+    "                     composed from it (as Homebrew's cask does); an installed",
+    "                     app at or past it is current. 'url' is the manual page.",
+    "          mas     -> a Mac App Store app by 'mas_id' (dest ends in .mas):",
+    "                     nothing is downloaded; when a 'produces' bundle is absent",
+    "                     the fetch queues a marker and install-apps runs `mas",
+    "                     get` as root (mas 7 requires it; the console user's App",
+    "                     Store session is the account it installs with).",
+    "                     The App Store keeps it updated; sign in once, `pending`",
+    "                     names it until then (2026-09-08).",
+    "          manual  -> browser-assisted only ('url' is where YOU download)",
+    "",
+    "Per-entry 'run' / 'run_args' / 'produces' / 'uninstall' (2026-09-07): a dmg",
+    "whose payload is a vendor installer app is installed by RUNNING that app as",
+    "root with those args (Adobe: Install.app --mode=silent), 'produces' names the",
+    "/Applications-relative bundles it leaves (in subfolders the /Applications",
+    "diff cannot see), and 'uninstall' is the vendor's silent uninstaller argv,",
+    "kept in the install record for the reconcile.",
+    "",
+    "Per-entry 'produces' also names, for ANY entry, the /Applications bundles",
+    "it owns, and 'present_is_current': true (2026-09-08) makes the fetch report",
+    "the entry current whenever every one of them exists, with no version",
+    "compare: for an app that updates itself (Chrome: Keystone, plus Jamf App",
+    "Installers on a managed Mac) the flake only ensures it exists and never",
+    "copies a dmg over the running app.",
+    "",
+    "Top-level 'unmanaged' (2026-09-08): install-apps' phase 3 walks",
+    "/Applications/*.app and, per host, either reports ('mode': 'report', the",
+    "default) or uninstalls ('mode': 'uninstall') every app that is not Apple's",
+    "(com.apple.*), not owned by an entry for that host (its record or its",
+    "'produces'), not in 'leave' (common + host) and not installed by a Jamf",
+    "package. Uninstall = quit, bundle to Trash, its Library state to",
+    "~/.Trash/<Name> state.<stamp>/, pkg receipts forgotten -- all recoverable",
+    "for 30 days. The leave lists are the declared exceptions: the flake's own",
+    "built apps, Google Drive's shortcut apps, and the Jamf/MDM set on the work",
+    "Mac (Self Service, Cyberhaven x2, JamfProtect, Slack).",
+    "",
+    "POLICY: the allowed third-party app set on every Mac is exactly Gemini, Google Drive,",
+    "NetBird, IINA, Jump Desktop Connect (2026-09-22), Rockxy, TablePro, Reveal (2026-09-07),",
+    "wBlock (built from the newest stable source tag by tools-update, 2026-09-22), Zoom (ensured), Apple",
+    "Configurator (App Store, through mas), plus Xcode 27 beta. What one Mac",
+    "adds to that set is listed, with its reasons, in that Mac's own file.",
+    "BetterTouchTool was dropped 2026-09-04 (trial expired; the",
+    "Mail filing keys are native Quick Actions — scripts/mail-quick-actions.sh).",
+    "KDE Connect was dropped from both hosts 2026-09-06 (unused; reconcile",
+    "trashes it on each host's next switch). iOS apps are installed from an",
+    "`.ipa` in Custom Apps by a custom entry of kind `ipa` (2026-11-11; the",
+    "tool is ipa-install-on-mac), and PlayCover was evaluated and not adopted",
+    "(see .claude/rules/installers.md).",
+    "The Claude desktop app was evaluated and NOT added (2026-09-07): its only",
+    "desktop-only pieces are the global-hotkey Quick Entry and a native chat",
+    "window; voice, computer use, Cowork, routines and MCP are all reachable from",
+    "Claude Code in the terminal, so it would be a second client for the same account.",
+    "Zoom is ENSURED, not managed (2026-10-26): common/Zoom.pkg installs it",
+    "only where zoom.us.app is missing (present_is_current), so Zoom's own",
+    "updater, or Jamf on an enrolled Mac, keeps it current and nothing here",
+    "ever installs over it."
+  ],
+  "apps": {
+    "common/Gemini.dmg": {
+      "produces": [
+        "Gemini.app"
+      ],
+      "resolver": "direct",
+      "url": "https://dl.google.com/release2/j33ro/release/Gemini.dmg",
+      "_note": "The release2 path has served the current build for months (verified live 2026-08-22). If it ever 404s, flip resolver to manual and re-grab from https://gemini.google.com/."
+    },
+    "common/GoogleDrive.dmg": {
+      "produces": [
+        "Google Drive.app"
+      ],
+      "resolver": "direct",
+      "url": "https://dl.google.com/drive-file-stream/GoogleDrive.dmg",
+      "present_is_current": true,
+      "_note": "ENSURED, NOT MANAGED (2026-09-13, the Google Chrome precedent): Drive updates itself, and since the same day bootstrap.sh installs it from this very image BEFORE the first switch so both accounts can be signed in at the hand-over; without present_is_current the first switch would download the image again and run the pkg over the freshly signed-in app. The entry still installs Drive on a Mac that lacks it."
+    },
+    "common/NetBird.pkg": {
+      "produces": [
+        "NetBird.app"
+      ],
+      "resolver": "direct",
+      "url": "https://pkgs.netbird.io/macos/arm64",
+      "_note": "THE VPN for this fleet (OpenVPN was removed 2026-08-01). 302-redirects to the latest github.com/netbirdio/netbird darwin_arm64 pkg. Deliberately the .pkg and NOT nixpkgs' netbird: the pkg installs the system daemon (/Library/LaunchDaemons/netbird.plist) plus the /usr/local/bin/netbird CLI symlink, and a second Nix-provided netbird daemon would fight it over the same WireGuard interface."
+    },
+    "common/Zoom.pkg": {
+      "resolver": "direct",
+      "url": "https://zoom.us/client/latest/Zoom.pkg?archType=arm64",
+      "produces": [
+        "zoom.us.app"
+      ],
+      "present_is_current": true,
+      "_note": "Both hosts (2026-10-26, the owner's request). Zoom's own latest-client link, 302 to cdn.zoom.us/prod/<version>/arm64/Zoom.pkg (7.2.2.88465, 38 MB, Developer ID Installer: Zoom Communications, Inc. (BJ4HAAB9B3), notarized, on 2026-10-26). ENSURED, NOT MANAGED, like Google Chrome on the work host: Zoom updates itself, and on the work Mac Jamf App Installers owned it (receipt com.jamf.appinstallers.ZoomClientforMeetings), so a version-comparing entry would reinstall over a newer self-updated or Jamf-installed copy, the two-managers loop this manifest used to avoid by leaving Zoom out altogether. present_is_current installs it only on a Mac that lacks it."
+    },
+    "common/IINA.dmg": {
+      "produces": [
+        "IINA.app"
+      ],
+      "resolver": "github",
+      "repo": "iina/iina",
+      "asset": "^IINA\\.v[0-9.]+\\.dmg$"
+    },
+    "common/JumpDesktopConnect.dmg": {
+      "produces": [
+        "Jump Desktop Connect.app"
+      ],
+      "resolver": "direct",
+      "url": "https://jumpdesktop.com/downloads/connect/mac",
+      "_note": "Jump Desktop's official latest endpoint for the unattended-access companion on both hosts (verified 2026-09-22). The image contains a signed embedded pkg that installs /Applications/Jump Desktop Connect.app; install-apps handles embedded pkgs before recording the declared bundle."
+    },
+    "common/Rockxy.dmg": {
+      "produces": [
+        "Rockxy.app"
+      ],
+      "resolver": "github",
+      "repo": "RockxyApp/Rockxy",
+      "asset": "^Rockxy-[0-9.]+-[0-9]+\\.dmg$"
+    },
+    "common/TablePro.dmg": {
+      "produces": [
+        "TablePro.app"
+      ],
+      "resolver": "github",
+      "repo": "TableProApp/TablePro",
+      "asset": "^TablePro-[0-9.]+\\.dmg$",
+      "_note": "Upstream stopped shipping the per-arch zips after v0.80.0 (v0.82.x has only a universal dmg and a tar.xz), so the old 'arm64\\.zip$' matched nothing. The dmg holds TablePro.app under its own name, so no zip_app repack is needed; the pattern excludes -beta, -dSYMs and plugin assets."
+    },
+    "common/AppleConfigurator.mas": {
+      "resolver": "mas",
+      "mas_id": "1037126344",
+      "produces": [
+        "Apple Configurator.app"
+      ],
+      "_note": "Apple Configurator (Apple, free, App Store id 1037126344; 2.20 as of 2026-06-09) on both hosts (2026-09-08 on the work host, common since 2026-12-01 at the owner's word): iOS device supervision and profile work. Installed through the `mas` CLI (`mas get`, as root, against the console user's App Store session), which needs the App Store signed in once; `pending` names that when it is missing. The App Store updates it; the fetch reports it current whenever the bundle exists."
+    },
+    "common/Xcode_27_beta.xip": {
+      "produces": [
+        "Xcode.app"
+      ],
+      "resolver": "xcodes",
+      "channel": "prerelease",
+      "url": "https://xcodereleases.com/",
+      "_note": "Xcode 27 beta on BOTH hosts. Apple's download is behind the idmsa sign-in gate; the xcodes CLI carries your own Apple ID session through it (sign in once: `xcodes download --latest-prerelease`). Version discovery is unauthenticated via xcodereleases.com/data.json, so unattended runs skip cleanly when already current. Keep exactly ONE Xcode installer in the whole tree: every xip expands to the same /Applications/Xcode.app. 'url' is the manual fallback page."
+    }
+  },
+  "unmanaged": {
+    "_comment": [
+      "Apps in /Applications that this manifest did not install (2026-09-08).",
+      "Per host: 'mode' report (default) prints them at every switch, uninstall",
+      "trashes them with a recoverable deep clean; 'leave' names the bundles to",
+      "skip, common ones on both Macs. Apple bundles (com.apple.*) and apps a",
+      "Jamf package installed are skipped without being listed."
+    ],
+    "common": {
+      "leave": [
+        "Usage Meter.app",
+        "Claude Meter.app",
+        "Stay Awake.app",
+        "Claude for Safari.app",
+        "Google Docs.app",
+        "Google Sheets.app",
+        "Google Slides.app"
+      ],
+      "_note": "Usage Meter and Stay Awake are built by tools-update.sh, Claude for Safari by the claude-for-safari input's build-app.sh; the three Google shortcut apps (com.google.drivefs.shortcuts.*) are created by Google Drive for desktop and come back on its next launch.",
+      "_note_claude_meter": "Claude Meter.app is the pre-rename bundle (2026-09-21) and stays listed for ONE release. Retiring it belongs to scripts/usage-meter-retire.sh, which removes it only once Usage Meter is built AND its agent is loaded; this reconcile has no such guard, and on the work host (mode uninstall) it would otherwise Trash the old meter two strikes after a switch whose 24h-gated tools-update had not yet built the new one -- leaving that Mac with neither. The compatibility ALIAS the input's build.sh writes at the same path is invisible here either way: the reconcile's find is -type d and does not follow symlinks."
+    }
+  }
+}

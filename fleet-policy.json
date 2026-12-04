@@ -1,0 +1,11 @@
+{
+  "hold_percent": 80,
+  "drain_hours": 12,
+  "pace_band_points": 10,
+  "five_hour_delegate_cap_percent": 85,
+  "blind_after_minutes": 60,
+  "cooldown_minutes": [15, 120],
+  "heavy_slots": 2,
+  "week_hours": 168,
+  "expired_unused_target_percent": 5
+}

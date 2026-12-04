@@ -1,0 +1,33 @@
+# Every activation step that can fail, and what its failure means. Read by
+# scripts/lib/activation-steps.sh (act_run), by hosts/common/activation-steps.nix
+# at evaluation time, and by `pending`. That lib's header explains the classes;
+# columns are tab separated:
+#
+#   name   class (required | essential | optional)   hint (shown by `pending`)
+
+# ── preActivation (hosts/common/activation.nix), before anything changes ─────
+etc-preflight	required	/etc files nix-darwin would abort on were not moved aside; the switch stopped before changing anything
+secrets-decrypt	required	secrets.env.age did not decrypt (a wrong or damaged age key, or a damaged file); the switch stopped before changing anything (run secrets-doctor; sudo touch /var/db/system-config/secrets-gate.off lets switches through until it is fixed)
+
+# ── root block (hosts/common/activation.nix) ─────────────────────────────────
+unhide-library	optional	~/Library could not be unhidden (cosmetic)
+nix-channels-dir	optional	the empty root channels directory was not created (cosmetic: Nix keeps printing a search-path warning)
+uv-tools-reclaim	optional	something under ~/.local/share/uv/tools belongs to another user and is not a bytecode cache, so the switch left it; uv cannot reinstall that tool until it is yours (look at it, then: sudo chown -R "$USER" ~/.local/share/uv/tools)
+nix-daemon-kickstart	optional	nix-daemon was not restarted after a nix.conf change; it keeps its old config until the next switch retries
+fda-check	optional	the Full Disk Access probe or the pane prompt failed (cosmetic)
+bootstrap-publish	optional	bootstrap.sh was not published to iCloud (mount not ready?)
+mcp-config	optional	Claude, Codex and agy MCP config were not regenerated; the previous config stays in place
+fetch-installers	optional	some vendor installers were not fetched (network or iCloud); cached ones still install
+xcode-signin	optional	the Xcode Apple sign-in offer failed
+install-apps	essential	install-apps.sh reported a failure (see its output for the app); activation.complete was withheld, so bootstrap runs the switch again
+retire-logi	optional	the Logi Options+ updater daemon, plists or support folder were not removed; the next switch retries
+pending-report	optional	pending-setup.sh did not run
+activation-stamp	optional	the activation.complete stamp was not written (this one shows only in the switch output: it runs after the record is handed over)
+
+# ── home-manager (hosts/common/home/*.nix) ───────────────────────────────────
+user-dirs	optional	the installer cache directory was not created
+restore-secrets	optional	~/.kube/config or this host's Claude login snapshots (~/.local/state/system-config/claude-auth) were not restored from secrets.env.age; run restore-secrets and read its output
+skills-crosscli	optional	a skill pack was not linked for Codex or agy (agent-skills-crosscli.sh failed); the next switch retries
+drive-jobs	optional	the Drive-bound job queue was not started; the next switch runs it
+tools-update	optional	the outside-Nix tools refresh failed; it is retried on the next switch (its 24h stamp was not touched)
+

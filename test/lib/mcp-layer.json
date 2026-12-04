@@ -1,0 +1,53 @@
+{
+  "_comment": [
+    "A registry layer for tests: two invented servers of the kinds a host's own",
+    "layer adds on top of the shared mcp-registry.json (one configured through",
+    "env, one started through a launcher), each placed mid-list with `after`.",
+    "test/lib/mcp-registry.sh folds it in; no real host declares it.",
+    "`signals` adds an invented team's ticket-key pattern to the shared tracker",
+    "server, the way a host's layer adds its own."
+  ],
+  "servers": [
+    {
+      "id": "warehouse",
+      "after": "atlassian",
+      "purpose": "Run SQL and browse datasets in the example warehouse project.",
+      "headless": true,
+      "signals": {
+        "keywords": ["warehouse"],
+        "patterns": ["\\bexample-project\\b"],
+        "repos": []
+      },
+      "kind": "stdio",
+      "command": "$toolbox",
+      "args": ["--prebuilt", "bigquery", "--stdio"],
+      "env": {
+        "BIGQUERY_LOCATION": "",
+        "BIGQUERY_PROJECT": "example-project"
+      }
+    },
+    {
+      "id": "dashboards",
+      "after": "prometheus",
+      "purpose": "Search the example dashboards and query their logs.",
+      "headless": true,
+      "signals": {
+        "keywords": ["dashboards", "logsql"],
+        "patterns": ["https?://[\\w.-]*dash\\.example\\.com\\S*"],
+        "repos": ["(?:^|[/:._-])observability(?:[/._-]|$)"]
+      },
+      "kind": "stdio",
+      "command": "$grafana_bin",
+      "args": [],
+      "env": {
+        "GRAFANA_URL": "https://dash.example.com/",
+        "VAULT_ADDR": "https://vault.example.com"
+      }
+    }
+  ],
+  "signals": {
+    "atlassian": {
+      "patterns": ["\\bPROJ42X-\\d+\\b"]
+    }
+  }
+}

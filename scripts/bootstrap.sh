@@ -1,0 +1,1651 @@
+#!/bin/bash
+# Fresh-Mac bootstrapper: from "iCloud signed in" to a fully configured system.
+#
+# Day one on a new MacBook is exactly two steps:
+#   1. Sign into iCloud (System Settings) and let iCloud Drive start syncing.
+#   2. bash "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Documents/[03] Reference Docs/bootstrap.sh"
+#      (every switch republishes it there; <iCloud>/Configuration/ until
+#      2026-09-19, when that folder was retired). The age key and the SSH
+#      folder are in Documents/[90] System since the same day; `ic_pick` below
+#      still finds them at the iCloud root on a Mac whose iCloud has not taken
+#      a migrating switch yet.
+# Activation publishes a current copy of this file there on every switch,
+# because the GitHub repo is PRIVATE — a fresh machine cannot curl it, but
+# iCloud is signed in before anything else exists and already carries the age
+# key and SSH keys, so it is the trusted channel for the bootstrapper too.
+#
+# ONE RUN (2026-09-13). The hand-over comes first: every GUI sign-in a switch
+# consumes is listed once and waited for -- the Apple Account with iCloud
+# Drive, Full Disk Access, Google Drive for this host's accounts (the work one
+# on both Macs, the personal one too on the personal Mac; installed here when absent),
+# the Apple ID for Xcode (xcodes' own prompt, after the clone) -- so
+# the first switch wires the hive, the artifacts trees, the Downloads sweep,
+# the Finder tree and Xcode instead of noting them for a second switch. Then the machine's part (Command Line Tools, Nix, ~/.ssh, the clone,
+# the switch), then the remaining one-time sign-ins in the same sitting, and
+# a second switch only if Drive was mounted too late for the first.
+#
+# IDEMPOTENT and resumable: every step detects "already done" and skips, so
+# re-running after an interruption just continues. That matters at the Full
+# Disk Access step in particular — macOS force-quits the terminal when FDA is
+# granted, killing this script; re-running resumes past it.
+#
+# --auths:  the one-time sign-in chain alone (each skippable, done-detected
+#           where a cheap probe exists).
+# --status: print the whole checklist, change nothing.
+# --switch: one more switch, building exactly what the checkout pins.
+#
+# Exit 75 (EX_TEMPFAIL) means "restart this Mac, then run me again": the /nix
+# mount point could not be created on this boot (see step_nix). Every other
+# failure is 1.
+#
+# Runs on the stock /bin/bash 3.2 with no Nix present — keep it POSIX-ish
+# (no associative arrays, no ${var^^}); it must never depend on repo libs.
+
+set -u
+
+# OVERRIDES, all for the fresh-Mac VM test and the offline suites and nothing else; unset, this
+# script behaves exactly as it always has.
+#   ICLOUD              a plain directory in place of the iCloud mount — every
+#                       check below is satisfied by an ordinary local folder.
+#   BOOTSTRAP_UNATTENDED=1
+#                       every question is answered "no" and every "press
+#                       return" is skipped, without reading the terminal. The
+#                       harness used to pipe an `n` into the pty instead;
+#                       measured 2026-09-13, a program earlier in the run
+#                       flushed it (nix and softwareupdate both reset the
+#                       terminal) and the closing question then blocked on a
+#                       pty that never sees the pipe's EOF, with the switch
+#                       already done behind it.
+#   BOOTSTRAP_REPO_URL  clone from somewhere other than the private GitHub
+#                       remote (a local bare repo the VM can reach, say).
+#   BOOTSTRAP_HOST_STEPS the hand-over steps this Mac declares, for tests: a
+#                       comma list of mdm and chrome-apps (empty for none).
+#                       Set, it is host_has()'s whole answer.
+#   BOOTSTRAP_REF       a branch, tag or sha to check out after the clone, so
+#                       the first switch builds THAT ref rather than the
+#                       clone's default branch — which is how a change is
+#                       proved on a fresh Mac before it is merged. Empty (the
+#                       default) fast-forwards an existing clone's main from
+#                       origin/main when that is safe (sync_clone), so a
+#                       re-run builds the latest fix. On a clone that already
+#                       exists it fetches and checks out ONLY when the working
+#                       tree is clean, so it can never discard work in
+#                       progress.
+: "${ICLOUD:=$HOME/Library/Mobile Documents/com~apple~CloudDocs}"
+# The age key and the SSH folder moved off the iCloud ROOT into the numbered
+# tree's machine-owned area on 2026-09-19 (flake.nix `icloudSystem`), so that
+# iCloud Drive's root -- what an iPhone's Files app shows -- leads with the
+# numbered tree. This script runs BEFORE the flake exists and cannot read
+# paths.env, so it carries both spellings: the new path first, the retired
+# root one as the transition fallback for a Mac whose iCloud has not taken a
+# migrating switch on any of its machines yet. `ic_pick` returns whichever
+# exists, and the NEW path when neither does, so a message names where the
+# file belongs.
+ICLOUD_SYSTEM="$ICLOUD/Documents/[90] System"
+ic_pick() {   # ic_pick <name>: the new path, the retired root one, else the new
+  if   [ -e "$ICLOUD_SYSTEM/$1" ]; then printf '%s' "$ICLOUD_SYSTEM/$1"
+  elif [ -e "$ICLOUD/$1" ];        then printf '%s' "$ICLOUD/$1"
+  else printf '%s' "$ICLOUD_SYSTEM/$1"; fi
+}
+REF="${BOOTSTRAP_REF:-}"
+# The declared hosts, from hosts/registry.nix. This script runs before the
+# flake exists, so it cannot read the registry: flake.nix REWRITES the lines
+# between the two markers below from it when it builds the copy every switch
+# publishes to iCloud (packages.<system>.bootstrap), so the bootstrapper a
+# fresh Mac runs always knows exactly the declared hosts. A run straight
+# from the checkout (README's --auths / --status, `pending`, the hints below,
+# the offline tests) reads the lines written here, so `nix flake check`
+# (checks.bootstrap-block) fails until they are the render, naming the lines.
+#   KNOWN_HOSTS          every registry key: the names pick_host accepts.
+#   HOST_DRIVE_ACCOUNTS  per host, `<host>=<account>[,<account>]`: the Google
+#                        accounts it mounts, its own claudeAccount plus the
+#                        work account (so the personal Drive on the personal Mac only,
+#                        the owner's decision of 2026-10-07: "personal only
+#                        should be mounted on the personal Mac"). Every Drive-gated
+#                        step of a switch (the hive, the artifacts trees, the
+#                        Downloads sweep target, the work host's Finder tree)
+#                        is skipped with a note while a declared mount is
+#                        absent. Signing in BEFORE the first switch is what
+#                        makes one switch enough (2026-09-13; a second switch
+#                        was the documented path).
+#   DRIVE_WORK_ACCOUNT   the work account, which every host mounts: all a
+#                        Mac the registry does not name is told to expect.
+#   HOST_EXTRA_STEPS     host=step,step for each host whose configuration
+#                        declares a hand-over step beyond every Mac's (mdm:
+#                        it enrols in device management; chrome-apps: it
+#                        renders a table of Chrome web apps): host_has()'s
+#                        answer until the first switch renders the same facts.
+#   EXPECTED_USER        the hosts' primary user (`user`): every path the
+#                        flake computes is built from that short name, and
+#                        nix-darwin only discovers a mismatch AFTER the whole
+#                        closure has been built -- an hour of downloads
+#                        before the error. Checked first, so a wrongly-named
+#                        account costs nothing.
+#   REPO_DIR             where the clone lives under the home directory, and
+#   REPO_URL_DEFAULT     the remote it is cloned from (hosts/owner.nix): the
+#                        same two values paths.env carries after the switch,
+#                        so the clone and SC_SYSTEM_REPO cannot name two places.
+# BEGIN host registry
+KNOWN_HOSTS="example"
+HOST_DRIVE_ACCOUNTS="example=you@example.com,work@example.com"
+DRIVE_WORK_ACCOUNT="work@example.com"
+HOST_EXTRA_STEPS=""
+EXPECTED_USER="you"
+REPO_DIR="Github/fleet"
+REPO_URL_DEFAULT="https://github.com/ayush5harma/fleet.git"
+# END host registry
+REPO="$HOME/$REPO_DIR"
+REPO_URL="${BOOTSTRAP_REPO_URL:-$REPO_URL_DEFAULT}"
+# A Mac the registry does not declare is refused with this one line: its
+# entry has to exist before a switch can build anything for it.
+UNDECLARED_HINT="This Mac is not declared in hosts/registry.nix; add it first: README.md, 'Adding a machine' (https://github.com/ayush5harma/fleet#adding-a-machine)."
+# This host's accounts: HOST once pick_host has set it (the main flow does,
+# before step_drive), else the LocalHostName, which is all --auths and
+# --status have.
+drive_accounts() {
+  local h="${HOST:-}" e
+  [ -n "$h" ] || h="$(scutil --get LocalHostName 2>/dev/null || hostname -s)"
+  for e in $HOST_DRIVE_ACCOUNTS; do
+    [ "${e%%=*}" = "$h" ] || continue
+    e="${e#*=}"; printf '%s' "${e//,/ }"; return 0
+  done
+  printf '%s' "$DRIVE_WORK_ACCOUNT"
+}
+drive_who() {   # the same answer, as words for a prompt
+  case "$(drive_accounts)" in *' '*) printf 'the personal and the work account' ;; *) printf 'the work account' ;; esac
+}
+# Google's own image, the one the manifest names (common/GoogleDrive.dmg).
+DRIVE_DMG_URL="https://dl.google.com/drive-file-stream/GoogleDrive.dmg"
+# What a download must prove before it runs, fail closed (#202, review F13).
+# Google's image is a moving "latest" target, so its .pkg must instead be a
+# notarised Developer ID Installer package of Google's Team ID (the one Google
+# Drive.app carries, read with codesign on 2026-10-21). The Nix installer is
+# signed only ad hoc (codesign -dv, same day), so the pinned SHA-256 of the
+# immutable, version-tagged arm64 binary is the whole proof. To move the pin:
+# download the new tag's binary, hash it on a machine you trust, and change
+# both lines in one commit.
+DRIVE_PKG_TEAM_ID="EQHXZ8M8AV"
+NIX_INSTALLER_VERSION="v3.24.3"
+NIX_INSTALLER_URL="https://install.determinate.systems/nix/tag/$NIX_INSTALLER_VERSION/nix-installer-aarch64-darwin"
+NIX_INSTALLER_SHA256="538c267c0bd419e02cb36f938fbf13683aa7046444d76306da2b5a72f4e340db"
+# Beside bootstrap.sh in iCloud (flake.nix paths.mdmProfile; a test pins the
+# two names together). Only a person can approve a profile.
+MDM_PROFILE_NAME="MDM Profile - enrollmentProfile.mobileconfig"
+# How long the hand-over waits for a person to finish a GUI sign-in: iCloud
+# delivering the key, this host's Drive accounts mounting. Generous, because
+# a first iCloud sync on a fresh Mac can take a while; the VM harness raises it.
+HANDOVER_WAIT="${BOOTSTRAP_HANDOVER_WAIT:-1800}"
+# The Drive step alone: a run that knows nobody will sign into Drive (the
+# seeded VM proof) passes 0 and step_drive is skipped entirely, install and
+# wait, leaving Drive to the switch's own manifest entry.
+DRIVE_WAIT="${BOOTSTRAP_DRIVE_WAIT:-$HANDOVER_WAIT}"
+# Both come from the environment, so a non-number would turn the `[ -lt ]`
+# tests below into "integer expression expected" and an arbitrary branch.
+case "$HANDOVER_WAIT" in ''|*[!0-9]*) HANDOVER_WAIT=1800 ;; esac
+case "$DRIVE_WAIT" in ''|*[!0-9]*) DRIVE_WAIT=$HANDOVER_WAIT ;; esac
+# Written by the LAST activation step (hosts/common/activation.nix, mkOrder
+# 1600, as the user); `managed` reads it. See the comment there.
+ACTIVATION_STAMP="$HOME/.cache/system-config/activation.complete"
+
+export PATH="$HOME/.local/bin:/run/current-system/sw/bin:/etc/profiles/per-user/$USER/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+
+say()  { printf '%s\n' "$*"; }
+hdr()  { printf '\n== %s ==\n' "$*"; }
+ok()   { printf '  [done] %s\n' "$*"; }
+todo() { printf '  [    ] %s\n' "$*"; }
+ask()  {  # default YES; BOOTSTRAP_UNATTENDED answers no without reading
+  if [ -n "${BOOTSTRAP_UNATTENDED:-}" ]; then printf '%s [Y/n] n (unattended)\n' "$1"; return 1; fi
+  local a; printf '%s [Y/n] ' "$1"; read -r a || return 1
+  case "$a" in n|N|no|NO) return 1 ;; *) return 0 ;; esac
+}
+pause_enter() {
+  [ -z "${BOOTSTRAP_UNATTENDED:-}" ] || return 0
+  printf '  ...press return here when done '; read -r _
+}
+
+# ── Detections (shared by the chain and --status) ────────────────────────────
+user_ok()     { [ "$(id -un)" = "$EXPECTED_USER" ]; }
+# The SYSTEM TCC database, deliberately: `~/Library/Application Support/
+# com.apple.TCC/` DOES NOT EXIST on macOS 27 (measured 2026-09-12, 27.0
+# 26A428), so the per-user probe this replaced was false on every Mac —
+# step_fda could never pass and exited 1 after its five minutes, which means
+# the documented fresh-Mac path could not get past step 2. The system file is
+# there on every Mac as `-rw-r--r-- root wheel`: its permissions let anyone
+# read it, so TCC is the ONLY thing that can refuse, which is exactly what
+# makes it a probe. Measured the same day: a launchd-spawned /bin/sh got
+# `head: ... Operation not permitted` (rc 1) on it while a terminal holding
+# Full Disk Access read it (rc 0).
+have_fda()    { /usr/bin/head -c1 "/Library/Application Support/com.apple.TCC/TCC.db" >/dev/null 2>&1; }
+have_nix()    { command -v nix >/dev/null 2>&1 || [ -x /nix/var/nix/profiles/default/bin/nix ]; }
+# "The first switch RAN TO THE END", which is what step_switch may skip — not
+# "nix-darwin exists". /run/current-system was the wrong test for that:
+# the activate script links it itself as its last line, but the path is ALSO
+# published by nix-darwin's `org.nixos.activate-system` daemon —
+# asynchronously, during a first switch's own `launchctl load -w` of that
+# plist (RunAtLoad), and again at every boot — so it can exist on a machine
+# whose activation never finished. The stamp is unambiguous either way:
+# activation's last step is the only thing that writes it. Before this, an
+# interrupted first switch could report "already managed" on the re-run and be
+# SKIPPED instead of resumed, leaving the machine half configured with nothing
+# saying so. The stamp's first line is the generation it completed, and it
+# must be the CURRENT one: a stamp an older generation left under a newer
+# /run/current-system whose activation never finished does not count.
+managed() {
+  local stamped
+  stamped=$(head -n 1 "$ACTIVATION_STAMP" 2>/dev/null) || return 1
+  [ -n "$stamped" ] && [ "$stamped" = "$(readlink /run/current-system 2>/dev/null)" ]
+}
+# This host's declared accounts by name, never a GoogleDrive-* glob (a glob
+# passes with either one and is the exact thing this fleet forbids): from
+# paths.env once a switch has rendered it, from drive_accounts before that.
+drive_mounts_ok() {
+  local a
+  for a in $(drive_accounts); do [ -d "$HOME/Library/CloudStorage/GoogleDrive-$a" ] || return 1; done
+  return 0
+}
+drive_ok()    {
+  if [ -r /etc/system-config/paths.env ]; then
+    # shellcheck disable=SC1091
+    . /etc/system-config/paths.env
+    [ -d "${SC_MY_DRIVE:-/nonexistent}" ] && [ -d "${SC_WORK_MY_DRIVE:-/nonexistent}" ]
+  else
+    drive_mounts_ok
+  fi
+}
+gh_ok()       { command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; }
+claude_p_ok() { command -v jq >/dev/null 2>&1 && jq -e '.oauthAccount' "$HOME/.claude-personal/.claude.json" >/dev/null 2>&1; }
+claude_w_ok() { command -v jq >/dev/null 2>&1 && jq -e '.oauthAccount' "$HOME/.claude.json" >/dev/null 2>&1; }
+gcloud_ok()   { command -v gcloud >/dev/null 2>&1 && [ -n "$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null)" ]; }
+netbird_ok()  { command -v netbird >/dev/null 2>&1 && netbird status 2>/dev/null | grep -qi 'Management: Connected'; }
+# Agent screens: agent-screen gives each agent run a Safari window on a
+# virtual display of its own (the owner's agentic-screens, built into
+# /Applications/AgenticScreens.app by tools-update), and a fresh Mac has to
+# grant it Screen Recording and Accessibility before a run works end to end.
+# The host test is the app itself, so a Mac whose build was skipped shows no
+# step; the check is `agent-screen selftest`, which runs the whole path on a
+# stand-in display and says in one line what is missing. It opens displays and
+# Safari windows, so --status never runs it. The bundle id is the app's
+# CFBundleIdentifier, which is what TCC keys the grants on.
+# BOOTSTRAP_AS_APP and BOOTSTRAP_TAILSCALED_PLIST exist for the offline suite
+# (test/bootstrap/agent-screens-tailscale.sh) and nothing sets them.
+AS_APP="${BOOTSTRAP_AS_APP:-/Applications/AgenticScreens.app}"
+AS_ID=com.ayushsharma.agentic-screens
+agent_screen_host() { [ -d "$AS_APP" ]; }
+agent_screen_ok()   { command -v agent-screen >/dev/null 2>&1 && agent-screen selftest >/dev/null 2>&1; }
+# The personal tailnet (hosts/common/tailscale.nix, sc.features.tailscale on
+# the personal role). The host test is what the switch installs when the
+# feature is on -- tailscaled's LaunchDaemon (measured on the personal Mac
+# 2026-09-26: /Library/LaunchDaemons/com.tailscale.tailscaled.plist, CLI at
+# /run/current-system/sw/bin/tailscale 1.102.4) -- so this never guesses the
+# feature from a hostname, and a Mac that has not switched yet is not asked.
+TAILSCALED_PLIST="${BOOTSTRAP_TAILSCALED_PLIST:-/Library/LaunchDaemons/com.tailscale.tailscaled.plist}"
+tailscale_host() { [ -f "$TAILSCALED_PLIST" ] && command -v tailscale >/dev/null 2>&1; }
+tailscale_ok()   {
+  command -v jq >/dev/null 2>&1 || return 1
+  [ "$(tailscale status --json 2>/dev/null | jq -r '.BackendState // empty' 2>/dev/null)" = Running ]
+}
+# The service xcodes stores the Apple session under is com.robotsandpencils.xcodes,
+# NOT "xcodes" (xcode-signin.sh measured it 2026-08-25; the wrong name fails
+# silently, and this probe carried it until 2026-09-13).
+xcodes_ok()  { security find-generic-password -s com.robotsandpencils.xcodes >/dev/null 2>&1; }
+# The Command Line Tools: /usr/bin/swiftc is a shim on every Mac, so test the
+# real thing. Xcode.app satisfies it too.
+clt_ok()      { [ -x /Library/Developer/CommandLineTools/usr/bin/swiftc ] \
+                || [ -x /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc ]; }
+
+# A file is usable only when it has real local bytes — an iCloud-evicted stub
+# reports dataless / zero blocks, and READING one can block forever (see the
+# dataless convention in CLAUDE.md). brctl download requests the fault-in.
+materialise() {  # materialise <file> [timeout-sec]
+  local p=$1 t=${2:-240} i=0 flags size blocks
+  while [ "$i" -lt "$t" ]; do
+    # Re-requested once a minute, not once up front: at the hand-over the
+    # file may not exist yet (the Apple Account sign-in is still happening),
+    # and a request made before it appears asks for nothing, so a stub that
+    # arrives later would sit dataless for the whole wait.
+    if [ $((i % 60)) -eq 0 ]; then /usr/bin/brctl download "$p" >/dev/null 2>&1 || true; fi
+    flags=$(/usr/bin/stat -f %Sf "$p" 2>/dev/null || echo missing)
+    size=$(/usr/bin/stat -f %z "$p" 2>/dev/null || echo 0)
+    blocks=$(/usr/bin/stat -f %b "$p" 2>/dev/null || echo 0)
+    case "$flags" in
+      missing|*dataless*) : ;;
+      *) [ "$size" -gt 0 ] && [ "$blocks" -gt 0 ] && return 0 ;;
+    esac
+    [ "$i" -eq 0 ] && printf '  waiting for iCloud to deliver %s ' "$(basename "$p")"
+    printf '.'; sleep 2; i=$((i + 2))
+  done
+  printf '\n'; return 1
+}
+
+# ── Phase 1: system ──────────────────────────────────────────────────────────
+# FIRST, before anything is downloaded: the account this runs from must be the
+# one the flake declares. There is no repair for getting this wrong later —
+# home-manager owns /Users/<username> and every `paths.*` value is built from
+# that name — and nix-darwin's own check fires only after the full build.
+step_user() {
+  hdr "macOS account short name"
+  if user_ok; then ok "$EXPECTED_USER"; return 0; fi
+  say "  This account's short name is '$(id -un)', but the flake declares"
+  say "  '$EXPECTED_USER' (hosts/registry.nix \`user\`, \`system.primaryUser\`), and"
+  say "  every path it computes is built from that name. nix-darwin would not"
+  say "  notice until the whole closure had been built, so this stops here."
+  say "  Fix: create an admin account with the short name '$EXPECTED_USER' and"
+  say "  run this from it — or change \`user\` in hosts/registry.nix, commit, push."
+  exit 1
+}
+
+# The hand-over, printed once before anything is downloaded: every GUI sign-in
+# a person has to make, in the order the steps below wait for them. Doing them
+# now, before the first switch, is what makes one switch enough -- a switch
+# wires whatever it finds signed in and only notes what it does not, and until
+# 2026-09-13 the documented path was a second switch after the Drive sign-in.
+step_handover() {
+  hdr "One hand-over: sign in now, the rest is automatic"
+  say "  Everything below is a GUI sign-in or consent no script can perform. This"
+  say "  script waits for each (up to $((HANDOVER_WAIT / 60)) min), in this order:"
+  say "    1. Apple Account: System Settings > sign in, with iCloud Drive ON and"
+  say "       Desktop & Documents Folders OFF. iCloud carries the secrets key,"
+  say "       the SSH keys and this very script."
+  say "    2. Full Disk Access for this terminal (the pane opens by itself)."
+  say "    3. Google Drive for Desktop, $(drive_who), Stream files (installed"
+  say "       now when absent): $(drive_accounts)"
+  say "    4. Apple ID for Xcode: after the clone, xcodes asks on this terminal"
+  say "       (Apple ID, password, a two-factor code) and downloads Xcode, so"
+  say "       the first switch installs it and builds what needs it."
+  say "    5. App Store: sign in (Apple Configurator installs through it). Not"
+  say "       waited for: nothing can probe that sign-in before the switch."
+  # Step 6 names only what this Mac declares: each profile is its own step.
+  local mdm=0 apps=0
+  host_has mdm && mdm=1
+  host_has chrome-apps && apps=1
+  if [ "$mdm" = 1 ] && [ "$apps" = 1 ]; then
+    say "    6. MDM enrollment and the Chrome web apps profile: after the first switch"
+    say "       this run opens each and waits while you approve it in System Settings >"
+    say "       General > Device Management."
+  elif [ "$mdm" = 1 ]; then
+    say "    6. MDM enrollment: after the first switch this run opens the profile and"
+    say "       waits while you approve it in System Settings > General > Device Management."
+  elif [ "$apps" = 1 ]; then
+    say "    6. The Chrome web apps profile: after the first switch this run opens it and"
+    say "       waits while you approve it in System Settings > General > Device Management."
+  fi
+  # The switch's own AppleScript, verified 2026-10-07: set-image-wallpaper.sh
+  # (System Events, both hosts), mail-mailboxes.sh (Mail, only while Mail is
+  # running) and chrome-web-apps.sh (Google Chrome, where the host declares
+  # Chrome web apps: as host_has answers it, never by a host's name).
+  local chrome=""
+  [ "$apps" = 1 ] && chrome=", Google Chrome (its web apps)"
+  say "  The first switch raises Automation prompts for this terminal:"
+  say "  System Events (the wallpaper), Mail (its mailboxes, if Mail is open)$chrome."
+  say "  Allow each."
+  say "  After the switch the same run walks the remaining one-time sign-ins"
+  say "  (gh, gcloud, both Claude identities, NetBird, Microsoft 365,"
+  say "  Adobe, MCP OAuth, privacy grants): each opens its own window, each"
+  say "  is skippable, --auths offers them again any time."
+}
+
+step_icloud() {
+  hdr "iCloud essentials"
+  # Not fatal until HANDOVER_WAIT has passed: on a fresh Mac the Apple Account
+  # sign-in happens in the GUI while this waits. Metadata only, never a read
+  # (an evicted iCloud file is a dataless stub and a read of one blocks).
+  if [ ! -d "$ICLOUD" ]; then
+    say "  iCloud Drive is not on yet. Sign in with the Apple Account in System"
+    say "  Settings and turn iCloud Drive ON; waiting up to $((HANDOVER_WAIT / 60)) min for:"
+    say "    $ICLOUD"
+    local i=0
+    while [ ! -d "$ICLOUD" ] && [ "$i" -lt "$HANDOVER_WAIT" ]; do sleep 5; i=$((i + 5)); done
+    [ -d "$ICLOUD" ] || { say "  still no iCloud Drive after $((HANDOVER_WAIT / 60)) min -- sign in, then re-run."; exit 1; }
+  fi
+  local agekey sshdir
+  agekey="$(ic_pick age-key.txt)"
+  # Both spellings are requested: on a fresh Mac neither exists yet, and the
+  # one iCloud will deliver depends on whether the other Macs have taken the
+  # migrating switch. Requesting a path that never appears costs nothing.
+  /usr/bin/brctl download "$ICLOUD_SYSTEM/SSH" >/dev/null 2>&1 || true
+  /usr/bin/brctl download "$ICLOUD/SSH" >/dev/null 2>&1 || true
+  # The credentials the first switch restores, asked for now so they are local
+  # by then: activation restores without waiting on iCloud.
+  /usr/bin/brctl download "$ICLOUD_SYSTEM/Credentials" >/dev/null 2>&1 || true
+  materialise "$agekey" "$HANDOVER_WAIT" || {
+    # A key that arrived under the OTHER spelling while we waited still counts.
+    agekey="$(ic_pick age-key.txt)"
+    materialise "$agekey" 10 || { say "age-key.txt never materialised at $agekey — check iCloud sync, then re-run."; exit 1; }
+  }
+  # Either key type does (step_ssh seeds both); the folder itself may still be
+  # syncing on a fresh Mac, so its absence is waited out like the key's.
+  local sshkey="" i=0
+  while [ -z "$sshkey" ] && [ "$i" -lt "$HANDOVER_WAIT" ]; do
+    sshdir="$(ic_pick SSH)"
+    for k in id_ed25519 id_rsa; do [ -e "$sshdir/$k" ] && { sshkey=$k; break; }; done
+    if [ -z "$sshkey" ]; then
+      [ "$i" -eq 0 ] && printf '  waiting for iCloud to deliver SSH/ '
+      printf '.'; sleep 5; i=$((i + 5))
+    fi
+  done
+  [ "$i" -gt 0 ] && printf '\n'
+  [ -n "$sshkey" ] || { say "no SSH key in $(ic_pick SSH) (id_ed25519 or id_rsa) — copy one there from an existing Mac, then re-run."; exit 1; }
+  materialise "$sshdir/$sshkey" "$HANDOVER_WAIT" || { say "SSH/$sshkey never materialised — check iCloud sync, then re-run."; exit 1; }
+  ok "age key + SSH key present with real bytes"
+}
+
+# Google Drive for Desktop, installed HERE when absent -- from Google's own
+# image, before Nix exists -- so this host's accounts can be signed in before
+# the first switch. The manifest entry for it is present_is_current (Drive updates
+# itself), so the switch only ensures the bundle exists and never redoes this.
+# A missing mount is not fatal: the switch skips its Drive-gated steps with a
+# note, and step_final switches once more if the mounts appear by the end.
+# ── Verifying what is downloaded, and Rosetta ────────────────────────────────
+# verify_sha256 <file> <expected-hex> <label>: 0 only on an exact match.
+verify_sha256() {
+  local f=$1 want=$2 label=$3 got
+  got=$(/usr/bin/shasum -a 256 "$f" 2>/dev/null | /usr/bin/awk '{print $1}')
+  if [ -n "$got" ] && [ "$got" = "$want" ]; then return 0; fi
+  say "  REFUSING to run $label: its SHA-256 is not the pinned one."
+  say "    pinned: $want"
+  say "    got:    ${got:-<could not be computed>}"
+  return 1
+}
+# verify_pkg_signature <pkg> <team-id> <label>: one Gatekeeper assessment gives
+# the verdict, the notarisation and the identity together. Real output for a
+# notarised package (macOS 27, NetBird.pkg, 2026-10-21):
+#   <pkg>: accepted
+#   source=Notarized Developer ID
+#   origin=Developer ID Installer: NetBird GmbH (TA739QLA7A)
+# The pkgutil check this replaced refused every genuine package: macOS 27
+# says "signed by a developer certificate issued by Apple for distribution".
+verify_pkg_signature() {
+  local pkg=$1 team=$2 label=$3 out
+  if out=$(spctl -a -vv -t install "$pkg" 2>&1) \
+     && printf '%s\n' "$out" | grep -qx 'source=Notarized Developer ID' \
+     && printf '%s\n' "$out" | grep -q "^origin=Developer ID Installer: .*($team)\$"; then
+    return 0
+  fi
+  say "  REFUSING to install $label: not a notarised Developer ID Installer package of Team $team."
+  return 1
+}
+# Apple Silicon, asked of the hardware: `uname -m` says x86_64 in a
+# Rosetta-translated terminal on the same Mac.
+apple_silicon() { [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; }
+# install_nix: download the version-tagged Determinate installer to a private
+# directory, check its pinned SHA-256, and only then run it. This replaces
+# `curl ... | sh`, which ran whatever the site served that minute; the shell
+# script it piped only picked this same binary and exec'd it with `install`.
+install_nix() {
+  local tmp bin rc
+  apple_silicon || { say "  This flake manages Apple Silicon Macs; the pinned Nix installer is arm64 only."; return 1; }
+  tmp=$(mktemp -d) || { say "  mktemp failed"; return 1; }
+  bin="$tmp/nix-installer"
+  if ! curl -fsSL --connect-timeout 15 --max-time 600 -o "$bin" "$NIX_INSTALLER_URL"; then
+    say "  Could not download the Nix installer ($NIX_INSTALLER_URL)."; rm -rf "$tmp"; return 1
+  fi
+  if ! verify_sha256 "$bin" "$NIX_INSTALLER_SHA256" "the Nix installer $NIX_INSTALLER_VERSION"; then
+    rm -rf "$tmp"; return 1
+  fi
+  chmod 700 "$bin"
+  "$bin" install --no-confirm; rc=$?
+  rm -rf "$tmp"
+  return "$rc"
+}
+# Rosetta 2: an Apple Silicon Mac does not have it until something installs it,
+# and an x86_64-only app (packages.nix names one) then fails to open with no
+# explanation. `oahd` is the translation daemon, running once Rosetta is in;
+# an x86_64 `true` is the direct test for the case the daemon is idle.
+rosetta_ok() {
+  apple_silicon || return 0
+  pgrep -q oahd 2>/dev/null && return 0
+  arch -x86_64 /usr/bin/true >/dev/null 2>&1
+}
+step_rosetta() {
+  hdr "Rosetta 2"
+  if ! apple_silicon; then ok "not needed (Intel)"; return 0; fi
+  if rosetta_ok; then ok "installed"; return 0; fi
+  say "  Installing (x86_64-only apps need it; the installer prompts for sudo)..."
+  if sudo softwareupdate --install-rosetta --agree-to-license && rosetta_ok; then
+    ok "installed"
+  else
+    todo "Rosetta did not install -- x86_64-only apps will not open. Retry: bash $REPO/scripts/bootstrap.sh --rosetta"
+  fi
+  return 0
+}
+# The enrollment profile is a work-Mac step only a person can finish: a
+# configuration profile needs the user's approval in System Settings.
+# host_has <step>: whether this Mac's configuration declares a hand-over step
+# beyond every Mac's. `mdm`: it enrols in device management
+# (sc.features.mdmEnrollment). `chrome-apps`: it renders the table of Chrome
+# web apps. The question is what the configuration declares, never what the
+# role is called: a role is a label of the user's own, and a Mac labelled
+# "work" need declare neither.
+host_has() {
+  local step=$1 e v host="${HOST:-}"
+  # SC_PATHS_ENV names another rendering of the same file, as in lib/paths.sh.
+  local pe="${SC_PATHS_ENV:-/etc/system-config/paths.env}"
+  if [ -n "${BOOTSTRAP_HOST_STEPS+set}" ]; then
+    case ",$BOOTSTRAP_HOST_STEPS," in *",$step,"*) return 0 ;; esac
+    return 1
+  fi
+  if [ -r "$pe" ]; then
+    # After a switch: what that switch rendered. The profile's path is in
+    # paths.env only where the enrolment is declared; the table is in /etc
+    # only where the host renders one.
+    case "$step" in
+      mdm)
+        # SC_MDM_PROFILE is a declaration only in a paths.env that also
+        # carries SC_ICLOUD_MIRROR: both arrived together (2026-12-03). A
+        # file from before names the profile on EVERY Mac, and this script
+        # in the checkout can meet one until that Mac's next switch, so an
+        # older file is not believed: the block's line answers, for the
+        # host that file names. Believing it offered the personal Mac the
+        # employer's profile (review of this change, on the live file).
+        # shellcheck disable=SC1090
+        v="$( { . "$pe"; } >/dev/null 2>&1
+              if [ -n "${SC_ICLOUD_MIRROR+set}" ]; then printf 'declared:%s' "${SC_MDM_PROFILE:-}"
+              else printf 'older:%s' "${SC_HOST:-}"; fi )"
+        case "$v" in
+          declared:) return 1 ;;
+          declared:*) return 0 ;;
+        esac
+        host="${host:-${v#older:}}" ;;
+      chrome-apps) [ -r "$CHROME_APPS_TSV" ]; return ;;
+    esac
+  fi
+  # Before paths.env exists (or for an older one): the host block's line for
+  # the host pick_host chose.
+  for e in $HOST_EXTRA_STEPS; do
+    [ "${e%%=*}" = "$host" ] || continue
+    case ",${e#*=}," in *",$step,"*) return 0 ;; esac
+  done
+  return 1
+}
+mdm_profile_path() { printf '%s/Documents/[03] Reference Docs/%s' "$ICLOUD" "$MDM_PROFILE_NAME"; }
+mdm_ok() { profiles status -type enrollment 2>/dev/null | grep -q 'MDM enrollment: Yes'; }
+
+step_drive() {
+  local phase=${1:-full}
+  hdr "Google Drive for Desktop ($(drive_who))"
+  if drive_mounts_ok; then ok "$(drive_who) mounted"; return 0; fi
+  if [ "$DRIVE_WAIT" -le 0 ]; then
+    todo "Drive step skipped (BOOTSTRAP_DRIVE_WAIT=0): the switch installs Drive and skips its Drive-gated steps"; return 0
+  fi
+  if [ "$phase" != wait ] && [ ! -d "/Applications/Google Drive.app" ]; then
+    local tmp mnt pkg
+    tmp=$(mktemp -d) || { say "  mktemp failed"; return 0; }
+    mnt="$tmp/mnt"; mkdir -p "$mnt"
+    say "  Installing Google Drive from $DRIVE_DMG_URL (sudo will prompt)..."
+    if curl -fsSL --connect-timeout 15 --max-time 900 -o "$tmp/GoogleDrive.dmg" "$DRIVE_DMG_URL" \
+       && hdiutil attach -nobrowse -readonly -quiet -mountpoint "$mnt" "$tmp/GoogleDrive.dmg"; then
+      pkg=$(ls "$mnt"/*.pkg 2>/dev/null | head -1)
+      if [ -n "$pkg" ]; then
+        if verify_pkg_signature "$pkg" "$DRIVE_PKG_TEAM_ID" "Google Drive"; then
+          sudo installer -pkg "$pkg" -target / >/dev/null || say "  (installer returned non-zero)"
+        else
+          say "  Install Google Drive by hand from google.com/drive/download, then re-run."
+        fi
+      else
+        say "  no .pkg at the image root; install Google Drive by hand, then re-run."
+      fi
+      hdiutil detach "$mnt" -quiet 2>/dev/null || true
+    else
+      say "  download or attach failed; install Google Drive by hand, then re-run."
+    fi
+    rm -rf "$tmp"
+  fi
+  if [ ! -d "/Applications/Google Drive.app" ]; then
+    todo "Google Drive is not installed -- the switch skips its Drive-gated steps"; return 0
+  fi
+  [ "$phase" = wait ] || open -a "Google Drive" 2>/dev/null || true
+  say "  Sign into $(drive_who) in the Drive window (keep Stream files). Waiting"
+  if [ "$phase" = start ]; then
+    say "  The Command Line Tools, Nix and repo setup continue while you sign in."
+    return 0
+  fi
+  say "  up to $((DRIVE_WAIT / 60)) min for:"
+  local a i=0
+  for a in $(drive_accounts); do say "    $HOME/Library/CloudStorage/GoogleDrive-$a"; done
+  while ! drive_mounts_ok && [ "$i" -lt "$DRIVE_WAIT" ]; do printf '.'; sleep 5; i=$((i + 5)); done
+  [ "$i" -gt 0 ] && printf '\n'
+  if drive_mounts_ok; then ok "$(drive_who) mounted"
+  else todo "$(drive_who) not mounted after $((DRIVE_WAIT / 60)) min -- the switch skips the Drive-gated steps; this run switches again at the end if the mounts appear by then"; fi
+  return 0
+}
+
+step_fda() {
+  hdr "Full Disk Access for this terminal"
+  if have_fda; then ok "granted"; return 0; fi
+  say "  The first switch writes TCC-gated defaults, so FDA must come first."
+  say "  Toggle THIS terminal app on in the pane that opens. macOS will"
+  say "  FORCE-QUIT the terminal when you toggle it — that kills this script;"
+  say "  just reopen the terminal and re-run the same command (it resumes)."
+  open "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles" 2>/dev/null || true
+  # The hand-over's bound, not a budget of its own: the person may still be
+  # in the Apple Account sign-in when this pane opens.
+  local i=0
+  while [ "$i" -lt "$HANDOVER_WAIT" ]; do
+    have_fda && { ok "granted"; return 0; }
+    sleep 3; i=$((i + 3))
+  done
+  say "  Still no FDA after $((HANDOVER_WAIT / 60)) minutes — grant it and re-run."; exit 1
+}
+
+step_clt() {
+  hdr "Xcode Command Line Tools"
+  if clt_ok; then ok "installed"; return 0; fi
+  say "  The two menubar apps (Usage Meter, Stay Awake) are compiled from Swift"
+  say "  on every Mac by tools-update, so without the tools the first switch leaves them missing."
+  # HEADLESS FIRST. `xcode-select --install` opens a GUI dialog, and over SSH
+  # -- which is how the fresh-Mac VM proof drives this (scripts/fresh-mac-vm.sh)
+  # -- there is nobody at the console to click it, so the wait below would time
+  # out after fifteen minutes having installed nothing. On a real Mac it just
+  # removes one click. The marker file is load-bearing: softwareupdate hides
+  # the Command Line Tools labels until something claims an on-demand install
+  # is in progress, which is the trick Apple's own softwareupdate_download_all
+  # and every provisioning tool uses; without it `softwareupdate -l` lists no
+  # Command Line Tools entry at all. Best effort throughout -- any failure
+  # falls through to the dialog, which is what this always did.
+  local marker="/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress"
+  local labels="" label=""
+  say "  Looking for a Command Line Tools update label (softwareupdate -l)..."
+  touch "$marker" 2>/dev/null || true
+  labels=$(softwareupdate -l 2>/dev/null \
+    | sed -n 's/^ *\* *\(Label: \)\{0,1\}\(.*Command Line Tools.*\)$/\2/p' \
+    | sed 's/[[:space:]]*$//')
+  # The marker stays until AFTER the install: removed between -l and -i, the
+  # -i found no such update, returned non-zero, and the dialog fallback took
+  # over -- behind the lock screen of the VM proof, where nobody clicks
+  # (measured 2026-09-13 on a macOS 26.6.2 guest; the labels listed were 26.5,
+  # 26.6 and 27.0). The label for the RUNNING major is preferred over the
+  # newest: a 27.0 toolchain is offered to a 26.x Mac and may not install there.
+  if [ -n "$labels" ]; then
+    local major; major=$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)
+    label=$(printf '%s\n' "$labels" | grep " $major\.[0-9]" | tail -1)
+    if [ -z "$label" ]; then
+      if printf 'a\n' | sort -V >/dev/null 2>&1; then
+        label=$(printf '%s\n' "$labels" | sort -V | tail -1)
+      else
+        label=$(printf '%s\n' "$labels" | tail -1)
+      fi
+    fi
+  fi
+  if [ -n "$label" ]; then
+    say "  Installing headlessly: $label (sudo will prompt)"
+    sudo softwareupdate -i "$label" || say "  (headless install returned non-zero)"
+    rm -f "$marker" 2>/dev/null || true
+    if clt_ok; then ok "installed"; return 0; fi
+    say "  Headless install did not produce swiftc; falling back to the dialog."
+  else
+    rm -f "$marker" 2>/dev/null || true
+    say "  No Command Line Tools label offered; falling back to the dialog."
+  fi
+  say "  Apple's installer dialog opens now; accept it and wait (a few minutes)."
+  xcode-select --install >/dev/null 2>&1 || true
+  local i=0
+  while [ "$i" -lt 900 ]; do
+    clt_ok && { ok "installed"; return 0; }
+    sleep 5; i=$((i + 5))
+  done
+  say "  Still installing after 15 minutes — let it finish; re-running resumes here."; exit 1
+}
+
+# The /nix mount point is a synthetic object: `nix` in /etc/synthetic.conf,
+# which macOS turns into a firmlink directory on the sealed root at boot and
+# which `apfs.util -t` can usually create live. The Determinate installer
+# writes that line and runs apfs.util itself, but IGNORES its result (`.ok();
+# // Deliberate` in its create_synthetic_objects action), so when the live
+# creation fails it goes on to mount the new "Nix Store" volume on a /nix
+# that does not exist, fails there ("Volume on diskNsM failed to mount"), and
+# leaves the volume, the fstab line and no receipt behind -- a state its next
+# run refuses ("The keychain lacks a password for the already existing Nix
+# Store volume"). Measured 2026-09-13 on a factory macOS 26.6.2 guest whose
+# FileVault had been turned on in Setup Assistant that same boot: apfs.util
+# -t returned 252, "failed to stitch firmlinks and/or create synthetics for
+# root volume (c002)", the log naming get_volume_group_mountedon "Failed to
+# find mountpoint" -- a lookup Finder had already logged as failing at login,
+# fifty minutes before, and one that worked again later in the same boot;
+# a guest of the same image with FileVault left off had installed Nix
+# without any of this the day before. What decides is the check, not the
+# cause: the mount point is made HERE first, and a Mac that cannot make it
+# live is restarted (macOS creates every synthetic object at boot) and this
+# script run again -- it resumes here.
+nix_mount_point() {
+  [ -d /nix ] && return 0
+  local conf=/etc/synthetic.conf
+  if [ -f "$conf" ]; then
+    if ! grep -qx nix "$conf"; then
+      # A last line without its newline would swallow the appended one.
+      [ -z "$(tail -c1 "$conf")" ] || printf '\n' | sudo tee -a "$conf" >/dev/null
+      printf 'nix\n' | sudo tee -a "$conf" >/dev/null
+    fi
+  else
+    printf 'nix\n' | sudo tee "$conf" >/dev/null
+    sudo chmod 644 "$conf"
+  fi
+  sudo /System/Library/Filesystems/apfs.fs/Contents/Resources/apfs.util -t >/dev/null 2>&1 || true
+  [ -d /nix ]
+}
+
+step_nix() {
+  hdr "Determinate Nix"
+  if have_nix; then
+    ok "installed"
+  else
+    if ! nix_mount_point; then
+      say "  /nix cannot be created on this boot (apfs.util could not make the"
+      say "  synthetic mount point; macOS makes it at the next start). Restart,"
+      say "  then run this same command again -- it resumes here."
+      if ask "  Restart now?"; then
+        # fdesetup's authenticated restart skips the FileVault unlock screen
+        # once; it asks for the account password. A plain restart otherwise.
+        if sudo fdesetup isactive >/dev/null 2>&1; then sudo fdesetup authrestart
+        else sudo shutdown -r now; fi
+      fi
+      exit 75
+    fi
+    say "  Installing (the installer prompts for sudo)..."
+    install_nix || {
+      say "  Nix install failed — see output above, then re-run."; exit 1; }
+  fi
+  # Make nix usable in THIS shell (a fresh install only patched future shells).
+  # shellcheck disable=SC1091
+  [ -f /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh ] \
+    && . /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+}
+
+step_ssh() {
+  hdr "SSH keys from iCloud"
+  mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
+  # Same rule as scripts/sync-ssh-keys.sh, which every switch runs after
+  # this: every regular file in the folder except `config` (the flake writes
+  # that one) and dotfiles; private material 600, .pub/known_hosts 644.
+  # Only files with real bytes are read -- an evicted one is left for the
+  # switch, which requests and waits for it. Copied when absent or different
+  # (iCloud is the source, as in sync-ssh-keys), through one atomic install:
+  # copy-then-chmod could leave a 644 or truncated private key on a Ctrl-C,
+  # and a skip-if-exists re-run then kept it for good.
+  local f n copied=0 mode sshdir dst
+  sshdir="$(ic_pick SSH)"
+  for f in "$sshdir"/*; do
+    [ -f "$f" ] || continue
+    n=$(basename "$f"); dst="$HOME/.ssh/$n"
+    case "$n" in .*|config) continue ;; esac
+    [ -L "$dst" ] && continue   # managed elsewhere
+    case "$(/usr/bin/stat -f %Sf "$f" 2>/dev/null)" in
+      *dataless*) [ -f "$dst" ] || todo "$n is still evicted — the first switch restores it"; continue ;;
+    esac
+    cmp -s "$f" "$dst" && continue
+    case "$n" in *.pub|known_hosts|known_hosts.old) mode=644 ;; *) mode=600 ;; esac
+    if install -m "$mode" "$f" "$HOME/.ssh/.$n.tmp" && mv -f "$HOME/.ssh/.$n.tmp" "$dst"; then copied=1
+    else rm -f "$HOME/.ssh/.$n.tmp"; todo "could not copy $n into ~/.ssh"; fi
+  done
+  [ "$copied" -eq 1 ] && ok "seeded from $sshdir (activation re-syncs the whole folder on every switch)" || ok "already present and identical"
+}
+
+# git is not on a fresh Mac's PATH until the first switch, so fall back to the
+# flake registry's copy; once one exists, use it (a `nix shell` per call would
+# cost seconds each on a machine that already has git).
+git_c() {
+  if command -v git >/dev/null 2>&1; then git "$@"
+  else nix shell nixpkgs#git -c git "$@"; fi
+}
+
+# BOOTSTRAP_REF, when set: make the checkout that ref, so the first switch
+# builds it. Refuses to touch a dirty tree — on a VM the tree is always clean,
+# and on a real Mac this must never be able to discard work.
+checkout_ref() {
+  [ -n "$REF" ] || return 0
+  if [ -n "$(git_c -C "$REPO" status --porcelain 2>/dev/null)" ]; then
+    say "  BOOTSTRAP_REF=$REF NOT applied: $REPO has uncommitted changes."
+    return 0
+  fi
+  GIT_SSH_COMMAND='ssh -o StrictHostKeyChecking=accept-new' \
+    git_c -C "$REPO" fetch --all --tags >/dev/null 2>&1 || true
+  # A branch name must land on the FETCHED tip: a plain `git checkout <branch>`
+  # selects the local branch the clone created and never moves it, so a re-run
+  # against a branch that had moved kept building the old revision (measured
+  # 2026-09-13: e4bf2cd reported as "checked out" with origin at 8ee915d). The
+  # tree is clean here (checked above), so resetting the local branch onto
+  # origin's loses nothing. A tag or a commit checks out as before.
+  if git_c -C "$REPO" show-ref --verify --quiet "refs/remotes/origin/$REF"; then
+    git_c -C "$REPO" checkout -q -B "$REF" "origin/$REF" >/dev/null 2>&1 || {
+      say "  BOOTSTRAP_REF=$REF: could not check out origin/$REF in $REPO."; exit 1; }
+  else
+    git_c -C "$REPO" checkout -q "$REF" >/dev/null 2>&1 || {
+      say "  BOOTSTRAP_REF=$REF: no such branch, tag or commit in $REPO."; exit 1; }
+  fi
+  ok "checked out $REF ($(git_c -C "$REPO" rev-parse --short HEAD 2>/dev/null))"
+}
+
+# No BOOTSTRAP_REF and a clone that already exists: a re-run, usually after a
+# failed switch. Fast-forward it with the switch's own sync (self-sync.sh: a
+# clean main tracking origin/main, fast-forward only; anything else is one
+# warning and the tree is built as it is). `nix-switch --no-update` never
+# syncs the checkout, so a re-run used to rebuild the same stale tree and fail
+# on the same error after main had the fix (2026-10-26: a vendor archive
+# the vendor had deleted from its CDN).
+sync_clone() {
+  [ -z "$REF" ] || return 0
+  [ -r "$REPO/scripts/self-sync.sh" ] || return 0
+  if command -v git >/dev/null 2>&1; then
+    bash "$REPO/scripts/self-sync.sh" --repo "$REPO"
+  else
+    nix shell nixpkgs#git -c bash "$REPO/scripts/self-sync.sh" --repo "$REPO"
+  fi 2>&1 | sed 's/^/  /'
+}
+
+step_clone() {
+  hdr "Repo clone"
+  if [ -d "$REPO/.git" ]; then ok "$REPO"; checkout_ref; sync_clone; return 0; fi
+  mkdir -p "$HOME/Github"
+  GIT_SSH_COMMAND='ssh -o StrictHostKeyChecking=accept-new' \
+    git_c clone "$REPO_URL" "$REPO" || {
+      say "  Clone failed (SSH key not yet accepted on GitHub?) — fix and re-run."; exit 1; }
+  ok "cloned to $REPO"
+  checkout_ref
+}
+
+pick_host() {
+  local c cn h n
+  [ -z "${HOST:-}" ] || return 0
+  # macOS keeps THREE name records and a rename through System Settings can
+  # leave them disagreeing (LocalHostName in particular is derived and sticky),
+  # so ask all three rather than only the friendly one: matching any of them is
+  # enough, since the flake resolves `.#<host>` from the host DIRECTORY name.
+  for c in ComputerName LocalHostName HostName; do
+    n=$(scutil --get "$c" 2>/dev/null || true)
+    [ -n "$n" ] || continue
+    for h in $KNOWN_HOSTS; do [ "$h" = "$n" ] && { HOST=$h; return 0; }; done
+  done
+  # No match and no terminal: the menu below would read EOF and pick nothing,
+  # so say what is wrong instead of failing at the `read`.
+  if [ ! -t 0 ]; then
+    cn=$(scutil --get ComputerName 2>/dev/null || echo "unknown")
+    say "This Mac is named '$cn', which is none of the declared hosts ($KNOWN_HOSTS),"
+    say "and there is no terminal here to read a choice from."
+    say "Rename it (System Settings > General > About > Name) to the host it"
+    say "replaces, or run this from an interactive terminal."
+    say "$UNDECLARED_HINT"
+    exit 1
+  fi
+  # A fresh Mac carries Setup Assistant's name, so a declared host being
+  # rebuilt lands here too. Taking an identity is the whole machine's role,
+  # accounts and agents, and a host still in use would then share one name
+  # with this Mac, both writing the same Drive hive and archive (review F12,
+  # PR #214 M2). So the name is typed in full, never a menu digit one key away
+  # from the other host, and the answer is repeated back with that warning;
+  # nothing is renamed or written until the first switch, minutes later.
+  say "Which machine is this? Type its host name in full (the first switch renames this Mac to it):"
+  for h in $KNOWN_HOSTS; do say "  $h"; done
+  say "or type 'new' for a Mac that is none of these."
+  printf 'Host name: '; read -r n
+  for h in $KNOWN_HOSTS; do
+    [ "$h" = "$n" ] || continue
+    say "This Mac will become $h. If $h is still in use, stop now (Ctrl-C): two Macs with one name write the same Drive folders."
+    # Held here, so the warning cannot scroll away under the hand-over
+    # (PR #214 review 2, L8); only this typed-in-full path reaches it.
+    printf 'Return to continue as %s, Ctrl-C to stop: ' "$h"; read -r _ || true
+    HOST=$h; return 0
+  done
+  [ "$n" = new ] && { say "$UNDECLARED_HINT"; exit 1; }
+  say "'$n' is not a declared host name ($KNOWN_HOSTS): re-run and type one exactly, or 'new'."
+  exit 1
+}
+
+# Xcode goes through Apple's sign-in gate (fetch-installers.sh, the `xcodes`
+# resolver), which an unattended switch cannot pass: without a stored session
+# the first switch installed everything except Xcode and what needs it (the
+# Claude for Safari build), the sign-in came afterwards as a chain step, and a
+# second switch was needed -- measured 2026-09-13 on the real-iCloud guest
+# ("ERROR: no Apple ID session in the keychain" inside the first switch). So
+# the sign-in moves ahead of the switch: the flake's OWN xcodes (the overlay's
+# 2.0.3, reached through the host's darwin configuration since nothing is
+# installed yet; nixpkgs' 1.6.2 can no longer pass Apple's sign-in, measured
+# the same day), jq and a bash new enough for xcode-signin.sh, against the
+# manifest and cache path the switch itself uses, so the xip downloaded here
+# is the one install-apps expands. Unattended (the VM harness), the person
+# runs the same command in a Terminal and this waits for the session, then
+# for that download to finish.
+XCODE_CACHE="$HOME/.cache/system-config/installers"
+xcode_wanted() {  # the host's manifest has an xcodes entry, and no Xcode yet
+  [ -d /Applications/Xcode.app ] && return 1
+  [ -f "$REPO/app-sources.json" ] || return 1
+  grep -q '"resolver": "xcodes"' "$REPO/app-sources.json"
+}
+# Printed for a Terminal the person opens themselves, which on a fresh Mac
+# may predate the Nix install and have no `nix` on PATH (measured 2026-09-13:
+# "nix: command not found" from a Terminal opened before the switch), so the
+# profile is sourced first -- and `nix` is still named by its absolute path,
+# because sourcing the profile is not enough: nix-daemon.sh returns at once
+# when it finds __ETC_PROFILE_NIX_SOURCED in the environment, and a shell that
+# inherited that variable without the PATH it stood for gets nothing (measured
+# 2026-09-20 in the VM proof: the printed command answered "nix: command not
+# found" in the guest's Terminal, and `env -i __ETC_PROFILE_NIX_SOURCED=1
+# bash -c '. nix-daemon.sh; command -v nix'` reproduces it). The sourcing
+# stays for the tools the script itself calls once inside the shell.
+xcode_signin_cmd() {
+  printf '. /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh; /nix/var/nix/profiles/default/bin/nix shell --inputs-from "%s" "%s#darwinConfigurations.%s.pkgs.xcodes" nixpkgs#jq nixpkgs#bash -c bash "%s/scripts/xcode-signin.sh" "%s/app-sources.json" "%s"' \
+    "$REPO" "$REPO" "$HOST" "$REPO" "$REPO" "$XCODE_CACHE"
+}
+# When xcodes itself cannot pass Apple's gate -- Apple retired the endpoint
+# every xcodes release fetched its service key from on 2026-09-10 (a 404 whose
+# HTML page surfaces as "not valid JSON ... Unexpected character '<'") and the
+# fix waited on a release -- the manifest's `path` route is the way through:
+# the xip downloaded by hand in a browser, named beside the manifest, installed
+# by the switch like any other installer.
+xcode_manual_hint() {
+  say "  If xcodes cannot sign in (Apple's sign-in service changes; a fresh"
+  say "  xcodes release usually follows), download the xip yourself from"
+  say "    https://developer.apple.com/download/all/?q=Xcode"
+  say "  and name it in $REPO/app-sources.custom.json:"
+  say '    {"apps": {"common/Xcode_27_beta.xip": {"path": "~/Downloads/<the file>.xip"}}}'
+  say "  The switch installs it from there (install-apps, the file resolver)."
+}
+step_xcode() {
+  hdr "Apple ID for Xcode"
+  if ! xcode_wanted; then ok "nothing to sign in for (Xcode installed, or no xcodes entry for this host)"; return 0; fi
+  if xcodes_ok; then ok "Apple session stored -- the switch fetches and installs Xcode"; return 0; fi
+  if [ -n "${BOOTSTRAP_UNATTENDED:-}" ]; then
+    say "  Sign in from a Terminal on this Mac (Apple ID, password, a two-factor"
+    say "  code; xcodes keeps the session in the login keychain, then downloads"
+    say "  Xcode into the cache the switch installs from):"
+    say "    $(xcode_signin_cmd)"
+    say "  Waiting up to $((HANDOVER_WAIT / 60)) min for the session, then for that download:"
+    local i=0
+    while ! xcodes_ok && [ "$i" -lt "$HANDOVER_WAIT" ]; do printf '.'; sleep 5; i=$((i + 5)); done
+    [ "$i" -gt 0 ] && printf '\n'
+    if ! xcodes_ok; then
+      todo "no Apple session after $((HANDOVER_WAIT / 60)) min -- the switch installs everything but Xcode; xcode-signin later, then nix-switch"
+      xcode_manual_hint
+      return 0
+    fi
+    # -f on the argument list, not -x on the process name: the overlay's
+    # xcodes is a makeWrapper script whose real process is .xcodes-wrapped,
+    # and either spelling starts its download as `.../bin/xcodes download`.
+    i=0
+    while pgrep -f 'bin/xcodes download' >/dev/null 2>&1 && [ "$i" -lt "$HANDOVER_WAIT" ]; do printf '.'; sleep 5; i=$((i + 5)); done
+    [ "$i" -gt 0 ] && printf '\n'
+    ok "Apple session stored -- the switch installs Xcode"
+    return 0
+  fi
+  say "  Apple's gate is interactive: xcodes asks for the Apple ID, the password"
+  say "  and a two-factor code, keeps the session in the login keychain, and"
+  say "  downloads Xcode (about 3 GB) so the first switch installs it."
+  if ask "  Sign in now?"; then
+    nix shell --inputs-from "$REPO" "$REPO#darwinConfigurations.$HOST.pkgs.xcodes" nixpkgs#jq nixpkgs#bash \
+      -c bash "$REPO/scripts/xcode-signin.sh" "$REPO/app-sources.json" "$XCODE_CACHE" \
+      || { say "  (the sign-in or download did not complete -- the switch installs everything but Xcode; xcode-signin retries any time)"; xcode_manual_hint; }
+  else
+    todo "Xcode sign-in skipped -- the switch installs everything but Xcode; xcode-signin later, then nix-switch"
+  fi
+}
+
+# Every switch bootstrap runs is `nix-switch --no-update`, the program every
+# later switch is: it builds as the user with a GC-rooted out-link, runs the
+# /etc preflight and the activation in one root block, takes the maintenance
+# lock, and never relocks or upgrades Determinate. SC_HOST hands it the host
+# picked here, because a fresh Mac still carries Setup Assistant's name.
+do_switch() (
+  pick_host
+  cd "$REPO" && SC_HOST="$HOST" bash "$REPO/scripts/nix-switch.sh" --no-update
+)
+
+# Whether this host's Drive mounts were there when this run's switch ran (or was
+# skipped as already done): step_final switches once more when they appear
+# only afterwards, which is the one case that still needs a second switch.
+DRIVE_AT_SWITCH=1
+step_switch() {
+  hdr "First switch (nix-switch --no-update)"
+  if managed; then
+    # A re-run: the switch that wrote the stamp may have run without Drive.
+    # The mounts say nothing about that; a Drive-gated artefact does --
+    # ~/.claude/agents is filled from the hive only by a switch that saw it.
+    drive_mounts_ok && [ -d "$HOME/.claude/agents" ] || DRIVE_AT_SWITCH=0
+    ok "a switch has already completed here (rebuild with nix-switch)"; return 0
+  fi
+  drive_mounts_ok || DRIVE_AT_SWITCH=0
+  pick_host
+  # No keychain signature in this switch (scripts/lib/local-codesign.sh,
+  # LCS_DEFER_FILE): the signing-keys step below gives codesign the keys with
+  # the login password once, and step_final's second switch signs Claude
+  # for Safari and wBlock without a single keychain dialog.
+  # Removed on ANY exit too (a failed switch exits 1 below, Ctrl-C anywhere):
+  # left behind, it would make every later switch defer signing for good.
+  mkdir -p "$(dirname "$SIGN_DEFER")" && : >"$SIGN_DEFER" && SIGNING_DEFERRED=1
+  trap 'rm -f "$SIGN_DEFER"' EXIT
+  trap 'rm -f "$SIGN_DEFER"; exit 130' INT TERM
+  say "  Building + activating $HOST (sudo will prompt)..."
+  do_switch || {
+    say "  Switch failed — fix the error above and re-run (everything before this is done)."
+    say "  If ~/.cache/system-config/nix-switch.log shows it stopped at 'setting up /run"
+    say "  via /etc/synthetic.conf', reboot once and re-run: macOS makes that firmlink at boot."; exit 1; }
+  ok "switched; activation handled secrets, MCP configs, tools, and apps"
+}
+
+# ── Phase 2: the one-time sign-in chain ──────────────────────────────────────
+# Everything here is a browser/TTY authentication or a TCC consent that no
+# root activation can perform. Each step: detect -> offer -> run -> continue.
+auth_step() {  # auth_step <label> <check-fn|-> <action-fn>
+  local label=$1 check=$2 action=$3
+  if [ "$check" != "-" ] && "$check"; then ok "$label"; return 0; fi
+  if ask "  $label — do it now?"; then
+    "$action" || say "  (step returned non-zero — 'bootstrap --auths' retries any time)"
+  else
+    todo "$label (skipped — 'bootstrap --auths' offers it again)"
+  fi
+}
+
+# The same install-and-wait the hand-over runs before the switch; from --auths
+# it is the retry for a Mac that skipped or timed out there.
+act_drive() { step_drive; drive_mounts_ok; }
+act_gh()       { gh auth login; }
+act_claude_p() { say "  Personal identity: complete the login, then exit Claude to continue."
+                 CLAUDE_CONFIG_DIR="$HOME/.claude-personal" claude "/login"; }
+act_claude_w() { say "  Work identity: complete the login, then exit Claude to continue."
+                 env -u CLAUDE_CONFIG_DIR claude "/login"; }
+act_gcloud()   { gcloud init && gcloud auth application-default login; }
+act_netbird()  { netbird up; }
+# Microsoft 365 (the personal Mac): the apps arrive with the first switch; activation
+# is a Microsoft-account sign-in in Word (Excel and PowerPoint share it) and
+# OneDrive wants its own. "Done" = a licence file in the Office group
+# container; a host without Word has nothing to do here.
+office_ok()    { [ ! -d "/Applications/Microsoft Word.app" ] || [ -n "$(ls -A "$HOME/Library/Group Containers/UBF8T346G9.Office/Licenses" 2>/dev/null)" ]; }
+act_office()   {
+  if [ ! -d "/Applications/Microsoft Word.app" ]; then
+    say "  Microsoft Word.app is not installed yet: the first switch fetches and installs it."; return 1
+  fi
+  open -a "Microsoft Word"; say "  Sign in with the Microsoft account and let Word activate (Excel and PowerPoint follow)."
+  pause_enter
+  [ -d "/Applications/OneDrive.app" ] && { open -a OneDrive; say "  Sign in to OneDrive and choose its folder."; pause_enter; }
+  return 0
+}
+# Adobe Creative Cloud (the personal Mac): the desktop app arrives with the first
+# switch; the sign-in and the Adobe apps themselves come from it, by hand.
+# "Done" = a per-account prefs file in OOBE (pending-setup uses the same).
+acc_app="/Applications/Utilities/Adobe Creative Cloud/ACC/Creative Cloud.app"
+adobe_ok()     { [ ! -d "$acc_app" ] || ls "$HOME/Library/Application Support/Adobe/OOBE"/com.adobe.acc.[0-9A-F][0-9A-F][0-9A-F][0-9A-F]*.prefs >/dev/null 2>&1; }
+act_adobe()    {
+  if [ ! -d "$acc_app" ]; then
+    say "  Creative Cloud is not installed yet: the first switch fetches and installs it."; return 1
+  fi
+  open "$acc_app"; say "  Sign in with the Adobe account, then install the apps you use from it."
+  pause_enter
+}
+# App Store (mas): a manifest entry with resolver "mas" (Apple Configurator,
+# both hosts) is installed by `mas get`, which needs the App
+# Store signed in once. "Done" = no install-apps marker and every such
+# entry's bundle present; a host with no mas entries has nothing to do here.
+mas_apps_missing() {
+  command -v jq >/dev/null 2>&1 || return 0   # pre-Nix: nothing installable yet either
+  local h a; h=$(scutil --get LocalHostName 2>/dev/null || hostname -s)
+  # The shared manifest, then this Mac's own file beside its host folder
+  # (scripts/lib/installers.sh, merge_manifest_layers, is the reader the
+  # switch uses; this one only needs the bundle names, before Nix exists).
+  {
+    jq -r --arg h "$h" '.apps | to_entries[] | select(.value.resolver == "mas") | select(.key | startswith("common/") or startswith($h + "/")) | .value.produces[]?' "$REPO/app-sources.json" 2>/dev/null
+    jq -r '(.apps // {})[] | select(.resolver == "mas") | .produces[]?' "$REPO/hosts/$h/app-sources.json" 2>/dev/null
+  } | while IFS= read -r a; do [ -n "$a" ] && [ ! -d "/Applications/$a" ] && echo "$a"; done
+}
+# The marker install-apps leaves is stale once every bundle it names exists
+# (installed by hand from the App Store, say): then only the bundles count.
+appstore_ok()  { [ -z "$(mas_apps_missing)" ]; }
+act_appstore() {
+  open -a "App Store"; say "  Sign in (App Store > Sign In). The next nix-switch runs 'mas get' for: $(mas_apps_missing | tr '\n' ' ')"
+  pause_enter
+}
+act_xcode()    {
+  # After the first switch paths.env carries the cache path; the literal is
+  # only the pre-switch fallback.
+  # shellcheck disable=SC1091
+  [ -r /etc/system-config/paths.env ] && . /etc/system-config/paths.env
+  bash "$REPO/scripts/xcode-signin.sh" "$REPO/app-sources.json" "${SC_INSTALLERS_CACHE:-$HOME/.cache/system-config/installers}"
+}
+act_warm()     { mcp-auth-warm; }
+# Claude Code's privacy grants. Without this they attach to
+# ~/.local/share/claude/versions/<x.y.z> -- a path the next update replaces, so
+# every grant has to be made again. `claude-tcc refresh` pins the identity to
+# Anthropic's own ClaudeCode.app (bundle id com.anthropic.claude-code, whose
+# code requirement names Team Q6L2SF6YDW and not a cdhash), and `grant` walks
+# the panes. No check function: TCC cannot be fully read back on macOS 27 (the
+# per-user database moved into a protected container), so this is always
+# offered, like the TCC consents below.
+act_claude_tcc() {
+  if ! command -v claude-tcc >/dev/null 2>&1; then
+    say "  claude-tcc arrives with the first switch -- re-run --auths after it."; return 1
+  fi
+  claude-tcc refresh || true
+  claude-tcc grant
+}
+# In the order a first agent run meets them; each is idempotent, so a re-run
+# costs only the clicks still missing, and the selftest at the end says
+# whether anything is.
+act_agent_screens() {
+  if ! command -v agent-screen >/dev/null 2>&1; then
+    say "  agent-screen arrives with the first switch -- re-run --auths after it."; return 1
+  fi
+  say "  1. Screen Recording for AgenticScreens (the recording and the picture-in-picture"
+  say "     mirror; without it the picture is black). macOS never prompts for it:"
+  say "     add AgenticScreens with the + button in the pane that opens, turn it on."
+  open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture" 2>/dev/null || true
+  pause_enter
+  say "  2. Accessibility for AgenticScreens (typing and clicking into the"
+  say "     picture-in-picture, and closing the agent window cleanly). Same way."
+  open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" 2>/dev/null || true
+  pause_enter
+  say "  3. Automation: allow this terminal to control Safari and System Events when"
+  say "     macOS asks (two harmless AppleScript calls follow)."
+  /usr/bin/osascript -e 'tell application "Safari" to get name' >/dev/null 2>&1 || true
+  /usr/bin/osascript -e 'tell application "System Events" to get name' >/dev/null 2>&1 || true
+  pause_enter
+  say "  4. Safari > Settings > Advanced: 'Show features for web developers'; then"
+  say "     Develop > 'Allow JavaScript from Apple Events' (the selftest and the"
+  say "     AppleScript fallback agents use read pages through it; without it they"
+  say "     fall back to the tab title)."
+  open -a Safari 2>/dev/null || true
+  pause_enter
+  say "  5. Notifications: 'agent-screen need' tells you when an agent is blocked on you."
+  say "     A test notification follows; allow notifications if macOS asks."
+  /usr/bin/osascript -e 'display notification "Agents can reach you when they need you" with title "Agent needs you" subtitle "test from bootstrap"' >/dev/null 2>&1 || true
+  pause_enter
+  say "  6. agent-screen selftest:"
+  agent-screen selftest
+}
+# Prints a login URL: sign in with the SAME account as the Pixel and the
+# iPhone, so all three are one tailnet. --accept-dns=false keeps NetBird's
+# resolver in charge (hosts/common/tailscale.nix has why).
+act_tailscale() {
+  say "  Running: sudo tailscale up --accept-dns=false"
+  say "  Open the login URL it prints and sign in with the same account as the Pixel and iPhone."
+  sudo tailscale up --accept-dns=false && tailscale_ok
+}
+act_consents() {
+  say "  Opening the panes that need a manual toggle (no API exists for these):"
+  say "   - Screen Recording: enable your terminal (screencapture tooling)."
+  open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture" 2>/dev/null || true
+  pause_enter
+  say "   - Apple ID > iCloud > Optimize Mac Storage: turn ON (the disk lever)."
+  open "x-apple.systempreferences:com.apple.systempreferences.AppleIDSettings" 2>/dev/null || true
+  pause_enter
+  say "   - Safari > Settings > Extensions: enable 'Claude for Safari' + Always Allow."
+  say "     (Needs the wrapper app, which tools-update builds once Xcode + a"
+  say "      signing cert exist — see the consent table in docs/fresh-mac.html.)"
+}
+# The apple and apple-events MCP servers (generate-mcp-config.sh) reach
+# Reminders, Calendars and Contacts through EventKit and Mail, Notes and
+# Messages through Apple events. macOS asks on first use, once per client, and
+# none of it can be pre-granted or read back on macOS 27, so this names the
+# step and how to raise it; the click stays the person's.
+act_mcp_consents() {
+  say "  The apple and apple-events MCP servers need Reminders, Calendars, Contacts and"
+  say "  Automation for Mail, Notes and Messages. macOS asks on first use, once per"
+  say "  client: Terminal for interactive sessions, the Claude Code bundle for headless"
+  say "  ones. Raise them by asking a session to touch each, then Allow every prompt:"
+  say "    in Terminal: claude \"count my reminder lists, calendars and contacts, and count my Mail mailboxes, Notes folders and Messages chats. Counts only, open no item\""
+  say "    headless:    claude-task \"count my reminder lists, calendars and contacts, and count my Mail mailboxes, Notes folders and Messages chats. Counts only, open no item\""
+  pause_enter
+}
+
+# ── Code signing without keychain dialogs (2026-10-26) ───────────────────────
+# codesign may use a login-keychain key silently only once codesign is on the
+# key's partition list, and setting that list needs the login password: the
+# `-T /usr/bin/codesign` given at import is not enough on modern macOS (the
+# 2026-10-07 measurement in scripts/lib/local-codesign.sh). Without it every
+# signing step raises "codesign wants to sign using key", which on the
+# bootstrapped work Mac sat unanswered behind other windows for 300 s and left
+# an app ad hoc. The password goes to `security -i` on stdin, never on a
+# command line, and is not kept; measured on a scratch keychain: a wrong one
+# returns 1, the right one lets codesign sign with no dialog. It covers every
+# private key in the login keychain, which on a fresh Mac are the signing
+# identities the first switch made and imported. The stamp records it.
+SIGN_DEFER="$HOME/.local/state/system-config/signing-deferred"
+SIGN_GRANTED="$HOME/.local/state/system-config/signing-keys-granted"
+SIGNING_DEFERRED=0
+signing_keys_ok() { [ -f "$SIGN_GRANTED" ]; }
+act_signing_keys() {
+  local kc="$HOME/Library/Keychains/login.keychain-db" pw esc tries=0
+  say "  Claude for Safari and wBlock are signed with keys in the login"
+  say "  keychain. Your login password, once, lets codesign use them without a dialog"
+  say "  per app. It is passed to the security tool on stdin and not stored."
+  while [ "$tries" -lt 3 ]; do
+    tries=$((tries + 1))
+    printf '  login password: '
+    IFS= read -rs pw; printf '\n'
+    esc=$(printf '%s' "$pw" | sed 's/[\\"]/\\&/g')
+    # Checked first: set-key-partition-list with a label nothing carries
+    # would not prove the password. Then ONLY the two signing keys, by the
+    # labels their importers give them (LCS_CN in lib/local-codesign.sh,
+    # SIGNING_KEY_LABEL in signing-import.sh): an unfiltered call would
+    # replace every key's list and strip other apps' (Drive, Microsoft) own
+    # partitions, so they would start asking instead.
+    if printf 'unlock-keychain -p "%s" "%s"\n' "$esc" "$kc" | security -i >/dev/null 2>&1; then
+      local label
+      for label in "system-config local code signing" "system-config Apple signing"; do
+        printf 'set-key-partition-list -S apple-tool:,apple:,codesign: -s -l "%s" -k "%s" "%s"\n' \
+          "$label" "$esc" "$kc" | security -i >/dev/null 2>&1 || true
+      done
+      unset pw esc
+      rm -f "$SIGN_DEFER"   # a locally signed app built later in this walk may sign now
+      mkdir -p "$(dirname "$SIGN_GRANTED")" && date +%s >"$SIGN_GRANTED"
+      ok "codesign may use the signing keys"
+      return 0
+    fi
+    say "  that password did not open the login keychain"
+  done
+  unset pw esc
+  return 1
+}
+
+# The work Mac's MDM enrollment: only the person can approve the profile, so
+# this opens it and the pane, and waits for `profiles` to say enrolled.
+act_mdm() {
+  local f i=0
+  f="$(mdm_profile_path)"
+  [ -f "$f" ] || { say "  no enrollment profile at $f"; return 1; }
+  open "$f" 2>/dev/null || true
+  open "x-apple.systempreferences:com.apple.Profiles-Settings.extension" 2>/dev/null || true
+  say "  Install \"$MDM_PROFILE_NAME\" in System Settings > General > Device Management."
+  say "  Waiting up to $((HANDOVER_WAIT / 60)) min"
+  while ! mdm_ok && [ "$i" -lt "$HANDOVER_WAIT" ]; do printf '.'; sleep 5; i=$((i + 5)); done
+  printf '\n'; mdm_ok
+}
+
+# The Chrome web apps' configuration profile (the work host's folder
+# default.nix): Chrome honours the force-install list only from a profile, and
+# only the person can install one. Approved before the second switch, so that
+# switch's chrome-web-apps.sh builds the apps and their Dock tiles.
+CHROME_APPS_TSV=/etc/system-config/chrome-web-apps.tsv
+CHROME_APPS_PROFILE=/etc/system-config/chrome-web-apps.mobileconfig
+chrome_profile_ok() {
+  /usr/bin/plutil -extract WebAppInstallForceList.0.url raw -o - \
+    "/Library/Managed Preferences/com.google.Chrome.plist" >/dev/null 2>&1
+}
+act_chrome_profile() {
+  local i=0
+  [ -r "$CHROME_APPS_PROFILE" ] || { say "  the first switch writes $CHROME_APPS_PROFILE -- re-run --auths after it"; return 1; }
+  open "$CHROME_APPS_PROFILE" 2>/dev/null || true
+  open "x-apple.systempreferences:com.apple.Profiles-Settings.extension" 2>/dev/null || true
+  say "  Install \"Chrome web apps (system-config)\" in System Settings > General > Device"
+  say "  Management. Waiting up to $((HANDOVER_WAIT / 60)) min"
+  while ! chrome_profile_ok && [ "$i" -lt "$HANDOVER_WAIT" ]; do printf '.'; sleep 5; i=$((i + 5)); done
+  printf '\n'; chrome_profile_ok
+}
+# After the second switch: every declared app built. Chrome builds them only
+# at a start with the profile in place, so a Chrome left running from before
+# the approval is quit (asked first) and the script launches it windowless.
+chrome_apps_ok() {
+  bash "$REPO/scripts/chrome-web-apps.sh" --check "$CHROME_APPS_TSV" >/dev/null 2>&1
+}
+act_chrome_apps() {
+  if pgrep -xq "Google Chrome"; then
+    ask "  Chrome must restart once to build the web apps. Quit Chrome now?" || return 1
+    osascript -e 'quit app "Google Chrome"' >/dev/null 2>&1 || true
+    local i=0; while pgrep -xq "Google Chrome" && [ "$i" -lt 30 ]; do sleep 1; i=$((i + 1)); done
+  fi
+  bash "$REPO/scripts/chrome-web-apps.sh" "$CHROME_APPS_TSV" "$CHROME_APPS_PROFILE"
+  local -a names=(); local n
+  while IFS=$'\t' read -r n _; do [ -n "$n" ] && names+=("$n"); done <"$CHROME_APPS_TSV"
+  bash "$REPO/scripts/chrome-web-app-icons.sh" "${names[@]}" >/dev/null 2>&1 || true
+  chrome_apps_ok
+}
+
+# Apple's Foundation Models CLI: its licence is agreed interactively and as a
+# privileged user, and fm-task (the on-device delegate) answers nothing until
+# then. Absent on a macOS without /usr/bin/fm.
+fm_ok() { /usr/bin/fm license --status 2>/dev/null | grep -qi 'agreed to license'; }
+act_fm() { sudo /usr/bin/fm license; fm_ok; }
+
+# The Drive HTML Viewer (scripts/drive-html-viewer.gs) for this host's
+# account: done when the last verified deploy served this host's artifacts
+# folder, the stamp `pending` reads too. The Apps Script API switch is a
+# per-account web setting no script can flip; the rest is drive-viewer-deploy.
+# Which of the two viewers is this Mac's own is whose account its Drive is:
+# the rule drive-viewer-deploy uses for its default target and `pending` for
+# the stamp it reads (sc_account_kind: the address compared without regard to
+# case). Not the role's name.
+viewer_kind() {
+  local pe="${SC_PATHS_ENV:-/etc/system-config/paths.env}"
+  (
+    # shellcheck disable=SC1090
+    [ -r "$pe" ] && { . "$pe"; } >/dev/null 2>&1
+    a="$(printf '%s' "${SC_DRIVE_ACCOUNT:-}" | tr '[:upper:]' '[:lower:]')"
+    w="$(printf '%s' "${SC_WORK_ACCOUNT:-}" | tr '[:upper:]' '[:lower:]')"
+    if [ -n "$a" ] && [ "$a" = "$w" ]; then echo work; else echo personal; fi
+  )
+}
+viewer_ok() {
+  local pe="${SC_PATHS_ENV:-/etc/system-config/paths.env}" want have
+  [ -r "$pe" ] || return 1
+  # shellcheck disable=SC1090
+  want="$( { . "$pe"; } >/dev/null 2>&1; printf '%s' "${SC_ARTIFACTS_DIR#"$SC_MY_DRIVE"/}")"
+  have="$(head -1 "$HOME/.cache/system-config/drive-viewer/$(viewer_kind).root" 2>/dev/null || true)"
+  [ -n "$want" ] && [ "$have" = "$want" ]
+}
+act_viewer() {
+  command -v drive-viewer-deploy >/dev/null 2>&1 || { say "  drive-viewer-deploy arrives with the first switch"; return 1; }
+  say "  1. Turn ON 'Google Apps Script API' for $(drive_who) in the page that opens."
+  open "https://script.google.com/home/usersettings" 2>/dev/null || true
+  pause_enter
+  say "  2. Approve clasp in the browser, as that account."
+  drive-viewer-deploy "--$(viewer_kind)" --login || return 1
+  drive-viewer-deploy "--$(viewer_kind)" --redeploy && viewer_ok
+}
+
+# Safari runs an extension bundle from the moment it starts, so after the
+# second switch rebuilt Claude for Safari it is quit and reopened (asked
+# first) -- the step `pending` otherwise names after every rebuild.
+SAFARI_APPEX_MF="/Applications/Claude for Safari.app/Contents/PlugIns/Claude for Safari Extension.appex/Contents/Resources/manifest.json"
+safari_current_ok() {
+  local pid start mf
+  pid=$(pgrep -x Safari | head -1)
+  [ -n "$pid" ] && [ -f "$SAFARI_APPEX_MF" ] || return 0
+  start=$(LC_ALL=C /bin/date -j -f '%a %b %d %T %Y' "$(LC_ALL=C ps -p "$pid" -o lstart= | awk '{$1=$1};1')" +%s 2>/dev/null) || return 0
+  mf=$(/usr/bin/stat -f %m "$SAFARI_APPEX_MF" 2>/dev/null) || return 0
+  [ "$start" -ge "$mf" ]
+}
+act_safari_restart() {
+  osascript -e 'quit app "Safari"' >/dev/null 2>&1 || true
+  local i=0; while pgrep -xq Safari && [ "$i" -lt 30 ]; do sleep 1; i=$((i + 1)); done
+  open -a Safari 2>/dev/null || true
+  say "  If Safari > Settings > Extensions shows 'Claude for Safari' off, turn it on."
+  pause_enter
+  safari_current_ok
+}
+
+run_auths() {
+  hdr "One-time sign-ins (each skippable; re-run with --auths any time)"
+  # First: everything after it may sign or build, and this ends the dialogs.
+  # Only in the run whose first switch deferred signing: the keys it grants are
+  # the ones the importers label (fresh Mac). An existing Mac's keys carry the
+  # old random labels, and its keychain dialogs were answered with Always Allow.
+  if [ "$SIGNING_DEFERRED" -eq 1 ]; then
+    auth_step "Code signing without keychain dialogs (login password once)" signing_keys_ok act_signing_keys
+  fi
+  host_has mdm && auth_step "MDM enrollment (approve the profile)" mdm_ok act_mdm
+  host_has chrome-apps && [ -r "$CHROME_APPS_TSV" ] && auth_step "Chrome web apps profile (approve it)" chrome_profile_ok act_chrome_profile
+  [ -x /usr/bin/fm ] && auth_step "Foundation Models licence (sudo fm license)" fm_ok act_fm
+  auth_step "Google Drive signed in ($(drive_who))" drive_ok    act_drive
+  auth_step "GitHub CLI (gh auth login)"             gh_ok       act_gh
+  # Each identity's Keychain login may come back from this Mac's snapshot in
+  # secrets.env.age (claude-auth, 2026-10-26; the first switch wrote the
+  # files): try that before offering an interactive /login. It never
+  # overwrites an item or an .oauthAccount, and a stale snapshot only means
+  # the /login below is still needed.
+  if command -v claude-auth >/dev/null 2>&1; then claude-auth --restore || true
+  elif [ -x "$HOME/.local/bin/claude-auth" ]; then "$HOME/.local/bin/claude-auth" --restore || true; fi
+  auth_step "Claude Code — personal identity"        claude_p_ok act_claude_p
+  auth_step "Claude Code — work identity"            claude_w_ok act_claude_w
+  auth_step "Google Cloud SDK (gcloud init + ADC)"   gcloud_ok   act_gcloud
+  auth_step "NetBird VPN (netbird up)"               netbird_ok  act_netbird
+  auth_step "Microsoft 365 (sign in to Word; OneDrive)" office_ok act_office
+  auth_step "Adobe Creative Cloud (sign in; install the apps from it)" adobe_ok act_adobe
+  auth_step "Apple ID session for Xcode fetches"     xcodes_ok   act_xcode
+  auth_step "App Store signed in (mas entries: Apple Configurator)" appstore_ok act_appstore
+  auth_step "MCP OAuth warm (pops each auth page once)" -        act_warm
+  auth_step "Claude Code privacy grants (permanent, survive updates)" - act_claude_tcc
+  auth_step "TCC consents + Optimize Mac Storage + Safari extension" - act_consents
+  auth_step "MCP consents (Reminders, Calendars, Contacts; Automation for Mail, Notes, Messages)" - act_mcp_consents
+  if tailscale_host; then
+    auth_step "Tailscale personal tailnet (sudo tailscale up --accept-dns=false)" tailscale_ok act_tailscale
+  fi
+  auth_step "Drive HTML Viewer for $(drive_who) (Apps Script API + clasp)" viewer_ok act_viewer
+  say ""
+  say "Reference: the consent table in docs/fresh-mac.html lists what each unlock gains."
+}
+
+# The steps that need what the SECOND switch builds: the rebuilt Claude for
+# Safari, the Chrome apps the approved profile lets Chrome build.
+run_after_switch() {
+  hdr "After the switch: grants on the signed builds"
+  auth_step "Safari on the current Claude for Safari (quit and reopen)" safari_current_ok act_safari_restart
+  if host_has chrome-apps && [ -r "$CHROME_APPS_TSV" ] && chrome_profile_ok; then
+    auth_step "Chrome web apps built (Chrome restarts once)" chrome_apps_ok act_chrome_apps
+  fi
+  if agent_screen_host; then
+    auth_step "Agent screens (AgenticScreens grants + Safari automation)" agent_screen_ok act_agent_screens
+  fi
+  if command -v pending >/dev/null 2>&1; then
+    hdr "What is still open"
+    pending || true
+  fi
+}
+
+# The closing summary's list of what stays manual. The vault line is about a
+# RESTORED token (sync-credentials put one back), so it is shown where one is.
+say_still_manual() {
+  say "Still manual, because no script can do them (\`pending\` names each while it is open):"
+  say "  - Xcode provisioning profiles: Xcode > Settings > Accounts > Download Manual Profiles"
+  say "  - Claude transcripts: archive-conversation keeps them in Drive; nothing restores"
+  say "    ~/.claude/projects, by design (open an archived one from Drive when needed)"
+  if [ -f "$HOME/.vault-token" ]; then
+    say "  - vault login, if the restored vault token has expired"
+  fi
+  say "Verify with: secrets-doctor, claude doctor; \`pending\` lists what is still open."
+}
+
+# The end of a run. With Drive signed in at the hand-over, one switch wired
+# everything Drive-shaped (the hive links, the artifacts trees, the Downloads
+# sweep target and its sidebar pin, the work host's Finder tree); secrets were
+# never on that list (`age` lives in the per-user profile, which the /etc step
+# links before postActivation, so even the first switch decrypts
+# secrets.env.age). If the mounts appeared only AFTER the switch, the switch
+# runs once more here -- `nix-switch --no-update` again, never a bare
+# `nix-switch`, which would also run `nix flake update` and a Determinate
+# self-upgrade on a machine that has not yet proved itself on the lock.
+step_final() {
+  say ""
+  # The deferral ends here in every case: with the signing-keys step done the
+  # second switch signs silently; skipped, later switches sign as before and
+  # Always Allow answers each dialog.
+  rm -f "$SIGN_DEFER"
+  if [ "$SIGNING_DEFERRED" -eq 1 ] || { [ "$DRIVE_AT_SWITCH" -eq 0 ] && drive_mounts_ok; }; then
+    hdr "Second switch: signing, and whatever the first switch could not reach yet"
+    if [ "$SIGNING_DEFERRED" -eq 1 ] && ! signing_keys_ok; then
+      say "  The signing-keys step was skipped: macOS may ask \"codesign wants to sign"
+      say "  using key\" up to three times now; enter the login password, Always Allow."
+    fi
+    say "  Builds Claude for Safari and wBlock, picks up Drive-gated"
+    say "  steps and the Chrome web apps..."
+    if do_switch; then ok "switched again"
+    else say "  Switch failed — fix the error above, then: nix-switch --no-update"; fi
+  elif [ "$DRIVE_AT_SWITCH" -eq 0 ]; then
+    say "Google Drive is still not mounted for $(drive_who), so the Drive-gated"
+    say "steps were skipped. Sign in, then run ONE more switch:"
+    # This copy, not the checkout's: the published one is rendered from the
+    # registry, the checkout's carries the fallback host list.
+    say "    bash \"$0\" --switch        (or: nix-switch --no-update)"
+  fi
+  # Every repository repos.json declares for this Mac's role and host, once,
+  # now that the SSH keys are seeded and GitHub is signed in (the chain above);
+  # every plain nix-switch keeps them current from here on (issue #200). The
+  # script tolerates being offline and stays on bash 3.2; jq comes from the
+  # generation the switch just installed.
+  if [ -r "$REPO/scripts/clone-repos.sh" ]; then
+    hdr "Repositories: cloning what repos.json declares for this Mac into ~/Github"
+    if PATH="/run/current-system/sw/bin:$PATH" bash "$REPO/scripts/clone-repos.sh"; then
+      ok "repositories in place under ~/Github"
+    else
+      say "  some repositories could not be cloned — see above; re-run: clone-repos"
+    fi
+  fi
+  # Xcode arrives in the ROOT half of the switch (install-apps), after the
+  # user half already ran tools-update, so on a fresh Mac the first switch
+  # installs Xcode but cannot yet build Claude for Safari with it (measured
+  # 2026-09-13: `pending` named `tools-update` right after the union switch).
+  # One more tools-update here, through the switched shell's alias, keeps
+  # the whole thing one run. Skipped when Xcode is absent or the app exists.
+  if [ -d /Applications/Xcode.app ] && [ ! -d "/Applications/Claude for Safari.app" ]; then
+    hdr "Claude for Safari: Xcode arrived in this switch, building the extension now"
+    if zsh -ic 'tools-update' </dev/null; then ok "tools-update ran (enable the extension in Safari > Settings > Extensions)"
+    else say "  tools-update returned non-zero -- see above; re-run: tools-update"; fi
+  fi
+  say ""
+  say_still_manual
+}
+
+# ── Permissions --status can read (2026-10-07) ───────────────────────────────
+# The SYSTEM TCC database holds the Full Disk Access, Accessibility, Screen
+# Recording, Input Monitoring and Sending keystrokes rows, and a terminal with
+# Full Disk Access can read it (have_fda above), so those are [done] and
+# [    ] facts here rather than a "[ ? ]". They are read through claude-tcc --
+# its porcelain for Claude Code's own two clients, `auth` for the rest --
+# never through a copy of its query; before the first switch that is the
+# clone's copy. Without Full Disk Access TCC refuses the read, which is
+# unknown and never a todo. What macOS 27 keeps in the per-user database
+# (Automation, Reminders, Calendars, Contacts, Bluetooth, Notifications)
+# cannot be read even then.
+# The tool writes its selftest verdict beside its state directory, not under it.
+AGENT_SCREEN_VERDICT="$HOME/.local/state/agentic-screens-selftest.tsv"
+# tcc_q <claude-tcc args...>: its stdout, bounded at 10 s, because claude-tcc
+# once held `pending` for 35 minutes in the fresh-Mac guest; 127 when there is
+# no claude-tcc at all. No temp file: --status writes nothing.
+tcc_q() {
+  local pid i
+  local -a cmd
+  if command -v claude-tcc >/dev/null 2>&1; then cmd=(claude-tcc "$@")
+  elif [ -r "$REPO/scripts/claude-tcc.sh" ]; then cmd=(bash "$REPO/scripts/claude-tcc.sh" "$@")
+  else return 127; fi
+  # Its own process group (perl setpgrp, as lib/proc.sh's bounded_capture), so
+  # the bound kills a hung grandchild too: killing only the parent left the
+  # child holding the $(...) pipe open, and --status hung past the bound.
+  if [ -x /usr/bin/perl ]; then
+    /usr/bin/perl -e 'setpgrp; exec {$ARGV[0]} @ARGV or exit 127' "${cmd[@]}" 2>/dev/null </dev/null &
+  else
+    "${cmd[@]}" 2>/dev/null </dev/null &
+  fi
+  pid=$!
+  for ((i = 0; i < 100; i++)); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+  if kill -0 "$pid" 2>/dev/null; then
+    kill -9 -- "-$pid" 2>/dev/null; kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; return 124
+  fi
+  wait "$pid"
+}
+# perm_row <label> <client> <service:name>...: one row for one client; done
+# only when every service reads 2 (allowed).
+perm_row() {
+  local label=$1 client=$2 pair v missing=""; shift 2
+  if ! have_fda; then say "  [ ?  ] $label: needs Full Disk Access to read"; return 0; fi
+  for pair in "$@"; do
+    v=$(tcc_q auth "${pair%%:*}" "$client") || { say "  [ ?  ] $label: the privacy database did not answer"; return 0; }
+    case "$v" in
+      2) ;;
+      0) missing="${missing:+$missing, }${pair#*:} (denied)" ;;
+      *) missing="${missing:+$missing, }${pair#*:} (never asked)" ;;
+    esac
+  done
+  if [ -z "$missing" ]; then ok "$label"; else todo "$label -- $missing: bootstrap --auths"; fi
+}
+# Claude Code's grants, one row per client, from claude-tcc's porcelain:
+# granted rows make the [done] line, missing and denied ones the todo. An
+# `unasked` Sending keystrokes is prompt-only (claude-tcc's tcc_services) and
+# so not a step.
+claude_grant_rows() {
+  local out kind who what
+  if ! have_fda; then say "  [ ?  ] Claude Code grants (Terminal and the headless bundle): needs Full Disk Access to read"; return 0; fi
+  out=$(tcc_q status --porcelain) || { say "  [ ?  ] Claude Code grants: claude-tcc did not answer"; return 0; }
+  printf '%s\n' "$out" | awk -F'\t' '
+    $1 == "granted" || $1 == "missing" || $1 == "denied" { if (!($3 in seen)) { seen[$3] = 1; order[++n] = $3 } }
+    $1 == "granted" { good[$3] = good[$3] (good[$3] == "" ? "" : ", ") $2 }
+    $1 == "missing" || $1 == "denied" {
+      bad[$3] = bad[$3] (bad[$3] == "" ? "" : ", ") $2 " (" ($1 == "denied" ? "denied" : "never asked") ")" }
+    END { for (i = 1; i <= n; i++) { w = order[i]
+            if (bad[w] != "") print "todo\t" w "\t" bad[w]; else print "done\t" w "\t" good[w] } }' \
+  | while IFS="$(printf '\t')" read -r kind who what; do
+      if [ "$kind" = "done" ]; then ok "Claude Code grants, $who: $what"
+      else todo "Claude Code grants, $who: $what -- claude-tcc grant"; fi
+    done
+}
+print_permissions() {
+  local at code reason
+  claude_grant_rows
+  if agent_screen_host; then
+    perm_row "AgenticScreens: Screen Recording and Accessibility (agent-screen)" "$AS_ID" \
+      "kTCCServiceScreenCapture:Screen Recording" "kTCCServiceAccessibility:Accessibility"
+    # The selftest opens displays and windows, so it never runs from here;
+    # its last verdict ("epoch<TAB>code<TAB>reason") is what pending reads too.
+    if [ -r "$AGENT_SCREEN_VERDICT" ]; then
+      IFS="$(printf '\t')" read -r at code reason < "$AGENT_SCREEN_VERDICT" || true
+      if [ "${code:-}" = 0 ]; then ok "agent screens (the last agent-screen selftest passed, $(/bin/date -r "${at:-0}" '+%Y-%m-%d' 2>/dev/null))"
+      else todo "agent screens: the last selftest failed (code ${code:-?}: ${reason:-no reason}) -- bootstrap --auths"; fi
+    else
+      say "  [ ?  ] agent screens: 'agent-screen selftest' checks them (it opens a screen, so not from here)"
+    fi
+  fi
+  say "  [ ?  ] the Safari extension, and the per-user consents macOS 27 hides (Automation, Reminders, Calendars, Contacts, Bluetooth, Notifications): no probe -- see --auths"
+}
+
+print_status() {
+  hdr "Bootstrap status"
+  user_ok     && ok "account short name ($EXPECTED_USER)" || todo "account short name is '$(id -un)', the flake declares '$EXPECTED_USER'"
+  have_fda    && ok "Full Disk Access"            || todo "Full Disk Access"
+  have_nix    && ok "Determinate Nix"             || todo "Determinate Nix"
+  [ -d "$REPO/.git" ] && ok "repo at $REPO"       || todo "repo clone"
+  managed     && ok "a switch completed (activation stamp)" \
+              || todo "first switch (no activation stamp for the current generation yet: bash $REPO/scripts/bootstrap.sh --switch)"
+  drive_ok    && ok "Google Drive mounted"        || todo "Google Drive sign-in"
+  gh_ok       && ok "GitHub CLI auth"             || todo "gh auth login"
+  claude_p_ok && ok "Claude personal identity"    || todo "claude login (personal)"
+  claude_w_ok && ok "Claude work identity"        || todo "claude-extended login (work)"
+  gcloud_ok   && ok "gcloud account"              || todo "gcloud-setup"
+  netbird_ok  && ok "NetBird connected"           || todo "netbird up"
+  if [ -d "/Applications/Microsoft Word.app" ]; then
+    office_ok && ok "Microsoft 365 activated"        || todo "open -a 'Microsoft Word' and sign in"
+  fi
+  if [ -d "$acc_app" ]; then
+    adobe_ok  && ok "Adobe Creative Cloud signed in" || todo "open Creative Cloud and sign in"
+  fi
+  clt_ok      && ok "Xcode Command Line Tools"    || todo "xcode-select --install"
+  rosetta_ok  && ok "Rosetta 2"                   || todo "Rosetta 2: bash $REPO/scripts/bootstrap.sh --rosetta"
+  if host_has mdm; then
+    if mdm_ok; then ok "MDM enrollment profile"
+    elif [ -f "$(mdm_profile_path)" ]; then todo "MDM enrollment profile: open \"$(mdm_profile_path)\", then System Settings > General > Device Management"
+    else todo "MDM enrollment profile not found beside bootstrap.sh in iCloud ($MDM_PROFILE_NAME)"; fi
+  fi
+  xcodes_ok   && ok "xcodes Apple ID session"     || todo "xcode-signin"
+  appstore_ok && ok "App Store entries installed"  || todo "open -a 'App Store' and sign in (mas)"
+  if tailscale_host; then
+    tailscale_ok && ok "Tailscale personal tailnet running" || todo "sudo tailscale up --accept-dns=false"
+  fi
+  print_permissions
+}
+
+case "${1:-}" in
+  --status) print_status; exit 0 ;;
+  --auths)  rm -f "$SIGN_DEFER"; run_auths; run_after_switch; exit 0 ;;
+  # One more switch (do_switch), from here so a fresh Mac needs no shell
+  # restart before `nix-switch` is on its PATH.
+  --switch) HOST=""; do_switch; exit $? ;;
+  # Rosetta alone, for a Mac where the step in the run failed or was skipped.
+  --rosetta) step_rosetta; rosetta_ok; exit $? ;;
+  # The whole header comment, however long it grows (a fixed line range cut
+  # the one-run paragraph in half on 2026-09-13).
+  -h|--help) awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
+  "") ;;
+  *) say "unknown flag: $1 (try --status, --auths, --rosetta, --help)"; exit 2 ;;
+esac
+
+[ -t 0 ] || { say "bootstrap needs an interactive terminal"; exit 1; }
+
+# One run: the hand-over first (every GUI sign-in a switch consumes, waited
+# for), then the machine's part, then the remaining one-time sign-ins, then a
+# second switch only if Drive was mounted too late for the first.
+HOST=""
+step_user
+pick_host
+step_handover
+step_icloud
+step_fda
+step_drive start
+step_clt
+step_rosetta
+step_nix
+step_ssh
+step_clone
+step_xcode
+step_drive wait
+step_switch
+run_auths
+step_final
+# A fresh Mac has no snapshot yet, which erase-readiness reports as a risk;
+# the first one is taken here, before the closing `pending`.
+if command -v resilience-backup >/dev/null 2>&1; then
+  hdr "Resilience backup (the first snapshot of this Mac)"
+  if resilience-backup; then ok "resilience-backup ran"; else say "  resilience-backup failed -- re-run: resilience-backup"; fi
+fi
+run_after_switch

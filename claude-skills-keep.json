@@ -1,0 +1,42 @@
+{
+  "_comment": [
+    "`always` is hand-edited: the names the fleet leans on whether or not they were invoked.",
+    "hosts/common/home/claude-dev.nix filters ECC per host: a host that has measured itself",
+    "(hosts/<host>/claude-skills-keep.json, written by `fleet skills-used --write-keep-list`)",
+    "keeps an ECC skill, command or agent only when its name is in that file or in `always`",
+    "(an `ecc:` prefix is ignored); a host with no such file keeps the whole pack. To bring a",
+    "name back, add it to `always` and switch."
+  ],
+  "always": {
+    "agents": [
+      "Explore",
+      "general-purpose",
+      "Plan",
+      "reviewer",
+      "verifier",
+      "worktree-implementer",
+      "statusline-setup",
+      "claude-code-guide",
+      "web-fetch",
+      "agent-skills:code-reviewer",
+      "agent-skills:security-auditor",
+      "agent-skills:test-engineer",
+      "agent-skills:web-performance-auditor"
+    ],
+    "skills": [
+      "agent-skills:spec-driven-development",
+      "agent-skills:planning-and-task-breakdown",
+      "agent-skills:test-driven-development",
+      "agent-skills:incremental-implementation",
+      "agent-skills:debugging-and-error-recovery",
+      "agent-skills:code-review-and-quality",
+      "agent-skills:shipping-and-launch",
+      "chisle-review",
+      "fixing-accessibility",
+      "fixing-motion-performance",
+      "swiftui-liquid-glass",
+      "swiftui-iphone-duo"
+    ],
+    "slash": []
+  }
+}

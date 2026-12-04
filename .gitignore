@@ -1,0 +1,70 @@
+# Nix build outputs
+result
+result-*
+
+# macOS noise
+.DS_Store
+
+# Editor noise
+*.swp
+.idea/
+.vscode/
+
+# direnv
+.direnv
+
+# Build artefacts that shouldn't be tracked
+nix-installer
+build.log
+# Terminal dumps parked at the repo root while debugging (`… > full.list`).
+*.list
+*.apk
+
+# App installers are fetched into a LOCAL cache (~/.cache/system-config/
+# installers) and deleted once installed (2026-09-06); none belongs in the
+# repo. The guard stays so a stray copy never rides a `git add -A`.
+Apps/
+*.dmg
+*.pkg
+*.xip
+fetch-log.txt
+
+# Plaintext secrets must never land in git
+secrets.env
+secrets.env.local
+
+# kubeconfig — restored by activation script from secrets.env.age
+config
+
+# CSV credential dumps (e.g. AWS console download)
+*_accessKeys.csv
+
+# DB / connection dumps
+*.tableplusconnection
+
+# Stale debug app bundles
+Dia-Debug.app/
+
+# rootAVD — large external resource, don't track
+rootAVD/
+
+# Local clones of the vendored build sources. No longer build inputs (those come
+# from pinned flake inputs esmcp / pmd3); kept ignored so local checkouts aren't
+# committed. Safe to delete.
+mcp-server-elasticsearch/
+pymobiledevice3/
+
+# Claude Code internals (transient lock files etc.)
+.claude/scheduled_tasks.lock
+combined.log
+error.log
+
+# Written beside the sources by the menubar build scripts on each build.
+.build.log
+
+# Claude Code agent worktrees (git add -A must never sweep them in)
+.claude/worktrees/
+
+# Python bytecode caches (agent-progress.py and friends compile on import)
+__pycache__/
+*.pyc

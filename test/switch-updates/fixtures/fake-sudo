@@ -1,0 +1,27 @@
+#!/bin/sh
+# A sudo for the suites (nix-switch's NIX_SWITCH_SUDO seam) that runs nothing
+# as root. A ticket probe or refresh (-n true, -v) succeeds, so nix-switch takes
+# its terminal path and never opens the administrator dialog; the root block
+# itself is replaced by what FAKE_ROOT asks for:
+#   fail (default)  the preflight fails
+#   ok              every stage succeeds; the tools stamp is touched the way
+#                   activation's own toolsUpdate entry would
+#   int             a Ctrl-C mid-activation
+case " $* " in *" /bin/bash "*) ;; *) exit 0 ;; esac
+case "${FAKE_ROOT:-fail}" in
+  ok)
+    printf '@@ Preflight\n@@ done\n@@ Activate\n@@ done\n@@ rc=0\n'
+    mkdir -p "$HOME/.cache/system-config" && touch "$HOME/.cache/system-config/tools-update.stamp"
+    exit 0 ;;
+  int)
+    # A real Ctrl-C reaches the whole foreground job: nix-switch, the renderer
+    # this pipes into, and this. Builtin kills only, and this last: a shell
+    # that gets SIGINT while waiting on a child that exits normally assumes the
+    # child handled it and carries on.
+    printf '@@ Activate\n'
+    for p in $(pgrep -P "$PPID"); do [ "$p" = $$ ] || kill -INT "$p"; done
+    kill -INT "$PPID"; kill -INT $$ ;;
+  *)
+    printf '@@ Preflight\npreflight failed (fake-sudo)\n'
+    exit 1 ;;
+esac

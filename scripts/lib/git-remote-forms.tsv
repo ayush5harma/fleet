@@ -1,0 +1,20 @@
+# The git remote URL forms the two owner parsers accept, as ONE table so they
+# cannot drift (PR #222 review round 2, L2): scripts/lib/git-wip.sh reads it
+# for the live remotes of every repository under ~/Github, after git has
+# applied insteadOf and the SSH config has resolved a host alias (M1), and
+# hosts/common/sc.nix reads it for the clone URLs in repos.json at
+# evaluation. DATA: `name<TAB>value`, read and never sourced; "#" lines are
+# comments. Each regex is POSIX ERE, matched case-insensitively against the
+# WHOLE string (the sc.nix reader lowercases first; builtins.match is
+# anchored), and both readers rely on the capture groups' positions:
+#   url    1 scheme, 2 "user@", 3 host, 4 ":port", 5 path
+#   scp    1 "user@", 2 host, 3 path   (git's scp-like form; a URL holding
+#          "://" is never read as this one, as git itself does)
+#   owner  1 the GitHub owner, matched against the path
+#   hosts  the hosts that ARE GitHub, space-separated
+# A URL neither form reads, a host that is not GitHub, or a GitHub path with
+# no owner makes its repository's owner unknown: never guessed.
+url	^(ssh|git[+]ssh|ssh[+]git|git|https?)://([^@/]*@)?([^@/:]+)(:[0-9]*)?/+(.*)$
+scp	^([^@/:]*@)?([^@/:]+):/*(.*)$
+owner	^([a-z0-9][a-z0-9-]*)/+[^/].*$
+hosts	github.com www.github.com ssh.github.com

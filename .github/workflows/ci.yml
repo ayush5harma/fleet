@@ -1,0 +1,138 @@
+# What `nix-check` runs locally, on every push to main and every pull request
+# (review F18). Nothing here switches anything.
+#
+#   eval   Linux. The linters, then the drvPath of every check and package
+#          for every system: each host's system (`checks.<system>.<host>`,
+#          one per hosts/registry.nix entry, so CI keeps no host list of its
+#          own), the registry's validation, the mcp-registry.json schema
+#          (checks/mcp-registry.nix throws at evaluation), the checkout's
+#          bootstrap host block (checks.bootstrap-block, the same way) and
+#          the published bootstrap. `nix eval`, not `nix flake check
+#          --no-build`: the latter evaluates read-only, so a filtered source (claude-dev.nix's
+#          ecc-plugin) is never added to the store and a fresh runner fails
+#          with "path ... is not valid" (PR #214 review, H1; it passed locally
+#          only because the path was already in the store).
+#   tests  macOS. Builds the cheap checks a Linux runner cannot (checks.lint,
+#          which also refuses a hostname comparison in hosts/common, and the
+#          bootstrap package), then the offline suites that pass on a fresh
+#          runner: no cloud, no age key, no GUI session, no switch. A suite
+#          that needs this fleet's own state stays local (`run-all.sh` beside
+#          each); the list below is the measured set.
+#
+# Building a host's whole system is deliberately left to `nix-check` on the
+# Macs: it needs the unfree Android SDK, which no binary cache carries.
+#
+# Third-party actions are pinned to a commit (the tag in the comment): a tag
+# or branch is a mutable ref, and these run against a private repository.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  # macOS minutes are the expensive ones; a newer push supersedes a run.
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  eval:
+    name: lint and evaluate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        with:
+          use-flakehub: false
+      - name: statix, deadnix, shellcheck (the lock's versions, as checks.lint)
+        run: |
+          nix shell --inputs-from . nixpkgs#statix nixpkgs#deadnix nixpkgs#shellcheck -c bash -c '
+            statix check .
+            deadnix --fail .
+            git ls-files "*.sh" | xargs shellcheck -S warning
+          '
+      - name: evaluate every check and package, every system
+        run: |
+          nix eval --json .#checks \
+            --apply 'builtins.mapAttrs (_: builtins.mapAttrs (_: c: c.drvPath))' | jq .
+          nix eval --json .#packages \
+            --apply 'builtins.mapAttrs (_: builtins.mapAttrs (_: p: p.drvPath))' | jq .
+
+  tests:
+    name: offline test suites
+    runs-on: macos-latest
+    steps:
+      # The full history: the suites evaluate this checkout as
+      # `git+file://`, which refuses a shallow clone ("revCount is not
+      # available", review H2).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        with:
+          use-flakehub: false
+      - name: build the checks a Linux runner cannot
+        run: |
+          nix build --no-link --print-build-logs \
+            .#checks.aarch64-darwin.lint \
+            .#checks.aarch64-darwin.public-tree \
+            .#checks.aarch64-darwin.mcp-registry \
+            .#packages.aarch64-darwin.bootstrap
+      # age since 2026-10-26: erase-readiness and resilience check the
+      # local credentials against a scratch secrets.env.age they encrypt.
+      - name: the suites' tools, from the lock (as they resolve on the Macs)
+        run: |
+          for p in bash jq python3 shellcheck age; do
+            nix build --no-link --print-out-paths --inputs-from . "nixpkgs#$p" \
+              | sed 's#$#/bin#' >> "$GITHUB_PATH"
+          done
+      # one-scheme's runner REPLACES PATH with a configured Mac's profiles
+      # (/run/current-system, the per-user and the default Nix profile, then
+      # /usr/bin), so a tool on the job's PATH is invisible to it, and two of
+      # its files call rg. On a Mac rg comes from the system profile; here the
+      # default profile, which that PATH names, is the one there is.
+      - name: rg where one-scheme's PATH looks for it
+        run: |
+          sudo "$(command -v nix)" profile add --profile /nix/var/nix/profiles/default \
+            --inputs-from . nixpkgs#ripgrep
+          /nix/var/nix/profiles/default/bin/rg --version | head -1
+      # The suites that build their own world under mktemp -d (no cloud, no
+      # age key, no root, no GUI) and pass on a fresh runner, measured in this
+      # job on 2026-10-21: host-registry 78 s, resilience 16 s, nix-gc 15 s,
+      # one-scheme 264 s (two of its files need rg, hence the step above).
+      # messages-backup, the fourth suite review F18 named, stays local: its
+      # runner puts /run/current-system/sw/bin ahead of the caller's PATH to
+      # mimic activation, so on a runner with no nix-darwin system /bin/bash
+      # 3.2 runs lib/messages.sh (bash 4 syntax) and 12 checks fail.
+      # git-wip and erase-readiness (issue #210) build their repos, Drive and
+      # home under mktemp -d too, and run the scripts under /bin/bash 3.2 on
+      # purpose, which is what a launchd agent gets. session-title (the
+      # claude-session-title hook) runs on a fake `claude`, fixture transcripts
+      # and a scratch state dir, under bash and /bin/bash 3.2.
+      # fleet (every command of the router, quota, ledger and memory work, about 1,600
+      # checks) and agy-profiles (the agy account launcher, plus nix.sh, which
+      # evaluates both hosts and so needs the full history above) need only
+      # python3, jq, bash, git and the system tools, and passed with exactly the
+      # tools step's PATH plus nix and a scratch HOME on 2026-11-30: fleet 192 s,
+      # agy-profiles 61 s. fleet-wiring evaluates both hosts with the switch on and
+      # off and builds the two-line `fleet` wrapper: 7 s with a warm evaluation
+      # cache, from the same clean environment. public-tree (the check behind
+      # issue #301) builds scratch trees with invented words: 2 s. public-template
+      # (issue #301) evaluates the exported tree on its stand-ins and the starter
+      # template against it, nix and jq only. public-export (the export to the
+      # public repository) builds a scratch flake of no inputs: 11 s on the
+      # personal Mac; on Linux it evaluates the fixture's check instead.
+      - name: host-independent suites
+        run: |
+          rc=0
+          for s in host-registry resilience nix-gc one-scheme git-wip erase-readiness session-title fleet agy-profiles fleet-wiring public-tree public-template public-export; do
+            echo "::group::test/$s"
+            if bash "test/$s/run-all.sh"; then echo "PASS $s"; else echo "FAIL $s"; rc=1; fi
+            echo "::endgroup::"
+          done
+          exit "$rc"

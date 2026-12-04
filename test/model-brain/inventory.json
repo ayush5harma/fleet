@@ -1,0 +1,19 @@
+{"collected_at": 1, "tools": {
+  "claude": {"available": true, "models": [
+    {"id": "fable", "family": "fable", "tier": "frontier"}, {"id": "opus", "family": "opus", "tier": "large"},
+    {"id": "sonnet", "family": "sonnet", "tier": "large"}, {"id": "haiku", "family": "haiku", "tier": "medium"}]},
+  "fm": {"available": false, "models": []},
+  "agy": {"available": true, "models": [
+    {"id": "gemini-4-neon-high", "family": "gemini-4-neon", "effort": "high", "tier": "frontier"},
+    {"id": "gemini-4-neon-medium", "family": "gemini-4-neon", "effort": "medium", "tier": "frontier"},
+    {"id": "gemini-4-neon-low", "family": "gemini-4-neon", "effort": "low", "tier": "frontier"},
+    {"id": "gemini-4-carbon-high", "family": "gemini-4-carbon", "effort": "high", "tier": "frontier"},
+    {"id": "gemini-4-carbon-medium", "family": "gemini-4-carbon", "effort": "medium", "tier": "frontier"},
+    {"id": "gemini-4-carbon-low", "family": "gemini-4-carbon", "effort": "low", "tier": "frontier"},
+    {"id": "gemini-4-argon-high", "family": "gemini-4-argon", "effort": "high", "tier": "large"},
+    {"id": "gemini-4-argon-medium", "family": "gemini-4-argon", "effort": "medium", "tier": "large"},
+    {"id": "gemini-4-argon-low", "family": "gemini-4-argon", "effort": "low", "tier": "large"}]},
+  "codex": {"available": true, "models": [
+    {"id": "gpt-6-luna", "family": "gpt-6-luna", "efforts": ["low", "medium", "high"], "default_effort": "medium", "tier": "small"},
+    {"id": "gpt-5.6-terra", "family": "gpt-5-6-terra", "efforts": ["low", "medium", "high"], "default_effort": "medium", "tier": "unranked"},
+    {"id": "gpt-5.6-luna", "family": "gpt-5-6-luna", "efforts": ["low", "medium", "high"], "default_effort": "medium", "tier": "unranked"}]}}}

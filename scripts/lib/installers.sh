@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+# Shared helpers for the installer pipeline (fetch-installers.sh downloads,
+# install-apps.sh installs). Source via:
+#   . "$(dirname "$0")/lib/installers.sh"
+# (same resolution precedent as scripts/lib/secrets.sh — see its header.)
+
+# rec_path <dest>: the record file path under $INSTALLED_DIR for a manifest
+# dest (e.g. "common/Rockxy.dmg"), with the "/" escaped so the record stays a
+# flat file. Both fetch-installers.sh (deciding what's already installed)
+# and install-apps.sh (writing the record) key off the same path.
+rec_path() { printf '%s/%s\n' "$INSTALLED_DIR" "${1//\//__}"; }
+
+stage_vendor_payload() {
+  local app_path="$1" stage="$2"
+  "${INSTALLER_PREFIX[@]}" /usr/bin/ditto "$app_path" "$stage/$(basename "$app_path")"
+}
+
+# merge_manifest_layers: one manifest out of the three places an app can be
+# declared, written to a temp copy that MANIFEST is then pointed at;
+# MERGED_MANIFEST names the temp file for the caller's EXIT trap. With nothing
+# to fold, MANIFEST is left alone and MERGED_MANIFEST stays empty.
+#
+# 1. $MANIFEST itself: what every Mac gets ("common/<File>"), and the shared
+#    half of "unmanaged".
+# 2. hosts/<host>/app-sources.json beside it, one per Mac that has apps of its
+#    own (2026-12-03): {"apps": {"<File>": {...}}, "unmanaged": {...}}. Its
+#    apps are folded in as "<host>/<File>" and its unmanaged block as
+#    unmanaged.<host>, which is the shape every reader below already filters
+#    by host. EVERY host's file is folded, not only this Mac's, so the cache
+#    cleanup in fetch-installers still learns the other hosts' folder names.
+#    - A host file that is not that shape FAILS (return 1; both callers exit).
+#      Reading it as "no entries" would make each app it declares look
+#      unmanaged, and a host in mode "uninstall" would trash them.
+#    - A key declared twice (in the root as "<host>/<File>" and in the host
+#      file, or unmanaged.<host> in both) fails too: neither should silently
+#      win. A root that lists a host's apps itself, with no host file, keeps
+#      working.
+#    - "common" is the shared folder's name, so a host folder called that is
+#      refused.
+# 3. app-sources.custom.json beside it, the owner's self-hosted sources. No
+#    custom file, or one that is not {"apps": {<key>: {...}}}, changes
+#    nothing (the latter with a warning; a custom file can only add or
+#    repoint, so ignoring it removes no curated app).
+#   Of the custom file:
+#   - Only .apps is read: a top-level "unmanaged" in the custom file is
+#     ignored, so a custom file can add an app but never widen what the
+#     reconcile may remove. .[0] + {...} keeps the curated file's other keys.
+#   - A key that repeats a curated one is merged FIELD BY FIELD onto it (jq
+#     `*`; a whole-entry replacement before 2026-09-10, which made a one-url
+#     override drop produces/run/uninstall). {"url": ...} alone repoints an
+#     app; a null field removes the curated one.
+#   - A custom entry that gives a url without naming a resolver is fetched
+#     direct, whatever resolver the curated entry used: an appcast or github
+#     entry would otherwise keep its resolver and ignore the url. One with a
+#     path and no url is taken from that file (resolver file); a url beside
+#     it wins.
+#   - An EMPTY STRING url/path/sha256 is a PLACEHOLDER, not a value
+#     (2026-09-12): the field is dropped before both of the rules above, so
+#     `"common/MyTool.zip": { "path": "" }` leaves a curated entry in force
+#     until someone fills it in. Without this the resolver rule turned the
+#     empty path into resolver "file" and every switch failed the entry with
+#     "no such file" -- which is exactly the shape a placeholder committed for
+#     a human to complete has. Only the empty STRING is stripped: an explicit
+#     null keeps its documented meaning of removing the curated field (jq's *
+#     sets it to null, and every reader spells the field `// ""`).
+merge_manifest_layers() {
+  local dir custom host_file host merged="" tmp msg
+  dir="$(dirname "$MANIFEST")"
+  custom="$dir/app-sources.custom.json"
+
+  for host_file in "$dir"/hosts/*/app-sources.json; do
+    [ -f "$host_file" ] || continue          # an unmatched glob stays literal
+    host="$(basename "$(dirname "$host_file")")"
+    if [ "$host" = common ]; then
+      echo "ERROR: $host_file: a host cannot be named common (that is the shared folder)" >&2
+      rm -f "$merged"; return 1
+    fi
+    # Exactly one JSON value, and no key but these three: a typo such as
+    # "app" would otherwise fold as "this host declares no apps".
+    if ! jq -e -s '
+        length == 1 and (.[0]
+          | type == "object"
+          and (keys - ["_comment", "apps", "unmanaged"] == [])
+          and (if has("apps") then .apps | type == "object" and all(.[]; type == "object") else true end)
+          and (if has("unmanaged") then .unmanaged | type == "object" else true end))' "$host_file" >/dev/null 2>&1; then
+      echo "ERROR: $host_file is not a host manifest (one object with \"apps\": {<File>: {...}}, \"unmanaged\": {...} and \"_comment\", nothing else) -- refusing to continue: its apps would read as unmanaged" >&2
+      rm -f "$merged"; return 1
+    fi
+    if ! jq -e '(.apps // {}) | all(keys[]; contains("/") | not)' "$host_file" >/dev/null 2>&1; then
+      echo "ERROR: $host_file: a key is the file name alone (\"App.dmg\"), the folder is the host" >&2
+      rm -f "$merged"; return 1
+    fi
+    tmp=$(mktemp) || { rm -f "$merged"; return 1; }
+    # error() carries the repeated key out as jq's message, captured from
+    # stderr: a second temp file beside $tmp would have a guessable name, and
+    # install-apps runs as root.
+    if ! msg=$(jq -s --arg h "$host" '
+        .[0] as $root | .[1] as $host
+        | ($host.apps // {} | with_entries(.key = $h + "/" + .key)) as $apps
+        | ([$apps | keys[] | select(. as $k | $root.apps | has($k))]) as $twice
+        | if ($twice | length) > 0 then error("declared twice: " + ($twice | join(", ")))
+          elif ($host | has("unmanaged")) and (($root.unmanaged // {}) | has($h))
+            then error("unmanaged." + $h + " is declared twice")
+          else . end
+        | $root
+        | .apps += $apps
+        | if ($host | has("unmanaged")) then .unmanaged[$h] = $host.unmanaged else . end
+      ' "${merged:-$MANIFEST}" "$host_file" 2>&1 >"$tmp"); then
+      echo "ERROR: $host_file and the manifest beside hosts/: $(printf '%s\n' "$msg" | sed -e 's/^jq: error (at [^)]*): //' | head -1)" >&2
+      rm -f "$tmp" "$merged"; return 1
+    fi
+    rm -f "$merged"
+    merged="$tmp"
+  done
+
+  if [ -f "$custom" ]; then
+    if ! jq -e '.apps | type == "object" and all(.[]; type == "object")' "$custom" >/dev/null 2>&1; then
+      echo "WARNING: $custom is not a manifest ({\"apps\": {<key>: {...}}}) — ignoring it" >&2
+    else
+      tmp=$(mktemp) || { rm -f "$merged"; return 1; }
+      jq -s '
+        (.[1].apps | with_entries(.value |=
+          (reduce ("url", "path", "sha256") as $k (.;
+             if .[$k] == "" then del(.[$k]) else . end)
+           | if (.resolver // "") != "" then .
+             elif (.url // "") != "" then . + {resolver: "direct"}
+             elif (.path // "") != "" then . + {resolver: "file"}
+             else . end)))
+        as $custom
+        | .[0] + { apps: (.[0].apps * $custom) }
+      ' "${merged:-$MANIFEST}" "$custom" > "$tmp" || { rm -f "$tmp" "$merged"; return 1; }
+      rm -f "$merged"
+      merged="$tmp"
+    fi
+  fi
+
+  [ -n "$merged" ] || return 0
+  # Read by the caller's EXIT trap, which removes the temp file.
+  # shellcheck disable=SC2034
+  MERGED_MANIFEST="$merged"
+  MANIFEST="$merged"
+}
+
+# curl_retry <max-time> [curl-args...]: HTTPS-only curl with up to 4 attempts
+# and a 2s backoff — an unattended run fails closed rather than silently
+# fetching over http, and retries the "SSL_read: unexpected eof" mid-transfer
+# drop that curl's own --retry does not reliably catch inside a redirect
+# chain. <max-time> bounds a CONNECTED-but-stalled transfer (an Xcode xip is
+# ~2 GB, so fetch-installers.sh passes a generous ceiling; tools-update.sh's
+# installs are far smaller); --connect-timeout alone only covers the
+# handshake. The retry notice is indented with $CURL_RETRY_INDENT (default
+# two spaces) so it matches each caller's own nested message style.
+# A 4xx other than 408/429 is not retried: it answers the same 2 s later, and
+# the 22 Oct switch spent ~40 s on five installers asking the GitHub API four
+# times each for one rate-limit 403 (#207). curl's message still reaches stderr.
+curl_retry() {
+  local max_time="$1"; shift
+  local indent="${CURL_RETRY_INDENT:-  }"
+  local attempt=1 rc err
+  err=$(mktemp "${TMPDIR:-/tmp}/curl-retry.XXXXXX") || err=/dev/null
+  while true; do
+    curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 \
+      --max-time "$max_time" --speed-limit 1024 --speed-time 60 "$@" 2>"$err"; rc=$?
+    [ "$err" = /dev/null ] || cat "$err" >&2
+    [ "$rc" -eq 0 ] && break
+    grep -q 'returned error: 4[0-9][0-9]' "$err" && ! grep -qE 'returned error: (408|429)' "$err" && break
+    [ "$attempt" -ge 4 ] && break
+    echo "${indent}download attempt $attempt failed; retrying in 2s..." >&2
+    attempt=$((attempt + 1))
+    sleep 2
+  done
+  [ "$err" = /dev/null ] || rm -f "$err"
+  [ "$rc" -eq 0 ]
+}
+
+# download_parallel <max-time> <https-url> <output-file>: a local 32 MiB
+# range-server check on 2026-09-23 observed seven starts and an identical SHA.
+# aria2 can use up to 16 HTTPS connections; curl retries when range support or
+# aria2 itself is absent. Callers verify before replacing an installed file.
+download_parallel() {
+  local max_time=$1 url=$2 output=$3 dir name
+  case "$url" in https://*) ;; *) echo "download requires HTTPS: $url" >&2; return 1 ;; esac
+  dir=$(dirname "$output")
+  name=$(basename "$output")
+  if command -v aria2c >/dev/null 2>&1; then
+    if aria2c --no-conf=true --check-certificate=true --max-connection-per-server=16 \
+        --split=16 --min-split-size=4M --file-allocation=none \
+        --auto-file-renaming=false --allow-overwrite=true --max-tries=4 \
+        --connect-timeout=15 --timeout=60 --stop="$max_time" \
+        --dir="$dir" --out="$name" --quiet=true "$url"; then
+      [ -s "$output" ] && return 0
+    fi
+    rm -f "$output" "$output.aria2"
+  fi
+  curl_retry "$max_time" "$url" -o "$output"
+}

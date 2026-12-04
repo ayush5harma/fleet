@@ -1,0 +1,138 @@
+@nix {"action":"msg","level":4,"msg":"Nix (Determinate Nix 3.23.2) 2.35.3","sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"msg","level":4,"msg":"evaluating file '«nix-internal»/derivation-internal.nix'","sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"start","id":361352778481664,"level":4,"name":"EvaluateFlakeDerivationOutput","parent":0,"payload":{"nix.installable":"git+file:///private/tmp/fixture#darwinConfigurations.testhost.system"},"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","text":"evaluating derivation 'git+file:///private/tmp/fixture#darwinConfigurations.testhost.system'","type":10113}
+@nix {"action":"msg","level":1,"msg":"\u001b[35;1mwarning:\u001b[0m Git tree '/private/tmp/fixture' has uncommitted changes","sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"msg","level":4,"msg":"evaluating file '/private/tmp/fixture/flake.nix'","sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"msg","level":4,"msg":"evaluating file '/private/tmp/fixture/flake.nix'","sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"msg","level":4,"msg":"evaluating file '«builtin-flake-schemas»/flake.nix'","sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"msg","level":4,"msg":"evaluating file '«flakes-internal»/call-flake.nix'","sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"stop","id":361352778481664,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"start","id":361352778481665,"level":4,"name":"BuildInstallables","parent":0,"payload":{},"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","text":"","type":10113}
+@nix {"action":"start","id":361369958350848,"level":6,"parent":0,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","text":"querying info about missing paths","type":10113}
+@nix {"action":"start","fields":["/nix/store/qvgac68m42w54r55nb144iaygn220kg9-fake-system-1","https://install.determinate.systems"],"id":361369958350849,"level":4,"parent":361369958350848,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","text":"querying info about '/nix/store/qvgac68m42w54r55nb144iaygn220kg9-fake-system-1' on 'https://install.determinate.systems'","type":109}
+@nix {"action":"start","fields":["https://install.determinate.systems/qvgac68m42w54r55nb144iaygn220kg9.narinfo"],"id":361369958350850,"level":4,"parent":361369958350849,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","text":"downloading 'https://install.determinate.systems/qvgac68m42w54r55nb144iaygn220kg9.narinfo'","type":101}
+@nix {"action":"start","id":361369958350851,"level":6,"parent":361369958350850,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","text":"","type":10113}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350850,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350850,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350850,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350850,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350850,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350850,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350850,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350850,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350850,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350850,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350850,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350850,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350850,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350850,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[32,32,0,0],"id":361369958350850,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[32,32,0,0],"id":361369958350850,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[32,32,0,0],"id":361369958350850,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"stop","id":361369958350851,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"stop","id":361369958350849,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"stop","id":361369958350850,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"start","fields":["/nix/store/qvgac68m42w54r55nb144iaygn220kg9-fake-system-1","https://cache.nixos.org"],"id":361369958350852,"level":4,"parent":361369958350848,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","text":"querying info about '/nix/store/qvgac68m42w54r55nb144iaygn220kg9-fake-system-1' on 'https://cache.nixos.org'","type":109}
+@nix {"action":"start","fields":["https://cache.nixos.org/qvgac68m42w54r55nb144iaygn220kg9.narinfo"],"id":361369958350853,"level":4,"parent":361369958350852,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","text":"downloading 'https://cache.nixos.org/qvgac68m42w54r55nb144iaygn220kg9.narinfo'","type":101}
+@nix {"action":"start","id":361369958350854,"level":6,"parent":361369958350853,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","text":"","type":10113}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350853,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350853,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350853,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350853,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350853,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350853,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350853,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350853,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350853,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350853,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350853,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350853,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,3,0,0],"id":361369958350853,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,3,0,0],"id":361369958350853,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[3,3,0,0],"id":361369958350853,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[3,3,0,0],"id":361369958350853,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[3,3,0,0],"id":361369958350853,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"stop","id":361369958350854,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"stop","id":361369958350852,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"stop","id":361369958350853,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"start","fields":["/nix/store/qvgac68m42w54r55nb144iaygn220kg9-fake-system-1","https://devenv.cachix.org"],"id":361369958350855,"level":4,"parent":361369958350848,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","text":"querying info about '/nix/store/qvgac68m42w54r55nb144iaygn220kg9-fake-system-1' on 'https://devenv.cachix.org'","type":109}
+@nix {"action":"start","fields":["https://devenv.cachix.org/qvgac68m42w54r55nb144iaygn220kg9.narinfo"],"id":361369958350856,"level":4,"parent":361369958350855,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","text":"downloading 'https://devenv.cachix.org/qvgac68m42w54r55nb144iaygn220kg9.narinfo'","type":101}
+@nix {"action":"start","id":361369958350857,"level":6,"parent":361369958350856,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","text":"","type":10113}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350856,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350856,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350856,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350856,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350856,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350856,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350856,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350856,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350856,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350856,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350856,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350856,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350856,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350856,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[15,0,0,0],"id":361369958350856,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[15,0,0,0],"id":361369958350856,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[15,0,0,0],"id":361369958350856,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"stop","id":361369958350857,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"stop","id":361369958350855,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"stop","id":361369958350856,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"start","fields":["/nix/store/qvgac68m42w54r55nb144iaygn220kg9-fake-system-1","https://nix-community.cachix.org"],"id":361369958350858,"level":4,"parent":361369958350848,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","text":"querying info about '/nix/store/qvgac68m42w54r55nb144iaygn220kg9-fake-system-1' on 'https://nix-community.cachix.org'","type":109}
+@nix {"action":"start","fields":["https://nix-community.cachix.org/qvgac68m42w54r55nb144iaygn220kg9.narinfo"],"id":361369958350859,"level":4,"parent":361369958350858,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","text":"downloading 'https://nix-community.cachix.org/qvgac68m42w54r55nb144iaygn220kg9.narinfo'","type":101}
+@nix {"action":"start","id":361369958350860,"level":6,"parent":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","text":"","type":10113}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[15,0,0,0],"id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[15,0,0,0],"id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[15,0,0,0],"id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"stop","id":361369958350860,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"stop","id":361369958350858,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"stop","id":361369958350859,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"stop","id":361369958350848,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"msg","level":3,"msg":"this derivation will be built:","sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"msg","level":3,"msg":"  /nix/store/s5bgzd7fszhwdxa3s65y7wja0wqnnklh-fake-system-1.drv","sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"start","id":361369958350861,"level":0,"parent":0,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","text":"","type":102}
+@nix {"action":"start","id":361369958350862,"level":0,"parent":361369958350861,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","text":"","type":104}
+@nix {"action":"start","id":361369958350863,"level":0,"parent":361369958350861,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","text":"","type":103}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350862,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350863,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[101,0],"id":361369958350861,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":106}
+@nix {"action":"result","fields":[100,0],"id":361369958350861,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":106}
+@nix {"action":"result","fields":[0,1,0,0],"id":361369958350862,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350863,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[101,0],"id":361369958350861,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":106}
+@nix {"action":"result","fields":[100,0],"id":361369958350861,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":106}
+@nix {"action":"start","id":361369958350864,"level":6,"parent":361369958350863,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","text":"","type":10113}
+@nix {"action":"stop","id":361369958350864,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"start","fields":["/nix/store/s5bgzd7fszhwdxa3s65y7wja0wqnnklh-fake-system-1.drv","",1,1],"id":361369958350865,"level":3,"parent":361369958350862,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","text":"building '/nix/store/s5bgzd7fszhwdxa3s65y7wja0wqnnklh-fake-system-1.drv'","type":105}
+@nix {"action":"result","fields":[0,1,1,0],"id":361369958350862,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350863,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[101,0],"id":361369958350861,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":106}
+@nix {"action":"result","fields":[100,0],"id":361369958350861,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":106}
+@nix {"action":"result","fields":["built-it"],"id":361369958350865,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":101}
+@nix {"action":"result","fields":[1,2,0,0],"id":361369958350862,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[0,0,0,0],"id":361369958350863,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":105}
+@nix {"action":"result","fields":[101,0],"id":361369958350861,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":106}
+@nix {"action":"result","fields":[100,0],"id":361369958350861,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b","type":106}
+@nix {"action":"stop","id":361369958350865,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"stop","id":361369958350863,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"stop","id":361369958350862,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"stop","id":361369958350861,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}
+@nix {"action":"stop","id":361352778481665,"sid":"01a15d1b-8e0b-7356-804e-dd5e1951917b"}

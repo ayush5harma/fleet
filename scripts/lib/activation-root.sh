@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# The root block's own steps, as functions, each ONE step for act_run: it
+# returns non-zero only for a failure worth recording and prints its own
+# detail. Source after lib/activation-steps.sh (whose header explains act_run
+# and the record) and call act_root_begin first. They are here rather than in
+# the Nix string because their decisions (a stamp, a migration) need a test.
+#
+# Their stamps live in the root state dir, not the user's ~/.cache (review
+# F16). A stamp an earlier generation left in the user's cache is read and
+# removed AS THE USER, adopted once if well-formed, then gone.
+
+# Write <file> atomically; the directory is root's own.
+_act_root_write() {  # _act_root_write <file> <content>
+  printf '%s\n' "$2" > "$1.tmp.$$" && mv -f "$1.tmp.$$" "$1" || { rm -f "$1.tmp.$$"; return 1; }
+}
+
+# act_migrate_user_stamp <file> <sha|flag>: move a legacy ~/.cache/system-config
+# stamp into the root state dir. `sha` stamps are adopted only when they hold a
+# 64-hex digest; `flag` stamps by existing. Idempotent.
+act_migrate_user_stamp() {
+  local name="$1" kind="$2" new old val
+  new="$ACT_ROOT_STATE/$name"
+  old="$ACT_USERHOME/.cache/system-config/$name"
+  [ "${ACT_ROOT_STATE_OK:-1}" -eq 1 ] || return 0
+  _act_as_user test -e "$old" || return 0
+  if [ ! -e "$new" ]; then
+    if [ "$kind" = flag ]; then
+      : > "$new"
+    else
+      val="$(_act_as_user cat "$old" 2>/dev/null || true)"
+      if printf '%s' "$val" | grep -Eq '^[0-9a-f]{64}$'; then _act_root_write "$new" "$val"; fi
+    fi
+  fi
+  _act_as_user rm -f "$old" 2>/dev/null || true
+  return 0
+}
+
+# act_nixconf_kickstart: the nix-daemon caches its merged config at start, so a
+# change to ~/.config/nix/nix.conf (home-manager) or /etc/nix/nix.custom.conf
+# (Determinate's module) is invisible until it is re-launched. Hash both
+# against the last APPLIED digest; only a real change kickstarts, and the stamp
+# is written only after the kickstart succeeded so a failure is retried on the
+# next switch. Stays root: `launchctl kickstart system/...` needs it.
+act_nixconf_kickstart() {
+  local stamp="$ACT_ROOT_STATE/nix-conf.sha" new old
+  act_migrate_user_stamp nix-conf.sha sha
+  new="$(shasum -a 256 "$ACT_USERHOME/.config/nix/nix.conf" "${ACT_NIX_CUSTOM_CONF:-/etc/nix/nix.custom.conf}" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
+  old="$(cat "$stamp" 2>/dev/null || echo "")"
+  if [ "$new" = "$old" ]; then return 0; fi
+  echo "  nix.conf changed — kickstarting nix-daemon"
+  if "${ACT_LAUNCHCTL:-launchctl}" kickstart -k system/systems.determinate.nix-daemon; then
+    if [ "${ACT_ROOT_STATE_OK:-1}" -eq 1 ]; then _act_root_write "$stamp" "$new" || true; fi
+    return 0
+  fi
+  echo "    WARNING: kickstart failed — restart manually if needed (retried next switch)"
+  return 1
+}
+
+# Run a command in the user's GUI session as the user (the Settings pane).
+_act_gui_as_user() {
+  if [ -n "${ACT_GUI_AS_USER:-}" ]; then
+    # shellcheck disable=SC2086 # a command prefix, split on purpose
+    $ACT_GUI_AS_USER "$@"
+  else
+    launchctl asuser "$(id -u "$ACT_USER")" sudo -u "$ACT_USER" "$@"
+  fi
+}
+
+# act_fda_check: Full Disk Access is a per-app TCC grant several later steps
+# need, and macOS allows no programmatic grant -- so detect it (a read of a
+# TCC-gated file, never the user's TCC database, which macOS 27 moved behind
+# SIP), pop the pane once in the user's session on the first miss, and stay
+# non-interactive. Three states, not two: granted / denied / unknown, and
+# unknown (no probe path on this Mac) takes neither branch. "Once" is the
+# root-owned stamp; granting clears it so a later revoke prompts again.
+# .claude/rules/claude-code.md, "Permissions that survive Claude Code updates",
+# has the measurements behind the probe.
+act_fda_check() {
+  local stamp="$ACT_ROOT_STATE/fda-prompted" state
+  act_migrate_user_stamp fda-prompted flag
+  state="$(_act_as_user /bin/bash -c '
+    for p in "$HOME/Library/Safari/Bookmarks.plist" "$HOME/Library/Messages/chat.db"; do
+      [ -f "$p" ] || continue
+      head -c 1 "$p" >/dev/null 2>&1 && echo granted || echo denied
+      exit 0
+    done
+    if [ -d "$HOME/Library/Mail" ]; then
+      ls "$HOME/Library/Mail" >/dev/null 2>&1 && echo granted || echo denied
+      exit 0
+    fi
+    echo unknown
+  ' 2>/dev/null)"
+  if [ "$state" = granted ]; then
+    echo "  Full Disk Access: granted"
+    rm -f "$stamp" 2>/dev/null || true
+  elif [ "$state" = denied ]; then
+    echo "  WARNING: Full Disk Access NOT granted to the terminal/IDE running this."
+    echo "    Several steps need it; grant it then re-run nix-switch:"
+    echo "      System Settings > Privacy & Security > Full Disk Access  (toggle your terminal app)"
+    echo "    One-step shortcut from your shell:  grant-fda"
+    if [ "${ACT_ROOT_STATE_OK:-1}" -eq 1 ] && [ ! -f "$stamp" ]; then
+      if _act_gui_as_user /usr/bin/open \
+           "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles" 2>/dev/null; then
+        echo "    (opened the Full Disk Access pane for you)"
+      fi
+      : > "$stamp" 2>/dev/null || true
+    fi
+  fi
+  return 0
+}
+
+# act_publish_bootstrap <dest> <src>: the repo is PRIVATE, so a fresh machine
+# cannot curl bootstrap.sh from GitHub; iCloud is signed in first and is the
+# trusted channel. As the USER (root-owned files in a FileProvider mount
+# confuse sync). `install -m 0644`, not `cp`: the source is a store file (mode
+# 444) and a cp froze the published copy at its first version (2026-09-05).
+act_publish_bootstrap() {
+  _act_as_user mkdir -p "$(dirname "$1")" 2>/dev/null || true
+  if ! _act_as_user install -m 0644 "$2" "$1" 2>/dev/null; then
+    echo "  NOTE: could not publish bootstrap.sh to iCloud (mount not ready?)"
+    return 1
+  fi
+}

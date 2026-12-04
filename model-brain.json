@@ -1,0 +1,98 @@
+{
+  "_comment": [
+    "The ONE declaration of which model each agentic CLI thinks with (its",
+    "brain) and which lower models it hands bounded work to (its tiers).",
+    "scripts/model-brain.sh resolves it; nothing else names these models.",
+    "",
+    "NO MODEL ID IS SPELLED HERE (2026-11-30, .claude/rules/fleet.md rule 1).",
+    "Claude entries are family ALIASES (fable, opus, sonnet, haiku), which",
+    "follow the newest model of their family; the resolver probes the alias and",
+    "keeps the id the answer names. Codex and agy entries are SELECTORS:",
+    "{\"role\": \"think\"} stands for the candidates `fleet rank show --tool <cli>`",
+    "lists for that role, in order, from the inventory of what the CLI offers",
+    "now and the dated seed in fleet-ranking.seed.json. An entry may still carry",
+    "a literal {\"model\": \"<id>\"}: that is a pin, kept when `fleet` cannot",
+    "answer and honoured as written. With no pin and no answer a provider has no",
+    "brain, and every consumer then keeps the model it already has (codex-toml",
+    "writes the file without model keys, the agy merge skips `model`, the",
+    "claude overlay merges none).",
+    "",
+    "brain: best first. 'Automatic' means the resolver takes the FIRST",
+    "candidate that is available on this host and account and hands the rest",
+    "that are available to the client as its fallback. How availability is",
+    "decided differs per provider and is stated in the resolver: Claude by a",
+    "one-turn probe that must report the requested id in modelUsage (an",
+    "unknown id silently answers on the settings fallbackModel with exit 0,",
+    "measured 2026-09-26 on 2.1.283, so exit status proves nothing); Codex",
+    "from its on-disk catalog ~/.codex/models_cache.json (listed, and not past",
+    "upgrade.retirement_at); agy from its CLI logs, because 1.2.11 keeps no",
+    "local catalog (it calls fetchAvailableModels after login) but logs every",
+    "remap as 'model alias X resolved to Y'. A catalog that cannot be read",
+    "keeps the first candidate that is not declared retired, and the resolver",
+    "says so.",
+    "",
+    "The Claude order is the owner's (opus, then fable, as the 2026-09-26",
+    "ranking had it); `fleet route` decides per task from the seed instead.",
+    "",
+    "retired: ids the owner or the vendor retired. Skipped whatever a",
+    "catalog says, so a scratch render with no catalog still avoids them.",
+    "",
+    "effort: Claude takes effortLevel globally (the settings floor, xhigh);",
+    "Codex takes model_reasoning_effort; agy 1.2.11 has NO settings key for",
+    "effort -- its JSON tags carry `effort` only in the Anthropic converter",
+    "and a status-line struct -- so an agy brain's effort is part of the",
+    "model slug or label itself or a per-session --effort flag. A selector's",
+    "own `effort` picks the id of that effort where the CLI lists one per",
+    "effort (agy), and the `effort` fields below feed agent-arm.",
+    "",
+    "tiers: explore / implement / review / trivial are agent-arm's roles;",
+    "subagent is the client's default for a spawn that names no model",
+    "(CLAUDE_CODE_SUBAGENT_MODEL, codex default_subagent_model). Claude",
+    "tiers are family aliases, which track the newest model of the family",
+    "by definition and are not probed. The trivial row goes to Apple's",
+    "on-device model through fm-task first (apple.trivial) and to the",
+    "provider's trivial tier on any non-zero exit, as model-routing.md says."
+  ],
+  "claude": {
+    "brain": [
+      { "model": "opus" },
+      { "model": "fable" }
+    ],
+    "retired": [],
+    "tiers": {
+      "explore":   { "model": "sonnet", "effort": "low" },
+      "implement": { "model": "sonnet", "effort": "high" },
+      "review":    { "model": "opus",   "effort": "high" },
+      "trivial":   { "model": "haiku",  "effort": "low" },
+      "subagent":  { "model": "sonnet" }
+    }
+  },
+  "codex": {
+    "brain": [
+      { "role": "think", "effort": "medium" }
+    ],
+    "retired": [],
+    "tiers": {
+      "explore":   { "role": "explore" },
+      "implement": { "role": "implement" },
+      "review":    { "role": "review" },
+      "trivial":   { "role": "trivial" },
+      "subagent":  { "role": "implement", "effort": "medium" }
+    }
+  },
+  "agy": {
+    "brain": [
+      { "role": "think" }
+    ],
+    "retired": [],
+    "tiers": {
+      "explore":   { "role": "explore",   "effort": "low" },
+      "implement": { "role": "implement", "effort": "medium" },
+      "review":    { "role": "review",    "effort": "high" },
+      "trivial":   { "role": "trivial",   "effort": "low" }
+    }
+  },
+  "apple": {
+    "trivial": { "via": "fm-task", "tasks": ["classify", "commit-msg", "summarise"], "fallback": "trivial tier of the calling provider" }
+  }
+}

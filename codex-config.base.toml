@@ -1,0 +1,110 @@
+# The declared floor for the OpenAI Codex CLI (~/.codex/config.toml).
+#
+# This file is the same kind of thing as claude-settings.base.json: the part
+# of the tool's configuration this flake decides.
+# scripts/generate-mcp-config.sh writes it to ~/.codex/config.toml on every
+# switch, followed by a generated [mcp_servers.*] block, and the file is 0600. Edit it HERE; a hand edit of ~/.codex/config.toml is replaced at the
+# next switch.
+#
+# EVERY KEY BELOW WAS VALIDATED AGAINST THE BINARY (codex 0.155.1, 2026-09-21),
+# not against a documentation page, with `codex exec --strict-config`, which
+# refuses an unknown field by name and line. Three keys that reading alone
+# would have put here were rejected by that check and are NOT in this file:
+# `disable_response_storage`, `preferred_auth_method` and
+# `experimental_use_rmcp_client`. Re-run the check after a codex version bump:
+#
+#   codex exec --strict-config --skip-git-repo-check -s read-only "ok"
+#
+# The owner wants the strongest model to make decisions, with bounded search,
+# implementation and review handed to cheaper agents. WHICH models those are is
+# not declared here: model-brain.json ranks them, and generate-mcp-config.sh
+# fills every @model-brain:<key>@ below through `model-brain codex-toml`, which
+# picks the best-ranked model the on-disk catalog (~/.codex/models_cache.json)
+# lists and has not retired (2026-09-26). The strict-config check below still
+# applies to the RENDERED file, not to this template.
+model = "@model-brain:brain@"
+model_reasoning_effort = "@model-brain:effort@"
+model_reasoning_summary = "concise"
+model_verbosity = "low"
+#
+# A claim that stood here is WITHDRAWN (2026-09-21): "the binary carries no
+# model list -- the names come from the server". That came from a `strings`
+# pass over bin/codex, which is a 50 KB LAUNCHER and yields sixteen lines. The
+# real binary is bin/.codex-wrapped at 338 MB and does carry model names
+# (gpt-4.1, gpt-5.1-codex-max, gpt-5.2 and more). The banner reading stands;
+# the inference drawn beside it did not.
+
+# The escalation ladder, as the default posture: the agent writes inside the
+# working tree and eligible requests outside it go to Codex's reviewer agent.
+# This is the closest supported analogue to Claude Code auto mode: auto_review
+# judges a request under on-request; it does not remove the Seatbelt sandbox or
+# grant danger-full-access. Two steps are named below (`codex --profile plan`
+# / `--profile build`) so a session does not have to retype flags.
+#
+# `danger-full-access` appears nowhere in this file and should not be added:
+# it is for an already-isolated, disposable sandbox, and a Mac that holds the
+# owner's iCloud, both Drives and every credential this flake manages is the
+# opposite of that.
+approval_policy = "on-request"
+approvals_reviewer = "auto_review"
+sandbox_mode = "workspace-write"
+
+[sandbox_workspace_write]
+# The sandbox is macOS Seatbelt, so this is the kernel's opinion rather than
+# the model's. No network from inside the sandbox by default: a run that
+# genuinely needs to fetch something is reviewed before the sandbox expands.
+network_access = false
+
+[features]
+# Codex 0.155.1 reports the canonical `hooks` feature stable and enabled by
+# default. Declare it so ordinary invocations load ~/.codex/hooks.json; the
+# codex module owns its merged lifecycle hooks (2026-09-23).
+hooks = true
+
+[agents]
+# A spawn with no named model uses the ranking's subagent tier (Terra today),
+# rather than silently inheriting the brain's cost. The task-specific fleet agents under ~/.codex/agents choose
+# Luna or Sol when the work warrants it. Three concurrent children bound quota
+# use while leaving room for independent exploration, implementation and review.
+default_subagent_model = "@model-brain:subagent@"
+default_subagent_reasoning_effort = "@model-brain:subagent.effort@"
+max_concurrent_threads_per_session = 3
+
+[tui]
+# The owner wants every agent CLI to show which model is working and how far
+# through its plan it is (2026-09-27). Codex 0.157.1 has NO custom status
+# line command: `/statusline` only picks among built-in items, so a drawn bar
+# like Claude's and agy's is impossible here. These are the closest built-ins,
+# ids read from the 0.157.1 binary's own item table and descriptions:
+# model-with-reasoning "Current model name with reasoning level",
+# task-progress "Latest task progress from update_plan" (drawn "Tasks 2/5",
+# which is why the shared agent rule asks Codex to keep update_plan current),
+# context-remaining, context-window-size "Total context window size in
+# tokens", thread-title and git-branch. `/statusline` in the TUI writes this
+# same key, and the next switch puts this list back. agent-board draws the
+# bar itself from the rollout. The list is a runtime choice, not a parse
+# error: an id this build did not know would be reported by the TUI, not by
+# `--strict-config`.
+status_line = ["model-with-reasoning", "task-progress", "context-remaining", "context-window-size", "thread-title", "git-branch"]
+
+[analytics]
+# Client-side usage analytics OFF. `[analytics] enabled` is the real key and
+# the bare `analytics = false` is not: the binary answers that one with
+# "invalid type: boolean `false`, expected struct AnalyticsConfigToml", which
+# is how this was settled (2026-09-20). This is a DIFFERENT switch from
+# response/content retention, which is an account-level OpenAI setting no CLI
+# key grants.
+enabled = false
+
+[profiles.plan]
+# Exploring and planning: read the tree, run nothing that writes, never stop
+# to ask -- there is nothing to approve when nothing can be written.
+approval_policy = "never"
+sandbox_mode = "read-only"
+
+[profiles.build]
+# Implementing: write inside the working tree, with eligible requests reviewed
+# automatically. Same as the top-level default, named for explicit launches.
+approval_policy = "on-request"
+approvals_reviewer = "auto_review"
+sandbox_mode = "workspace-write"

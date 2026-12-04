@@ -1,0 +1,78 @@
+{
+  "_comment": [
+    "Dated benchmark numbers, not configuration (owner's decision 2026-11-30).",
+    "`fleet rank` matches each entry to the inventory by normalised family",
+    "name (lower case, every run of other characters becomes one hyphen, a",
+    "leading `claude-` dropped), so a rename on the vendor's side costs an",
+    "entry its match and nothing else: the model is then listed as unranked,",
+    "beside the nearest scored model of its family. Claude aliases (fable,",
+    "opus, sonnet, haiku) follow the newest version of their family.",
+    "",
+    "scale: the range a source's numbers are read on, so one margin or floor in",
+    "fleet-roles.json means the same on every source. Artificial Analysis and",
+    "Terminal-Bench are percentages; LMArena is an Elo rating, and 1500 to 1900",
+    "is the range its WebDev board has covered for the models listed here.",
+    "",
+    "kind: `model` means the score belongs to the model alone; `tool+model`",
+    "means it belongs to a tool running a model, so the same model scores",
+    "differently under Claude Code, agy and Codex.",
+    "",
+    "Refresh by editing this file. `fleet rank refresh` adds local run records",
+    "on top; no network fetcher exists, because none of the three sources",
+    "documents a machine-readable endpoint."
+  ],
+  "date": "2026-11-30",
+  "sources": {
+    "aa_index": {
+      "name": "Artificial Analysis Intelligence Index",
+      "kind": "model",
+      "scale": [0, 100],
+      "date": "2026-11-30",
+      "entries": [
+        { "model": "Fable 5.2", "score": 65 },
+        { "model": "Gemini 4 Neon", "score": 62 },
+        { "model": "Gemini 4 Carbon", "score": 60 },
+        { "model": "Opus 5.5", "score": 59 },
+        { "model": "Sonnet 5.5", "score": 55 },
+        { "model": "Gemini 4 Hydrogen", "score": 54 },
+        { "model": "Gemini 4 Argon", "score": 51 },
+        { "model": "Haiku 5.5", "score": 37 },
+        { "model": "GPT-6 Luna", "score": 28 },
+        { "model": "GPT-OSS 120B", "score": 4 }
+      ]
+    },
+    "terminal_bench": {
+      "name": "Terminal-Bench 4.1",
+      "kind": "tool+model",
+      "scale": [0, 100],
+      "date": "2026-11-30",
+      "entries": [
+        { "tool": "claude", "model": "Fable 5.2", "score": 65.8 },
+        { "tool": "claude", "model": "Opus 5.5", "score": 65.8 },
+        { "tool": "agy", "model": "Gemini 4 Carbon", "score": 64.5 },
+        { "tool": "claude", "model": "Sonnet 5.5", "score": 63.9 },
+        { "tool": "agy", "model": "Gemini 4 Neon", "score": 61.2 },
+        { "tool": "agy", "model": "Gemini 4 Hydrogen", "score": 56.4 },
+        { "tool": "agy", "model": "Gemini 4 Argon", "score": 55.5 },
+        { "tool": "claude", "model": "Haiku 5.5", "score": 40.0 },
+        { "tool": "codex", "model": "GPT-5.6 Terra", "score": 21.5 },
+        { "tool": "codex", "model": "GPT-5.6 Luna", "score": 17.6 },
+        { "tool": "codex", "model": "GPT-6 Luna", "score": 15.2 }
+      ]
+    },
+    "lmarena_webdev": {
+      "name": "LMArena WebDev",
+      "kind": "model",
+      "scale": [1500, 1900],
+      "date": "2026-11-30",
+      "entries": [
+        { "model": "Fable 5.2", "score": 1822 },
+        { "model": "Opus 5.5", "score": 1820 },
+        { "model": "Sonnet 5.5", "score": 1773 },
+        { "model": "Gemini 4 Carbon", "score": 1769 },
+        { "model": "Gemini 4 Neon", "score": 1765 },
+        { "model": "Gemini 4 Hydrogen", "score": 1701 }
+      ]
+    }
+  }
+}

@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+# Bootstrap secrets.env.age and the age identity key.
+#
+# Idempotent — safe to run multiple times. On a fresh Mac with iCloud signed in:
+#   - if age-key.txt is already in iCloud Drive, reuse it
+#   - if secrets.env.age is already in iCloud Drive, reuse it
+#   - otherwise, generate a new key and seed an encrypted file
+#
+# Reads any existing values from macOS Keychain (legacy locations) and from
+# secrets.env.example to seed the encrypted file. Plaintext is held only in
+# /private/tmp and shredded on exit.
+#
+# Run:  bash scripts/secrets-init.sh
+
+set -uo pipefail
+
+_LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
+[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+# shellcheck disable=SC1091
+. "$_LIBDIR/paths.sh"
+unset _LIBDIR
+
+sc_seed_path
+
+ICLOUD="$HOME/Library/Mobile Documents/com~apple~CloudDocs"
+# The key lives in the iCloud tree's machine-owned area since 2026-09-19
+# (Documents/[90] System); the retired iCloud-root path is still REUSED when
+# it is what this Mac has, so a repo init before that Mac's migrating switch
+# never mints a second identity. New key -> new path, always.
+SYSTEM_DIR="${SC_ICLOUD_SYSTEM:-$ICLOUD/Documents/[90] System}"
+KEY_FILE="${SC_AGE_KEY:-$SYSTEM_DIR/age-key.txt}"
+[ -f "$KEY_FILE" ] || { [ -f "$ICLOUD/age-key.txt" ] && KEY_FILE="$ICLOUD/age-key.txt"; }
+# Repo location: the ~/Github/system-config clone on both hosts (private
+# GitHub remote). Until 2026-09-19 this still defaulted to the retired
+# <iCloud>/Configuration/system-config copy and only then probed the clone,
+# so on a Mac with no clone it seeded secrets into a folder nothing reads.
+# The key stays in iCloud on BOTH hosts — a different service from the
+# ciphertext.
+REPO_DIR="${SC_SYSTEM_REPO:-$HOME/Github/system-config}"
+SECRETS_ENC="$REPO_DIR/secrets.env.age"
+SECRETS_EXAMPLE="$REPO_DIR/secrets.env.example"
+PLAIN="/private/tmp/secrets-init.$$"
+
+cleanup() {
+  if [ -f "$PLAIN" ]; then
+    /bin/rm -P "$PLAIN" 2>/dev/null || rm -f "$PLAIN"
+  fi
+}
+trap cleanup EXIT INT TERM
+
+if ! command -v age >/dev/null 2>&1; then
+  echo "ERROR: age not found in PATH. Install via nix or: nix-shell -p age" >&2
+  exit 1
+fi
+
+# ── Key ──────────────────────────────────────────────────────────────────────
+if [ ! -f "$KEY_FILE" ]; then
+  mkdir -p "$(dirname "$KEY_FILE")"
+  echo "Generating age identity key → $KEY_FILE"
+  umask 077
+  age-keygen -o "$KEY_FILE"
+  chmod 600 "$KEY_FILE"
+  echo "  Key generated. iCloud Drive will sync it to other Macs on this Apple ID."
+  echo "  Do NOT commit it. Do NOT move it out of iCloud Drive."
+else
+  echo "Reusing existing age key: $KEY_FILE"
+  chmod 600 "$KEY_FILE" 2>/dev/null || true
+fi
+
+PUBLIC_KEY=$(age-keygen -y "$KEY_FILE")
+echo "Public recipient: $PUBLIC_KEY"
+
+# ── Seed plaintext from existing sources ─────────────────────────────────────
+umask 077
+MIGRATE_LEGACY=0
+if [ -f "$SECRETS_ENC" ]; then
+  echo "Existing $SECRETS_ENC found — decrypting to use as base..."
+  age --decrypt --identity "$KEY_FILE" -o "$PLAIN" "$SECRETS_ENC"
+  MIGRATE_LEGACY=1   # may contain old printf %q quoting; normalized below
+elif [ -f "$SECRETS_EXAMPLE" ]; then
+  cp "$SECRETS_EXAMPLE" "$PLAIN"
+else
+  : > "$PLAIN"
+fi
+
+# Helper: read from Keychain (silently empty on miss)
+kc() { security find-generic-password -s "$1" -a "$2" -w 2>/dev/null || echo ""; }
+
+# Helper: set or update KEY=VALUE in $PLAIN (preserves position, blanks, comments)
+# Values are stored LITERALLY (dotenv style) — no printf %q. The loader
+# (scripts/lib/secrets.sh) reads them verbatim and never evals, so quoting is
+# neither needed nor wanted. The value is passed to awk via the environment
+# (ENVIRON), not -v, because awk's -v processes C backslash escapes and would
+# mangle a value containing a literal backslash; ENVIRON is byte-exact.
+upsert() {
+  local var="$1" val="$2"
+  # Keep values single-line — the parser is line-oriented. base64 callers
+  # already strip newlines; this is a belt-and-braces guard.
+  val="${val//$'\n'/}"
+  local tmp; tmp=$(mktemp "/private/tmp/secrets-upsert.$$.XXXXXX")
+  if [ -f "$PLAIN" ]; then
+    # `val` goes through the environment (ENVIRON) rather than -v so awk never
+    # interprets backslashes in the secret; the key is safe as -v.
+    val="$val" awk -v k="$var" '
+      $0 ~ ("^(export[ \t]+)?" k "=") { print k "=" ENVIRON["val"]; seen=1; next }
+      { print }
+      END { if (!seen) print k "=" ENVIRON["val"] }
+    ' "$PLAIN" > "$tmp"
+  else
+    printf '%s=%s\n' "$var" "$val" > "$tmp"
+  fi
+  mv "$tmp" "$PLAIN"
+}
+
+# One-time migration: files written before the loader dropped eval stored values
+# printf %q-quoted (e.g. a password "p w" as `p\ w`). Rewrite every value to its
+# literal form so the eval-free loader reads it correctly.
+#
+# Two guarantees (this used to eval each value, which re-mangled — or worse,
+# EXECUTED $(...) inside — already-literal values on every re-run):
+#   1. NO eval, ever: the two shapes printf %q emits ($'...' ANSI-C quoting,
+#      backslash-escaping) are decoded structurally. Nothing here can execute
+#      value content.
+#   2. Truly one-time: a normalized file gets a format-marker comment as its
+#      first line and is never transformed again. The marker lives IN the file,
+#      so it travels with secrets.env.age to the other Mac — re-running
+#      secrets-init anywhere is a real no-op.
+FORMAT_MARKER='# secrets-format: literal-v2 (values are verbatim; loader never evals)'
+decode_q() {
+  local v="$1"
+  case "$v" in
+    \$\'*\')
+      v="${v#\$\'}"; v="${v%\'}"
+      v="${v//\\\'/\'}"
+      v="$(printf '%b' "$v")"
+      ;;
+    *\\*)
+      v="$(printf '%s' "$v" | sed -E 's/\\(.)/\1/g')"
+      ;;
+  esac
+  printf '%s' "$v"
+}
+normalize_plain() {
+  [ -f "$PLAIN" ] || return 0
+  head -n 1 "$PLAIN" 2>/dev/null | grep -qF 'secrets-format: literal-v2' && return 0
+  local tmp; tmp=$(mktemp "/private/tmp/secrets-normalize.$$.XXXXXX")
+  printf '%s\n' "$FORMAT_MARKER" > "$tmp"
+  local line key val decoded
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      ''|'#'*) printf '%s\n' "$line" >> "$tmp"; continue ;;
+    esac
+    case "$line" in
+      [A-Za-z_]*=*) ;;
+      *) printf '%s\n' "$line" >> "$tmp"; continue ;;
+    esac
+    key="${line%%=*}"; val="${line#*=}"
+    case "$key" in *[!A-Za-z0-9_]*) printf '%s\n' "$line" >> "$tmp"; continue ;; esac
+    decoded="$(decode_q "$val")"
+    decoded="${decoded//$'\n'/}"
+    printf '%s=%s\n' "$key" "$decoded" >> "$tmp"
+  done < "$PLAIN"
+  mv "$tmp" "$PLAIN"
+}
+
+# Normalize legacy %q-quoted content to literal BEFORE any raw upsert runs (a
+# raw value with spaces/$ must not be fed back through the decoder). Marker-
+# gated no-op for files already migrated.
+if [ "$MIGRATE_LEGACY" -eq 1 ]; then
+  normalize_plain
+fi
+
+# ── Load any pre-existing Keychain values into the new file ──────────────────
+echo ""
+echo "Importing values from macOS Keychain (where present)..."
+declare -a found_vars=()
+
+import_kc() {
+  local var="$1" service="$2" account="$3"
+  local v; v=$(kc "$service" "$account")
+  if [ -n "$v" ]; then
+    upsert "$var" "$v"
+    found_vars+=("$var")
+  fi
+}
+
+import_kc ES_URL              mcp-elasticsearch url
+import_kc ES_USERNAME         mcp-elasticsearch username
+import_kc ES_PASSWORD         mcp-elasticsearch password
+import_kc PROM_URL            mcp-prometheus    url
+import_kc PROM_USERNAME       mcp-prometheus    username
+import_kc PROM_PASSWORD       mcp-prometheus    password
+import_kc GH_TOKEN            mcp-github        token
+import_kc AWS_ACCESS_KEY_ID   aws-credentials   access-key-id
+import_kc AWS_SECRET_ACCESS_KEY aws-credentials secret-access-key
+import_kc KUBECONFIG_B64      kubeconfig        config
+
+if [ "${#found_vars[@]}" -gt 0 ]; then
+  echo "  Imported: ${found_vars[*]}"
+else
+  echo "  No legacy Keychain values found — proceeding with example template."
+fi
+
+# Also try ~/.kube/config if KUBECONFIG_B64 is still empty
+if ! grep -qE '^KUBECONFIG_B64=[^[:space:]]+' "$PLAIN" && [ -f "$HOME/.kube/config" ]; then
+  echo "  Importing ~/.kube/config → KUBECONFIG_B64"
+  # tr -d '\n' keeps it one line even under a GNU base64 that wraps at 76 cols.
+  upsert KUBECONFIG_B64 "$(base64 < "$HOME/.kube/config" | tr -d '\n')"
+fi
+
+# ── Encrypt ──────────────────────────────────────────────────────────────────
+echo ""
+echo "Encrypting → $SECRETS_ENC..."
+age --encrypt --recipient "$PUBLIC_KEY" -o "$SECRETS_ENC" "$PLAIN"
+
+echo ""
+echo "Done. Next steps:"
+echo "  1. secrets-edit          # fill in any blanks"
+echo "  2. nix-switch            # apply (regenerates MCP configs, restores ~/.kube/config)"
+echo "  3. secrets-doctor        # verify everything works"
+echo ""
+echo "Note: $SECRETS_ENC is safe to commit (encrypted). The key at"
+echo "      $KEY_FILE is NOT — keep it in iCloud Drive only."

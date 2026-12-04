@@ -1,0 +1,52 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(app-sources.custom.json)",
+      "Read(./app-sources.custom.json)",
+      "Read(**/app-sources.custom.json)"
+    ],
+    "allow": [
+      "Bash(nix flake check *)",
+      "Bash(nix flake show *)",
+      "Bash(nix flake metadata *)",
+      "Bash(nix eval *)",
+      "Bash(nix build *)",
+      "Bash(nix-instantiate --parse *)",
+      "Bash(nix-check)",
+      "Bash(shellcheck *)",
+      "Bash(statix *)",
+      "Bash(deadnix *)",
+      "Bash(bash -n *)",
+      "Bash(node --check *)",
+      "Bash(jq *)",
+      "Bash(git status *)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git show *)",
+      "Bash(git branch *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "WebFetch(domain:code.claude.com)",
+      "WebFetch(domain:docs.claude.com)",
+      "WebFetch(domain:docs.anthropic.com)",
+      "WebFetch(domain:nixos.org)",
+      "WebFetch(domain:search.nixos.org)",
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:developer.apple.com)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/claude-lint-hook.sh\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

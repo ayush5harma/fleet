@@ -1,0 +1,8 @@
+# The ayush5harma/agentic-screens commit tools-update builds AgenticScreens.app
+# from (scripts/agentic-screens-install.sh) on a Mac that cannot ask GitHub for
+# the newest one. Since 2026-12-02 every run builds the default branch's newest
+# commit and remembers it, so this line is only the first-run fallback. One
+# 40-hex line. The first commit of the public repository (2026-12-03, fresh
+# history: the earlier private commits do not exist there). Not built or tested
+# from this line when it was set.
+262d95a018a19be6e3fdf8ac49cd13a77d17259a

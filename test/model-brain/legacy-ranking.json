@@ -1,0 +1,133 @@
+{
+  "_comment": [
+    "A copy of model-brain.json as it stood on 2026-11-29, before the fleet work, kept as the fixture",
+    "for test/model-brain/resolver.sh: every id literal, so the resolver's probe, catalog and log logic is",
+    "exercised against names the suite can predict. The shipped file names no codex or agy model."
+  ],
+  "claude": {
+    "brain": [
+      {
+        "model": "claude-opus-5-5"
+      },
+      {
+        "model": "claude-fable-5-1"
+      },
+      {
+        "model": "claude-opus-5"
+      }
+    ],
+    "retired": [],
+    "tiers": {
+      "explore": {
+        "model": "sonnet",
+        "effort": "low"
+      },
+      "implement": {
+        "model": "sonnet",
+        "effort": "high"
+      },
+      "review": {
+        "model": "opus",
+        "effort": "high"
+      },
+      "trivial": {
+        "model": "haiku",
+        "effort": "low"
+      },
+      "subagent": {
+        "model": "sonnet"
+      }
+    }
+  },
+  "codex": {
+    "brain": [
+      {
+        "model": "gpt-6-astra",
+        "effort": "medium"
+      },
+      {
+        "model": "gpt-6-sol",
+        "effort": "medium"
+      },
+      {
+        "model": "gpt-5.6-sol",
+        "effort": "medium"
+      },
+      {
+        "model": "gpt-5.6-terra",
+        "effort": "medium"
+      },
+      {
+        "model": "gpt-6-luna",
+        "effort": "medium"
+      }
+    ],
+    "retired": [],
+    "tiers": {
+      "explore": {
+        "model": "gpt-5.6-luna"
+      },
+      "implement": {
+        "model": "gpt-5.6-sol"
+      },
+      "review": {
+        "model": "gpt-5.6-terra"
+      },
+      "trivial": {
+        "model": "gpt-5.6-luna"
+      },
+      "subagent": {
+        "model": "gpt-5.6-terra",
+        "effort": "medium"
+      }
+    }
+  },
+  "agy": {
+    "brain": [
+      {
+        "model": "Gemini 3.1 Pro (High)",
+        "effort": "high"
+      },
+      {
+        "model": "gemini-3.1-pro",
+        "effort": "high"
+      },
+      {
+        "model": "gemini-3.8-flash-high",
+        "effort": "high"
+      }
+    ],
+    "retired": [
+      "gemini-3.1-pro-high"
+    ],
+    "tiers": {
+      "explore": {
+        "model": "gemini-3.8-flash-low",
+        "effort": "low"
+      },
+      "implement": {
+        "model": "gemini-3.8-flash-medium",
+        "effort": "medium"
+      },
+      "review": {
+        "model": "gemini-3.8-flash-high",
+        "effort": "high"
+      },
+      "trivial": {
+        "model": "gemini-3.8-flash-low",
+        "effort": "low"
+      }
+    }
+  },
+  "apple": {
+    "trivial": {
+      "via": "fm-task",
+      "tasks": [
+        "classify",
+        "commit-msg",
+        "summarise"
+      ],
+      "fallback": "trivial tier of the calling provider"
+    }
+  }
+}

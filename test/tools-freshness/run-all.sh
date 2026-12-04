@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+#
+# The offline suites for the 2026-09-20 "always latest" change: this fleet
+# installs software through four channels with four different cadences, two of
+# them advance only when a switch runs the update, and nothing on the machine
+# reported when one had stopped. The owner found it the way anyone would --
+# `codex` was behind upstream -- and the cause was a flake.lock pinned 22 days
+# back behind a run of `nix-switch --no-update`.
+#
+#   bash test/tools-freshness/run-all.sh
+#
+# Both suites are OFFLINE and side-effect-free. `pending` is run for real
+# against a scratch HOME and a scratch checkout; nothing here touches the
+# live one, and nothing reaches the network (which is itself asserted).
+#
+#   freshness.sh   `pending` names a stale flake.lock and a stale tools-update
+#                  stamp as ONE item with the command that fixes both, stays
+#                  silent on a current Mac and at either threshold, says
+#                  "never" rather than an epoch-sized age for a stamp that was
+#                  never written, guesses nothing from an absent or
+#                  unparseable lock, and makes no network call at all; and the
+#                  four-channel rule it points at exists
+#   claude-guard.sh  tools-update runs the Claude Code installer only when the
+#                  release endpoint names another version than the installed
+#                  one, and on every doubt (no claude, endpoint down, a page
+#                  that is not a version); the channel follows the setting
+#   parallel-group.sh  curl_retry stops on a definitive 4xx (403/404) and
+#                  still retries 408/429/network; the toolbox, gcloud and AWS
+#                  CLI blocks run as one parallel group (#207): together,
+#                  each with its duration, a failure failing only its own step
+#                  and the script, a TERM leaving nothing running
+#   gh-release-bin.sh  the GitHub release binaries (imessage-exporter,
+#                  kubectl-argo-rollouts, xcodes) install upstream's latest only
+#                  when GitHub's sha256 digest matches, the file is a Mach-O
+#                  reporting the tag's version and a named team signed it;
+#                  every refusal keeps the installed copy (2026-10-26)
+#
+# The codex CHANNEL assertions are deliberately not here. They lived in a
+# `codex-channel.sh` beside this file for one day, while codex was a nixpkgs
+# package; once it moved to its own upstream release (2026-09-21) they belong
+# with the script that installs it, so they are in
+# `test/agentic-clis/install-and-gates.sh` beside agy's -- one suite per
+# subsystem, and the whole-run end-state case can then cover both tools in a
+# single run of the real script, which is the only way two blocks fighting
+# each other is visible at all.
+#
+# What is NOT here, because only the live Mac can answer it:
+#   - that a real `nix-switch` moves flake.lock at all
+set -u
+cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
+
+# The suites call jq, date, stat and awk; seed a PATH with both the Nix
+# profile and /usr/bin, the way a login shell here does.
+export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+ASSERTING="freshness.sh claude-guard.sh parallel-group.sh gh-release-bin.sh uv-reclaim.sh uv-reclaim-root.sh"
+LOGDIR="$(mktemp -d)"
+rc=0
+
+for s in $ASSERTING; do
+  printf '=== %-20s ' "$s"
+  if bash "$s" > "$LOGDIR/$s.out" 2>&1; then
+    printf 'GREEN  (%s)\n' "$(tail -1 "$LOGDIR/$s.out" | sed 's/^[[:space:]]*//')"
+  else
+    rc=1
+    printf 'RED\n'
+    sed 's/^/    /' "$LOGDIR/$s.out"
+  fi
+done
+
+printf '\nfull output: %s\n' "$LOGDIR"
+exit "$rc"

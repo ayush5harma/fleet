@@ -1,0 +1,114 @@
+{
+  "_comment": [
+    "MCP servers of the personal role, folded into the shared mcp-registry.json by",
+    "hosts/common/mcp-registry-layers.nix for every host that imports the role's",
+    "module (./personal.nix names this file in sc.mcp.registryLayers). Same fields",
+    "as the shared file; `after` is the id each server is listed behind (where it",
+    "sat in the shared file until 2026-12-03, so no client's list changed order).",
+    "",
+    "They were in the shared file behind a `\"role\": \"personal\"` gate. A gate must",
+    "name a label some declared host carries, so a tree with no such host failed",
+    "its checks on servers it never asked for. Here they need no gate: a host gets",
+    "them by importing this layer, under any label."
+  ],
+  "servers": [
+    {
+      "id": "growwmcp",
+      "purpose": "Read the owner's Groww portfolio and market data (personal Mac only).",
+      "headless": false,
+      "signals": {
+        "keywords": [
+          "groww"
+        ],
+        "patterns": [
+          "\\bgroww\\.in\\b"
+        ],
+        "repos": []
+      },
+      "disabled_by_default": true,
+      "kind": "remote",
+      "url": "https://mcp.groww.in/mcp/",
+      "oauth_resource": "https://mcp.groww.in/",
+      "agy": {
+        "command": "$npx",
+        "args": [
+          "-y",
+          "$mcp_remote",
+          "https://mcp.groww.in/mcp",
+          "52155"
+        ]
+      },
+      "codex": {
+        "command": "$npx",
+        "args": [
+          "-y",
+          "$mcp_remote",
+          "https://mcp.groww.in/mcp",
+          "52155"
+        ]
+      },
+      "after": "prometheus"
+    },
+    {
+      "id": "indmoney",
+      "purpose": "Read the owner's INDmoney holdings (personal Mac only).",
+      "headless": false,
+      "signals": {
+        "keywords": [
+          "indmoney",
+          "ind money"
+        ],
+        "patterns": [
+          "\\bindmoney\\.com\\b"
+        ],
+        "repos": []
+      },
+      "disabled_by_default": true,
+      "kind": "remote",
+      "url": "https://mcp.indmoney.com/mcp",
+      "agy": {
+        "command": "$npx",
+        "args": [
+          "-y",
+          "$mcp_remote",
+          "https://mcp.indmoney.com/mcp"
+        ]
+      },
+      "after": "growwmcp"
+    },
+    {
+      "id": "google-photos",
+      "purpose": "Search and organise the owner's Google Photos albums through a pinned third-party server (one account, stdio, 20 writes a day).",
+      "headless": false,
+      "disabled_by_default": true,
+      "approval": "prompt",
+      "signals": {
+        "keywords": [
+          "google photos album",
+          "google photos albums"
+        ],
+        "patterns": [
+          "(?i)\\bgoogle photos\\b[^.\\n]{0,60}\\balbums?\\b"
+        ],
+        "repos": []
+      },
+      "kind": "stdio",
+      "command": "$google_photos_launcher",
+      "args": [
+        "--transport",
+        "stdio"
+      ],
+      "env": {
+        "PHOTOS_DAILY_WRITE_BUDGET": "20"
+      },
+      "deny_tools": [
+        "photos_upload",
+        "photos_upload_link",
+        "photos_download",
+        "photos_album_delete",
+        "photos_delete"
+      ],
+      "after": "computer-use"
+    }
+  ]
+}

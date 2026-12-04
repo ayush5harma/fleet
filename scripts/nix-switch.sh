@@ -1,0 +1,945 @@
+#!/usr/bin/env bash
+# nix-switch: update, rebuild and activate this Mac, with output a person can
+# read. Replaces the nix-switch alias and the system-update function
+# (2026-09-07): one path, always up to date.
+#
+#   nix-switch                 fast-forward this checkout from origin/main when it is
+#                              safe (self-sync.sh) -> flake update -> Determinate Nix
+#                              upgrade -> build (as the user) -> preflight + activate
+#                              (root) -> tools-update -> start repos.json's repo
+#                              sync in the background (clone-repos.sh; the
+#                              previous run's report is printed) -> commit the
+#                              relocked flake.lock
+#   nix-switch --no-update     rebuild exactly what the checkout pins and touch
+#                              NOTHING external: no checkout sync, no input update,
+#                              no daemon upgrade, no tools-update, no repo sync, no
+#                              lock commit. The way to iterate on a local change
+#   nix-switch --gui-auth      authenticate the root steps through the macOS
+#                              administrator dialog instead of sudo -- automatic
+#                              when there is no terminal to type a password into
+#                              (a Claude session, an automation)
+#   nix-switch --tools         refresh the external tools even on --no-update
+#                              (Claude Code, gcloud, aws, the menubar apps)
+#   nix-switch --no-commit-lock  leave a relocked flake.lock in the working tree
+#                              instead of committing it
+#   nix-switch --dry-run       print what each step WOULD do and stop before the
+#                              first root call: no update, no build, no switch,
+#                              no tools, no commit
+#   nix-switch --verbose       every line of the switch; the default dims the
+#                              indented detail. The full log is always written to
+#                              ~/.cache/system-config/nix-switch.log (a build nom
+#                              drew is there as nix's own JSON lines)
+#
+# On a terminal, sudo is asked for once, FIRST (Touch ID or password), and each
+# running step shows one live line: spinner, elapsed time, a bar once Nix has
+# said how much it will build and fetch, and what it is doing right now.
+#
+# "Every nix-switch should update everything" (the owner, 2026-09-20). Three
+# gaps were measured that evening and closed here. The side-project inputs
+# carried their rev in the URL, so `nix flake update` could not move them at
+# all -- they follow their default branch now (flake.nix). The tools step was
+# 24h-cached on THIS path as well as in activation, so a switch that installed
+# a new tool did not run it -- the plain switch runs it every time now. And the
+# relocked flake.lock was left uncommitted, so "updated" stopped at this Mac --
+# scripts/relock-commit.sh records it.
+#
+# The checkout switched is the one you are in when it is a system-config
+# checkout (a worktree included), else the declared SC_SYSTEM_REPO.
+#
+# Order of the update steps is load-bearing: the Determinate self-upgrade
+# rewrites /etc/zshenv in place (a real file over nix-darwin's symlink), so it
+# runs BEFORE the switch, which re-links the file; running it last left every
+# following rebuild aborting with "Unexpected files in /etc". The preflight
+# (etc-preflight.sh) covers the other writer of that file, an MDM agent on the
+# work Mac. External tools (tools-update) come last because they live outside
+# Nix and read the profile the switch just installed.
+#
+# The root steps run as ONE block (one password, one dialog): daemon upgrade,
+# preflight, then exactly what `darwin-rebuild switch` does after its build --
+# set the system profile to the closure and run its activate script. The
+# closure is built as the user, so root never evaluates the flake and never
+# opens a git checkout it does not own (libgit2 refuses one: "repository path
+# ... is not owned by current user", the first dialog run, 2026-09-07).
+
+# Variables below are read by scripts/lib/switch-ui.sh (the summary, the step
+# bookkeeping), which a lint run that does not follow `source` cannot see.
+# shellcheck disable=SC2034
+set -uo pipefail
+
+# SC_PATHS_ENV names another rendering of paths.env, the same seam as
+# lib/paths.sh's sc_load_paths: tests point it at a scratch file so a managed
+# Mac's own SC_SYSTEM_REPO and SC_HOST cannot override theirs. Unset in
+# production, where it is the live /etc copy.
+# shellcheck disable=SC1090
+[ -r "${SC_PATHS_ENV:-/etc/system-config/paths.env}" ] && . "${SC_PATHS_ENV:-/etc/system-config/paths.env}"
+REPO="${SC_SYSTEM_REPO:-$HOME/Github/system-config}"
+# Inside a checkout (a task worktree, say), that checkout is the target.
+_top="$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null || true)"
+[ -n "$_top" ] && [ -f "$_top/flake.nix" ] && [ -d "$_top/hosts/common" ] && REPO="$_top"
+unset _top
+# ONE VERSION OF THE DRIVER AND ITS LIBRARIES (PR #212 review, L12). The
+# installed nix-switch is a symlink into the store, while the libraries below
+# (lib/nix-gc.sh, lib/switch-ui.sh, lib/proc.sh) come from the checkout being
+# switched, and each calls the other's functions and shares its state. A store
+# driver run in a worktree that predates switch-ui.sh exited 1 ("switch-ui.sh
+# not found"), and every PR that touches either side would run version N
+# against N+1 once. So the checkout's own driver runs; SC_SWITCH_EXEC stops a
+# loop should that copy not resolve to itself.
+if [ -z "${SC_SWITCH_EXEC:-}" ] && [ -r "$REPO/scripts/nix-switch.sh" ] && ! [ "$0" -ef "$REPO/scripts/nix-switch.sh" ]; then
+  export SC_SWITCH_EXEC=1
+  exec "${BASH:-bash}" "$REPO/scripts/nix-switch.sh" "$@"
+fi
+unset SC_SWITCH_EXEC
+HOST="${SC_HOST:-$(scutil --get HostName 2>/dev/null || hostname -s)}"
+LOG="$HOME/.cache/system-config/nix-switch.log"
+# The built closure is kept alive by this out-link (an indirect GC root under
+# /nix/var/nix/gcroots/auto) until activation has set the system profile,
+# which roots it for good. `--no-link` left it unrooted, and on 2026-09-08
+# Determinate nixd's own garbage collector ("determinate_nixd::gc: Garbage
+# collected 1000000000 bytes" in /var/log/determinate-nix-daemon.log) took it
+# 37 minutes after the build while the administrator dialog was still waiting
+# for a password, and the root block failed with "path ... is required, but
+# there is no substituter that can build it". The link is replaced by the
+# next switch, so it never pins more than one closure.
+RESULT_LINK="$HOME/.cache/system-config/nix-switch.result"
+UPDATE=1 GUI=0 VERBOSE=0 TOOLS=0 COMMIT_LOCK=1 DRYRUN=0
+for a in "$@"; do
+  case "$a" in
+    --no-update) UPDATE=0 ;;
+    --gui-auth)  GUI=1 ;;
+    --verbose)   VERBOSE=1 ;;
+    --tools)     TOOLS=1 ;;
+    --no-commit-lock) COMMIT_LOCK=0 ;;
+    --dry-run)   DRYRUN=1 ;;
+    -h|--help)   awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
+    *) echo "nix-switch: unknown flag $a" >&2; exit 2 ;;
+  esac
+done
+# -e, not -d: a git worktree's .git is a FILE naming its gitdir (the header promises a worktree works; 2026-09-09).
+[ -e "$REPO/.git" ] || { echo "nix-switch: no checkout at $REPO" >&2; exit 1; }
+export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/nix/var/nix/profiles/default/bin:$HOME/.nix-profile/bin:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+
+# NO AUTO-GC INSIDE THIS RUN'S NIX CALLS (2026-10-07). With the disk under the
+# daemon's min-free (10 GiB; 5.7 GiB were free on the work Mac), every daemon
+# connection starts an auto-GC, and that GC streams one "deleting '...'" line
+# per path back to the client. `nix flake update` deadlocked on it: the client
+# blocked writing a downloaded tarball into the daemon (RemoteStore::addToStore),
+# the daemon's main thread blocked in autoGC(sync) waiting for the GC, and the
+# GC thread blocked writing its log to the client that was not reading --
+# 0% CPU on all three, no output, forever (stacks sampled 2026-10-07; three
+# switches on 2026-10-06 were killed sitting on their first step). Where it did
+# not deadlock it still cost: one evaluation took 3m44s, two futile GCs of
+# ~5,000 paths each, against 7.7s with this override. The user is a trusted
+# user, so the client forwards the setting to its daemon worker. The safety
+# net it replaced is kept, once and visibly: see "Disk headroom" below.
+# The daemon itself runs with min-free = 0 since the same day
+# (hosts/common/default.nix); the override stays for the switch that first
+# applies that, and for a host still on the old setting. The floor and target
+# the daemon used to carry are lib/nix-gc.sh's now. An older checkout runs its
+# own older driver (the re-exec above), so the library is always there.
+for _lib in nix-gc.sh switch-ui.sh proc.sh; do
+  [ -r "$REPO/scripts/lib/$_lib" ] || { echo "nix-switch: $REPO/scripts/lib/$_lib is missing" >&2; exit 1; }
+done
+unset _lib
+# shellcheck source=lib/nix-gc.sh
+. "$REPO/scripts/lib/nix-gc.sh"
+export NIX_CONFIG="${NIX_CONFIG:+$NIX_CONFIG
+}min-free = 0"
+mkdir -p "$(dirname "$LOG")"
+if [ -f "$LOG" ] && [ "$(/usr/bin/stat -f %z "$LOG" 2>/dev/null || echo 0)" -gt 5242880 ]; then mv "$LOG" "$LOG.1"; fi
+
+# Per-phase timings, collected warnings, the nom build view and the summary
+# (issue #199) live in the library; the drawing below stays here.
+# shellcheck source=lib/switch-ui.sh
+. "$REPO/scripts/lib/switch-ui.sh"
+SUM_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nix-switch-sum.XXXXXX")"
+
+# ── Presentation ─────────────────────────────────────────────────────────────
+# FANCY is colour AND box-drawing: a terminal, NO_COLOR unset. Anything else (a
+# log, CI, a pipe, a Claude session) gets plain ASCII with no escapes, so a
+# grep or a diff of two logs reads the same text a person did.
+FANCY=0
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ]; then
+  FANCY=1
+  B=$'\033[1m' D=$'\033[2m' R=$'\033[0m' Y=$'\033[33m' G=$'\033[32m' RD=$'\033[31m' C=$'\033[36m'
+  OKM=✔ FAILM=✘ BAR_ON=█ BAR_OFF=░
+else
+  B="" D="" R="" Y="" G="" RD="" C=""
+  OKM=ok FAILM=FAILED BAR_ON=# BAR_OFF=-
+fi
+# LIVE: on a terminal each running step owns ONE status line, redrawn in place
+# a few times a second -- spinner, elapsed time, a bar once Nix has said how
+# much it will build and fetch, and what it is doing right now. Nix prints
+# nothing while it evaluates or waits on its store, and minutes of that silence
+# is what read as "stuck" (2026-10-07). Finished sub-steps that took real time
+# stay on screen with their duration; the chatter is only ever on the live
+# line (and in the log). A pipe (a Claude session) gets plain lines, as before.
+# bash 4+ because a `read` that times out must keep the partial line it read.
+LIVE=0
+[ -t 1 ] && [ "${TERM:-}" != dumb ] && [ "${BASH_VERSINFO[0]:-3}" -ge 4 ] && LIVE=1
+SPIN=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
+[ "$FANCY" -eq 1 ] || SPIN=('-' '\' '|' '/')
+T0=$SECONDS
+T0_EPOCH="$(date +%s)"
+# A run the checkout sync handed over to (see "Checkout" below) is the same
+# switch: its clock, and the tools-stamp comparison, start where that one did.
+if [ -n "${SC_SWITCH_SYNCED:-}" ] && [ -n "${SC_SWITCH_T0_EPOCH:-}" ]; then
+  T0=$((T0 - (T0_EPOCH - SC_SWITCH_T0_EPOCH))) T0_EPOCH=$SC_SWITCH_T0_EPOCH
+fi
+STEP=0
+# The steps #200 added (PR #213), through the seam #199 left for them: Repos on
+# every run (skipped on --no-update, like the tools), Checkout only on an
+# updating run (like the inputs). --dry-run counts the same list.
+register_step
+[ "$UPDATE" -eq 1 ] && register_step
+TOTAL=5; [ "$UPDATE" -eq 1 ] && TOTAL=7
+TOTAL=$((TOTAL + EXTRA_STEPS))
+fmt_elapsed() {   # $1 = variable to set, $2 = start, in $SECONDS
+  local s=$((SECONDS - $2))
+  if [ "$s" -lt 60 ]; then printf -v "$1" '%ds' "$s"; else printf -v "$1" '%dm%02ds' $((s / 60)) $((s % 60)); fi
+}
+elapsed() { local e; fmt_elapsed e "$1"; printf '%s\n' "$e"; }
+# One width for every rule: a header, the summary.
+RULE_W=64
+rule_fill() {   # $1 = variable to set, $2 = width: a run of box-drawing dashes
+  local i out=""
+  for ((i = 0; i < $2; i++)); do out+="━"; done
+  printf -v "$1" '%s' "$out"
+}
+# "[3/7] Build" in plain text; on a FANCY terminal the same words behind a
+# heavy rule that runs out to RULE_W.
+rule_line() {   # $1 = label
+  local fill pad=$((RULE_W - ${#1} - 4))
+  [ "$FANCY" -eq 1 ] || { printf '\n== %s ==\n' "$1"; return 0; }
+  [ "$pad" -lt 3 ] && pad=3
+  rule_fill fill "$pad"
+  printf '\n%s━━%s %s%s%s %s%s%s\n' "$C" "$R" "$B" "$1" "$R" "$D" "$fill" "$R"
+}
+step_header() {
+  if [ "$FANCY" -eq 1 ]; then rule_line "[$1/$TOTAL] $2"; else printf '\n[%d/%d] %s\n' "$1" "$TOTAL" "$2"; fi
+}
+# banner <name> [phase]: open the next step. phase is one of "update inputs",
+# "build", "activate" (the root block marks its own stages) or the default
+# "post-steps", which is all a new late step needs to say.
+banner() {
+  step_close
+  STEP=$((STEP+1)); CUR_NAME="$1" CUR_PHASE="${2:-post-steps}" CUR_T0=$SECONDS
+  step_header "$STEP" "$1"; printf '%s\n' "==> $1 ($(date '+%H:%M:%S'))" >>"$LOG"
+}
+done_line() { printf '%s  %s%s\n' "$D" "$1" "$R"; }
+step_ok() { printf '  %s%s%s %s\n' "$G" "$OKM" "$R" "$1"; }
+
+# Renderer state. render() is the tail of a pipeline, so it runs in a subshell:
+# every call starts from these values and nothing it sets leaks back.
+L_T0=$SECONDS L_SHOWN=0 L_SPIN=0 L_WHAT="" L_KEY="" L_COLS=80
+B_TOTAL=0 B_DONE=0 F_TOTAL=0 F_DONE=0 GC_N=0 SEC="" SEC_T0=0 SEC_KEEP=0
+R_N=0 R_NAME="" R_T0=0   # the root block's stages (run_root_block)
+live_clear() { if [ "$L_SHOWN" -eq 1 ]; then printf '\r\033[K'; L_SHOWN=0; fi; return 0; }
+live_draw() {   # $1 = "tick" redraws even when nothing changed (the spinner)
+  [ "$LIVE" -eq 1 ] || return 0
+  local key="$SECONDS|$L_WHAT|$B_DONE|$F_DONE" e bar="" i fill room
+  local total=$((B_TOTAL + F_TOTAL)) n=$((B_DONE + F_DONE)) what="${L_WHAT:-working}"
+  [ "${1:-}" != tick ] && [ "$L_SHOWN" -eq 1 ] && [ "$key" = "$L_KEY" ] && return 0
+  L_KEY="$key"
+  fmt_elapsed e "$L_T0"
+  if [ "$total" -gt 0 ]; then
+    [ "$n" -gt "$total" ] && n=$total
+    fill=$((10 * n / total))
+    for ((i = 0; i < 10; i++)); do if [ "$i" -lt "$fill" ]; then bar+="$BAR_ON"; else bar+="$BAR_OFF"; fi; done
+    bar="$bar $n/$total  "
+  fi
+  room=$((L_COLS - 8 - ${#e} - ${#bar})); [ "$room" -lt 12 ] && room=12
+  printf '\r\033[K  %s%s %s%s  %s%s%s%s' "$C" "${SPIN[L_SPIN % ${#SPIN[@]}]}" "$e" "$R" "$bar" "$D" "${what:0:room}" "$R"
+  L_SPIN=$((L_SPIN + 1)) L_SHOWN=1
+}
+out() { live_clear; printf '%s\n' "$1"; }
+# A sub-step: a tools-update "==>" section, a home-manager "Activating x", a
+# nix-darwin "setting up x...". Its duration always goes to the log; on screen
+# it stays as one line when it is a tools section or took 3s or more.
+sec_close() {
+  [ -n "$SEC" ] || return 0
+  local e s=$((SECONDS - SEC_T0))
+  fmt_elapsed e "$SEC_T0"
+  printf '%s\n' "--- $SEC: ${s}s" >&3
+  if [ "$LIVE" -eq 1 ] && [ "$VERBOSE" -eq 0 ] && { [ "$SEC_KEEP" -eq 1 ] || [ "$s" -ge 3 ]; }; then
+    out "  ${D}·${R} $SEC ${D}$e${R}"
+  fi
+  SEC=""
+}
+sec_open() { sec_close; SEC="$1" SEC_T0=$SECONDS SEC_KEEP="$2" L_WHAT="$1"; }
+# Root-block stage markers (`@@ name`, `@@ done`; `@@ rc=` is read back from
+# the log by run_root_block).
+stage_line() {
+  local l="$1" e
+  case "$l" in
+    "@@ rc="*) ;;
+    "@@ done") sec_close; fmt_elapsed e "$R_T0"; out "  ${G}${OKM}${R} $R_NAME ${D}· $e${R}"
+               # The daemon upgrade is the update half of the root block.
+               if [ "$R_NAME" = "Determinate Nix" ]; then phase_record "update inputs" $((SECONDS - R_T0)) "$R_NAME"
+               else phase_record activate $((SECONDS - R_T0)) "$R_NAME"; fi ;;
+    *) sec_close; R_N=$((R_N + 1)) R_NAME="${l#@@ }" R_T0=$SECONDS
+       live_clear; step_header "$R_N" "$R_NAME"
+       L_T0=$SECONDS B_TOTAL=0 B_DONE=0 F_TOTAL=0 F_DONE=0 L_WHAT="" ;;
+  esac
+}
+# What is happening now, for the live line.
+track_line() {
+  local l="$1" n o
+  case "$l" in
+    "these "*" derivations will be built:"*) n="${l#these }"; B_TOTAL="${n%% *}" ;;
+    "this derivation will be built:"*)       B_TOTAL=1 ;;
+    "these "*" paths will be fetched"*|"this path will be fetched"*)
+      case "$l" in "this "*) F_TOTAL=1 ;; *) n="${l#these }"; F_TOTAL="${n%% *}" ;; esac
+      warn_unpacked "$l" ;;
+    "building '/nix/store/"*)
+      B_DONE=$((B_DONE + 1)); n="${l#building \'/nix/store/}"; n="${n:33}"; L_WHAT="building ${n%%.drv\'*}" ;;
+    "copying path '/nix/store/"*)
+      F_DONE=$((F_DONE + 1)); n="${l#copying path \'/nix/store/}"; n="${n:33}"; L_WHAT="fetching ${n%%\'*}" ;;
+    "unpacking '"*)
+      n="${l#unpacking \'}"; n="${n%%\'*}"; n="${n#github:}"; n="${n#https://api.flakehub.com/f/pinned/}"; n="${n#https://flakehub.com/f/}"
+      o="${n%%/*}"; n="${n#*/}"; L_WHAT="fetching $o/${n%%/*}" ;;
+    "deleting '/nix/store/"*) GC_N=$((GC_N + 1)); L_WHAT="collecting garbage · $GC_N paths deleted" ;;
+    "==> "*)                                    sec_open "${l#==> }" 1 ;;
+    "Activating "*|"setting up "*|"configuring "*|"Updating "*) sec_open "${l%...}" 0 ;;
+    # Indented detail is hidden without --verbose, so it is what the live line
+    # shows; a top-level line is printed, and echoing it here would say it twice.
+    *$'\033'*|"  /nix/store/"*) ;;
+    # A parallel.sh group (#207) replays each step after the fact; its last line
+    # carries the step's real duration, so the section closes with that.
+    "  [parallel] "*) n="${l%s}"; n="${n##* }"; case "$n" in ''|*[!0-9]*) ;; *) SEC_T0=$((SECONDS - n)); sec_close ;; esac ;;
+    " "*) n="${l#"${l%%[! ]*}"}"; [ -n "$n" ] && L_WHAT="${SEC:+$SEC · }$n" ;;
+  esac
+  return 0
+}
+# The disk check that auto-GC used to be: a fetch that will not fit says so
+# before it starts rather than as ENOSPC halfway through.
+warn_unpacked() {
+  local need free
+  need="$(printf '%s\n' "$1" | awk 'match($0, /[0-9.]+ [KMGT]iB unpacked/) {
+      split(substr($0, RSTART, RLENGTH), a, " "); m = 1
+      if (a[2] == "KiB") m = 1024; else if (a[2] == "MiB") m = 1048576
+      else if (a[2] == "GiB") m = 1073741824; else if (a[2] == "TiB") m = 1099511627776
+      printf "%d\n", a[1] * m }')"
+  free="$(nix_store_free_bytes)"
+  [ -n "$need" ] && [ -n "$free" ] && [ "$need" -gt "$free" ] || return 0
+  out "  ${Y}WARNING: this fetch unpacks $(human_bytes "$need") and /nix has $(human_bytes "$free") free — it may run out of space${R}"
+}
+# Colour the switch's own output: warnings loud, detail dim (hidden without
+# --verbose), nix's build chatter hidden, ANSI-coloured lines (the pending
+# checklist) untouched.
+render_line() {
+    local l="$1"
+    printf '%s\n' "$l" >&3
+    case "$l" in "@@ "*) stage_line "$l"; return 0 ;; esac
+    # A progress meter redraws with CRs; only its latest state is worth a line.
+    l="${l##*$'\r'}"
+    track_line "$l"
+    case "$l" in
+      *$'\033'*)                        out "$l" ;;
+      *"error:"*|*ERROR*|*FAILED*)      warn_note "$l"; out "  $RD! $l$R" ;;
+      *WARNING*|*"NOTE:"*)              warn_note "$l"; out "  $Y$l$R" ;;
+      "building '"*|"copying path"*|"these "*|"this "*" will be "*|"warning: Git tree"*|"warning: updating lock file"*|"evaluating"*|"unpacking"*|"querying"*|"downloading"*|"deleting '"*|"running auto-GC"*|"finding garbage"*|"deleting garbage"*|"deleting unused links"*)
+                                        [ "$VERBOSE" -eq 1 ] && out "  $D$l$R" ;;
+      "warning: "*|"evaluation warning: "*) warn_note "$l"; out "  $Y$l$R" ;;
+      "==> "*|"Activating "*|"setting up "*|"configuring "*|"Updating "*)
+                                        { [ "$LIVE" -eq 0 ] || [ "$VERBOSE" -eq 1 ]; } && out "  $l" ;;
+      " "*)                             [ "$VERBOSE" -eq 1 ] && out "  $D$l$R" ;;
+      "")                               : ;;
+      *)                                if [ "$LIVE" -eq 1 ]; then out "  $D$l$R"; else out "  $l"; fi ;;
+    esac
+    return 0
+}
+render() {
+  local l buf="" rc
+  exec 3>>"$LOG"
+  L_T0=$SECONDS
+  [ "$LIVE" -eq 1 ] && L_COLS="$(tput cols 2>/dev/null || echo 80)"
+  while :; do
+    if [ "$LIVE" -eq 1 ]; then
+      IFS= read -r -t 0.25 l; rc=$?
+      # Timed out: keep the partial line, move the spinner, wait again.
+      if [ "$rc" -gt 128 ]; then buf+="$l"; live_draw tick; continue; fi
+    else
+      IFS= read -r l; rc=$?
+    fi
+    l="$buf$l" buf=""
+    [ "$rc" -ne 0 ] && [ -z "$l" ] && break
+    render_line "$l"
+    live_draw
+    [ "$rc" -ne 0 ] && break
+  done
+  sec_close
+  live_clear
+  exec 3>&-
+  # A while loop returns the status of the last command its body ran, which
+  # for an indented last line without --verbose is the failed `[ "$VERBOSE"
+  # -eq 1 ]` test. Under pipefail that made `tools-update | render` fail after
+  # a clean run: the switch printed "tools-update reported a failure" and never
+  # wrote the tools stamp (measured on the personal Mac, 2026-09-13). The renderer has
+  # nothing to report, so it says so; the producer's status still decides.
+  return 0
+}
+
+# ── Does the external-tools step run this switch? ────────────────────────────
+# It used to be 24h-cached HERE as well as in home-manager's activation, and
+# that second cache is what made 2026-09-20's switch install the `agy` step
+# and then not run it: `tools-update` had to be run by hand, twice. The plain
+# switch runs it EVERY time now, because the owner's rule is that a switch
+# updates everything. Measured on the personal Mac 2026-09-20, with nothing to do:
+# 1 m 41 s wall, 3.6 s user + 2.9 s system -- version checks over the network,
+# not work. Most of it is `gcloud components update`, which contacts Google
+# whether or not a component moved, and it is left alone rather than
+# re-capped: PR #68 owns the per-tool blocks, and a cap there is its call.
+#
+# Two narrowings keep that honest. `--no-update` skips the step outright --
+# that flag now means "touch nothing external", which is what makes it the one
+# to reach for while iterating on a local change; `--tools` forces it back on.
+# And when this switch's OWN activation already ran it minutes ago
+# (home-manager's toolsUpdate entry, which keeps its 24h gate because a bare
+# `darwin-rebuild switch` has no wrapper to do any of this), the stamp it
+# touched is newer than this run's start: without that test every switch would
+# run tools-update twice, and an unchanged run is 100 s.
+TOOLS_STAMP="$HOME/.cache/system-config/tools-update.stamp"
+# A marker file: "a switch that will run tools-update itself after activation
+# is in progress" (2026-10-07; simplified from pid + `ps` by #199 / F21). Its
+# content is the pid, for a human reading it; home-manager's toolsUpdate entry
+# only asks whether the file exists and is younger than three hours (the
+# cleanup trap removes it, the age bound covers a SIGKILL). It skips: running
+# it INSIDE activation (whenever its 24h stamp was stale) did the same work
+# the step below would, but earlier -- before setupLaunchAgents, which the
+# Usage Meter retirement below has to work around -- and inside the root
+# block, holding the maintenance lock for the ~5 min of app builds. Written
+# only when tools_wanted says this run will refresh, so `--no-update` (which
+# skips the step) leaves the entry its own 24h and moved-input gates.
+TOOLS_AFTER="$HOME/.cache/system-config/nix-switch.driver"
+TOOLS_WHY=""
+src_moved=0
+tools_wanted() {
+  # Asked on every path, including the skips, because the answer is what the
+  # step PRINTS when it runs. scripts/src-inputs-stamp.sh carries the reasoning:
+  # the apps built from the side-project inputs (the Safari wrapper above all,
+  # whose extension and hub speak one protocol) must not lag the store path the
+  # agents already point at.
+  if bash "$REPO/scripts/src-inputs-stamp.sh" changed; then src_moved=1; else src_moved=0; fi
+  if [ "$TOOLS" -eq 1 ]; then TOOLS_WHY="forced by --tools"; return 0; fi
+  if [ "$UPDATE" -eq 0 ]; then
+    TOOLS_WHY="--no-update touches nothing external (nix-switch --tools refreshes them)"
+    return 1
+  fi
+  local stamp_m
+  stamp_m="$(/usr/bin/stat -f %m "$TOOLS_STAMP" 2>/dev/null || echo 0)"
+  if [ "$stamp_m" -ge "$T0_EPOCH" ]; then
+    TOOLS_WHY="this switch's own activation already refreshed them"
+    return 1
+  fi
+  TOOLS_WHY="every switch refreshes them"
+  return 0
+}
+
+# What the two late steps WOULD do, for --dry-run. Both ask the real predicate
+# rather than a copy of it, so the preview cannot drift from the run.
+tools_plan() {
+  if tools_wanted; then
+    if [ "$src_moved" -eq 1 ]; then
+      done_line "would run tools-update ($TOOLS_WHY; a side-project input moved)"
+    else
+      done_line "would run tools-update ($TOOLS_WHY)"
+    fi
+  else
+    done_line "would skip tools-update: $TOOLS_WHY"
+  fi
+}
+repos_plan() {
+  if [ "$UPDATE" -eq 0 ]; then done_line "would skip: --no-update touches nothing external"; return 0; fi
+  done_line "would start clone-repos in the background: clone what repos.json declares and is missing, fast-forward what is clean and behind"
+}
+lock_plan() {
+  if [ "$UPDATE" -eq 0 ]; then done_line "would skip: --no-update never relocks"; return 0; fi
+  if [ "$COMMIT_LOCK" -eq 0 ]; then done_line "would skip: --no-commit-lock"; return 0; fi
+  bash "$REPO/scripts/relock-commit.sh" --repo "$REPO" --dry-run 2>&1 | render
+  done_line "a relock commit would be followed by a background prebuild of the new rev, if it changes flake.lock alone and /nix is above the GC floor (scripts/switch-warm.sh)"
+}
+
+# ── Root steps as one block ──────────────────────────────────────────────────
+# Written to a file so both auth paths run the same text. Output goes to the
+# log; the caller renders it live. `@@` lines are step markers for the renderer.
+# This staging copy is the USER's and is only ever read by the terminal path;
+# the dialog path has root install it at a root-only path first, for the reason
+# run_root_block's comment records.
+ROOT_BLOCK="$(mktemp "${TMPDIR:-/tmp}/nix-switch-root.XXXXXX")"
+# The lock backup and the two scratch files the summary and the lock commit
+# share are created further down, so the cleanup is a function rather than a
+# literal: a trap string referencing a variable that is not set yet would fail
+# under `set -u` on an early exit.
+LOCK_BACKUP="" MOVED_FILE="" DIFF_FILE="" BUILD_OUT=""
+# LOCK_OK is 0 from the moment this run takes its lock backup until activation
+# has worked. THE ONE RULE for the lock (review L10/M1): a lock that has not
+# produced a working generation does not outlive the run, so cleanup puts the
+# backup back on every other exit -- a failed build, a failed activation, a
+# Ctrl-C anywhere in between (bash runs the EXIT trap on SIGINT and SIGTERM).
+LOCK_OK=1
+MAINT_HELD=0
+MAINT_LOCK="$HOME/.cache/system-config/nix-maintenance.lock"
+# shellcheck disable=SC1090
+. "$REPO/scripts/lib/proc.sh"
+# shellcheck disable=SC1090
+. "$REPO/scripts/lib/switch-ancestry.sh"
+# The apps this switch was started from, read HERE on the user side and handed
+# to the root block, because install-apps (root, in activation) would
+# otherwise quit and trash the terminal the switch itself is running in when
+# the manifest drops it (Ghostty, 2026-12-01). One value for both auth paths:
+# the sudo path and the --gui-auth dialog path run the same root block.
+SWITCH_ANCESTRY="$(sc_switch_ancestry | paste -sd '|' -)"
+# The same value in a file root can read, in case the exported variable is lost
+# on the way (install-apps falls back to it while this pid is alive and the file
+# is under three hours old); removed in cleanup.
+SWITCH_ANCESTRY_FILE="$HOME/.cache/system-config/switch-ancestry"
+sc_switch_ancestry_state_write "$SWITCH_ANCESTRY_FILE" "$$" "$SWITCH_ANCESTRY" || true
+# The sudo every root step goes through. NIX_SWITCH_SUDO is a test seam: the
+# suites point it at a stub, so they never probe a cached ticket, start a
+# keep-alive or prompt (review L9). Swapping it can only take root away.
+SUDO="${NIX_SWITCH_SUDO:-sudo}"
+[ -z "${NIX_SWITCH_SUDO:-}" ] || printf 'nix-switch: NIX_SWITCH_SUDO is set (test seam): root steps run through %s, not sudo\n' "$NIX_SWITCH_SUDO" >&2
+SUDO_KEEPALIVE=""
+sudo_keepalive_stop() { [ -z "$SUDO_KEEPALIVE" ] || kill "$SUDO_KEEPALIVE" 2>/dev/null; SUDO_KEEPALIVE=""; }
+cleanup() {
+  [ "$LOCK_OK" -eq 1 ] || restore_lock
+  sudo_keepalive_stop
+  [ "$MAINT_HELD" -eq 0 ] || single_flight_release "$MAINT_LOCK"
+  [ "$(cat "$TOOLS_AFTER" 2>/dev/null)" = "$$" ] && rm -f "$TOOLS_AFTER"
+  [ -z "$SUM_DIR" ] || rm -rf "$SUM_DIR"
+  # Only our own file: a concurrent switch's would carry its pid.
+  case "$(sed -n 's/^pid=//p' "$SWITCH_ANCESTRY_FILE" 2>/dev/null)" in "$$") rm -f "$SWITCH_ANCESTRY_FILE" ;; esac
+  rm -f "$ROOT_BLOCK" ${MOVED_FILE:+"$MOVED_FILE"} ${DIFF_FILE:+"$DIFF_FILE"} ${LOCK_BACKUP:+"$LOCK_BACKUP"} ${BUILD_OUT:+"$BUILD_OUT"}
+}
+trap cleanup EXIT
+# A CTRL-C ENDS THE RUN AT THE STEP IT INTERRUPTED (review round 2, M2). nix
+# catches SIGINT and exits 1, the status an outage gives, and a non-interactive
+# bash whose foreground job ends without its LAST-reaped process dying of the
+# signal assumes the job handled it and carries on. tee and the renderer die at
+# once and nix unwinds after them, so a ^C during `nix flake update` took the
+# offline path and built and activated as root (measured on a pty: rc 0, a full
+# activation); the pre-update GC and tools-update swallowed it the same way,
+# and the lock commit then ran. With INT trapped, bash runs this as soon as the
+# interrupted foreground job returns, whatever it exited with, and the EXIT
+# trap still puts the lock back. TERM is left alone: bash already runs the EXIT
+# trap on it, and a trapped TERM would wait for the foreground job to finish
+# (measured: a SIGTERM during a 3 s child then took the full 3 s).
+trap 'printf "\n  interrupted — nothing after this step runs\n" >&2; exit 130' INT
+write_root_block() {   # $1 = the system closure built as the user
+  {
+    echo 'set -u'
+    # The one-shot grant the dialog path installs (see run_root_block) is
+    # revoked before anything else runs; a no-op on the terminal path.
+    echo 'rm -f /etc/sudoers.d/zz-nix-switch-once'
+    echo 'export HOME=/var/root PATH=/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
+    # Read by install-apps.sh (uninstall_app) through activation's environment.
+    [ -z "$SWITCH_ANCESTRY" ] || printf 'export SC_SWITCH_ANCESTRY=%q\n' "$SWITCH_ANCESTRY"
+    if [ "$UPDATE" -eq 1 ]; then
+      echo 'echo "@@ Determinate Nix"'
+      echo 'determinate-nixd upgrade || echo "WARNING: determinate-nixd upgrade failed — continuing; the switch still runs"'
+      echo 'echo "@@ done"'
+    fi
+    echo 'echo "@@ Preflight"'
+    printf 'bash %q\n' "$REPO/scripts/etc-preflight.sh"
+    echo 'rc=$?; [ "$rc" -eq 0 ] || exit "$rc"; echo "@@ done"'
+    echo 'echo "@@ Activate"'
+    printf 'nix-env -p /nix/var/nix/profiles/system --set %q && %q/activate\n' "$1" "$1"
+    echo 'rc=$?; [ "$rc" -eq 0 ] || exit "$rc"; echo "@@ done"; echo "@@ rc=0"'
+  } >"$ROOT_BLOCK"
+}
+
+need_gui() {
+  [ "$GUI" -eq 1 ] && return 0
+  "$SUDO" -n true 2>/dev/null && return 1
+  [ -t 0 ] && return 1
+  return 0
+}
+
+# SUDO FIRST (2026-10-07). Activation comes after minutes of update and build,
+# and the prompt used to arrive only then -- with Touch ID in pam (sudo_local)
+# as a system sheet and nothing at all in the terminal, so the run looked hung
+# while it waited for a finger. Now the terminal asks at the start (right
+# after the bounded checkout sync, which may hand the run to a pulled script)
+# and says why, and a keep-alive refreshes the ticket until the root block has
+# run, so nobody has to watch the rest. With no terminal it is the administrator dialog
+# at activation, as before (need_gui).
+sudo_auth() {   # $1 = what the prompt line says
+  "$SUDO" -n true 2>/dev/null && return 0
+  printf '\n%s▸ sudo%s  %s\n' "$Y" "$R" "$1"
+  "$SUDO" -v -p "  password for %u: "
+}
+sudo_upfront() {
+  sudo_auth "activation runs as root — Touch ID or your password, once; the rest runs unattended" || return 1
+  # Its output goes nowhere, so its `sleep` never holds a pipe the caller reads
+  # (a piped switch, a test) open for up to 45 s after the switch has exited.
+  ( while sleep 45; do kill -0 "$$" 2>/dev/null || exit 0; "$SUDO" -n -v 2>/dev/null || exit 0; done ) </dev/null >/dev/null 2>&1 &
+  SUDO_KEEPALIVE=$!
+}
+
+ROOT_STEPS=2; [ "$UPDATE" -eq 1 ] && ROOT_STEPS=3
+run_root_block() {
+  local rc from root_status
+  from="$(wc -l <"$LOG" | tr -d ' ')"
+  # sudo_flags starts with -H rather than empty: this runs under macOS's own
+  # bash 3.2, where "${arr[@]}" on an EMPTY array is an unbound variable under
+  # `set -u`, so the headless path (sudo -n already valid, no dialog) aborted
+  # at the sudo line with "sudo_flags[@]: unbound variable" after the closure
+  # had built (measured 2026-09-17 and again 2026-09-20 on generation 75).
+  local block="$ROOT_BLOCK" sudo_flags=(-H)
+  if need_gui; then
+    done_line "authenticating through the macOS administrator dialog (no terminal for a password)"
+    # The dialog does NOT run the switch: a process the dialog spawns is its
+    # own responsible process for macOS privacy purposes, and nix-darwin's
+    # user-defaults step died on a TextEdit container write under it (the
+    # first dialog run, 2026-09-07). Instead the dialog installs the block
+    # root-owned and grants this user one password-free sudo for exactly that
+    # file; the block revokes the grant on its first line, and it is run
+    # through sudo from THIS process, so root inherits the terminal's grants
+    # the way a typed `sudo darwin-rebuild` always has. AppleScript quotes the
+    # arguments itself (quoted form); its stderr goes to the log, so a
+    # cancelled dialog is a visible line.
+    #
+    # THE BLOCK GOES SOMEWHERE ONLY ROOT CAN WRITE (2026-09-12). It used to be
+    # installed at /private/tmp/nix-switch-root.sh, and /private/tmp is
+    # world-writable: the sudoers rule below grants this user a password-free
+    # `/bin/bash <that path>` as root, and only the block's own first line
+    # revokes it, so a run that died between the dialog and the `sudo -n` left
+    # the grant standing. After a reboot cleared /private/tmp, ANY process of
+    # this user could then drop its own script at that path and have root run
+    # it -- a local privilege escalation out of a convenience feature. /var/root
+    # is drwxr-x--- root:wheel and this user is not in wheel (verified), so the
+    # file the grant names cannot be substituted. The dialog also clears a stale
+    # grant before installing, so a leaked one never outlives one switch, and
+    # the block still revokes on its first line. Residual, and acceptable: a
+    # leaked grant lets this user re-run the PREVIOUS switch's root block
+    # without a password until the next dialog -- a script root already ran at
+    # the user's request, and idempotent. The same dialog removes the legacy
+    # /private/tmp/nix-switch-root.sh once: it is the artefact of the hole this
+    # closes, and leaving a root-owned 0755 script at a world-writable path
+    # would keep the bait around after the trap is gone.
+    block="/var/root/nix-switch-root.sh"
+    if ! osascript -e 'on run argv' \
+        -e 'do shell script "/bin/rm -f /etc/sudoers.d/zz-nix-switch-once /private/tmp/nix-switch-root.sh && /usr/bin/install -m 0700 -o root -g wheel " & quoted form of item 1 of argv & " " & quoted form of item 2 of argv & " && /bin/echo " & quoted form of item 3 of argv & " > /etc/sudoers.d/zz-nix-switch-once && /bin/chmod 0440 /etc/sudoers.d/zz-nix-switch-once" with administrator privileges' \
+        -e 'end run' "$ROOT_BLOCK" "$block" "$(id -un) ALL=(root) NOPASSWD: /bin/bash $block" >/dev/null 2>>"$LOG"; then
+      echo "  ${RD}the administrator dialog was cancelled or refused — see $LOG${R}"
+      return 1
+    fi
+  else
+    # The ticket sudo_upfront took is normally still alive (its keep-alive);
+    # if it lapsed, ask again HERE, before the renderer's live line is drawn
+    # over the prompt.
+    sudo_auth "the sudo ticket lapsed — authenticate again to activate" || return 1
+  fi
+  sudo_flags+=(-n)
+  R_N="$STEP"
+  "$SUDO" "${sudo_flags[@]}" /bin/bash "$block" 2>&1 | render
+  root_status=${PIPESTATUS[0]}
+  sudo_keepalive_stop
+  STEP=$((STEP + ROOT_STEPS))
+  # Only this run's marker counts: the log carries every earlier run's too.
+  rc="$(tail -n +"$((from + 1))" "$LOG" | grep -E '^@@ rc=' | tail -1 | sed 's/^@@ rc=//')"
+  [ "$root_status" -eq 0 ] && [ -n "$rc" ] && [ "$rc" -eq 0 ]
+}
+
+# ── Go ───────────────────────────────────────────────────────────────────────
+printf '%s\n' "════ nix-switch $(date '+%Y-%m-%d %H:%M:%S') host=$HOST update=$UPDATE ════" >>"$LOG"
+old_gen="$(readlink /nix/var/nix/profiles/system 2>/dev/null | sed 's/system-\([0-9]*\)-link/\1/')"
+old_sys="$(readlink /run/current-system 2>/dev/null)"
+if [ -z "${SC_SWITCH_SYNCED:-}" ]; then
+  printf '%s%s%s  %s\n' "$B" "nix-switch" "$R" "${D}$HOST · $(cd "$REPO" && git rev-parse --short HEAD 2>/dev/null)$( [ -n "$(cd "$REPO" && git status --porcelain 2>/dev/null)" ] && echo ' +local changes') · generation ${old_gen:-?}$R"
+else
+  printf '%s\n' "the checkout moved from ${SC_SWITCH_SYNCED_FROM:0:7} to $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null); the pulled nix-switch goes on" >>"$LOG"
+fi
+
+# ── Checkout ─────────────────────────────────────────────────────────────────
+# The checkout itself, before anything is built: fast-forward it from
+# origin/main when that is safe (scripts/self-sync.sh says when; anything else
+# is one warning line and the local tree is built as it is). Without it a Mac
+# behind origin rebuilt and relocked a stale flake.nix (review finding F7,
+# issue #200). Optional in STEP_POLICY: it never fails a switch. A
+# fast-forward can rewrite this very script under the running shell, so a run
+# whose checkout moved hands over to the script it just pulled, once
+# (SC_SWITCH_SYNCED), and that run goes on at step 2 with this one's clock.
+# It runs before the maintenance lock and sudo, so the handover has neither to
+# give back; the cleanup is done by hand because exec skips the EXIT trap.
+if [ "$UPDATE" -eq 1 ]; then
+  if [ -n "${SC_SWITCH_SYNCED:-}" ]; then
+    STEP=1
+    phase_record "update inputs" "${SC_SWITCH_SYNC_SECS:-0}" Checkout
+    summary_note Checkout "fast-forwarded ${SC_SWITCH_SYNCED_FROM:0:7}..$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null) from origin/main"
+  else
+    banner "Checkout" "update inputs"; t=$SECONDS
+    if [ ! -r "$REPO/scripts/self-sync.sh" ]; then
+      done_line "skipped: this checkout has no scripts/self-sync.sh"
+    elif [ "$DRYRUN" -eq 1 ]; then
+      bash "$REPO/scripts/self-sync.sh" --repo "$REPO" --dry-run 2>&1 | render
+    else
+      sync_from="$(git -C "$REPO" rev-parse HEAD 2>/dev/null)"
+      bash "$REPO/scripts/self-sync.sh" --repo "$REPO" 2>&1 | render \
+        || step_failed self-sync "self-sync failed — building the local tree as it is; see $LOG"
+      if [ -r "$REPO/scripts/nix-switch.sh" ] && [ "$(git -C "$REPO" rev-parse HEAD 2>/dev/null)" != "$sync_from" ]; then
+        step_ok "fast-forwarded · $(elapsed $t) · the pulled nix-switch goes on"
+        # SC_SWITCH_SYNCED_FROM is the tree from before the sync, for the way
+        # back a failed build prints.
+        export SC_SWITCH_SYNCED=1 SC_SWITCH_SYNCED_FROM="$sync_from" \
+          SC_SWITCH_T0_EPOCH="$T0_EPOCH" SC_SWITCH_SYNC_SECS=$((SECONDS - t))
+        cleanup; trap - EXIT
+        exec "${BASH:-bash}" "$REPO/scripts/nix-switch.sh" "$@"
+      fi
+      step_ok "checked · $(elapsed $t)"
+    fi
+  fi
+  step_close   # the sudo prompt and a collection below are no step's time
+fi
+
+if [ "$DRYRUN" -eq 0 ]; then
+  if ! single_flight_lock "$MAINT_LOCK"; then
+    echo "${Y}Nix maintenance is already running (pid ${SFL_PID:-?}); retry after it finishes${R}"
+    exit 1
+  fi
+  MAINT_HELD=1
+  if ! need_gui; then
+    sudo_upfront || { echo "${RD}sudo was not granted — nothing was changed${R}"; exit 1; }
+  fi
+  # model-brain's daily Claude probe cost claudeSettingsBase 7-21 s on the first
+  # switch of a day (#207); warmed now, it overlaps the GC, update and build.
+  # Off the render pipe and bounded: a warm-up never holds the switch.
+  [ -r "$REPO/scripts/switch-warm.sh" ] && bash "$REPO/scripts/switch-warm.sh" brain </dev/null >/dev/null 2>&1 &
+fi
+
+# ── Disk headroom ────────────────────────────────────────────────────────────
+# What the daemon's auto-GC was for (see NIX_CONFIG above), done once and in
+# the open: under the floor (lib/nix-gc.sh), collect garbage now, BEFORE the
+# update fetches anything -- a collection after it would delete the freshly
+# fetched, not yet rooted inputs and the build would fetch them again -- with
+# this script reading the output, so the stream cannot back up. Unreachable
+# paths only; retiring generations stays nix-housekeeping's call. The root
+# low-disk check (nix-lowdisk-gc.sh) does the same between switches and takes
+# the same maintenance lock, so the two never overlap.
+free="$(nix_store_free_bytes)"
+if want="$(nix_gc_want "$free")"; then
+  if [ "$DRYRUN" -eq 1 ]; then
+    # Marked like the real run's line: it is no step's, whatever was drawn last.
+    printf '\n%s▸ disk%s  would collect garbage first: %s free on /nix, under the %s floor\n' "$Y" "$R" "$(human_bytes "$free")" "$(human_bytes "$NIX_GC_FLOOR_BYTES")"
+  else
+    printf '\n%s▸ disk%s  %s free on /nix, under the %s floor — collecting garbage first\n' "$Y" "$R" "$(human_bytes "$free")" "$(human_bytes "$NIX_GC_FLOOR_BYTES")"
+    t=$SECONDS
+    nix-store --gc --max-freed "$want" 2>&1 | render
+    free_after="$(nix_store_free_bytes)"
+    step_ok "$(human_bytes "${free_after:-$free}") free now · $(elapsed $t)"
+  fi
+fi
+
+# The lock as it was BEFORE this run's update, kept so that cleanup can put it
+# back unless activation works (LOCK_OK). The inputs follow branches now, so an update
+# takes whatever upstream pushed, and an input whose HEAD does not build would
+# otherwise leave this Mac with a lock naming a closure it cannot make -- and
+# the NEXT `--no-update` rebuild, the one a person reaches for to get working
+# again, would fail on that same lock. Measured 2026-09-20 with pmd3 pointed at
+# its master HEAD: `nix flake update` succeeded, the pymobiledevice3 build then
+# failed at pythonRuntimeDepsCheck on six unsatisfied deps, and the relocked
+# flake.lock was left in place with nothing saying which input had moved.
+MOVED_FILE="$(mktemp "${TMPDIR:-/tmp}/nix-switch-moved.XXXXXX")"
+DIFF_FILE="$(mktemp "${TMPDIR:-/tmp}/nix-switch-diff.XXXXXX")"
+restore_lock() {
+  [ -n "$LOCK_BACKUP" ] && [ -s "$LOCK_BACKUP" ] || return 0
+  cmp -s "$LOCK_BACKUP" "$REPO/flake.lock" && return 0
+  cp -f "$LOCK_BACKUP" "$REPO/flake.lock" || return 1
+  echo "  ${Y}flake.lock restored to what it was before this run${R}"
+  if [ -s "$MOVED_FILE" ]; then
+    echo "  ${Y}the input(s) that had moved:${R}"
+    sed 's/^/    /' "$MOVED_FILE"
+  fi
+}
+
+UPDATE_OK=$UPDATE   # 0 once the inputs could not be updated: the lock step then has nothing to record
+if [ "$UPDATE" -eq 1 ]; then
+  banner "Flake inputs" "update inputs"; t=$SECONDS
+  if [ "$DRYRUN" -eq 1 ]; then
+    done_line "would run: nix flake update in $REPO"
+  else
+  LOCK_BACKUP="$(mktemp "${TMPDIR:-/tmp}/nix-switch-lock.XXXXXX")"
+  if cp -f "$REPO/flake.lock" "$LOCK_BACKUP" 2>/dev/null; then LOCK_OK=0; else rm -f "$LOCK_BACKUP"; LOCK_BACKUP=""; fi
+  upd_file="$(mktemp "${TMPDIR:-/tmp}/nix-switch-update.XXXXXX")"
+  (cd "$REPO" && nix flake update 2>&1) | tee "$upd_file" | render
+  rc=${PIPESTATUS[0]}
+  # A non-zero rc here is never a Ctrl-C: the INT trap beside `trap cleanup
+  # EXIT` has already ended the run by then (review round 2, M2).
+  if [ "$rc" -ne 0 ]; then
+    # F8 (#199): offline or GitHub down is not a reason to refuse a switch that
+    # also applies local config changes. nix writes flake.lock only when the
+    # update completes, so the build uses the lock the checkout had; the run
+    # continues as if --no-update had been given for the inputs, and the
+    # summary carries the one warning.
+    rm -f "$upd_file"; UPDATE_OK=0
+    step_failed inputs "nix flake update failed (offline?) — building from the committed flake.lock"
+  else
+  n_upd="$(grep -c "Updated input" "$upd_file")"
+  if [ "$n_upd" -gt 0 ]; then
+    grep -A2 "Updated input" "$upd_file" | sed -E "s/^• Updated input '([^']+)':/  ${B}\1${R}/; s/^ +'[^']*' \(([0-9-]+)\)$/    \1/; s/^ +→ '[^']*' \(([0-9-]+)\)$/    → \1/" | grep -v '^--$'
+    # Plain text (no ANSI) for the commit message and the restore notice.
+    grep -A2 "Updated input" "$upd_file" | grep -v '^--$' | sed -E "s/^• Updated input '([^']+)':/\1:/; s/^ +'([^']*)' \(([0-9-]+)\)$/  \1 (\2)/; s/^ +→ '([^']*)' \(([0-9-]+)\)$/  -> \1 (\2)/" >"$MOVED_FILE"
+    step_ok "$n_upd input(s) moved · $(elapsed $t)"
+  else
+    step_ok "all inputs already current · $(elapsed $t)"
+  fi
+  rm -f "$upd_file"
+  fi
+  fi
+fi
+
+banner "Build (as $(id -un))" build; t=$SECONDS
+if [ "$DRYRUN" -eq 1 ]; then
+  done_line "would build .#darwinConfigurations.$HOST.system"
+  # The root block's stages, numbered as run_root_block numbers them, so the
+  # preview's [n/N] are the real run's (review L4).
+  if [ "$UPDATE" -eq 1 ]; then banner "Determinate Nix" "update inputs"; done_line "would run: determinate-nixd upgrade (as root)"; fi
+  banner "Preflight" activate
+  done_line "would run: scripts/etc-preflight.sh (as root)"
+  banner "Activate" activate
+  done_line "would set the system profile and run the new generation's activate script (as root)"
+  banner "External tools"
+  tools_plan
+  banner "Repos"
+  repos_plan
+  banner "Lock"
+  lock_plan
+  echo
+  printf '%s%s%s dry run — nothing was updated, built, activated or committed%s\n' "$G" "$B" "$OKM" "$R"
+  echo "${D}  log: $LOG${R}"
+  exit 0
+fi
+BUILD_OUT="$(mktemp "${TMPDIR:-/tmp}/nix-switch-out.XXXXXX")"
+(cd "$REPO" && nix_build ".#darwinConfigurations.$HOST.system" --out-link "$RESULT_LINK" --print-out-paths >"$BUILD_OUT") 2>&1 | build_sink
+build_rc=${PIPESTATUS[0]}
+SYSTEM_OUT="$(cat "$BUILD_OUT")"
+rm -f "$BUILD_OUT"; BUILD_OUT=""
+nom_wanted && build_digest "$build_rc"
+# A failed build exits through cleanup, which puts the lock back (LOCK_OK). The
+# Mac is still on its old generation and the checkout is back to what built
+# it, so a `nix-switch --no-update` recovers without a human having to work out
+# which input broke -- restore_lock names it. A build that fails right after
+# the checkout sync moved the tree also names the way back to the old tree:
+# --no-update alone would only rebuild the same new one.
+build_failed() {
+  step_failed build "build failed — see $LOG"
+  if [ -n "${SC_SWITCH_SYNCED_FROM:-}" ]; then
+    echo "  this switch fast-forwarded the checkout from ${SC_SWITCH_SYNCED_FROM:0:7}; to build that tree again:"
+    echo "    git -C $REPO reset --keep ${SC_SWITCH_SYNCED_FROM:0:7} && nix-switch --no-update"
+  fi
+  step_close
+  print_summary
+  exit 1
+}
+[ "$build_rc" -eq 0 ] && [ -n "${SYSTEM_OUT:-}" ] && [ -x "$SYSTEM_OUT/activate" ] || build_failed
+write_root_block "$SYSTEM_OUT"
+step_ok "closure built · $(elapsed $t) · ${D}${SYSTEM_OUT##*/}${R}"
+step_close   # the root block records its own stages; Build ends here
+
+if tools_wanted; then
+  mkdir -p "$(dirname "$TOOLS_AFTER")" && printf '%s\n' "$$" >"$TOOLS_AFTER"
+else
+  rm -f "$TOOLS_AFTER"   # never leave a killed switch's marker for this one
+fi
+run_root_block || { echo; fatal activate "switch failed — see $LOG"; }
+LOCK_OK=1   # this lock produced the running generation: it stays, committed or not
+rm -f "$TOOLS_AFTER"
+single_flight_release "$MAINT_LOCK"
+MAINT_HELD=0
+new_gen="$(readlink /nix/var/nix/profiles/system 2>/dev/null | sed 's/system-\([0-9]*\)-link/\1/')"
+
+banner "External tools"; t=$SECONDS
+if tools_wanted; then
+  if [ "$src_moved" -eq 1 ]; then
+    echo "  a side-project input moved — rebuilding the outside-Nix apps"
+  fi
+  if bash "$REPO/scripts/tools-update.sh" "$HOST" 2>&1 | render; then
+    touch "$TOOLS_STAMP"
+    step_ok "current · $(elapsed $t)"
+  else
+    step_failed tools "tools-update reported a failure — see $LOG"
+  fi
+else
+  done_line "skipped: $TOOLS_WHY"
+fi
+
+# Home-manager can run tools-update before setupLaunchAgents loads the new
+# Usage Meter job. Its stamp then makes the wrapper skip a second tools run,
+# leaving the old app and job alive (measured on the personal Mac, 2026-09-21). Retry
+# retirement after activation, when the new job can be checked by launchd.
+if [ "$UPDATE" -eq 1 ] || [ "$TOOLS" -eq 1 ]; then
+  bash "$REPO/scripts/usage-meter-retire.sh" 2>&1 | render || step_failed retire "usage-meter-retire reported a failure — see $LOG"
+fi
+
+# ── Repositories ─────────────────────────────────────────────────────────────
+# Everything repos.json declares for this role and host: cloned when missing,
+# fast-forwarded when clean and behind, reported otherwise, never touched when
+# it holds local work (scripts/clone-repos.sh). External, so --no-update skips
+# it like the tools. It runs DETACHED: a fetch per work repository is network
+# time the switch has no reason to wait for (40-90 s when it did, PR #213
+# review H1), so this step prints the previous run's report and starts the
+# next; `pending` lists a finished run's failures. Optional in STEP_POLICY: a
+# failed repository or a sync that did not start is a warning in the summary,
+# which also carries the last run's totals.
+banner "Repos"; t=$SECONDS
+if [ "$UPDATE" -eq 0 ]; then
+  done_line "skipped: --no-update touches nothing external"
+elif [ ! -r "$REPO/scripts/clone-repos.sh" ]; then
+  done_line "skipped: this checkout has no scripts/clone-repos.sh"
+else
+  repos_last="$(bash "$REPO/scripts/clone-repos.sh" --last 2>&1)"
+  printf '%s\n' "$repos_last" | grep -v '^repos: [0-9]* updated, ' | render
+  repos_totals="$(printf '%s\n' "$repos_last" | sed -n 's/^repos: \([0-9]* updated, .*\) (.*/\1/p' | tail -n 1)"
+  if bash "$REPO/scripts/clone-repos.sh" --background 2>&1 | render; then
+    repos_next="next one started"
+  else
+    repos_next="the next one did not start"
+    step_failed repo-sync "the background repo sync did not start — see $LOG"
+  fi
+  case "$repos_totals" in
+    *FAILED*) step_failed repo-sync "last sync: $repos_totals — \`pending\` lists them"
+              summary_note Repos "last sync: $repos_totals · $repos_next" ;;
+    "")       [ "$repos_next" = "next one started" ] && step_ok "sync started in the background · $(elapsed $t)"
+              summary_note Repos "no finished sync to report · $repos_next" ;;
+    *)        [ "$repos_next" = "next one started" ] && step_ok "last sync: $repos_totals · next one started · $(elapsed $t)"
+              summary_note Repos "last sync: $repos_totals · $repos_next" ;;
+  esac
+fi
+
+# The closure diff the lock commit message carries; the summary draws its own
+# (nvd) version of the same facts at the very end.
+if [ -n "$old_sys" ] && [ "$old_sys" != "$(readlink /run/current-system)" ]; then
+  nix store diff-closures "$old_sys" /run/current-system 2>/dev/null | head -n 40 >"$DIFF_FILE"
+fi
+
+# ── The relocked flake.lock ──────────────────────────────────────────────────
+# Last, and only after an activation that worked: a lock that did not produce a
+# working generation is not worth recording. See scripts/relock-commit.sh for
+# what it will and will not do -- above all that it commits flake.lock ALONE
+# and declines outright when any other tracked file is dirty, which on this
+# fleet is the usual case (the switch is often run from a task worktree).
+banner "Lock"; t=$SECONDS
+if [ "$UPDATE_OK" -eq 1 ] && [ "$COMMIT_LOCK" -eq 1 ]; then
+  head_was="$(git -C "$REPO" rev-parse HEAD 2>/dev/null)"
+  bash "$REPO/scripts/relock-commit.sh" --repo "$REPO" --closure-diff "$DIFF_FILE" --inputs "$MOVED_FILE" 2>&1 | render \
+    && step_ok "done · $(elapsed $t)" || step_failed lock "relock-commit failed — see $LOG"
+  # A relock commit is a new rev: the next switch would re-evaluate it (8-25 s)
+  # and rebuild what embeds the rev (6-7 s). Built now in the background, that
+  # switch's build takes 0.1-0.3 s (#207). switch-warm builds only a HEAD that
+  # moved by flake.lock alone, with /nix above the GC floor, and says why not.
+  if [ -n "$head_was" ] && [ "$(git -C "$REPO" rev-parse HEAD 2>/dev/null)" != "$head_was" ] && [ -r "$REPO/scripts/switch-warm.sh" ]; then
+    bash "$REPO/scripts/switch-warm.sh" prebuild --detach "$REPO" "$HOST" "$head_was" 2>&1 | render
+  fi
+elif [ "$UPDATE" -eq 1 ] && [ "$UPDATE_OK" -eq 0 ]; then
+  done_line "skipped: the inputs were not updated, so there is no new lock"
+elif [ "$UPDATE" -eq 1 ]; then
+  echo "${D}  lock: not committed (--no-commit-lock)${R}"
+else
+  done_line "skipped: --no-update never relocks"
+fi
+
+step_close
+print_summary
+have_failures && exit 1
+exit 0

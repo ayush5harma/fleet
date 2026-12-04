@@ -1,0 +1,188 @@
+# Scripts deployed to ~/.local/bin (on systemPath) as executable <name> from
+# scripts/<name>.sh (scriptsDir — the whole tree as one store path, from
+# specialArgs), plus the AWS config that consumes one of them. The
+# launchd-driven scripts (nix-housekeeping, claude-hive, resilience-backup) are
+# deployed next to their agents in ./services.nix. Both hosts get the
+# archive-conversation BINARY from here; which SessionEnd hook each registers
+# is `sc.claude.archiveMode`, folded into claude.nix's settings merge.
+#
+# What each script DOES is the scripts table in CLAUDE.md, one row per file;
+# only a reason that belongs to the deployment is a comment here.
+{ lib, pkgs, userHome, scriptsDir, sideProjects, osConfig, ... }: let
+  fleetBin = import ./fleet-bin.nix { inherit pkgs scriptsDir; };
+  fleetOn = osConfig.sc.fleet.enable;
+in {
+  home.file = {
+    ".local/bin/aws-credential-process" = { source = "${scriptsDir}/aws-credential-process.sh"; executable = true; };
+    ".local/bin/generate-mcp-config"    = { source = "${scriptsDir}/generate-mcp-config.sh"; executable = true; };
+    # The registry that generator reads when it is not handed one as $3
+    # (mcp-remote-latest.sh, pending's command, a run by hand): this host's
+    # folded registry, so such a run cannot drop the servers a layer adds.
+    ".config/system-config/mcp-registry.json" = { source = osConfig.sc.mcp.registryFile; force = true; };
+    ".local/bin/nix-switch"             = { source = "${scriptsDir}/nix-switch.sh"; executable = true; };
+    # Deployed as well as run by nix-switch, so a human can see the decision
+    # (relock-commit --dry-run) without running a switch to get it.
+    ".local/bin/relock-commit"          = { source = "${scriptsDir}/relock-commit.sh"; executable = true; };
+    ".local/bin/secrets-edit"           = { source = "${scriptsDir}/secrets-edit.sh"; executable = true; };
+    ".local/bin/secrets-init"           = { source = "${scriptsDir}/secrets-init.sh"; executable = true; };
+    ".local/bin/secrets-doctor"         = { source = "${scriptsDir}/secrets-doctor.sh"; executable = true; };
+    ".local/bin/clone-repos"            = { source = "${scriptsDir}/clone-repos.sh"; executable = true; };
+    ".local/bin/grant-fda"              = { source = "${scriptsDir}/grant-fda.sh"; executable = true; };
+    ".local/bin/claude-tcc"             = { source = "${scriptsDir}/claude-tcc.sh"; executable = true; };
+    ".local/bin/sync-ssh-keys"          = { source = "${scriptsDir}/sync-ssh-keys.sh"; executable = true; };
+    ".local/bin/sync-credentials"       = { source = "${scriptsDir}/sync-credentials.sh"; executable = true; };
+    ".local/bin/claude-auth"            = { source = "${scriptsDir}/claude-auth.sh"; executable = true; };
+    ".local/bin/archive-conversation"   = { source = "${scriptsDir}/archive-conversation.sh"; executable = true; };
+    # SCRIPTS rather than aliases (2026-09-20): a tmux command runs through no
+    # interactive shell, so the Claude identity the `claude` alias sets has to
+    # be passed explicitly. See .claude/rules/remote-shell.md.
+    ".local/bin/codex-session"          = { source = "${scriptsDir}/codex-session.sh"; executable = true; };
+    ".local/bin/claude-session"         = { source = "${scriptsDir}/claude-session.sh"; executable = true; };
+    ".local/bin/tmux-gui-server"        = { source = "${scriptsDir}/tmux-gui-server.sh"; executable = true; };
+    ".local/bin/agy-session"            = { source = "${scriptsDir}/agy-session.sh"; executable = true; };
+    ".local/bin/agy-session-run"        = { source = "${scriptsDir}/agy-session-run.sh"; executable = true; };
+    ".local/bin/claude-statusline"      = { source = "${scriptsDir}/claude-statusline.sh"; executable = true; };
+    # The plan/subagent reader behind claude-statusline, agy-statusline and
+    # agent-board, deployed under its own name for Claude Code's
+    # subagentStatusLine (claude-settings.base.json) and for debugging
+    # (`agent-progress json claude <transcript>`).
+    ".local/bin/agent-progress"         = { source = "${scriptsDir}/lib/agent-progress.py"; executable = true; };
+    ".local/bin/agent-board"            = { source = "${scriptsDir}/agent-board.sh"; executable = true; };
+    # agy's statusLine.command (agy-settings.base.json); it keeps Usage
+    # Meter's agy-usage-statusline as its first part, because that command is
+    # also the meter's quota bridge.
+    ".local/bin/agy-statusline"         = lib.mkIf osConfig.sc.features.antigravityCli { source = "${scriptsDir}/agy-statusline.sh"; executable = true; };
+    ".local/bin/claude-session-start"   = { source = "${scriptsDir}/claude-session-start.sh"; executable = true; };
+    # Automatic session titles (UserPromptSubmit, SessionStart, SessionEnd hooks
+    # in claude-settings.base.json and claude.nix). Self-contained on purpose: the
+    # same file ships to teammates through another repository.
+    ".local/bin/claude-session-title"   = { source = "${scriptsDir}/claude-session-title.sh"; executable = true; };
+    # UserPromptSubmit notice that this session's login is on quota hold
+    # (2026-12-01): reads the fleet's cached quota.json with one jq, no fleet
+    # and no Python on the prompt path.
+    ".local/bin/claude-hold-notice"     = { source = "${scriptsDir}/claude-hold-notice.sh"; executable = true; };
+    ".local/bin/agent-worktree-lifecycle" = { source = "${scriptsDir}/agent-worktree-lifecycle.sh"; executable = true; };
+    ".local/bin/claude-attention"       = { source = "${scriptsDir}/claude-attention.sh"; executable = true; };
+    ".local/bin/claude-guard"           = { source = "${scriptsDir}/claude-guard.sh"; executable = true; };
+    ".local/bin/claude-bypass-allow"    = { source = "${scriptsDir}/claude-bypass-allow.sh"; executable = true; };
+    ".local/bin/claude-sudo-session"    = { source = "${scriptsDir}/claude-sudo-session.sh"; executable = true; };
+    # PostToolUse accountant + PreToolUse gate: the mechanism under the model
+    # routing rule, so the flagship delegates instead of reading (2026-09-21).
+    ".local/bin/claude-delegation-guard" = { source = "${scriptsDir}/claude-delegation-guard.sh"; executable = true; };
+    ".local/bin/mcp-grafana-launcher"   = { source = "${scriptsDir}/mcp-grafana-launcher.sh"; executable = true; };
+    # GitHub's and Prometheus's tokens are read at launch from secrets.env.age
+    # and handed to the server through its environment; the generator names this
+    # path for both in all four clients and reads no secret itself, so without
+    # the link both servers are dead. Not gated on the fleet switch: the
+    # generator needs it either way.
+    ".local/bin/mcp-secret-launcher"    = { source = "${scriptsDir}/mcp-secret-launcher.sh"; executable = true; };
+    # Start-time guard for the Google Photos server (registry id google-photos,
+    # declared in the personal role's registry layer): refuses without the owner's
+    # account file and a local 0700 session. Deployed on every host like the other
+    # launchers; a host's own registry decides whether any client is told about it.
+    ".local/bin/mcp-google-photos-launcher" = { source = "${scriptsDir}/mcp-google-photos-launcher.sh"; executable = true; };
+    # The fleet routing feature (sc.fleet.enable, hosts/common/sc.nix). `fleet`
+    # is a wrapper that names its interpreter by store path (fleet-bin.nix) so it
+    # runs under home-manager's activation PATH, a launchd agent and a hook
+    # alike. fleet-hook is the one script Claude Code runs before every Bash
+    # call and at every session start, and stays a /bin/bash 3.2 script on
+    # purpose: fleet-hook.sh decides in shell, with builtins, whether Python is
+    # needed at all. fleet-session-end is the SessionEnd export.
+    ".local/bin/fleet"                  = lib.mkIf fleetOn { source = "${fleetBin}/bin/fleet"; executable = true; };
+    ".local/bin/fleet-hook"             = lib.mkIf fleetOn { source = "${scriptsDir}/fleet-hook.sh"; executable = true; };
+    ".local/bin/fleet-session-end"      = lib.mkIf fleetOn { source = "${scriptsDir}/fleet-session-end.sh"; executable = true; };
+    # One agy account = agy started with HOME set to a folder of its own; the
+    # `agy-<name>` aliases (shell.nix) all go through this.
+    ".local/bin/agy-profile"            = lib.mkIf (fleetOn && osConfig.sc.features.antigravityCli) { source = "${scriptsDir}/agy-profile.sh"; executable = true; };
+    ".local/bin/drive-offload"          = { source = "${scriptsDir}/drive-offload.sh"; executable = true; };
+    # The same script the downloads-sweep agent runs (services.nix), under the
+    # name a human types; dry run until --apply.
+    ".local/bin/downloads-to-drive"     = { source = "${scriptsDir}/downloads-to-drive.sh"; executable = true; };
+    # What an erase of this Mac would lose now (issue #210). The weekly
+    # git-wip-backup agent (services.nix) refreshes the report `pending`
+    # reads; this is the on-demand entry point.
+    ".local/bin/erase-readiness"        = { source = "${scriptsDir}/erase-readiness.sh"; executable = true; };
+    ".local/bin/health-snapshot"        = { source = "${scriptsDir}/health-snapshot.sh"; executable = true; };
+    # Routes small classify/title/summarise/commit-message jobs to Apple's
+    # on-device Foundation Models CLI (`fm`, /usr/bin/fm) instead of an
+    # Anthropic model. See claude-rules/model-routing.md and
+    # .claude/rules/claude-code.md.
+    ".local/bin/fm-task"                = { source = "${scriptsDir}/fm-task.sh"; executable = true; };
+    # Shared on both hosts: it discovers which provider CLIs are actually
+    # present, so a Mac without the Codex and agy toggles degrades to Claude/fm
+    # without pretending those features exist (measured 2026-09-21).
+    ".local/bin/agent-arm"              = { source = "${scriptsDir}/agent-arm.sh"; executable = true; };
+    # Picks each CLI's brain from model-brain.json (the best-ranked model this
+    # host can reach) and serves the delegate tiers; `model-brain show` says
+    # what was chosen and why. See claude-rules/model-routing.md.
+    ".local/bin/model-brain"            = { source = "${scriptsDir}/model-brain.sh"; executable = true; };
+    # The one path in this repo neither real Mac can exercise. See
+    # .claude/rules/fresh-mac-vm.md.
+    ".local/bin/fresh-mac-vm"           = { source = "${scriptsDir}/fresh-mac-vm.sh"; executable = true; };
+    # The keychain shim and the load-command editor live in the input's lib/,
+    # which the script resolves relative to its OWN real path -- it readlink
+    # -f's $0 first, so this store symlink finds <input>/lib/ and nothing needs
+    # to be copied out. See .claude/rules/installers.md, "iOS apps are
+    # installed by `ipa-install-on-mac`, not PlayCover (2026-09-06)".
+    ".local/bin/ipa-install-on-mac"     = { source = "${sideProjects.ipaInstall}/bin/ipa-install-on-mac"; executable = true; };
+    ".local/bin/mail-mailboxes"         = { source = "${scriptsDir}/mail-mailboxes.sh"; executable = true; };
+    # Both Drive accounts are mounted on both hosts, so this belongs everywhere.
+    ".local/bin/filing-system"          = { source = "${scriptsDir}/filing-system.sh"; executable = true; };
+    # The Messages backup (2026-09-20). Gated with the feature rather than
+    # deployed everywhere: its destination is the personal Drive's
+    # `[01] Personal` area, which the work Drive does not have, and a command
+    # that can only refuse on a host is worse than no command there.
+    # `resilience-backup --messages` is the same run under the backup's name.
+    ".local/bin/messages-backup"        = lib.mkIf osConfig.sc.features.messagesBackup { source = "${scriptsDir}/messages-backup.sh"; executable = true; };
+    ".local/bin/artifact-url"           = { source = "${scriptsDir}/artifact-url.sh"; executable = true; };
+    ".local/bin/artifact-publish"       = { source = "${scriptsDir}/artifact-publish.sh"; executable = true; };
+    # The WHOLE of scripts/lib, never a subset. A script whose source is not
+    # executable in Git is COPIED into home-manager-files rather than linked,
+    # so its `readlink -f` stops at .local/bin and `$_LIBDIR` is this
+    # directory; once it exists, the `[ -d "$_LIBDIR" ]` fallback to the
+    # checkout never fires. Seven per-file entries (#196) broke every copied
+    # script sourcing anything else (resilience-backup: lib/resilience.sh,
+    # measured 2026-10-25 at generation 94). `recursive` links file by file,
+    # keeping ~/.local/bin/lib the real directory older generations made, so
+    # a switch adds links instead of hitting a directory-to-symlink collision.
+    # checks.local-bin-libs fails the build if a deployed script references
+    # a lib file missing here.
+    ".local/bin/lib"                    = { source = "${scriptsDir}/lib"; recursive = true; };
+    # The viewer-link .txt beside every .html in this host's own Drive; every
+    # switch runs it (the --sidecars drive job, activation.nix), and by hand it is a dry
+    # run until --apply.
+    ".local/bin/html-sidecars"          = { source = "${scriptsDir}/html-sidecars.sh"; executable = true; };
+    # Deployed on both hosts although each account's viewer is deployed once:
+    # the script takes the account, so either Mac can do either one.
+    ".local/bin/drive-viewer-deploy"    = { source = "${scriptsDir}/drive-viewer-deploy.sh"; executable = true; };
+    # The signed-link keys (2026-09-27): generated once into secrets.env.age,
+    # handed to the Apps Script editor through the clipboard, never printed.
+    ".local/bin/drive-viewer-keys"      = { source = "${scriptsDir}/drive-viewer-keys.sh"; executable = true; };
+    ".local/bin/claude-tab"             = { source = "${sideProjects.claudeSafari}/bin/claude-tab"; executable = true; };
+    # claude-rules/safari-tabs.md; tab groups are not scriptable on Safari 27,
+    # measured 2026-09-07.
+    ".local/bin/safari-open"            = { source = "${scriptsDir}/safari-open.sh"; executable = true; };
+    # Both hosts. The wrapper sets the fleet's defaults and execs the shim of
+    # the owner's agentic-screens, which tools-update builds and installs
+    # (scripts/agentic-screens-install.sh); it answers "unavailable" (exit 3)
+    # until that has happened, so no host needs a toggle of its own.
+    ".local/bin/agent-screen"           = { source = "${scriptsDir}/agent-screen.sh"; executable = true; };
+    ".local/bin/claude-launch"          = { source = "${scriptsDir}/claude-launch.sh"; executable = true; };
+    ".local/bin/claude-resume-compact"  = { source = "${scriptsDir}/claude-resume-compact.sh"; executable = true; };
+    ".local/bin/artifacts-reconcile"    = { source = "${scriptsDir}/artifacts-reconcile.sh"; executable = true; };
+    # Only where the root daemon exists (hosts/common/selective-vpn.nix).
+    ".local/bin/selective-vpn"          = lib.mkIf osConfig.sc.selectiveVpn.enable { source = "${scriptsDir}/selective-vpn.sh"; executable = true; };
+    # A stable name for a HUMAN to run (2026-09-12). The two machine consumers
+    # deliberately do NOT go through this link: the hub agent names the store
+    # path so its plist moves with the input, and generate-mcp-config.sh reads
+    # SC_SRC_CLAUDE_SAFARI, so the MCP child is always the same rev as the hub
+    # it attaches to.
+    ".local/bin/claude-safari-bridge"   = { source = "${sideProjects.claudeSafari}/bridge/claude-safari-bridge.js"; executable = true; };
+    # AWS config (credentials fetched from secrets.env.age via credential_process)
+    ".aws/config".text = ''
+      [default]
+      region = us-east-1
+      credential_process = ${userHome}/.local/bin/aws-credential-process
+    '';
+  };
+}

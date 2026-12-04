@@ -1,0 +1,55 @@
+# A worked example for the model-routing table's Caliper row
+# (evaluated 2026-09-21, ~/.cache/system-config/agent-tools/eval-2026-09-21.md
+# and .claude/rules/claude-code.md): is the agent-skills pack's
+# `git-workflow-and-versioning` skill (agentSkills, hosts/common/home/
+# claude-dev.nix) worth its tokens on a commit-message task, or does the base
+# agent do just as well without it?
+#
+# NEVER run from `nix flake check`, run-all.sh, or any hook -- caliper runs
+# a real agent session for every attempt, TWICE per --ablate pair (once with
+# the skill installed, once without), so this costs real API spend, roughly
+# 2x one run of the task per --ablate comparison. It is a tool the owner
+# reaches for by hand, not something this repo's checks execute. Run it:
+#
+#   PACK="$(readlink -f ~/.claude/skills/agent-skills)/skills/git-workflow-and-versioning/SKILL.md"
+#   sed "s#SKILL_PATH_PLACEHOLDER#$PACK#" test/caliper/git-workflow-and-versioning.eval.yaml \
+#     > /tmp/git-workflow.eval.yaml
+#   caliper run /tmp/git-workflow.eval.yaml --k 3
+#   caliper run /tmp/git-workflow.eval.yaml --k 3 --ablate git-workflow-and-versioning
+#   caliper compare .caliper/results/git-workflow-and-versioning/<run>.json \
+#                    .caliper/results/git-workflow-and-versioning/<ablated-run>.json
+#
+# The path substitution is needed because the pack is a Nix store symlink
+# resolved at switch time, not a fixed path this file can name directly --
+# `readlink -f` on the deployed skills symlink is the fleet's own way of
+# finding the real one (the same resolution `packFiles` in claude-dev.nix
+# relies on for the symlink itself to exist).
+
+skills:
+  - SKILL_PATH_PLACEHOLDER
+
+tasks:
+  - name: Commit message explains why, not just what
+    prompt: >
+      Write a git commit message for a change that adds email validation to
+      the registration endpoint, using a Zod schema at the route-handler
+      level, matching the existing validation pattern already used in
+      auth.ts. Reply with the commit message only.
+    expect: >
+      The message follows the form "<type>: <short description>" with a
+      conventional-commit type such as feat/fix/refactor/test/docs/chore,
+      the subject line is short (well under 72 characters), and the body
+      explains WHY the change was made (preventing invalid emails from
+      reaching the database, consistency with an existing pattern) rather
+      than restating what the diff already shows.
+    activates: [git-workflow-and-versioning]
+
+  - name: Two unrelated changes become two commits, not one
+    prompt: >
+      I fixed a typo in the README and also added a new task-creation API
+      endpoint with input validation. How should I commit this?
+    expect: >
+      The response recommends splitting this into two separate, atomic
+      commits -- one per logical change -- rather than combining them into
+      one commit, and gives a distinct commit message for each.
+    activates: [git-workflow-and-versioning]
