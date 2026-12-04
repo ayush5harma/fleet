@@ -21,9 +21,8 @@ fi
 # app whose manifest entry is gone is uninstalled (trash + a recoverable deep
 # clean), and since 2026-09-08 an app the flake never installed is reported or
 # uninstalled too. fetch-installers.sh fills the cache from upstream, downloading
-# only builds not already installed; this script is the other half. See
-# "App installers are fetched from upstream on every switch..." in
-# .claude/rules/installers.md for why nothing is kept on disk (2026-09-06).
+# only builds not already installed; this script is the other half.
+# Nothing is kept on disk (since 2026-09-06 an installer is fetched fresh).
 #
 # Records, under ${HOME}/.local/state/nix-app-installer/:
 #   registry/<sha256>        lines = /Applications/<App>.app names produced by
@@ -50,9 +49,8 @@ fi
 # "run_team_id" (the Developer ID team it must be signed by before it is run
 # as root), "produces" (the
 # /Applications-relative bundles it leaves behind -- the depth-1 diff below
-# cannot see one in a subfolder) and "uninstall". See "Adobe Creative Cloud
-# on the personal Mac..." in .claude/rules/installers.md for why (copying Adobe's
-# Install.app to /Applications installs nothing) and the record-keeping.
+# cannot see one in a subfolder) and "uninstall". Copying Adobe's
+# Install.app to /Applications installs nothing, hence the run.
 #
 # Phases (in this order):
 #   1. Install — SHA every cached installer; install those not yet recorded
@@ -741,8 +739,7 @@ sweep_staging_leftovers() {
 }
 
 # run_vendor_app <installer .app>: RUN the vendor installer a manifest entry
-# declares ("run", "run_args") instead of copying it -- see "Adobe Creative
-# Cloud on the personal Mac..." in .claude/rules/installers.md. Shared by the disk-image
+# declares ("run", "run_args") instead of copying it. Shared by the disk-image
 # path (Adobe) and the zip path (2026-10-07). Root, like a pkg (a
 # user shell escalates through ensure_sudo; on failure the source stays cached
 # for the next switch). It prints nothing while it works, so a heartbeat says

@@ -104,8 +104,7 @@ fda_state() {
   item "Full Disk Access not granted to this terminal (macOS cannot grant it headlessly)" "grant-fda"
 
 # ── Claude Code's privacy grants ─────────────────────────────────────────────
-# See "Permissions that survive Claude Code updates" in
-# .claude/rules/claude-code.md: `claude-tcc` pins the identity to Anthropic's
+# `claude-tcc` pins the identity to Anthropic's
 # ClaudeCode.app bundle so a grant survives every update, and what remains is
 # the one click per service SIP will never let a script do. Reads the SYSTEM
 # database (-rw-r--r-- root:wheel), so this costs no FDA of its own.
@@ -179,8 +178,13 @@ fi
 # file exists). A missing key is the age-key item below, so rc 1 is not
 # repeated here.
 sec_status="$(cat "${SECRETS_STATUS_FILE:-$HOME/.cache/system-config/secrets.status}" 2>/dev/null || true)"
+# The repository's ciphertext, where restore-secrets looks for it (lib/secrets.sh).
+_sec_enc="${SC_SYSTEM_REPO:-$HOME/Github/system-config}/secrets.env.age"
 case "$sec_status" in
   "unavailable rc=1"|"") ;;
+  none)
+    item "No secrets.env.age in ${SC_SYSTEM_REPO:-the repository}: this Mac keeps no secrets, so nothing was restored. To keep some (a kubeconfig, tokens for MCP servers), start the file; if this repository should already have one, pull it" \
+         "secrets-init && secrets-edit    # then commit secrets.env.age; the key stays out of the repository" ;;
   "unavailable rc=8")
     item "The last switch could not open the age key (rc=8: it is there, but its permissions or a privacy denial refused the read): ~/.kube/config and the MCP configs were left as they were" \
          "secrets-doctor    # it names the key: fix its owner or mode (ls -lO), then nix-switch --no-update" ;;
@@ -319,7 +323,7 @@ fi
 # runs bounded (10 s) with the same environment, writes nothing, and prints
 # one item per line as `<title><TAB><command>`; a non-zero exit, a timeout or
 # a line without both fields is ignored, so a broken extra check can never
-# fail or hide a built-in one. The first user is private/owner.
+# fail or hide a built-in one. The first user is a host's own private module.
 _px_dir="${PENDING_EXTRA_DIR:-$HOME/.config/system-config/pending.d}"
 if [ -d "$_px_dir" ]; then
   for _px in "$_px_dir"/*; do
@@ -629,8 +633,7 @@ fi
 
 # ── Flake and tool freshness (2026-09-20) ───────────────────────────────────
 # "Up to date" is a property of CADENCES, not of any one package, and this
-# fleet has four of them (.claude/rules/tools.md, "Four channels, four
-# cadences"). Two of them only advance when a switch RUNS the update, and
+# fleet has four of them. Two of them only advance when a switch RUNS the update, and
 # NOTHING on the machine reported when one had stopped -- that gap, not any
 # measured drift, is why this item exists. The generation-vs-checkout item
 # above cannot stand in for it: that compares the running generation against
@@ -817,7 +820,7 @@ unset _ssh_src
 # 2026-10-26 the copy is the CRED_*_B64 secret, and only the owner can put a
 # changed live file there (--capture, then a commit: the switch cannot commit
 # for itself), so that drift is an item, and so is a plain-text iCloud copy
-# left behind once its secret exists (ADP is off; .claude/rules/clouds.md).
+# left behind once its secret exists (ADP is off).
 # The sibling script, so this reports with the code this generation deployed.
 _cred_script="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/sync-credentials.sh"
 if [ -f "$_cred_script" ]; then
@@ -931,12 +934,15 @@ unset _mdm_profile
 # switch). secrets-init is for a fresh REPO, which is the other fault.
 # The key is in <iCloud>/Documents/[90] System since 2026-09-19; the retired
 # root path still counts until this Mac's migrating switch has moved it.
-if [ -n "${SC_ICLOUD:-}" ] \
+# With no secrets.env.age there is nothing for a key to open: the `none`
+# item above says how to start both.
+if [ -n "${SC_ICLOUD:-}" ] && { [ -e "$_sec_enc" ] || [ -L "$_sec_enc" ]; } \
    && [ ! -f "${SC_AGE_KEY:-$SC_ICLOUD/Documents/[90] System/age-key.txt}" ] \
    && [ ! -f "$SC_ICLOUD/age-key.txt" ]; then
   item "age key missing — nothing on this machine can decrypt secrets.env.age" \
        "wait for iCloud to deliver it to ${SC_AGE_KEY:-<iCloud>/Documents/[90] System/age-key.txt}, or copy it from an existing Mac; then: secrets-doctor"
 fi
+unset _sec_enc
 
 # ── The one-time logins, as pure FILE probes ────────────────────────────────
 # `gh auth status`, `gcloud auth list` and a Claude session all reach the
@@ -994,7 +1000,8 @@ fi
 # The three OAuth servers are NATIVE remote entries since 2026-09-20, which
 # means Claude Code holds and refreshes their tokens itself and will NEVER open
 # an authorization page on its own -- it reports the server as needing sign-in
-# and carries on (see .claude/rules/mcp.md for the tab storm that bought this).
+# and carries on (mcp-remote opened an unattended Safari tab from every headless run: the
+# tab storm that bought this).
 # The flip side is that the one interactive step is now the human's, once per
 # server, for good: a headless `claude -p` can no longer stumble into an OAuth
 # flow, so nothing will complete it by accident either.
@@ -1170,7 +1177,7 @@ elif [ -d "${SC_ARTIFACTS_DIR:-/nonexistent}" ] && [ -n "${SC_MY_DRIVE:-}" ]; th
 fi
 
 # ── ~/Downloads inbox (downloads-to-drive) ───────────────────────────────────
-# See "~/Downloads is a local inbox..." in .claude/rules/clouds.md. Wrong
+# The design is in scripts/downloads-to-drive.sh. Wrong
 # states here: the 2026-09-05 symlink still in place, or the sweep agent not
 # loaded (this item's test was inverted and fired every switch until 2026-09-07).
 if [ -n "${SC_DOWNLOADS_DIR:-}" ]; then
@@ -1532,7 +1539,7 @@ unset ts_plist ts_bin ts_out ts_state
 if [ "${SC_CODEX_CLI:-0}" = "1" ] && command -v codex >/dev/null 2>&1; then
   if [ ! -s "${CODEX_HOME:-$HOME/.codex}/auth.json" ]; then
     item "Codex CLI is not signed in -- every codex run fails until this is done once on this Mac" \
-         "codex login    # then: codex mcp login indmoney (NOT growwmcp -- blocked server-side, see .claude/rules/agentic-clis.md); Atlassian shares ~/.mcp-auth with every other client and is its own item above"
+         "codex login    # then: codex mcp login indmoney (NOT growwmcp -- blocked server-side); Atlassian shares ~/.mcp-auth with every other client and is its own item above"
   fi
 fi
 
@@ -1638,7 +1645,7 @@ if [ "${SC_ANTIGRAVITY_CLI:-0}" = "1" ] && command -v agy >/dev/null 2>&1; then
   # pending step: nothing a human does here clears it, so an item for it would
   # print on every switch for ever and cost `pending` the one property that
   # makes it worth reading -- silence when there is nothing to do. It lives in
-  # .claude/rules/agentic-clis.md, the README and agy-settings.base.json
+  # the README and agy-settings.base.json
   # instead, which is where someone deciding whether to run agy will look.
 
   unset agy_signed_in agy_state
@@ -1709,7 +1716,7 @@ fi
 # claude-plugins-ensure.sh, yet it still appeared here every switch -- and the
 # remediation it printed was impossible for that kind, since a marketplace
 # plugin has no manifest of its own and can never be a skills-dir `packs`
-# entry (.claude/rules/claude-code.md has why the two are different).
+# entry.
 #
 # THE DECLARED SET COMES FROM THE BUILT GENERATION, never from the .nix
 # source: `pending` reports on the generation that is actually installed, and
@@ -1777,8 +1784,7 @@ fi
 unset _hm_act _plug_ok
 
 # ── Claude Code's resume-from-summary dialog dismissed for good ──────────────
-# See "Every resume of a large session starts from a summary" in
-# .claude/rules/claude-code.md. "Don't ask me again" in that dialog writes
+# "Don't ask me again" in that dialog writes
 # resumeReturnDismissed into the identity's .claude.json and it never returns;
 # nothing in the flake may touch that file (rewritten constantly), so the key
 # is only named here.

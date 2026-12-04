@@ -29,9 +29,9 @@
       # citing Google's own transition notice. `agy` IS that replacement and is
       # already installed here by tools-update.sh on the hosts that declare
       # sc.features.antigravityCli, so nothing is lost by removing it -- and
-      # the two share `~/.gemini` (see .claude/rules/agentic-clis.md, which
-      # records that agy's settings live at ~/.gemini/antigravity-cli/), so a
-      # signed-in gemini-cli leaves agy's state exactly where it was.
+      # the two share `~/.gemini` (agy's settings live at
+      # ~/.gemini/antigravity-cli/), so a signed-in gemini-cli leaves agy's
+      # state exactly where it was.
       nodejs go lua luarocks ruby
       nil nixd        # Nix language servers
       cargo rustc     # Rust toolchain
@@ -76,9 +76,7 @@
       # Apple libffi aborts allocating an FFI closure trampoline on macOS 27
       # (closures.c:258, NixOS/nixpkgs#541367) — gcloud fails its build check and
       # every `aws` aborts on botocore's cffi import. tools-update.sh installs
-      # both from the vendors' bundles; re-test when that issue closes. See
-      # .claude/rules/tools.md, "`gcloud` and `aws` are installed outside Nix
-      # (same libffi bug)".
+      # both from the vendors' bundles; re-test when that issue closes.
       k9s kubectx
     ];
     utilities = [
@@ -146,6 +144,6 @@
     # the shape this repo keeps paying for. The full record, including what
     # the move gives up (the flake.lock pin, and the store GC that used to
     # retire the old 302 MB tree), is in the codex block of
-    # scripts/tools-update.sh and in `.claude/rules/agentic-clis.md`.
+    # scripts/tools-update.sh.
   in essential ++ modernCli ++ development ++ cloud ++ utilities ++ custom;
 }

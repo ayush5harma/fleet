@@ -5,7 +5,7 @@
 # The flake ships no skills of its own since 2026-11-30 (the dev-task skill
 # went; claude-task now points the session at dev-workflow.md). The practices
 # come from Addy Osmani's writing on AI-assisted engineering; the rule file
-# names the sources. See .claude/rules/claude-code.md, "Development tasks".
+# names the sources.
 #
 # Skill packs are loaded as PLUGINS, not copied skill by skill: Claude Code
 # auto-loads any folder under ~/.claude/skills that carries a
@@ -196,9 +196,7 @@
   # installs stay active in every agent by default; this had been Claude-only
   # with nothing recording that as a decision. Only the skills cross over --
   # the pack's slash commands, persona agents and SessionStart hook have no
-  # Codex/agy analogue and stay Claude-only (see the "Development tasks"
-  # paragraph in .claude/rules/claude-code.md for what that hook costs and
-  # why it is not deployed by itself).
+  # Codex/agy analogue and stay Claude-only.
   agentSkillsSkillsDir = "${inputs.agentSkills}/skills";
 
   fwcSkillsDir = "${inputs.fwcSwiftuiSkills}/skills";
@@ -223,8 +221,7 @@
 
   # MARKETPLACE plugins (2026-09-21), a second and genuinely different kind
   # from the skills-dir `packs` above -- see scripts/claude-plugins-ensure.sh
-  # for the full reasoning and .claude/rules/claude-code.md's plugin
-  # paragraph. A skills-dir plugin is a folder under ~/.claude/skills with its
+  # for the full reasoning. A skills-dir plugin is a folder under ~/.claude/skills with its
   # own .claude-plugin/plugin.json, auto-loaded with no marketplace, no
   # `claude plugin install` and no mutable cache -- which is exactly why
   # `packName` above throws when that manifest is missing. Some plugins have

@@ -156,7 +156,13 @@ in {
     # The shared iCloud key stays at the retired root until BOTH Macs have
     # switched (2026-09-21); secrets_load already accepts either location.
     # Checking only the declared path falsely warned on a working personal Mac.
-    if [ ! -f "${ageKey}" ] && [ ! -f "${icloud}/age-key.txt" ]; then
+    # A repository with no secrets.env.age keeps no secrets (a flake made
+    # from template/starter/): say so, and how to start; `pending` repeats it.
+    if [ ! -e "${secretsEnc}" ] && [ ! -f "${ageKey}" ] && [ ! -f "${icloud}/age-key.txt" ]; then
+      echo "  secrets: no secrets.env.age in ${systemRepo} and no age key: this Mac has no secrets yet, and the switch needs none."
+      echo "    To keep some, run secrets-init on the first Mac (it makes the key and the file), then secrets-edit."
+      echo "    A later Mac takes the key from iCloud or an existing Mac: never a second secrets-init (a new key cannot read the file)."
+    elif [ ! -f "${ageKey}" ] && [ ! -f "${icloud}/age-key.txt" ]; then
       echo ""
       echo "════════════════════════════════════════════════════════════════════"
       echo " SECRETS: no age key at"
@@ -219,8 +225,7 @@ in {
     # `head -c 1 "$tcc_db"` test is false on EVERY macOS 27 Mac and warned on
     # every single switch, including where the terminal demonstrably had FDA
     # (measured 2026-09-07 on the personal Mac, which could read ~/Library/Mail while
-    # being told it could not) — see .claude/rules/claude-code.md, "Permissions
-    # that survive Claude Code updates". Files before directories, a read being
+    # being told it could not). Files before directories, a read being
     # the stronger test than a listing; three states, not two: granted / denied /
     # UNKNOWN, and unknown (no probe path exists) must take NEITHER branch.
     # The probe, the three states and the once-only stamp are act_fda_check in
@@ -256,10 +261,13 @@ in {
     # rank`, and this PATH has no python3 and no ~/.local/bin to find it on.
     ${actRun "mcp-config"} launchctl asuser "$(id -u ${user})" sudo -H -u ${user} ${lib.optionalString config.sc.fleet.enable "env MODEL_BRAIN_FLEET=${fleetBin}/bin/fleet "}bash ${scriptsDir}/generate-mcp-config.sh "${hostname}" "${config.sc.role}" "${config.sc.mcp.registryFile}"
 
+    # sc.features.appInstallers (on unless a host turns it off): the vendor
+    # apps of app-sources.json, with the Xcode sign-in offer and the App Store.
+    ${lib.optionalString config.sc.features.appInstallers ''
     # ── App installers: fetched from upstream, installed, deleted ─────────────
-    # See .claude/rules/installers.md, "App installers are fetched from upstream
-    # on every switch into a temporary local cache and deleted once installed;
-    # the manifest decides what exists (2026-09-06)". Bounded here: a
+    # Every switch fetches them from upstream into a temporary local cache and
+    # deletes each once installed; the manifest decides what exists (2026-09-06).
+    # Bounded here: a
     # reachability probe skips the whole fetch when offline, every request has
     # connect/transfer limits, `--no-manual` never prompts inside a switch, and
     # no outcome fails the switch. The manifest comes from THIS closure's
@@ -290,8 +298,7 @@ in {
     # daemon and any headless path skip; a 60 s wait recording only an EXPLICIT
     # answer (a timeout asks again next rebuild); 7 days before a declined prompt
     # returns; always exit 0, because a rebuild must never block on a human or on
-    # Apple — see .claude/rules/installers.md, "The Apple sign-in for Xcode
-    # cannot be automated". AS THE USER: xcodes writes to the login keychain,
+    # Apple (the Apple sign-in for Xcode cannot be automated). AS THE USER: xcodes writes to the login keychain,
     # which root cannot reach. A STORE bash, for the same reason install-apps
     # below takes one: the activation PATH resolves a bare `bash` to /bin/bash
     # 3.2, and this script's own re-exec into a 4+ bash probes
@@ -324,6 +331,7 @@ in {
       IPA_INSTALL_BIN="${sideProjects.ipaInstall}/bin/ipa-install-on-mac" \
       ${pkgs.bash}/bin/bash ${scriptsDir}/install-apps.sh \
       --manifest "${repoSource}/app-sources.json" --host "${hostname}" "${installersCache}"
+    ''}
 
     # ── Logi Options+ leftovers (root-owned) ──────────────────────────────────
     # AFTER install-apps, which trashes the app; the script acts only when

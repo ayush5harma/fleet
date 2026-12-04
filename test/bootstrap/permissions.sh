@@ -146,8 +146,8 @@ OUT=$(HOME="$H" BOOTSTRAP_UNATTENDED=1 CLAUDE_TCC_DB="$DB" CLAUDE_TCC_ROOT="$T/c
       BOOTSTRAP_BD_APP="$T/absent.app" BOOTSTRAP_TAILSCALED_PLIST="$T/absent.plist" \
       bash "$BS" --auths </dev/null 2>&1)
 check "the MCP consents are a step" 'grep -q "MCP consents (Reminders, Calendars, Contacts; Automation for Mail, Notes, Messages)" <<<"$OUT"'
-check "the reference points at docs/fresh-mac.html, not a README table that does not exist" \
-  'grep -q "docs/fresh-mac.html" <<<"$OUT" && ! grep -q "consent table in README" <<<"$OUT"'
+check "the reference points at docs/quickstart.md, not a README table that does not exist" \
+  'grep -q "docs/quickstart.md" <<<"$OUT" && ! grep -q "consent table in README" <<<"$OUT"'
 check "nothing opened while every step was declined" '[ ! -s "$H/calls" ]'
 
 ACTS="$T/acts-harness.sh"
@@ -167,7 +167,7 @@ act act_mcp_consents
 check "MCP consents: both clients named, the way to trigger it given, no click automated" \
   'grep -q "Terminal" <<<"$OUT" && grep -q "headless" <<<"$OUT" && grep -q "claude-task" <<<"$OUT" && ! grep -q osascript "$H/calls"'
 act act_consents
-check "act_consents points at docs/fresh-mac.html" 'grep -q "docs/fresh-mac.html" <<<"$OUT" && ! grep -q "README" <<<"$OUT"'
+check "act_consents points at docs/quickstart.md" 'grep -q "docs/quickstart.md" <<<"$OUT" && ! grep -q "README" <<<"$OUT"'
 HOSTV=workhost STEPSV=mdm,chrome-apps act step_handover
 check "hand-over, a Mac that builds Chrome apps whatever its name: the Automation prompts, Google Chrome included" \
   'grep -q "Automation" <<<"$OUT" && grep -q "System Events" <<<"$OUT" && grep -q "Mail" <<<"$OUT" && grep -q "Google Chrome" <<<"$OUT"'

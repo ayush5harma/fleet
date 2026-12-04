@@ -1,7 +1,7 @@
 {
   "_comment": [
     "The roles the router knows, and what decides each. The repo names roles;",
-    "the inventory finds models (.claude/rules/fleet.md, rule 1), so no model",
+    "the inventory finds models, so no model",
     "id is spelled here. Only the four Claude aliases are, because an alias",
     "follows the newest model of its family and is what Claude Code takes.",
     "",
@@ -29,7 +29,7 @@
     "overhead, so a task file under this many bytes (about 4,000 tokens, an",
     "eighth of it) goes to a cheaper tool. A first guess, to be tuned from run",
     "records. tools.fm.max_task_bytes: the on-device model's context is about",
-    "8,100 tokens and fm-task refuses past 7,000 (claude-code.md), so 24,000",
+    "8,100 tokens and fm-task refuses past 7,000, so 24,000",
     "bytes leaves room for the instruction.",
     "",
     "tiers: the size class an inventory entry gets, by general score (at",

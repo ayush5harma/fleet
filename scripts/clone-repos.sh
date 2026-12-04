@@ -61,7 +61,7 @@
 # needs one remote ref, and protocol v2 filters the advertisement down to it
 # on the server; the whole run shares one SSH master (ControlMaster), which
 # took later connections to 1.2-1.5 s; a bound sends SIGTERM first; and the
-# switch only starts the run. Fixture measurements: .claude/rules/tools.md.
+# switch only starts the run.
 #
 # Offline-tolerant: one bounded probe of github.com over SSH, and one over
 # HTTPS when a manifest URL uses it, decide whether those URLs are attempted

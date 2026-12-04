@@ -192,5 +192,40 @@ out="$(SC_SECRETS_GATE=off restore "$K/right.txt" --check)"; rc=$?
 is "a good key with the gate off passes"      "$rc" "0"
 says "and says the override can go"           "$out" "decrypts again"
 
+# The file is found where paths.env says the repository is (SC_SYSTEM_REPO,
+# the owner file's repoDir), not at this fleet's own clone path: a flake
+# built from template/starter/ lives elsewhere, and its restore looked in a
+# directory that does not exist.
+echo "================ 10. the repository paths.env declares holds the file ======="
+R="$T/elsewhere/my-macs"; mkdir -p "$R"; seal "$KUBE_V1"; cp "$T/secrets.env.age" "$R/secrets.env.age"
+printf "SC_SYSTEM_REPO='%s'\n" "$R" > "$T/paths.env"
+restore_declared() {  # as restore, with SECRETS_ENC left to the lib
+  HOME="$H" AGE_KEY_FILE="$1" SC_PATHS_ENV="$T/paths.env" \
+    SC_SECRETS_GATE_FILE="$T/gate.off" bash "$W/scripts/restore-secrets.sh" "${@:2}" 2>&1
+}
+rm -rf "$H/.kube" "$STATUS"
+out="$(restore_declared "$K/right.txt")"; rc=$?
+is "exit 0"                                   "$rc" "0"
+if printf '%s' "$KUBE_V1" | cmp -s - "$H/.kube/config" 2>/dev/null; then ok "the declared repository's file was decrypted"
+else bad "the declared repository's file was not decrypted: $out"; fi
+
+# A repository with no secrets.env.age has no secrets: that is a state, not a
+# fault. The switch goes on whether or not a key exists, and the record tells
+# `pending` to say how to start one rather than to wait for a key.
+echo "================ 11. no secrets.env.age: no secrets, the switch goes on ====="
+rm -f "$R/secrets.env.age" "$STATUS"
+for key in "$K/absent.txt" "$K/right.txt"; do
+  out="$(restore_declared "$key" --check)"; rc=$?
+  is "--check exits 0 (key $(basename "$key"))"  "$rc" "0"
+  says "it says there is nothing to restore"  "$out" "no secrets.env.age in $R"
+  is "the record says none"                   "$(cat "$STATUS" 2>/dev/null)" "none"
+done
+out="$(restore_declared "$K/right.txt")"; rc=$?
+is "a restore exits 0 too"                    "$rc" "0"
+is "and the kubeconfig is left as it was"     "$(printf '%s' "$KUBE_V1" | cmp -s - "$H/.kube/config" && echo kept)" "kept"
+cp "$T/secrets.env.age" "$R/secrets.env.age"
+out="$(restore_declared "$K/right.txt" --check)"
+is "a file that appears clears the record"    "$(exists "$STATUS")" "no"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

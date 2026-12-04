@@ -2,10 +2,9 @@
 # claude-resume-compact: make every resume of a large Claude Code session
 # start from a summary.
 #
-# See "Every resume of a large session starts from a summary" in
-# .claude/rules/claude-code.md for the full policy, the built-in dialog's
-# own thresholds (CLAUDE_CODE_RESUME_THRESHOLD_MINUTES=70,
-# CLAUDE_CODE_RESUME_TOKEN_THRESHOLD=100000) and the measurements. In short:
+# The built-in dialog's own thresholds are
+# CLAUDE_CODE_RESUME_THRESHOLD_MINUTES=70 and
+# CLAUDE_CODE_RESUME_TOKEN_THRESHOLD=100000. In short:
 # Claude Code resends the whole conversation every turn, so the policy here
 # is that a resume ALWAYS starts from a summary above the token threshold --
 # the PreCompact hook makes every compaction a full context transplant, so

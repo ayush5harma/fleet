@@ -72,7 +72,7 @@ if [ -z "$PREFIX" ] && [ -r "$PATHS_ENV" ]; then
 fi
 
 # Absolute tool paths by default: tools-update.sh runs from home-manager's
-# activation, whose PATH is store-only (.claude/rules/claude-code.md, 2026-09-12).
+# activation, whose PATH is store-only (2026-09-12).
 real_home="$(/usr/bin/dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | /usr/bin/awk '{print $2}')"
 if [ -n "${SC_LAUNCHCTL:-}" ] || [ "$HOME" = "$real_home" ]; then use_launchctl=1; else use_launchctl=0; fi
 if [ -n "${SC_TCCUTIL:-}" ] || [ "$HOME" = "$real_home" ]; then use_tccutil=1; else use_tccutil=0; fi

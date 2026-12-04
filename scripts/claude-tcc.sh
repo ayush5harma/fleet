@@ -10,9 +10,7 @@
 # THE FIX: Anthropic already ships ~/.local/share/claude/ClaudeCode.app, whose
 # Contents/MacOS/claude is a hardlink to the current version and whose bundle
 # id (com.anthropic.claude-code, Team Q6L2SF6YDW, no cdhash in the stored
-# requirement) is honoured by every version Anthropic signs. Full history,
-# the measured TCC rows and the verified requirement string are in
-# "Permissions that survive Claude Code updates" in .claude/rules/claude-code.md.
+# requirement) is honoured by every version Anthropic signs.
 #
 # WHY THE FLAKE HAS TO DO THIS. Claude Code re-execs itself through the bundle
 # (macDisclaimResponsibility:true, so it stops inheriting the terminal's

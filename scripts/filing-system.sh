@@ -6,10 +6,7 @@
 # default, never deletes or overwrites, reports what it cannot confidently
 # file rather than guessing.
 #
-# See "The Jeff Su filing tree is reconciled by script, in every root" and
-# "Every run also counts what has drifted" in .claude/rules/clouds.md for the
-# decisions and the 18 scratch checks; each rule that belongs to one decision
-# is stated at that decision below.
+# Each rule that belongs to one decision is stated at that decision below.
 #
 # ONE SCHEME, RENUMBERED PER ROOT (2026-09-19). Every root carries the same
 # folder NAMES, numbered contiguously from [01], and [01] is that root's
@@ -206,8 +203,7 @@ act() {
 }
 note() { if [ "$APPLY" -eq 1 ]; then act "  $*"; else act "  [dry] $*"; fi; }
 
-# Manifest lines are BUFFERED and flushed at the end — see "The Jeff Su
-# filing tree is reconciled by script" in .claude/rules/clouds.md for why
+# Manifest lines are BUFFERED and flushed at the end
 # (writing straight to "[99] Archive/<file>.tsv" created that folder before
 # the rename step had decided its name).
 MANIFEST=""
@@ -388,9 +384,8 @@ Degree.*|[01] Personal/[02] Career
 # Automation-owned or intentionally-loose names: never moved, never renamed.
 protected() {
   case "$1" in
-    # Adobe/Zoom/Desktop are app-owned, not filing candidates — see "The
-    # Jeff Su filing tree is reconciled by script" in .claude/rules/clouds.md
-    # for why (app-seeded dirs and the ~/Desktop symlink through the personal Mac's
+    # Adobe/Zoom/Desktop are app-owned, not filing candidates
+    # (app-seeded dirs and the ~/Desktop symlink through the personal Mac's
     # tree).
     # Downloads is the downloads-sweep inbox's Drive side (2026-09-06), a
     # fixed name every host writes to. Claude/ and Configuration/ left this
@@ -463,8 +458,7 @@ say ""
 say "Subfolders:"
 # A child counts as present by its PLAIN name, whatever number it carries:
 # the roots number the same folder differently and matching the full name
-# would create a duplicate (.claude/rules/clouds.md, "The Jeff Su filing tree
-# is reconciled by script"). `area_named` is that lookup, shared with
+# would create a duplicate. `area_named` is that lookup, shared with
 # filing-sweep.
 add_subs() {   # add_subs <parent> <newline-separated children>
   local parent="$1" list="$2" child plain existing

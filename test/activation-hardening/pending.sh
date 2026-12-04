@@ -67,5 +67,23 @@ rm -f "$CACHE/secrets.status"
 out="$(pend)"
 saysnt "no record, no item"                    "$out" "secrets.env.age does not decrypt"
 
+# A repository that keeps no secrets.env.age (a flake made from
+# template/starter/): restore-secrets records `none`, and pending says how to
+# start one instead of asking for an age key nothing needs.
+echo "================ 6. no secrets.env.age: how to start one, no key asked for ="
+R="$T/repo"; mkdir -p "$R" "$T/icloud"
+printf "SC_SYSTEM_REPO='%s'\nSC_ICLOUD='%s'\n" "$R" "$T/icloud" > "$T/paths.env"
+pendp() { SC_PATHS_ENV="$T/paths.env" pend; }
+printf 'none\n' > "$CACHE/secrets.status"
+out="$(pendp)"
+says "it says there are none"                  "$out" "No secrets.env.age in $R"
+says "and how to start one"                    "$out" "secrets-init"
+saysnt "no age key is asked for"               "$out" "age key missing"
+saysnt "and no failed read is reported"        "$out" "could not read secrets.env.age"
+: > "$R/secrets.env.age"; rm -f "$CACHE/secrets.status"
+out="$(pendp)"
+says "with the file there, a missing key is still named" "$out" "age key missing"
+saysnt "and the none item is gone"             "$out" "No secrets.env.age in"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

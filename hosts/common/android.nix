@@ -13,11 +13,9 @@
 # the SDK must be a SUPERSET of every component the ~/Github checkouts pin, or
 # AGP tries to *install* the missing one, dies on the read-only store ("The SDK
 # directory is not writable") and takes the whole Gradle import — and an
-# editor's Java classpath — with it. Hence the legacy pins below. See
-# .claude/rules/android.md, "The Android SDK must be a SUPERSET of what the
-# checkouts pin, not just latest", for the diagnosis and the talkback pins
-# mirrored here (NDK 21.4.7075529 is the UNPATCHED ask, DF_patches/0004 moves it
-# to 29; both stay so the import works either side of that patch).
+# editor's Java classpath — with it. Hence the legacy pins below, which include
+# the talkback pins (NDK 21.4.7075529 is the UNPATCHED ask, DF_patches/0004
+# moves it to 29; both stay so the import works either side of that patch).
 #
 # The SDK comes from `pkgsAndroid`, the main nixpkgs imported without the
 # overlay (flake.nix, input `nixpkgs-android`, which follows `nixpkgs` since

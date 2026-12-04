@@ -18,7 +18,7 @@
 # WHY HMAC IS SPELLED OUT HERE. `openssl dgst -hmac <key>` and
 # `openssl mac -macopt key:<key>` both take the key on the command line, which
 # every process of this user can read through ps (the GitHub MCP token leaked
-# exactly that way, .claude/rules/claude-code.md 2026-09-07). So the two
+# exactly that way, 2026-09-07). So the two
 # SHA-256 passes of RFC 2104 are run here with the key only ever inside this
 # shell: the padded, XORed key blocks are written by bash's printf BUILTIN
 # (never an exec) into openssl's stdin.

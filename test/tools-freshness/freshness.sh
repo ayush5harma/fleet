@@ -149,13 +149,18 @@ grep -vE '^[[:space:]]*#' "$T/block.sh" \
   || ok "the freshness block makes no network call of any kind"
 
 # -- 7. The rule that explains the channels exists and covers every one -----
-# The item above tells a human WHAT to run; .claude/rules/tools.md is where
-# the fleet records which channel a given tool moves on and who moves it. The
-# rule was "Four channels, four cadences" until nixpkgs-android became a fifth
-# row (5403de2) and CLAUDE.md was cut under 200 lines on 2026-09-21, so the
+# The item above tells a human WHAT to run; the owner's private rule file
+# tools.md is where this fleet records which channel a given tool moves on and
+# who moves it. That file is upkeep of the private repository and is absent
+# from the published tree, so the whole section skips there. The rule was
+# "Four channels, four cadences" until nixpkgs-android became a fifth row
+# (5403de2) and CLAUDE.md was cut under 200 lines on 2026-09-21, so the
 # heading's count is not asserted -- a sixth channel must not need a test
 # edit -- only that the section and a row for each known channel exist.
 RULE="$W/.claude/rules/tools.md"
+if [ ! -f "$RULE" ]; then
+  printf '  SKIP  channel rule section: %s is not in this tree\n' "${RULE#"$W"/}"
+else
 for chan in 'nixpkgs' 'flake.nix' 'tools-update' 'app-sources.json' 'nixpkgs-android' 'fetch-installers'; do
   grep -q "$chan" "$RULE" \
     && ok "tools.md names the $chan channel" \
@@ -169,11 +174,12 @@ grep -qE '^\| \*\*nixpkgs\*\* \|' "$RULE" \
   && grep -qE '^\| \*\*fetch-installers\*\* \|' "$RULE" \
   && ok "tools.md keeps one table row per channel" \
   || bad "tools.md lost a channel table row"
-# CLAUDE.md no longer carries the headline (long form: docs/archive/CLAUDE-
-# 2026-09-21.md); what it promises is the pointer from its topic-rule table.
+# CLAUDE.md no longer carries the headline; what it promises is the pointer
+# from its topic-rule table.
 grep -qE '^\| App installation and updates \|.*`tools\.md`' "$W/CLAUDE.md" \
   && ok "CLAUDE.md points app installation and updates at tools.md" \
   || bad "CLAUDE.md no longer points at tools.md for the channel rule"
+fi
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

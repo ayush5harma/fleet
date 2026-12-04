@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # The morning brief's launchd wrapper: run the /morning-brief skill headless
 # on a weekday morning, once, then make sure it was published.
-# See "The morning brief runs on both Macs..." in .claude/rules/claude-code.md
-# for how this fits the flake. Deployed as `morning-brief` on both hosts by
+# Deployed as `morning-brief` on both hosts by
 # services.nix (RunAtLoad, Mon-Fri 10:05 + a 10:35 retry); the guards below
 # make those ticks safe: weekday only; the 10:00 hour only (a tick missed
 # during sleep fires at wake, and a brief at 15:00 is noise); once per day
@@ -51,8 +50,7 @@ fi
 [ -f "$SKILL/SKILL.md" ] || { log "abort: $SKILL/SKILL.md missing (nix-switch deploys it)"; exit 0; }
 command -v claude >/dev/null 2>&1 || { log "abort: claude not on PATH (tools-update installs it)"; exit 0; }
 # launchd is our parent, so this session has no terminal's TCC grants to
-# inherit; run it through claude-tcc (see "Permissions that survive Claude
-# Code updates" in .claude/rules/claude-code.md) so grants survive the next
+# inherit; run it through claude-tcc so grants survive the next
 # update. Refresh first: the updater may have landed a new version since the
 # last switch.
 # THE FOURTH COPY OF THIS, UNTIL 2026-09-20 (PR #64 review). It was a
@@ -102,7 +100,7 @@ fi
 # That is safe now for the reason this file no longer has to care: the three
 # OAuth servers are NATIVE remote entries since 2026-09-20, so an unauthorised
 # one is reported as needing /mcp instead of opening a browser page at 10:05
-# behind a launchd run. See .claude/rules/mcp.md.
+# behind a launchd run.
 ( cd "$HOME" && CLAUDE_CONFIG_DIR="$HOME/.claude-personal" "$CLAUDE_BIN" -p "$PROMPT" --model opus --max-turns 80 \
     --allowedTools "$ALLOWED" ) > "$STATE/last-run.out" 2>&1
 rc=$?

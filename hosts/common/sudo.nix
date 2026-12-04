@@ -1,8 +1,6 @@
 # sudo authentication: the PAM stack (Apple Watch, then Touch ID, then the
 # password) and the root job that reaps Claude's session sudo grant at its
-# deadline. Issue #197; the measurements behind both are in
-# .claude/rules/performance.md (the Watch) and .claude/rules/claude-code.md
-# (the grant).
+# deadline. Issue #197.
 { config, lib, pkgs, scriptsDir, owner, ... }:
 let
   cfg = config.security.pam.services.sudo_local;

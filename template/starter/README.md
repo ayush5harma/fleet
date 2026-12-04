@@ -45,7 +45,7 @@ your `flake.lock` pins. To change those, fork fleet instead and point the
 `fleet` input at your fork.
 
 The commands fleet installs for day-to-day upkeep -- `nix-switch`,
-`bootstrap`, `tools-update`, `clone-repos` -- expect the clone they run
+`tools-update`, `clone-repos`, and its `scripts/bootstrap.sh` -- expect the clone they run
 from to BE fleet (its `scripts/`, its `repos.json`). From a starter flake,
 switch with the `darwin-rebuild` line above; to use those commands, work
 from a fork of fleet instead of this starter.

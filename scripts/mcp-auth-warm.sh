@@ -102,8 +102,8 @@ NEEDS_AUTH="$STATE_DIR/mcp-needs-auth"
 # Claude Code stores a native remote server's OAuth grant against its
 # CLAUDE_CONFIG_DIR -- the login keychain carries "Claude Code-credentials"
 # plus one hashed item per additional config dir ("Claude Code-credentials-
-# 19f7dc62", "-ad5bb2ac" on this Mac) -- and this fleet runs TWO identities
-# (.claude/rules/claude-code.md). So authenticating in one leaves the other
+# 19f7dc62", "-ad5bb2ac" on this Mac) -- and this fleet runs TWO identities.
+# So authenticating in one leaves the other
 # untouched, and a check that only ever looked at one would call a server
 # authenticated while every session on the other identity still could not use
 # it. The launchd agent runs bare `claude`, i.e. ~/.claude; the daily-driver
@@ -117,7 +117,7 @@ NEEDS_AUTH="$STATE_DIR/mcp-needs-auth"
 # selects a HASH-SUFFIXED Keychain item rather than the plain
 # "Claude Code-credentials" one, and the session reports logged out; that is
 # why the `claude-extended` alias is `env -u CLAUDE_CONFIG_DIR claude` and not
-# an assignment (.claude/rules/claude-code.md, "Two Claude Code identities").
+# an assignment.
 #
 # The config FILE is not "<config dir>/.claude.json" for that identity either:
 # the default profile keeps its config at $HOME/.claude.json, beside the

@@ -27,7 +27,9 @@
 name: ci
 on:
   push:
-    branches: [main]
+    # e2e/**: the branches starter-e2e.yml runs on in the public repository,
+    # so one push there runs both workflows on the same tree.
+    branches: [main, "e2e/**"]
   pull_request:
 permissions:
   contents: read
@@ -130,7 +132,7 @@ jobs:
       - name: host-independent suites
         run: |
           rc=0
-          for s in host-registry resilience nix-gc one-scheme git-wip erase-readiness session-title fleet agy-profiles fleet-wiring public-tree public-template public-export; do
+          for s in host-registry resilience nix-gc one-scheme git-wip erase-readiness session-title fleet agy-profiles fleet-wiring public-tree public-template public-export public-sync; do
             echo "::group::test/$s"
             if bash "test/$s/run-all.sh"; then echo "PASS $s"; else echo "FAIL $s"; rc=1; fi
             echo "::endgroup::"

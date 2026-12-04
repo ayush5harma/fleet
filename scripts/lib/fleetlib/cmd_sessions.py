@@ -71,7 +71,7 @@ def claude_bin():
     """The executable every Claude Code process here is started through.
 
     sc_claude_bin keeps a macOS privacy grant from being recorded against a
-    version-named binary (.claude/rules/claude-code.md); it never fails and
+    version-named binary; it never fails and
     answers `claude` when the machinery is absent.
     """
     override = os.environ.get("FLEET_CLAUDE_BIN")

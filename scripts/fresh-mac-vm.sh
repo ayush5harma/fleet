@@ -893,7 +893,12 @@ cmd_bootstrap() {
   # here, into the guest, and dies with it.
   log "bootstrap: installing the VM-only sudoers rule and naming the guest $GUEST_HOSTNAME"
   local setup
-  setup="$(cat <<EOF
+  # Read from the here-document directly, not through $(cat <<EOF): bash 3.2
+  # (/bin/bash, which a PATH with no Nix profile resolves) scans a
+  # here-document inside $( ) for quotes, and the apostrophes in the comments
+  # below left the whole file unparseable there, "unexpected end of file"
+  # (measured 2026-12-04, the public repository's CI runner).
+  IFS= read -r -d '' setup <<EOF || true
 set -eu
 printf '%s ALL=(ALL) NOPASSWD: ALL\n' '$GUEST_USER' > /etc/sudoers.d/fresh-mac-vm
 chmod 440 /etc/sudoers.d/fresh-mac-vm
@@ -909,7 +914,7 @@ scutil --set LocalHostName '$GUEST_HOSTNAME'
 pmset -a displaysleep 0 sleep 0 disksleep 0 >/dev/null 2>&1 || true
 sudo -u '$GUEST_USER' defaults -currentHost write com.apple.screensaver idleTime -int 0 || true
 EOF
-)"
+  setup="${setup%$'\n'}"   # as $( ) left it: no trailing newline
   # Two connections rather than one: sudo -S wants the password on stdin, and
   # the script would be fighting it for the same pipe.
   printf '%s\n' "$setup" | ssh "${opts[@]}" "$GUEST_USER@$ip" 'cat > /tmp/fresh-mac-vm-setup.sh'

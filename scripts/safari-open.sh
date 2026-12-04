@@ -7,7 +7,7 @@
 # to. Plain `open <url>` and the native `safari` MCP both fail that rule --
 # `open` picks a window on its own and can spawn one, and safaridriver's MCP
 # drives its OWN automation window with no logins and no profile (measured
-# 2026-09-02, .claude/rules/safari.md). AppleScript's `make new tab` in the
+# 2026-09-02). AppleScript's `make new tab` in the
 # front window is the one path that lands exactly where a person is looking.
 #
 # Tab groups: NOT possible programmatically on Safari 27. There is no

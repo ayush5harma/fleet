@@ -33,7 +33,7 @@ set -uo pipefail
 APPS_DIR="${APPS_ROOT:-/Applications}"
 # Absolute by default: this runs from tools-update.sh, which home-manager's
 # activation calls under a store-only PATH where a bare `launchctl` does not
-# resolve at all (the 2026-09-12 lesson in .claude/rules/claude-code.md).
+# resolve at all (the 2026-09-12 lesson).
 LAUNCHCTL="${SC_LAUNCHCTL:-/bin/launchctl}"
 
 # Both agents run under this Mac's own label prefix (hosts/owner.nix,

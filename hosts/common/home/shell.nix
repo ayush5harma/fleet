@@ -46,14 +46,14 @@
     # store path -- so the documented `bash "$SC_SRC_CLAUDE_SAFARI"/build-ios.sh`
     # could never have worked. This does the same workdir hop tools-update does
     # for every side-project build (scripts/lib/src.sh), then runs it there; the
-    # signing story is unchanged (see .claude/rules/safari.md).
+    # signing story is unchanged.
     safari-ios-build = "SAFARI_USER_AGENT=${lib.escapeShellArg safariUserAgent} bash ${scriptsDir}/claude-safari-ios-export.sh --force";
 
     # Refresh app installers to the latest upstream builds NOW; the weekly
     # installer-refresh agent does the same unattended (Saturday, staggered by
     # host so the two Macs do not download the same multi-GB bytes before the
     # stamp has synced). This one also walks `manual` entries interactively,
-    # which no unattended path can. See .claude/rules/installers.md.
+    # which no unattended path can.
     update-apps = "bash ${scriptsDir}/fetch-installers.sh \"${repoSource}/app-sources.json\" \"${installersCache}\"";
 
     # Separate from update-apps because it is interactive by nature: xcodes
@@ -80,8 +80,7 @@
     scrcpy        = "scrcpy --render-driver=metal";
 
     # ── Two Claude Code identities ──────────────────────────────────────────
-    # See .claude/rules/claude-code.md, "Two Claude Code identities, one shared
-    # brain", and claudeLoginAliases below for the three names. Two things are
+    # claudeLoginAliases below has the three names. Two things are
     # load-bearing HERE. The extended login is selected by UNSETTING
     # CLAUDE_CONFIG_DIR, never by pointing it at ~/.claude: setting it
     # explicitly, even to exactly the default path, selects a hash-suffixed
@@ -102,9 +101,7 @@
     # the claude binary's own FDA row was DENIED). A launch with no terminal
     # ancestor is its own responsible process and would be recorded by
     # versioned path, which the next update replaces — hence claude-headless,
-    # which runs Anthropic's ClaudeCode.app so TCC sees the bundle id. See
-    # .claude/rules/claude-code.md, "Permissions that survive Claude Code
-    # updates".
+    # which runs Anthropic's ClaudeCode.app so TCC sees the bundle id.
     # `--refresh` since 2026-09-20 (PR review): a bare `path` answers with the
     # bundle as it stands, and a bundle still hardlinked to the build the
     # updater replaced would run an OLDER Claude Code, silently. One process
@@ -120,8 +117,7 @@
     # Attach-or-create the shared "main" tmux session. This is the session-
     # sharing story: Terminal.app runs `tm` locally, the iPhone (an SSH client over NetBird,
     # ssh or mosh) runs the same command, and both ends drive one live session.
-    # See ~/.config/tmux/tmux.conf (deployed below) and
-    # .claude/rules/remote-shell.md.
+    # See ~/.config/tmux/tmux.conf (deployed below).
     tm = "{ command -v tmux-gui-server >/dev/null && tmux-gui-server; }; tmux new -A -s main";
 
     # ── From the phone (2026-09-20) ────────────────────────────────────────
@@ -153,8 +149,7 @@
     agent-peek   = "agent-screen peek";
 
     # NOTE: `claude-tab` has no alias — it is on PATH from ~/.local/bin like
-    # the other tools there. See .claude/rules/safari.md, "Agents drive the
-    # user's own Safari window", for the pull direction.
+    # the other tools there.
 
     # Jump to this host's claude-hive: its own Drive's [01] Work/[06] Claude
     # Hive on the work role, [01] Personal/[10] Claude Hive on the personal
@@ -256,7 +251,7 @@ in {
     # Tab-separated name/description tables rendered by the `aliases` shell
     # helper (see initContent). Generated from the helperFns set above and
     # from the aliases zsh is actually given, which is the set above plus
-    # whatever another module adds (private/work's tools), so `aliases` can
+    # whatever another module adds (a host's own tools), so `aliases` can
     # never drift from reality.
     file = {
       ".local/share/system-config/aliases.tsv".text   = toTSV config.programs.zsh.shellAliases;

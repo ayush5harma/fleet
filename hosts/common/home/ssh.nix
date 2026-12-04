@@ -39,7 +39,7 @@
     enableDefaultConfig = false;
     settings = {
       # Only the defaults for every host live here. A host's own blocks (the
-      # work hop and what goes through it: private/work/ssh.nix) are set from
+      # work hop and what goes through it) are set from
       # the host layer and merge into this set.
       #
       # ORDER, because ssh takes the first value it meets for each option:

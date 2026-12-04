@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Claude Code SessionEnd hook: archive the full conversation to Google Drive.
-# See "Closed conversations auto-archive to Google Drive..." in
-# .claude/rules/claude-code.md for the full design (artifact export to this
-# host's own Drive, fallback rules, privacy boundary). The hook is registered
+# Design: artifact export to this host's own Drive, fallback rules and a
+# privacy boundary (transcripts stay on the host's own account). The hook is registered
 # through sc.claude.archiveMode (hosts/common/sc.nix, folded into claude.nix's
 # settings merge), not by this script running --install-hook on every
 # switch -- that flag stays a manual tool. Claude Code calls this once per
@@ -52,7 +51,7 @@ sc_seed_path
 
 # Tunables (override via env in the hook if desired).
 # An alias, never a dated model id: the repo names roles and the installed
-# Claude Code resolves the alias (.claude/rules/fleet.md, rule 1). A literal
+# Claude Code resolves the alias. A literal
 # id here goes stale the day the model is retired.
 TITLE_MODEL="${ARCHIVE_TITLE_MODEL:-haiku}"
 TOOL_TRUNC="${ARCHIVE_TOOL_TRUNC:-4000}"   # max chars kept per tool input/result
@@ -376,9 +375,7 @@ run_worker() {
   [ -n "${proj_slug:-}" ] || proj_slug="nopath"
 
   # ── Artifact export (both modes) ────────────────────────────────────────────
-  # One copy, in this host's own Drive — see "Closed conversations
-  # auto-archive to Google Drive" and "The artifacts folder is flat" in
-  # .claude/rules/claude-code.md. FLAT by default (2026-09-08);
+  # One copy, in this host's own Drive. FLAT by default (2026-09-08);
   # "by-project" is the retired <root>/<project-slug>/ tree, which put one
   # report published from two checkouts in two folders, and which
   # artifacts-reconcile flattens on every switch.

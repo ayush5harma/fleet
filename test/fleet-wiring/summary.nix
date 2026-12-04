@@ -2,7 +2,11 @@ let
   flake = builtins.getFlake "git+file://@REPO@";
   # The hosts are the registry's, picked by role: this file names none.
   registry = import "${flake}/hosts/registry.nix";
-  ofRole = role: builtins.head (builtins.filter (n: registry.${n}.role == role) (builtins.attrNames registry));
+  # A role no host carries gives null (the public tree's stand-in registry
+  # has no work Mac); run-all.sh skips that half and says so.
+  ofRole = role: let hs = builtins.filter (n: registry.${n}.role == role) (builtins.attrNames registry);
+    in if hs == [ ] then null else builtins.head hs;
+  half = role: let h = ofRole role; in if h == null then null else { on = summary h true; off = summary h false; };
   summary = host: on: let
     cfg = flake.darwinConfigurations.${host}.extendModules {
       modules = [ ({ lib, ... }: { sc.fleet.enable = lib.mkForce on; }) ];
@@ -51,6 +55,7 @@ let
     };
     codexAgentFiles = builtins.filter has [ ".codex/agents/fleet-explorer.toml" ".codex/agents/fleet-implementer.toml" ".codex/agents/fleet-reviewer.toml" ];
     agyRule = has ".gemini/config/rules/fleet-ledger.md";
+    agyAccounts = map (a: a.name) cfg.config.sc.agy.accounts;
     rootActivation = contains "MODEL_BRAIN_FLEET=" cfg.config.system.activationScripts.postActivation.text;
     # The switch tells the generator which Mac and which role it renders for.
     activationNamesRole = contains "generate-mcp-config.sh \"${host}\" \"${registry.${host}.role}\" \"${plain "${cfg.config.sc.mcp.registryFile}"}\"" cfg.config.system.activationScripts.postActivation.text;
@@ -62,6 +67,6 @@ let
     pathsEnv = builtins.match ".*(SC_FLEET='[01]').*" (builtins.replaceStrings [ "\n" ] [ " " ] cfg.config.environment.etc."system-config/paths.env".text);
   };
 in builtins.toJSON {
-  personal = { on = summary (ofRole "personal") true; off = summary (ofRole "personal") false; };
-  work = { on = summary (ofRole "work") true; off = summary (ofRole "work") false; };
+  personal = half "personal";
+  work = half "work";
 }

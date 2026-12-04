@@ -87,7 +87,7 @@
     "trashes it on each host's next switch). iOS apps are installed from an",
     "`.ipa` in Custom Apps by a custom entry of kind `ipa` (2026-11-11; the",
     "tool is ipa-install-on-mac), and PlayCover was evaluated and not adopted",
-    "(see .claude/rules/installers.md).",
+    "(its nightly build has no stable download link).",
     "The Claude desktop app was evaluated and NOT added (2026-09-07): its only",
     "desktop-only pieces are the global-hotkey Quick Entry and a native chat",
     "window; voice, computer use, Cowork, routines and MCP are all reachable from",
@@ -162,8 +162,8 @@
       ],
       "resolver": "github",
       "repo": "TableProApp/TablePro",
-      "asset": "^TablePro-[0-9.]+\\.dmg$",
-      "_note": "Upstream stopped shipping the per-arch zips after v0.80.0 (v0.82.x has only a universal dmg and a tar.xz), so the old 'arm64\\.zip$' matched nothing. The dmg holds TablePro.app under its own name, so no zip_app repack is needed; the pattern excludes -beta, -dSYMs and plugin assets."
+      "asset": "^TablePro-[0-9.]+-arm64\\.dmg$",
+      "_note": "Upstream stopped shipping the per-arch zips after v0.80.0 (v0.82.x has only a universal dmg and a tar.xz), so the old 'arm64\\.zip$' matched nothing. The dmg holds TablePro.app under its own name, so no zip_app repack is needed; the pattern excludes -beta, -dSYMs and plugin assets. Since v0.89.0 (2026-12) the dmg is per-arch again (TablePro-<v>-arm64.dmg and -x86_64.dmg), so the universal-dmg pattern matched nothing and the fetch failed on every switch; the pattern takes the arm64 one."
     },
     "common/AppleConfigurator.mas": {
       "resolver": "mas",

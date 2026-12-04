@@ -12,8 +12,7 @@ one (`claude -p "/usage"`, which spends nothing). `show` and `order` never call
 a tool: they take the last reading from cache/quota.json and apply the pace
 policy at the moment of the question (pace.py), so a reset that passed since the
 reading is seen without waiting for the next collect. `order --delegated`
-leaves out a login whose reading is not fresh. The rules are in
-.claude/rules/fleet.md.
+leaves out a login whose reading is not fresh.
 """
 import json
 import os

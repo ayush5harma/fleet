@@ -67,8 +67,12 @@ fi
 
 echo
 echo "================ the work Mac (work role) ================"
-Q="$(paths_env "$REG_WORK")"
-if [ -z "$Q" ]; then
+# A registry with no work Mac (the public tree's stand-in holds one personal
+# host) has nothing to evaluate here (2026-12-04, issue #301).
+Q=""; [ -z "$REG_WORK" ] || Q="$(paths_env "$REG_WORK")"
+if [ -z "$REG_WORK" ]; then
+  printf '  SKIP  the registry declares no host of role work\n'
+elif [ -z "$Q" ]; then
   bad "nix eval produced nothing for the work Mac"
 else
   want "SC_ARCHIVE_DIR"   "$(val "$Q" SC_ARCHIVE_DIR)"   "/My Drive/[01] Work/[03] Claude Conversations"

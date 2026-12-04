@@ -6,7 +6,7 @@
 # The public repository is this tree minus every "private" path of
 # public-tree.json, with each "standins" source copied onto its target. The
 # flake must evaluate there with nothing of the owner's: no registry, owner
-# file, host folder, repos.json or private/work. This builds that tree under
+# file, host folder, repos.json or the private work layer. This builds that tree under
 # mktemp -d (private files are never copied into it, not even to be deleted)
 # and evaluates the example host, then a consumer of the flake: the starter
 # template wired to the scratch tree as its `fleet` input.
@@ -35,7 +35,15 @@ mkdir -p "$X"
 MANIFEST="$W/public-tree.json"
 
 echo "================ 1. export the public tree with its stand-ins"
-jq -r '.private[]' "$MANIFEST" > "$T/private"
+# In the exported tree itself the manifest is gone (it lists the private
+# words) and the stand-ins are already in place: the tree is copied as it is.
+if [ -f "$MANIFEST" ]; then
+  jq -r '.private[]' "$MANIFEST" > "$T/private"
+else
+  printf '  SKIP  public-tree.json is not here (this is the exported tree): copied as it is\n'
+  : > "$T/private"
+  printf '{"private":[],"standins":{}}\n' > "$T/manifest.json"; MANIFEST="$T/manifest.json"
+fi
 git -C "$W" -c core.quotePath=false ls-files -z --cached --others --exclude-standard \
   | tr '\0' '\n' > "$T/all"
 awk '
@@ -55,7 +63,9 @@ while IFS="$(printf '\t')" read -r src dst; do
     *)  mkdir -p "$(dirname "$X/$dst")" && cp "$X/$src" "$X/$dst" ;;
   esac || bad "copy the stand-in $src"
 done < <(jq -r '(.standins // {}) | to_entries[] | "\(.key)\t\(.value)"' "$MANIFEST")
-[ "$n" -gt 0 ] && ok "$n stand-in(s) copied" || bad "public-tree.json declares no standins"
+if [ "$n" -gt 0 ]; then ok "$n stand-in(s) copied"
+elif [ "$MANIFEST" = "$T/manifest.json" ]; then :
+else bad "public-tree.json declares no standins"; fi
 leaked=""
 while IFS= read -r p; do [ -e "$X/${p%/}" ] && leaked="$leaked ${p%/}"; done < <(jq -r '.private[]' "$MANIFEST" \
   | grep -vxF -f <(jq -r '(.standins // {}) | .[]' "$MANIFEST"))

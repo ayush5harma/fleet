@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Safari settings the flake owns, applied on every rebuild.
 #
-# See "Safari's settings are NOT system.defaults..." in .claude/rules/safari.md
-# for why this is a script: Safari is sandboxed and TCC-protected, so only a
+# This is a script, not system.defaults: Safari is sandboxed and TCC-protected, so only a
 # process with Full Disk Access can reach its container plist (the terminal
 # running `nix-switch` has it; a launchd job would not), and why every
 # setting here "applies at next launch" rather than immediately: Safari
@@ -37,9 +36,8 @@
 # from activation.nix directly.
 #
 # Besides the settings above, the script repairs any toolbar configuration
-# whose saved item list has lost the tab-bar item; see "Safari's Compact tab
-# layout can lose its tab-bar toolbar item..." in .claude/rules/safari.md
-# and the Toolbar section below for the measurement.
+# whose saved item list has lost the tab-bar item; see
+# the Toolbar section below for the measurement.
 
 set -uo pipefail
 export PATH="/usr/bin:/bin:/usr/sbin:$PATH"
@@ -93,8 +91,7 @@ if [ ! -f "$PLIST" ]; then
 fi
 
 # ── User agent ───────────────────────────────────────────────────────────────
-# See "The UA default is honest Safari..." in .claude/rules/safari.md for why
-# the default is UNSET (the branch below CLEARS any override in place) and
+# The default is honest Safari, so it is UNSET (the branch below CLEARS any override in place) and
 # the Chrome spoof lives in the Claude for Safari extension instead, scoped to
 # ua-chrome-sites.js. WHEN A HOST OPTS BACK INTO A GLOBAL OVERRIDE
 # (safari.userAgent non-null), PREFER THE CACHED MAJOR OVER THE FLAKE PIN:
@@ -224,8 +221,7 @@ if [ "${SAFARI_RELAXED_SECURITY:-0}" = "1" ]; then
 fi
 
 # ── Toolbar: the tab-bar item must stay in every customized toolbar ─────────
-# See "Safari's Compact tab layout can lose its tab-bar toolbar item..." in
-# .claude/rules/safari.md for the full measurement (2026-09-05, Safari 27.0).
+# Measured 2026-09-05 on Safari 27.0.
 # Safari keeps one NSToolbar configuration per tab layout, under keys named
 # "NSToolbar Configuration <layout>"; a configuration carries a saved
 # "TB Item Identifiers" list only once customized, else "TB Default Item

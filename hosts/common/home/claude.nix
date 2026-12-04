@@ -1,5 +1,5 @@
-# The second Claude Code identity's shared state and the settings merge. See
-# .claude/rules/claude-code.md, "Two Claude Code identities, one shared brain".
+# The second Claude Code identity's shared state and the settings merge: two
+# logins, one shared brain.
 # The flake ships no skills of its own since 2026-11-30; third-party packs are
 # deployed by claude-dev.nix, and ~/.claude/skills entries made outside the
 # flake are left alone.
@@ -166,8 +166,7 @@ in {
     # The Claude Code colour theme that matches the Terminal.app profile's Warp
     # dark palette (2026-09-08): a custom theme is `<config dir>/themes/<slug>.json`, and
     # `theme = "custom:warp-dark"` in the settings floor selects it. The measured
-    # tokens are in the file's own _comment and in .claude/rules/claude-code.md,
-    # "The /diff panel is painted for the Warp dark palette". An out-of-store
+    # tokens are in the file's own _comment. An out-of-store
     # symlink to the CHECKOUT's copy, not the store's (2026-09-09): measured
     # with a pty probe, a rewrite of the link's target repainted a running
     # session's panel in under six seconds, so an edit of the repo file
@@ -190,8 +189,7 @@ in {
   # session may start at 300 s and run its own 600 s ceiling).
   #
   # --artifacts keeps the artifacts folder FLAT (2026-09-08,
-  # sc.claude.artifactsLayout; .claude/rules/claude-code.md, "The artifacts
-  # folder is flat").
+  # sc.claude.artifactsLayout).
   sc.driveJobs = [ "--hive" ]
     ++ lib.optional (osConfig.sc.claude.archiveMode == "full") "--archive-backfill"
     ++ lib.optional (osConfig.sc.claude.artifactsLayout == "flat") "--artifacts";
@@ -271,8 +269,7 @@ in {
     # ── Claude Code's TCC identity ────────────────────────────────────────────
     # Re-hardlink ClaudeCode.app to the current versions/<x.y.z>, so a headless
     # session is identified by bundle id rather than by a versioned path the
-    # next update invalidates — see .claude/rules/claude-code.md, "Permissions
-    # that survive Claude Code updates". Deliberately NOT ordered against
+    # next update invalidates. Deliberately NOT ordered against
     # toolsUpdate, which runs the same refresh: this one is the catch-up for an
     # auto-update since the last switch and is correct either side of it.
     #

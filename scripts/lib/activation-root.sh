@@ -73,8 +73,6 @@ _act_gui_as_user() {
 # non-interactive. Three states, not two: granted / denied / unknown, and
 # unknown (no probe path on this Mac) takes neither branch. "Once" is the
 # root-owned stamp; granting clears it so a later revoke prompts again.
-# .claude/rules/claude-code.md, "Permissions that survive Claude Code updates",
-# has the measurements behind the probe.
 act_fda_check() {
   local stamp="$ACT_ROOT_STATE/fda-prompted" state
   act_migrate_user_stamp fda-prompted flag

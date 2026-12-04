@@ -8,13 +8,11 @@
 # Downloads/ are swept into the same folder -- iCloud is shared by both Macs,
 # and only a host whose Drive is the owner's own may carry its files into it.
 #
-# See "`~/Downloads` is a local inbox swept into this host's OWN Drive" in
-# .claude/rules/clouds.md for the whole design and everything measured behind
-# it: why an inbox and not the 2026-09-05 symlink (AirDrop, the Dock stack),
-# the hold-back, the credential list, the Desktop window, the single-flight
-# race and the 28 scratch checks. (The Google-flagging reason for the
-# hold-back is in that file's "Disk offload / GC" paragraph, and beside
-# HOLD_RE below.) What a reader of THIS file needs at hand:
+# Why an inbox and not a symlink into Drive: sharingd (AirDrop) receives into a
+# temp location and hands the file to ~/Downloads, and with that path resolving
+# into the File Provider domain the hand-off failed silently (measured
+# 2026-09-06); the Dock stack died as a "?" folder too. The reason for the
+# hold-back is beside HOLD_RE below. What a reader of THIS file needs at hand:
 #
 #   - SETTLED, for the inbox (and iCloud Downloads): nothing at or under the
 #     item changed -- newest mtime OR ctime of every entry, directories
@@ -348,8 +346,7 @@ classify_one() {
   esac
   # Credential-looking names stay exactly where they are, from every source
   # (scripts/lib/credentials.sh is the one list, shared with the iCloud
-  # mirror; "Credential-looking names never go to Google" in
-  # .claude/rules/clouds.md). Names only: nothing is opened.
+  # mirror). Names only: nothing is opened.
   # A plain file gets both rule kinds; a plain folder only the key-file names,
   # at any depth; a bundle (an app, a VM, a package) none -- it is the
   # vendor's opaque unit and moves or stays whole (lib/credentials.sh).

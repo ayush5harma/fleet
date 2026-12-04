@@ -4,7 +4,7 @@
     "brain) and which lower models it hands bounded work to (its tiers).",
     "scripts/model-brain.sh resolves it; nothing else names these models.",
     "",
-    "NO MODEL ID IS SPELLED HERE (2026-11-30, .claude/rules/fleet.md rule 1).",
+    "NO MODEL ID IS SPELLED HERE (2026-11-30): the inventory finds models.",
     "Claude entries are family ALIASES (fable, opus, sonnet, haiku), which",
     "follow the newest model of their family; the resolver probes the alias and",
     "keeps the id the answer names. Codex and agy entries are SELECTORS:",

@@ -126,8 +126,7 @@ run_installer() {
 
 # ── Claude Code ──────────────────────────────────────────────────────────────
 # claude.ai/install.sh downloads and re-installs the newest build on EVERY
-# run -- 30.9 s of a 62.8 s run with nothing to do (the personal Mac, 2026-09-21,
-# .claude/rules/tools.md) -- and a current install gains nothing from it. So
+# run -- 30.9 s of a 62.8 s run with nothing to do (the personal Mac, 2026-09-21) -- and a current install gains nothing from it. So
 # ask the release endpoint install.sh itself reads, for the channel `claude
 # install` follows (autoUpdatesChannel, default "latest"), and run the
 # installer only when it names another version than `claude --version`.
@@ -153,8 +152,7 @@ unset claude_channel claude_want claude_have
 # TCC keys a bare executable by path, so the updater's new
 # ~/.local/share/claude/versions/<x.y.z> loses every grant made to the old one;
 # re-hardlink Anthropic's stable ClaudeCode.app bundle identity here too, since
-# Claude Code only does it on a `claude --bg` start. See "Permissions that
-# survive Claude Code updates" in .claude/rules/claude-code.md. Never fatal.
+# Claude Code only does it on a `claude --bg` start. Never fatal.
 echo "==> Claude Code TCC identity"
 _CT=""
 for _c in "$HOME/.local/bin/claude-tcc" \
@@ -576,8 +574,7 @@ return "$fail"
 
 _tu_gcloud() {
 local fail=0
-# nixpkgs' google-cloud-sdk can't build on macOS 26 (libffi trampoline abort);
-# see "gcloud and aws are installed outside Nix" in .claude/rules/tools.md.
+# nixpkgs' google-cloud-sdk can't build on macOS 26 (libffi trampoline abort).
 # Installed from Google's tarball into ~/google-cloud-sdk, pointed at a
 # uv-managed CPython (home.nix exports it as CLOUDSDK_PYTHON) since the only
 # system Python is 3.9 and the nixpkgs one carries the same broken libffi.
@@ -642,8 +639,8 @@ return "$fail"
 
 _tu_aws() {
 local fail=0
-# nixpkgs' awscli2 crashes at startup on macOS 26 (same libffi bug as gcloud;
-# see .claude/rules/tools.md). Installed from AWS's official self-contained v2
+# nixpkgs' awscli2 crashes at startup on macOS 26 (same libffi bug as gcloud).
+# Installed from AWS's official self-contained v2
 # bundle via `pkgutil --expand-full` rather than installer(8), which can block
 # resolving the console GUI user under this headless `sudo -u` activation context.
 AWS_DIR="$HOME/.local/share/aws-cli"
@@ -683,7 +680,7 @@ return "$fail"
 }
 
 # No safari-mcp step: the cloned achiya-automation server was retired
-# 2026-08-23 for Safari's own `safaridriver --mcp` (.claude/rules/safari.md).
+# 2026-08-23 for Safari's own `safaridriver --mcp`.
 # `rm -rf ~/.local/share/safari-mcp` reclaims the old clone whenever.
 
 # ── Antigravity CLI — retired 2026-08-30, re-adopted per host 2026-09-20 ─────

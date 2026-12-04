@@ -1,8 +1,8 @@
 # Safari from a session (every repo, both Macs)
 
 Rules for a Claude Code session that has a page to show, or a browser to
-drive, on this fleet. Measured 2026-09-07 on Safari 27; the mechanisms are
-`scripts/safari-open.sh` and `.claude/rules/safari.md` in system-config; the
+drive, on this fleet. Measured 2026-09-07 on Safari 27; the mechanism is
+`scripts/safari-open.sh` in system-config; the
 extension and its bridge are the public claude-for-safari repo, pinned there
 as a flake input.
 
@@ -25,7 +25,7 @@ as a flake input.
   needs network or console capture, dialogs or emulation, use
   `safari-cleanroom` (Safari's own `safaridriver --mcp`, a WebDriver window of
   its own) and say so. Profile-exact page scripting without the extension is
-  AppleScript (the table in `.claude/rules/safari.md`).
+  AppleScript.
 - Tab groups cannot be created or named programmatically on Safari 27: no
   AppleScript class, no WebDriver or WebExtension API, and UI scripting of
   File > New Empty Tab Group misfired (the typed name landed in the Start

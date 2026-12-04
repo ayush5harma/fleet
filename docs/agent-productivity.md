@@ -11,8 +11,8 @@ grants remain account/OS state, not Nix configuration.
 
 Terminal.app is the terminal on both Macs, with a flake-owned "Warp Dark"
 profile and Option sent as Meta. Start `tm` for tmux, whose splits, pane
-focus, zoom and window keys sit on Option keys with no prefix (the table is in
-`.claude/rules/remote-shell.md`, "Terminal.app and tmux keys"). Run
+focus, zoom and window keys sit on Option keys with no prefix (the bindings
+are [`hosts/common/home/tmux-keys.conf`](../hosts/common/home/tmux-keys.conf)). Run
 `claude-session`, `codex-session` or `agy-session` for a named persistent
 session that a phone can attach to as the same process.
 

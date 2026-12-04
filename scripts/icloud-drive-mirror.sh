@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # One-way mirror of the small, useful filing folders from iCloud Drive into
-# this host's OWN Google Drive, under the same [NN] names. See "Small useful
-# files are mirrored iCloud -> personal Drive, one way" in
-# .claude/rules/clouds.md for why it is one-way, why large files are excluded,
-# and the account-safety gate below (personal iCloud must never reach a
+# this host's OWN Google Drive, under the same [NN] names. It is one-way
+# (two sync engines over one set of files cause conflict loops and doubled
+# storage), large files are excluded (they belong in Drive alone), and there is
+# an account-safety gate below (personal iCloud must never reach a
 # corporate Drive — belt-and-braces beside the launchd gate on sc.features.icloudMirror).
 #
 # Additive by default (never deletes from Drive). Dry run by default.

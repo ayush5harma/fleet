@@ -211,36 +211,50 @@ split() { # split DOC ROLE on|off: this role's servers on that side of the rule,
 for h in $REG_HOSTS; do
   role=$(nix eval --raw "$W#darwinConfigurations.\"$h\".config.sc.role" 2>/dev/null)
   doc=$(nix eval --json "$W#darwinConfigurations.\"$h\".config.sc.mcp.registry" 2>/dev/null) || { fail "the $role Mac: sc.mcp.registry does not evaluate"; continue; }
-  case "$role" in personal) all_want="$ALL_personal" ;; *) all_want="$ALL_work" ;; esac
-  is "the $role Mac: exactly these servers, in this order" "$(ids "$doc")" "$all_want"
+  # The pins are the two declared Macs' own: each folds the private work layer.
+  # The public tree has neither that layer nor those Macs (its stand-in host
+  # folds its role's layer alone), so there the pins are skipped and every
+  # rule below that holds for any host still runs (2026-12-04, issue #301).
+  layers=$(nix eval --json "$W#darwinConfigurations.\"$h\".config.sc.mcp.registryLayers" --apply 'map toString' 2>/dev/null) \
+    || { fail "the $role Mac: sc.mcp.registryLayers does not evaluate"; continue; }
+  pinned=$(jq '[.[] | select(endswith("/private/work/mcp-registry.json"))] | length > 0' <<<"$layers")
+  [ "$pinned" = true ] || skip "the $role Mac: the pinned server lists are the declared Macs' (it folds no private/work layer)"
+  if [ "$pinned" = true ]; then
+    case "$role" in personal) all_want="$ALL_personal" ;; *) all_want="$ALL_work" ;; esac
+    is "the $role Mac: exactly these servers, in this order" "$(ids "$doc")" "$all_want"
+  fi
   is "the $role Mac: no server is gated by role or host (a Mac gets a server by folding its layer)" \
      "$(jq -c '[.servers[] | has("role") or has("host")] | any' <<<"$doc")" "false"
   is "the $role Mac: on by default, only the local servers that never authenticate" "$(split "$doc" "$role" on)" "$ON_IDS"
-  case "$role" in personal) off_want="$OFF_personal" ;; *) off_want="$OFF_work" ;; esac
-  is "the $role Mac: everything else it gets is off by default" "$(split "$doc" "$role" off)" "$off_want"
+  if [ "$pinned" = true ]; then
+    case "$role" in personal) off_want="$OFF_personal" ;; *) off_want="$OFF_work" ;; esac
+    is "the $role Mac: everything else it gets is off by default" "$(split "$doc" "$role" off)" "$off_want"
+  fi
   # The shared servers, in the shared order, are a subsequence of what the host gets.
   is "the $role Mac: every shared server, in the shared order" \
      "$(jq -c --slurpfile b "$W/mcp-registry.json" '[.servers[].id] as $m | [$b[0].servers[].id] as $s | ($m | map(select(. as $i | $s | index($i)))) == $s' <<<"$doc")" "true"
   is "the $role Mac: no id twice" "$(jq -c '[.servers[].id] | length == (unique | length)' <<<"$doc")" "true"
   is "the $role Mac: no server still carries after" "$(jq -c '[.servers[] | has("after")] | any' <<<"$doc")" "false"
-  # The tracker's server is shared; which ticket keys attach it is a team's, so
-  # the pattern comes from the layer (2026-12-03). Pinned by shape: the shared
-  # patterns first and unchanged, then one of the form \bKEY-\d+\b.
-  is "the $role Mac: the tracker's server keeps the shared patterns and gains one ticket-key pattern" \
-     "$(jq -c --slurpfile b "$W/mcp-registry.json" '
-        (.servers[] | select(.id == "atlassian") | .signals.patterns) as $p
-        | ($b[0].servers[] | select(.id == "atlassian") | .signals.patterns) as $s
-        | $p[:($s | length)] == $s and ($p | length) == ($s | length) + 1
-          and ($p[-1] | test("^\\\\b[A-Z][A-Z0-9]*-\\\\d\\+\\\\b$"))' <<<"$doc")" "true"
-  # The dashboards launcher has no address of its own (2026-12-03): the entry
-  # that starts it must name one, or the server is dead in every client.
-  is "the $role Mac: an entry starts the dashboards launcher, and each one names its Grafana" \
-     "$(jq -c '[.servers[] | select(.command == "$grafana_bin") | (.env.GRAFANA_URL // "") | test("^https?://[^/]+")] | length > 0 and all' <<<"$doc")" "true"
-  # ... and which Vault, and what to tell the operator: the launcher holds neither.
-  is "the $role Mac: the dashboards entry carries exactly these variables" \
-     "$(jq -c '[.servers[] | select(.id == "grafana") | .env | keys]' <<<"$doc")" '[["GRAFANA_TOKEN_HINT","GRAFANA_URL","VAULT_ADDR"]]'
-  is "the $role Mac: ... each of them with a value" \
-     "$(jq -c '[.servers[] | select(.id == "grafana") | .env[] | type == "string" and length > 0] | all' <<<"$doc")" "true"
+  if [ "$pinned" = true ]; then
+    # The tracker's server is shared; which ticket keys attach it is a team's, so
+    # the pattern comes from the layer (2026-12-03). Pinned by shape: the shared
+    # patterns first and unchanged, then one of the form \bKEY-\d+\b.
+    is "the $role Mac: the tracker's server keeps the shared patterns and gains one ticket-key pattern" \
+       "$(jq -c --slurpfile b "$W/mcp-registry.json" '
+          (.servers[] | select(.id == "atlassian") | .signals.patterns) as $p
+          | ($b[0].servers[] | select(.id == "atlassian") | .signals.patterns) as $s
+          | $p[:($s | length)] == $s and ($p | length) == ($s | length) + 1
+            and ($p[-1] | test("^\\\\b[A-Z][A-Z0-9]*-\\\\d\\+\\\\b$"))' <<<"$doc")" "true"
+    # The dashboards launcher has no address of its own (2026-12-03): the entry
+    # that starts it must name one, or the server is dead in every client.
+    is "the $role Mac: an entry starts the dashboards launcher, and each one names its Grafana" \
+       "$(jq -c '[.servers[] | select(.command == "$grafana_bin") | (.env.GRAFANA_URL // "") | test("^https?://[^/]+")] | length > 0 and all' <<<"$doc")" "true"
+    # ... and which Vault, and what to tell the operator: the launcher holds neither.
+    is "the $role Mac: the dashboards entry carries exactly these variables" \
+       "$(jq -c '[.servers[] | select(.id == "grafana") | .env | keys]' <<<"$doc")" '[["GRAFANA_TOKEN_HINT","GRAFANA_URL","VAULT_ADDR"]]'
+    is "the $role Mac: ... each of them with a value" \
+       "$(jq -c '[.servers[] | select(.id == "grafana") | .env[] | type == "string" and length > 0] | all' <<<"$doc")" "true"
+  fi
   file=$(nix build --no-link --print-out-paths "$W#darwinConfigurations.\"$h\".config.sc.mcp.registryFile" 2>/dev/null) \
     || file=$(nix eval --raw "$W#darwinConfigurations.\"$h\".config.sc.mcp.registryFile" 2>/dev/null)
   if [ -r "$file" ]; then

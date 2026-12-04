@@ -10,8 +10,6 @@
 # setup > Generate new token. The token and the key are held in shell
 # variables and handed on through stdin only: never argv (every user can read
 # a process's arguments through ps), never printed.
-#
-# Measured facts and design reasons: .claude/rules/selective-vpn.md.
 
 set -uo pipefail
 

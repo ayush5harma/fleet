@@ -84,7 +84,7 @@
  * A tmux or zellij server started from a local terminal keeps that terminal's
  * session, so its panes still reach the Watch (pam_reattach fixes their
  * bootstrap namespace first). The same is true of a pane that existed before
- * the server was attached from the phone (remote-shell.md: `tm` starts the
+ * the server was attached from the phone (`tm` starts the
  * session from the local terminal): it has neither the SSH variables nor a remote
  * session, so a sudo typed into it from a phone client reaches the Watch -- a tap on
  * the owner's wrist, and with the lid open the "Touch ID or Apple Watch"

@@ -7,8 +7,7 @@
 # dataless stub, and READING one is not safe: there is no timeout, so a stub
 # the provider cannot currently serve blocks forever. That hung `nix-switch`
 # mid-activation on 2026-08-25, parked in `head -c 1` on a 1.95 GB Xcode xip
-# with 0 bytes on disk. See "Never READ an iCloud file without checking it is
-# materialised first" in .claude/rules/installers.md. Six call sites across
+# with 0 bytes on disk. Six call sites across
 # scripts/ carried their own copy of this test, with their 0-byte cases
 # already diverged; this is the one body now (the photo pipeline's sync keeps
 # its own, closer to the loop it is in).

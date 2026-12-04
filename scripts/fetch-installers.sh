@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Fetches app installers from upstream into a LOCAL, TEMPORARY cache, driven
 # by app-sources.json (repo root); install-apps.sh installs whatever the
-# cache holds and deletes the installer. See "App installers are fetched
-# from upstream on every switch..." in .claude/rules/installers.md for the
-# full pipeline and why nothing is kept on disk or in a cloud (2026-09-06).
+# cache holds and deletes the installer. Nothing is kept on disk or in a cloud
+# since 2026-09-06 (an installer is fetched fresh, so a stored copy cannot go stale).
 # Every acquired file goes through ONE shared pipeline below: verify ->
 # normalize (zip_app repack) -> byte-compare -> atomic write into <root>/<dest>.
 #
@@ -68,17 +67,16 @@
 #
 # Custom sources: app-sources.custom.json beside the manifest, merged in
 # below (scripts/lib/installers.sh, merge_manifest_layers): new entries, or
-# a curated key with just a 'url' to fetch that app from somewhere else. See
-# "Custom self-hosted sources..." in .claude/rules/installers.md; README.md
-# "Custom sources" has the steps.
+# a curated key with just a 'url' to fetch that app from somewhere else.
+# README.md "Custom sources" has the steps.
 #
 # Modes: default is auto (manual entries are skipped when there is no TTY —
 # the weekly installer-refresh agent runs exactly that; --no-manual skips them
 # even on a terminal, which is what activation passes). --manual forces the
 # browser flow for the selected entries (useful when a vendor URL breaks).
 #
-# Host scoping: see "The fetch is scoped to this host, like the install
-# (2026-09-07)" in .claude/rules/installers.md. --host overrides; default is
+# Host scoping: the fetch is scoped to this host, like the install
+# (2026-09-07). --host overrides; default is
 # SC_HOST from paths.env, then the HostName -- same resolution as install-apps.sh.
 #
 # Usage:
@@ -248,9 +246,8 @@ installed_current() {   # installed_current <dest> <fingerprint>
   return 0
 }
 
-# A self-updating app (Microsoft AutoUpdate) can be ahead of its record —
-# see "Microsoft 365 on the personal Mac..." in .claude/rules/installers.md, which
-# closes the trap this checks: exact match of CFBundleVersion (or short
+# A self-updating app (Microsoft AutoUpdate) can be ahead of its record, so
+# this check is an exact match of CFBundleVersion (or short
 # version) against the resolved URL, on purpose (a numeric compare of a
 # version PARSED from a URL across vendors' shapes is where it would start
 # lying; the ordered compare reads the downloaded bundle instead, see
@@ -469,8 +466,7 @@ resolve_appcast() {
 
 # Scrape a page for the newest download link matching a regex — for vendors
 # with neither an appcast nor a stable "latest" URL. Written for KDE Connect's
-# CI directory (see "Allowed third-party apps" in .claude/rules/installers.md;
-# KDE Connect itself left the manifest 2026-09-06, resolver kept for the next
+# CI directory (KDE Connect itself left the manifest 2026-09-06, resolver kept for the next
 # vendor shaped like that). Takes the FIRST match, so the regex must be tight
 # enough to pick the right channel on its own; relative hrefs are resolved
 # against the page URL, since directory listings emit bare filenames.
@@ -505,8 +501,7 @@ xcode_latest() {
     + " (" + .version.build + ")"' 2>/dev/null
 }
 
-# Adobe Creative Cloud desktop app -- see "Adobe Creative Cloud on the personal Mac..."
-# in .claude/rules/installers.md: no stable "latest" URL for the standalone
+# Adobe Creative Cloud desktop app: no stable "latest" URL for the standalone
 # build, so the version comes from the feature feed the app itself polls
 # (ccdConfig.xml, entry ccd.fw.update.greenline.latest) and the CDN path is
 # composed from it, the way Homebrew's cask tracks it.
@@ -777,8 +772,7 @@ xcodes_fetch() {
   # hanging on an invisible "Apple ID:" prompt (activation and the weekly
   # installer-refresh agent have no terminal). XCODES_INTERACTIVE=1 opts into
   # the opposite and is set ONLY by xcode-signin (which demands a real TTY);
-  # see "The Apple sign-in for Xcode cannot be automated..." in
-  # .claude/rules/installers.md for why it is deliberately NOT also gated on
+  # it is deliberately NOT also gated on
   # [ -t 0 ] -- a second tty test here previously killed the one path meant
   # to reach the prompt ("Missing username or a password"). One gate, at the
   # entry point.
@@ -1234,7 +1228,7 @@ mas_fetch() {   # mas_fetch <dest> <target>
 }
 
 # ── Downloads cached for ANOTHER host ────────────────────────────────────────
-# See "The fetch is scoped to this host..." in .claude/rules/installers.md.
+# The fetch is scoped to this host, like the install.
 # Prefixes come from the manifest, so nothing else under the root (.stamps,
 # this host's own subtrees) is touched.
 # Not on a --only run: one entry asked for is not a licence to delete.

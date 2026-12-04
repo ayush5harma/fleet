@@ -181,24 +181,6 @@ in {
     # two automations fighting over the same bytes. Native "Optimize Mac
     # Storage" is the one durable iCloud-offload lever now.
 
-    # ── Weekly installer pre-fetch (Saturday) ─────────────────────────────────
-    # A warm-up, not the only path: every switch runs the same fetch since
-    # 2026-09-06. Downloads into the LOCAL, temporary cache only what is not
-    # already installed from that upstream build (install-apps' records
-    # decide). Xcode rides the authenticated `xcodes` session; without one it
-    # fails that entry with a log nudge, never hangs. The closure manifest is
-    # paired with its store-pinned script so a stale checkout cannot warm the
-    # cache from another revision (measured 2026-09-22).
-    installer-refresh = mkAgent "installer-refresh"
-      [ "--auto" "--log" "${repoSource}/app-sources.json" paths.installersCache ]
-      {
-        StartCalendarInterval = [{
-          Weekday = 6;   # Saturday
-          Hour = osConfig.sc.installerRefreshHour;
-          Minute = 0;
-        }];
-      };
-
     # ── Spoofed Chrome major refresh (login + Sunday 06:15) ───────────────────
     # Chrome ships a major every ~4 weeks and a stale one fails SILENTLY: sites
     # start refusing the browser as too old. The script self-throttles to once
@@ -214,8 +196,7 @@ in {
 
     # ── Downloads inbox -> this host's Drive (on change + every 15 min) ──────
     # ~/Downloads is a real local folder again since 2026-09-06 (the 2026-09-05
-    # symlink broke AirDrop and the Dock stack — .claude/rules/clouds.md,
-    # "~/Downloads is a local inbox"). WatchPaths fires on any change,
+    # symlink broke AirDrop and the Dock stack). WatchPaths fires on any change,
     # RunAtLoad clears a login backlog, and the 15-minute tick catches a file
     # that settled after the watcher's run gave up. See
     # scripts/downloads-to-drive.sh.
@@ -268,7 +249,7 @@ in {
     # ── Weekly data-resilience snapshot (Sunday 04:30) ────────────────────────
     # A sync race or account problem must never hold the only copy of the Plans
     # repo's history (it has no remote) or of the Claude brain. See
-    # scripts/resilience-backup.sh and .claude/rules/clouds.md.
+    # scripts/resilience-backup.sh.
     resilience-backup = mkAgent "resilience-backup" [ ] {
       StartCalendarInterval = [{ Weekday = 0; Hour = 4; Minute = 30; }];   # Sunday
     };
@@ -375,11 +356,29 @@ in {
         // lib.optionalAttrs osConfig.sc.features.codexCli { BRIDGE_CODEX_PANEL = "1"; };
     };
 
+  } // lib.optionalAttrs osConfig.sc.features.appInstallers {
+    # ── Weekly installer pre-fetch (Saturday) ─────────────────────────────────
+    # A warm-up, not the only path: every switch runs the same fetch since
+    # 2026-09-06. Downloads into the LOCAL, temporary cache only what is not
+    # already installed from that upstream build (install-apps' records
+    # decide). Xcode rides the authenticated `xcodes` session; without one it
+    # fails that entry with a log nudge, never hangs. The closure manifest is
+    # paired with its store-pinned script so a stale checkout cannot warm the
+    # cache from another revision (measured 2026-09-22).
+    installer-refresh = mkAgent "installer-refresh"
+      [ "--auto" "--log" "${repoSource}/app-sources.json" paths.installersCache ]
+      {
+        StartCalendarInterval = [{
+          Weekday = 6;   # Saturday
+          Hour = osConfig.sc.installerRefreshHour;
+          Minute = 0;
+        }];
+      };
   } // lib.optionalAttrs fleetOn {
     # ── Fleet routing (sc.fleet.enable) ───────────────────────────────────────
     # Nothing below reads or writes the hive: a launchd agent cannot list a
-    # Drive folder or read a file another process wrote (measured 2026-11-30,
-    # `.claude/rules/clouds.md`), so what needs the hive is the switch's drive job
+    # Drive folder or read a file another process wrote (measured 2026-11-30),
+    # so what needs the hive is the switch's drive job
     # (fleet export, fleet doctor) and the end of a session (fleet-session-end).
     #
     # Quota readings, at load and every ten minutes. It reads two files for

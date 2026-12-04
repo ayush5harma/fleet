@@ -17,8 +17,7 @@
 # hold never lands on it and is never captured from it. Each is ONE secret, CRED_<NAME>_B64, the base64 of the file's
 # exact bytes (2026-10-26). Until then the copy was a plain 0600 file in the
 # iCloud Credentials folder, which is only safe with Advanced Data Protection
-# on, and the owner keeps it off because icloudpd needs iCloud's web access
-# (.claude/rules/clouds.md). So:
+# on, and the owner keeps it off because icloudpd needs iCloud's web access. So:
 #   restore   takes the secret when it is set; only when secrets.env.age holds
 #             no such secret does it fall back to the iCloud copy, with ONE
 #             warning line naming --capture. While secrets.env.age cannot be

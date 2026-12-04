@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # Claude Code "hive mind": symlink the durable knowledge layer — per-project
 # memory, commands/agents/workflows, rules/plans, and (if present) global
-# CLAUDE.md — into THIS machine's own Google Drive account. See "Claude Code
-# hive-mind: one brain per machine, not one brain shared" in
-# .claude/rules/claude-code.md for why (one brain per machine, never shared;
-# Claude links never touch transcripts, ~/.claude.json, or credentials;
+# CLAUDE.md — into THIS machine's own Google Drive account. One brain per
+# machine, never shared; Claude links never touch transcripts, ~/.claude.json, or credentials;
 # Codex and agy history exports are separate copies under their own roots.
 #
 # Deployed to ~/.local/bin/claude-hive, run at load + daily
@@ -120,10 +118,9 @@ fi
 
 [ -n "$HIVE" ] || { say "claude-hive: SC_HIVE_DIR is unset (no paths.env, or one that predates it) and no CLAUDE_HIVE_DIR was given — refusing to guess a hive; nothing linked"; exit 0; }
 
-# The declared cloud must be MOUNTED before anything is repointed — see
-# "Claude Code hive-mind" in .claude/rules/claude-code.md for why (repointing
+# The declared cloud must be MOUNTED before anything is repointed: repointing
 # under an absent FileProvider mount would write a real local dir Drive then
-# refuses to mount over). Skipping is free: the daily schedule retries.
+# refuses to mount over. Skipping is free: the daily schedule retries.
 case "$HIVE" in
   "$HOME/Library/CloudStorage/"*)
     _mount_root="${HIVE#"$HOME/Library/CloudStorage/"}"
@@ -150,8 +147,7 @@ link_dir() {
     local current; current="$(readlink "$local_path")"
     [ "$current" = "$hive_path" ] && return 0
     # A link into another hive root (what happens after the hive default
-    # moves, e.g. iCloud -> Drive) merges forward and repoints — see "Claude
-    # Code hive-mind" in .claude/rules/claude-code.md for why (returning
+    # moves, e.g. iCloud -> Drive) merges forward and repoints (returning
     # early here once split the brain across two clouds).
     #
     # ONLY links into a recognisable hive root are hijacked — a link this
@@ -295,18 +291,15 @@ done
 link_dir "$CLAUDE_DIR/commands"  "$HIVE/commands"
 link_dir "$CLAUDE_DIR/agents"    "$HIVE/agents"
 link_dir "$CLAUDE_DIR/workflows" "$HIVE/workflows"
-# User-level rules and plan-mode plans (2026-09-02) — see "The memory system
-# is three Drive-backed layers" in .claude/rules/claude-code.md for why
-# (global-memory.md's role as the root MEMORY.md of the Jeff Su Cowork
-# system; plansDirectory/autoMemoryDirectory can't point at Drive from
-# settings, so linking the defaults here is the only way to keep both in
-# this host's own account).
+# User-level rules and plan-mode plans (2026-09-02): global-memory.md is the
+# root MEMORY.md of the memory system; plansDirectory/autoMemoryDirectory can't
+# point at Drive from settings, so linking the defaults here is the only way
+# to keep both in this host's own account.
 link_dir "$CLAUDE_DIR/rules" "$HIVE/rules"
 link_dir "$CLAUDE_DIR/plans" "$HIVE/plans"
 
-# 2b. Skills EXPORT — a one-way COPY, deliberately not link_dir. See "Claude
-# Code hive-mind" in .claude/rules/claude-code.md for why (skills are flake-
-# owned /nix/store symlinks; linking the dir would park stubs in Drive).
+# 2b. Skills EXPORT — a one-way COPY, deliberately not link_dir: skills are
+# flake-owned /nix/store symlinks; linking the dir would park stubs in Drive.
 # -L dereferences them into real files (2026-09-01); --delete keeps the
 # mirror true.
 if [ -d "$CLAUDE_DIR/skills" ]; then
@@ -365,8 +358,7 @@ if [ -f "$HIVE/CLAUDE.md" ]; then
   fi
 elif [ -f "$CLAUDE_DIR/CLAUDE.md" ] && [ ! -L "$CLAUDE_DIR/CLAUDE.md" ]; then
   # ADOPT (2026-09-02): the hive has no global CLAUDE.md and this machine
-  # has a real one — see "The memory system is three Drive-backed layers"
-  # in .claude/rules/claude-code.md for why. Seed the hive from it and link
+  # has a real one. Seed the hive from it and link
   # back; the local original is kept as CLAUDE.md.pre-hive.
   if [ "$DRY" -eq 1 ]; then
     say "  [dry] adopt $(disp "$CLAUDE_DIR/CLAUDE.md") -> hive"

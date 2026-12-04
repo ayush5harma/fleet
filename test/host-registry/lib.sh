@@ -8,6 +8,8 @@ FAILS=0
 
 pass() { printf 'ok   %s\n' "$1"; }
 fail() { printf 'FAIL %s\n' "$1"; FAILS=$((FAILS + 1)); }
+# skip <reason>: a case pinned to a host the registry does not declare.
+skip() { printf 'SKIP %s\n' "$1"; }
 # expect <label> <haystack> <needle>: the needle must appear verbatim.
 expect() { if grep -qF -- "$3" <<<"$2"; then pass "$1"; else fail "$1"; printf '     wanted: %s\n     got:\n%s\n' "$3" "$(sed 's/^/       /' <<<"$2")"; fi; }
 # refuse <label> <haystack> <needle>: the needle must NOT appear.

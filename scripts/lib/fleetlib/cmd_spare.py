@@ -9,7 +9,7 @@ A task filed with `claude-task --when-spare` lands in the queue. `run` (a
 launchd job calls it every few minutes) starts queued items one at a time
 through `claude-task`, and only while `fleet quota order` shows a Claude
 account in `drain` or `catch-up`: the two states in which unspent allowance is
-about to be lost or is behind its line (.claude/rules/fleet.md). When the
+about to be lost or is behind its line. When the
 queue is empty it takes the next due entry of the standing upkeep list
 (fleet-upkeep.json, rendered to upkeep.json in the config directory) and
 queues that. Nothing here runs while `fleet pause` is in force.

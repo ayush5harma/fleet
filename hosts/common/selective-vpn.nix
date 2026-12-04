@@ -10,9 +10,7 @@
 # through it. So a sing-box that hangs (alive, not forwarding; KeepAlive
 # cannot see that) takes the Mac offline; the recovery is
 # `sudo launchctl bootout system/<owner.labelPrefix>.selective-vpn`.
-# There is no NordVPN app. The measured facts and the design reasons are in
-# .claude/rules/selective-vpn.md; the user explainer is the "Selective Tunnel"
-# artifact linked from README.md.
+# There is no NordVPN app.
 #
 # The WireGuard private key is the only secret. It never enters the store: root
 # activation reads it in the USER context (only the user can read the age key

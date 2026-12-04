@@ -185,7 +185,7 @@ in {
         August objection stays answered either way, and by the part that
         actually mattered: scripts/tools-update.sh IS the update step, with
         one source, a vendor checksum and a version that can only move at a
-        switch. `.claude/rules/agentic-clis.md` has the whole record.
+        switch.
 
         A Mac an employer manages stays off until two things are answered that
         are about that Mac rather than about this flake. Codex signs in against ONE account per
@@ -261,6 +261,20 @@ in {
         Turned on by the personal role's module only: a company-managed Mac's mesh is the corporate NetBird, and a
         personal tailnet on a managed machine is a policy question this flake
         does not answer.
+      '';
+      appInstallers = toggle true ''
+        The vendor apps of app-sources.json (the root's `common/` entries,
+        this host's own file and app-sources.custom.json): every switch
+        fetches what is not current, offers the Xcode Apple sign-in, installs
+        through installer(8), the App Store (`mas`) and the vendors' own
+        installers, and reconciles /Applications against the manifest; the
+        weekly `installer-refresh` agent pre-fetches the same set.
+
+        On for every host, as it always was. A Mac that should not take this
+        fleet's app list, or that has nobody to sign in to the App Store and
+        Apple's developer site (a CI runner: `mas get` waited out its 15
+        minutes there and the step failed every switch), turns it off; the
+        switch then installs no app and leaves /Applications alone.
       '';
       remoteShell = toggle true ''
         The phone's terminal route into this Mac: Apple's sshd asserted on and
