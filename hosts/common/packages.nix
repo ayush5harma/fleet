@@ -1,5 +1,9 @@
-{ pkgs, ... }:
-{
+{ pkgs, lib, config, ... }: let
+  on = config.sc.features;
+in {
+  # Each group follows its sc.features toggle (hosts/common/sc.nix). The
+  # groups are split where a toggle covers only part of one, never
+  # reordered: with every toggle on, the list is the one it always was.
   environment.systemPackages = with pkgs; let
     essential = [
       curl wget aria2 git git-lfs gh jq yq tree
@@ -13,13 +17,13 @@
       # falls back to the plain renderer and `nix store diff-closures`.
       nix-output-monitor nvd
     ];
-    modernCli = [
+    modernCli = lib.optionals on.modernCli [
       # Better unix-tool replacements. The long tail (sd, procs, tealdeer,
       # gping, viddy, dust, duf, hyperfine) was cut 2026-08-22 — unused.
       ripgrep fd eza bat delta
       fzf zoxide btop
     ];
-    development = [
+    development = lib.optionals on.devToolchains [
       lazygit
       # `gemini-cli` was dropped on 2026-09-21. It is not a preference: nixpkgs
       # marks it REMOVED and every build of both closures printed
@@ -44,11 +48,14 @@
       # marketplacePlugins), which needs the binary on PATH; a `gem install`
       # cannot write into the read-only Nix ruby. Pinning keeps both Macs on one.
       ruby-lsp
+    ] ++ [
       age             # Encryption for secrets.env.age
+    ] ++ lib.optionals on.devToolchains [
       fastlane        # iOS signing via `fastlane match` (realmobile-certificates)
                       # — needed on both hosts, e.g. localdev cert replacement
       # pymobiledevice3: tools-update.sh (latest PyPI wheels via uv, onto
       # ~/.local/bin) since 2026-10-07, not a source build here.
+    ] ++ [
       xcodes                # authenticated Xcode downloads through Apple's sign-in
                             # gate (fetch-installers' `xcodes` resolver); sign in
                             # once: xcodes download --latest-prerelease
@@ -57,6 +64,7 @@
                             # install-apps runs `mas get` as root (mas 7 needs it;
                             # it uses the console user's App Store session);
                             # activation hands it over as MAS_BIN (activation.nix)
+    ] ++ lib.optionals on.devToolchains [
       libimobiledevice libusbmuxd
       ifuse                 # mount an iOS device's FS over FUSE; needs macFUSE at runtime
       scrcpy                # mirror/control an Android device over adb
@@ -67,8 +75,11 @@
       # NOTE: the Android SDK/NDK + platform-tools are shared by ALL hosts too
       # (hosts/common/android.nix); neither host adds packages of its own.
     ];
-    cloud = [
-      kubectl terraform
+    cloud = lib.optionals on.cloudClis [
+      kubectl
+    ] ++ lib.optionals on.terraform [
+      terraform
+    ] ++ lib.optionals on.cloudClis [
       # kubectl-argo-rollouts is upstream's latest release binary in
       # ~/.local/bin (scripts/tools-update.sh, since 2026-10-26): its overlay
       # here was pinned at 1.9.0 while upstream shipped 1.10.1.
@@ -83,8 +94,11 @@
       rsync rclone p7zip
       # Preserve the UUP converter dependencies installed by a concurrent
       # session on 2026-10-15 when switching back to the current configuration.
+    ] ++ lib.optionals on.isoTools [
       cabextract wimlib chntpw cdrkit
+    ] ++ lib.optionals on.audioRoute [
       audio-route       # clamshell default-audio routing; `audio-route --status`
+    ] ++ [
       keychain-put      # claude-auth --restore: a Keychain item from stdin, never argv
       # ffmpeg/ffprobe, on BOTH hosts: the claude-safari bridge extracts keyframes
       # from a dropped video with it and that panel runs on both machines —

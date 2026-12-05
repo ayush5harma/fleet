@@ -69,9 +69,12 @@ in {
       description = "Show the Develop menu and enable the Web Inspector.";
     };
 
+    # Both automation switches follow sc.features.safariAutomation, so a Mac
+    # that did not choose it lets no other process drive its Safari.
     remoteAutomation = lib.mkOption {
       type = lib.types.bool;
-      default = true;
+      default = config.sc.features.safariAutomation;
+      defaultText = lib.literalExpression "config.sc.features.safariAutomation";
       description = ''
         "Allow remote automation and external agents" — applied with
         `safaridriver --enable`, which needs root (activation has it) and is
@@ -82,7 +85,8 @@ in {
 
     appleEventsJavaScript = lib.mkOption {
       type = lib.types.bool;
-      default = true;
+      default = config.sc.features.safariAutomation;
+      defaultText = lib.literalExpression "config.sc.features.safariAutomation";
       description = ''
         "Allow JavaScript from Apple Events". Required by `claude-tab` and the
         claude-safari bridge (both from the `claude-for-safari` input), which
@@ -104,7 +108,7 @@ in {
     };
   };
 
-  config = {
+  config = lib.mkIf config.sc.features.safariSettings {
     system.activationScripts.postActivation.text = lib.mkAfter ''
       # ── Safari ────────────────────────────────────────────────────────────────
       echo "Applying Safari settings..."

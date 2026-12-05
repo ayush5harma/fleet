@@ -131,5 +131,34 @@ drv2="$(starter "$S")"
 case "$drv2" in /nix/store/*.drv) ok "a host of five system and three home slices evaluates" ;; *) bad "the sliced host: $drv2" ;; esac
 [ "$drv2" != "$drv" ] && ok "... and is not the whole set" || bad "the sliced host built the whole set"
 
+echo "================ 6. the starter's own role, app manifests and apps (r3 review H9, H10)"
+# A starter customises what the README says it can: ./roles/<role>.nix is
+# what its role turns on, ./app-sources.json and hosts/<name>/app-sources.json
+# reach the installers, and fleet's apps come at the revision its lock pins.
+S6="$T/starter6"; cp -R "$W/template/starter" "$S6"; chmod -R u+w "$S6"
+role="$(sed -nE 's/^[[:space:]]*role[[:space:]]*=[[:space:]]*"([a-z0-9-]+)".*/\1/p' "$S6/registry.nix" | head -1)"
+q() {  # q ATTR: a value of the starter's host
+  "${NIX[@]}" eval --raw --override-input fleet "path:$X" "path:$S6#darwinConfigurations.my-mac.$1" --apply toString 2>"$T/err" || lasterr "$T/err"
+}
+before="$(q config.sc.installerRefreshHour)"
+mkdir -p "$S6/roles"
+printf '{ lib, ... }: { sc.installerRefreshHour = lib.mkDefault 17; }\n' > "$S6/roles/$role.nix"
+is "roles/$role.nix replaces the role's module (the hour was $before)" "$(q config.sc.installerRefreshHour)" "17"
+printf '{ "apps": { "common/Mine.dmg": { "url": "https://example.com/Mine.dmg" } } }\n' > "$S6/app-sources.json"
+printf '{ "apps": {} }\n' > "$S6/hosts/my-mac/app-sources.json"
+dir="$(q _module.specialArgs.repoSource)"
+case "$dir" in /nix/store/*-fleet-app-manifests) ok "the installers read a manifest directory of the starter's" ;; *) bad "manifest directory: $dir" ;; esac
+# Read through the evaluator, which builds the link farm to read it.
+mf() {  # mf FILE: that file of the manifest directory
+  "${NIX[@]}" eval --raw --override-input fleet "path:$X" \
+    "path:$S6#darwinConfigurations.my-mac._module.specialArgs.repoSource" \
+    --apply "d: builtins.readFile \"\${d}/$1\"" 2>"$T/err" || lasterr "$T/err"
+}
+is "fleet's curated list is in it" "$(mf app-sources.json)" "$(cat "$X/app-sources.json")"
+is "the starter's app-sources.json is its custom layer" "$(mf app-sources.custom.json)" "$(cat "$S6/app-sources.json")"
+is "hosts/my-mac/app-sources.json is the host's manifest" "$(mf hosts/my-mac/app-sources.json)" "$(cat "$S6/hosts/my-mac/app-sources.json")"
+apps="$("${NIX[@]}" eval --json --override-input fleet "path:$X" "path:$S6#apps.aarch64-darwin" --apply builtins.attrNames 2>"$T/err")" || lasterr "$T/err"
+case "$apps" in *'"darwin-rebuild"'*'"init"'*) ok "the starter re-exports fleet's darwin-rebuild and init" ;; *) bad "the starter's apps: $apps" ;; esac
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -103,6 +103,8 @@ _LIBDIR="$SCRIPT_DIR/lib"
 . "$_LIBDIR/paths.sh"
 # shellcheck disable=SC1091
 . "$_LIBDIR/proc.sh"
+# shellcheck disable=SC1091
+. "$_LIBDIR/installers.sh"
 unset _LIBDIR
 
 # Activation's PATH is sparse; seed the Nix profile locations the same way the
@@ -147,8 +149,12 @@ fi
 # Which manifest entries actually go through Apple's gate. Read from the
 # manifest rather than hardcoding "common/Xcode_27_beta.xip", so a version bump
 # (or a rename to Xcode 28) needs no change here.
-mapfile -t DESTS < <(jq -r \
-  '(.apps // .) | to_entries[] | select(.value|type=="object") | select(.value.resolver=="xcodes") | .key' \
+# A Mac that skips Xcode (sc.apps.skip, apps_skip_names in
+# scripts/lib/installers.sh) is offered no sign-in for it.
+mapfile -t DESTS < <(jq -r --argjson skip "$(apps_skip_names | jq -R . | jq -s -c .)" '
+  def stem: split("/") | last | sub("\\.[^.]*$"; "");
+  (.apps // .) | to_entries[] | select(.value|type=="object") | select(.value.resolver=="xcodes") | .key
+  | select(. as $k | $skip | any(. == $k or . == ($k | split("/") | last) or . == ($k | stem)) | not)' \
   "$MANIFEST")
 
 if [ "${#DESTS[@]}" -eq 0 ]; then

@@ -100,7 +100,7 @@ in {
     message = "sc.network.dnsServers is set but sc.network.dnsServices is empty: name at least one network service (default [ \"Wi-Fi\" ]), or empty dnsServers too.";
   }];
 
-  launchd.daemons.sysctl-net-tuning = {
+  launchd.daemons.sysctl-net-tuning = lib.mkIf config.sc.features.networkTuning {
     serviceConfig = {
       Label = "${owner.labelPrefix}.sysctl-net-tuning";
       ProgramArguments = [

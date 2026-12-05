@@ -46,8 +46,12 @@ if ! . "$W/test/lib/hosts.sh"; then
 fi
 
 echo "================ the personal Mac (personal role, $REG_PERSONAL_ACCOUNT) ================"
-P="$(paths_env "$REG_PERSONAL")"
-if [ -z "$P" ]; then
+# A registry with no personal Mac (the public tree's stand-in is role "mac")
+# has nothing to evaluate here, as with the work Mac below.
+P=""; [ -z "$REG_PERSONAL" ] || P="$(paths_env "$REG_PERSONAL")"
+if [ -z "$REG_PERSONAL" ]; then
+  printf '  SKIP  the registry declares no host of role personal\n'
+elif [ -z "$P" ]; then
   bad "nix eval produced nothing for the personal Mac"
 else
   want "SC_ARCHIVE_DIR"   "$(val "$P" SC_ARCHIVE_DIR)"   "/My Drive/[01] Personal/[08] Claude Conversations"

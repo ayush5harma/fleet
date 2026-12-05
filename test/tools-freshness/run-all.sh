@@ -20,10 +20,15 @@
 #                  never written, guesses nothing from an absent or
 #                  unparseable lock, and makes no network call at all; and the
 #                  four-channel rule it points at exists
-#   claude-guard.sh  tools-update runs the Claude Code installer only when the
-#                  release endpoint names another version than the installed
-#                  one, and on every doubt (no claude, endpoint down, a page
-#                  that is not a version); the channel follows the setting
+#   claude-guard.sh  tools-update installs Claude Code only when the release
+#                  endpoint names another version than the installed one; the
+#                  channel follows the setting; no downloaded script runs, the
+#                  binary must match the manifest's sha256 and Anthropic's
+#                  Developer ID first, and no version means nothing installed
+#                  (review r3, M1)
+#   gcloud-tarball.sh  the Google Cloud SDK tarball: the compared release's
+#                  versioned tarball, no member outside google-cloud-sdk/, the
+#                  old install kept until a new one unpacked (review r3, M1)
 #   parallel-group.sh  curl_retry stops on a definitive 4xx (403/404) and
 #                  still retries 408/429/network; the toolbox, gcloud and AWS
 #                  CLI blocks run as one parallel group (#207): together,
@@ -53,7 +58,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 # profile and /usr/bin, the way a login shell here does.
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-ASSERTING="freshness.sh claude-guard.sh parallel-group.sh gh-release-bin.sh uv-reclaim.sh uv-reclaim-root.sh"
+ASSERTING="freshness.sh claude-guard.sh gcloud-tarball.sh parallel-group.sh gh-release-bin.sh uv-reclaim.sh uv-reclaim-root.sh"
 LOGDIR="$(mktemp -d)"
 rc=0
 

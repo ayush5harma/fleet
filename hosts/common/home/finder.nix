@@ -7,7 +7,9 @@
 # user-owned and Finder is the user's process. Also deployed as
 # `finder-view-defaults` for a re-run by hand; the script's header carries
 # the measurements and the .DS_Store caveat.
-{ lib, scriptsDir, ... }: {
+{ lib, osConfig, scriptsDir, ... }: {
+  # sc.features.finderDefaults (hosts/common/sc.nix).
+  config = lib.mkIf osConfig.sc.features.finderDefaults {
   home = {
     file.".local/bin/finder-view-defaults" = { source = "${scriptsDir}/finder-view-defaults.sh"; executable = true; };
 
@@ -23,4 +25,5 @@
       # the explicit finder-view-defaults --reset-saved command remains available.
     '';
   };
+};
 }

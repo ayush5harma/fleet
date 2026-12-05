@@ -33,6 +33,11 @@
 #           where a cheap probe exists).
 # --status: print the whole checklist, change nothing.
 # --switch: one more switch, building exactly what the checkout pins.
+# --init:   a Mac of your own instead (any Mac the registry does not declare
+#           gets the same offer at the host prompt): fleet-init chooses what
+#           it gets and writes your flake, then one switch builds it. Unattended
+#           with BOOTSTRAP_PRESET / _ENABLE / _DISABLE / _SKIP_APPS; see
+#           run_new_mac below.
 #
 # Exit 75 (EX_TEMPFAIL) means "restart this Mac, then run me again": the /nix
 # mount point could not be created on this boot (see step_nix). Every other
@@ -795,12 +800,21 @@ step_ssh() {
   for f in "$sshdir"/*; do
     [ -f "$f" ] || continue
     n=$(basename "$f"); dst="$HOME/.ssh/$n"
-    case "$n" in .*|config) continue ;; esac
+    # rc and environment are what sshd runs and reads at login, not keys
+    # (review r3, M6); sync-ssh-keys skips them too.
+    case "$n" in .*|config|rc|environment) continue ;; esac
     [ -L "$dst" ] && continue   # managed elsewhere
     case "$(/usr/bin/stat -f %Sf "$f" 2>/dev/null)" in
       *dataless*) [ -f "$dst" ] || todo "$n is still evicted — the first switch restores it"; continue ;;
     esac
     cmp -s "$f" "$dst" && continue
+    # This Mac's own different file is backed up before iCloud's replaces it
+    # (review r3, M6: a Mac with its own id_ed25519 lost it to iCloud's).
+    # cp -p keeps its 600; when the backup fails the file is not replaced.
+    if [ -f "$dst" ] && ! cp -p "$dst" "$dst.pre-fleet.$(date +%s)"; then
+      todo "could not back up ~/.ssh/$n before replacing it; left as it is"; continue
+    fi
+    [ -f "$dst" ] && say "  kept this Mac's own ~/.ssh/$n as $n.pre-fleet.<time> before seeding iCloud's"
     case "$n" in *.pub|known_hosts|known_hosts.old) mode=644 ;; *) mode=600 ;; esac
     if install -m "$mode" "$f" "$HOME/.ssh/.$n.tmp" && mv -f "$HOME/.ssh/.$n.tmp" "$dst"; then copied=1
     else rm -f "$HOME/.ssh/.$n.tmp"; todo "could not copy $n into ~/.ssh"; fi
@@ -903,7 +917,13 @@ pick_host() {
   # nothing is renamed or written until the first switch, minutes later.
   say "Which machine is this? Type its host name in full (the first switch renames this Mac to it):"
   for h in $KNOWN_HOSTS; do say "  $h"; done
-  say "or type 'new' for a Mac that is none of these."
+  # `offer-new` (the main run only): 'new' becomes a Mac of the person's own,
+  # set up by the chooser, instead of a refusal.
+  if [ "${1:-}" = offer-new ]; then
+    say "or type 'new' to make this a Mac of your own: fleet-init asks what it gets and writes your flake."
+  else
+    say "or type 'new' for a Mac that is none of these."
+  fi
   printf 'Host name: '; read -r n
   for h in $KNOWN_HOSTS; do
     [ "$h" = "$n" ] || continue
@@ -913,6 +933,7 @@ pick_host() {
     printf 'Return to continue as %s, Ctrl-C to stop: ' "$h"; read -r _ || true
     HOST=$h; return 0
   done
+  [ "$n" = new ] && [ "${1:-}" = offer-new ] && { ROUTE=new; return 0; }
   [ "$n" = new ] && { say "$UNDECLARED_HINT"; exit 1; }
   say "'$n' is not a declared host name ($KNOWN_HOSTS): re-run and type one exactly, or 'new'."
   exit 1
@@ -1599,6 +1620,132 @@ print_permissions() {
   say "  [ ?  ] the Safari extension, and the per-user consents macOS 27 hides (Automation, Reminders, Calendars, Contacts, Bluetooth, Notifications): no probe -- see --auths"
 }
 
+# ── A Mac the registry does not declare: the chooser (2026-12-05) ────────────
+# Everything above is the owner's path for a Mac hosts/registry.nix declares,
+# and it stays exactly that. A Mac it does not declare -- a stranger's first
+# Mac on the public fleet, or the owner's own 'new' at the host prompt -- gets
+# its own flake instead: the machine's part (Command Line Tools, Rosetta,
+# Determinate Nix), then fleet-init (`nix run <fleet>#init`) to choose what
+# it gets and write a starter flake with this Mac in it, then the first
+# switch of that flake with the nix-darwin fleet's lock pins. No iCloud, no
+# Drive, no secrets: those are the owner's flow, and a fleet feature that
+# needs one waits for it (`pending` says what is open).
+#
+#   bash bootstrap.sh --init        go straight here, on any Mac
+#   BOOTSTRAP_PRESET=minimal|recommended|everything
+#   BOOTSTRAP_ENABLE=a,b  BOOTSTRAP_DISABLE=c,d  BOOTSTRAP_SKIP_APPS=x,y
+#                         unattended: fleet-init --yes with these, no terminal
+#                         needed; any of them on an undeclared Mac picks
+#                         this path without --init
+#   BOOTSTRAP_FLEET       the fleet flake (default github:ayush5harma/fleet;
+#                         the end-to-end job passes the commit under test)
+#   BOOTSTRAP_FLAKE_DIR   where the flake goes (default ~/Github/my-macs)
+#   BOOTSTRAP_HOSTNAME    the registry key (default this Mac's LocalHostName,
+#                         as a hostname); the first switch renames the Mac to it
+ROUTE=""
+FLEET_REF="${BOOTSTRAP_FLEET:-github:ayush5harma/fleet}"
+INIT_DIR="${BOOTSTRAP_FLAKE_DIR:-$HOME/Github/my-macs}"
+choices_given() {
+  [ -n "${BOOTSTRAP_PRESET:-}${BOOTSTRAP_ENABLE:-}${BOOTSTRAP_DISABLE:-}${BOOTSTRAP_SKIP_APPS:-}" ]
+}
+# The same three name records pick_host asks, without its menu.
+host_declared() {
+  local c n h
+  for c in ComputerName LocalHostName HostName; do
+    n=$(scutil --get "$c" 2>/dev/null || true)
+    [ -n "$n" ] || continue
+    for h in $KNOWN_HOSTS; do [ "$h" = "$n" ] && return 0; done
+  done
+  return 1
+}
+# fleet-init's own default, computed here too because the switch names it.
+new_host_name() {
+  local n="${BOOTSTRAP_HOSTNAME:-}"
+  [ -n "$n" ] || n=$(scutil --get LocalHostName 2>/dev/null || hostname -s 2>/dev/null)
+  n=$(printf '%s' "$n" | tr -c 'A-Za-z0-9-' '-' | sed -e 's/--*/-/g' -e 's/^-//' -e 's/-$//')
+  printf '%s' "${n:-my-mac}"
+}
+nix_bin() {
+  if command -v nix >/dev/null 2>&1; then command -v nix
+  else printf '%s' /nix/var/nix/profiles/default/bin/nix; fi
+}
+step_new_fda() {
+  if have_fda; then hdr "Full Disk Access for this terminal"; ok "granted"; return 0; fi
+  if choices_given || [ -n "${BOOTSTRAP_UNATTENDED:-}" ]; then
+    hdr "Full Disk Access for this terminal"
+    todo "not granted: the switch leaves the defaults macOS protects for later (pending lists them)"
+    return 0
+  fi
+  step_fda
+}
+# Installing Rosetta accepts Apple's licence on the person's behalf, so on
+# their Mac it is asked, never assumed: unattended only with
+# BOOTSTRAP_ROSETTA=1.
+step_new_rosetta() {
+  if ! apple_silicon || rosetta_ok || [ -n "${BOOTSTRAP_ROSETTA:-}" ]; then step_rosetta; return 0; fi
+  hdr "Rosetta 2"
+  if [ -t 0 ] && ! choices_given && ask "  Install it (x86_64-only apps need it; this accepts Apple's software licence)?"; then
+    step_rosetta
+  else
+    todo "not installed: x86_64-only apps will not open until: softwareupdate --install-rosetta"
+  fi
+}
+step_new_init() {
+  hdr "Choose what this Mac gets (fleet-init)"
+  local -a args
+  args=(--dir "$INIT_DIR" --host "$NEW_HOST" --fleet "$FLEET_REF")
+  if choices_given; then
+    args+=(--yes)
+    [ -z "${BOOTSTRAP_PRESET:-}" ]    || args+=(--preset "$BOOTSTRAP_PRESET")
+    [ -z "${BOOTSTRAP_ENABLE:-}" ]    || args+=(--enable "$BOOTSTRAP_ENABLE")
+    [ -z "${BOOTSTRAP_DISABLE:-}" ]   || args+=(--disable "$BOOTSTRAP_DISABLE")
+    [ -z "${BOOTSTRAP_SKIP_APPS:-}" ] || args+=(--skip-apps "$BOOTSTRAP_SKIP_APPS")
+  fi
+  say "  $FLEET_REF#init, into $INIT_DIR (host $NEW_HOST)"
+  "$(nix_bin)" --extra-experimental-features 'nix-command flakes' run "$FLEET_REF#init" -- "${args[@]}" || {
+    say "  fleet-init did not write a choice -- nothing has been switched; re-run to choose again."; exit 1; }
+}
+step_new_switch() {
+  hdr "First switch ($INIT_DIR#$NEW_HOST)"
+  say "  Building and activating what you chose, with the nix-darwin that YOUR"
+  say "  flake.lock's fleet pins (sudo will prompt). The first one downloads most"
+  say "  of the closure."
+  local t0 t1 nx
+  nx=$(nix_bin)
+  # The lock is written as the user before sudo, so root never owns it.
+  # fleet-init has usually written it already; this is a no-op then.
+  "$nx" --extra-experimental-features 'nix-command flakes' flake lock "$INIT_DIR" || {
+    say "  Could not lock $INIT_DIR (the network?) -- re-run; nothing has been switched."; exit 1; }
+  t0=$(date +%s)
+  # sudo resets PATH, so nix is named by its path. `<flake>#darwin-rebuild`
+  # is fleet's app as the user's flake re-exports it, so the revision is the
+  # one that flake.lock pins, not fleet's main on the day (r3 review H10).
+  sudo "$nx" --extra-experimental-features 'nix-command flakes' run "$INIT_DIR#darwin-rebuild" -- \
+    switch --flake "$INIT_DIR#$NEW_HOST" || {
+    say "  Switch failed -- fix the error above and re-run (fleet-init keeps your choices)."
+    say "  If it stopped at 'setting up /run via /etc/synthetic.conf', restart once and re-run."; exit 1; }
+  t1=$(date +%s)
+  ok "switched in $((t1 - t0)) s"
+  say "BOOTSTRAP_FIRST_SWITCH_SECONDS=$((t1 - t0))"
+}
+run_new_mac() {
+  NEW_HOST=$(new_host_name)
+  hdr "A Mac of your own: $NEW_HOST, from $FLEET_REF"
+  apple_silicon || { say "  fleet manages Apple Silicon Macs; this one is not."; exit 1; }
+  say "  This Mac is none of the hosts this bootstrapper knows, so it gets a flake of"
+  say "  its own in $INIT_DIR: fleet-init asks what it gets, then one switch builds it."
+  step_new_fda
+  step_clt
+  step_new_rosetta
+  step_nix
+  step_new_init
+  step_new_switch
+  say ""
+  say "Done. Open a new terminal: \`pending\` lists what only you can do (sign-ins,"
+  say "privacy grants). To choose again: fleet-init --dir $INIT_DIR, then"
+  say "  sudo nix run $INIT_DIR#darwin-rebuild -- switch --flake $INIT_DIR#$NEW_HOST"
+}
+
 print_status() {
   hdr "Bootstrap status"
   user_ok     && ok "account short name ($EXPECTED_USER)" || todo "account short name is '$(id -un)', the flake declares '$EXPECTED_USER'"
@@ -1645,9 +1792,24 @@ case "${1:-}" in
   # The whole header comment, however long it grows (a fixed line range cut
   # the one-run paragraph in half on 2026-09-13).
   -h|--help) awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
+  # A Mac of your own, whatever its name: the chooser (run_new_mac).
+  --init) ROUTE=new ;;
   "") ;;
-  *) say "unknown flag: $1 (try --status, --auths, --rosetta, --help)"; exit 2 ;;
+  *) say "unknown flag: $1 (try --status, --auths, --rosetta, --init, --help)"; exit 2 ;;
 esac
+
+# A Mac the registry does not declare, with its choices in the environment,
+# needs no terminal: fleet-init takes them with --yes.
+if [ -z "$ROUTE" ] && choices_given && ! host_declared; then ROUTE=new; fi
+if [ "$ROUTE" = new ]; then
+  if [ ! -t 0 ] && ! choices_given; then
+    say "fleet-init needs a terminal to ask what this Mac gets, or the choice in"
+    say "the environment: BOOTSTRAP_PRESET=minimal|recommended|everything (and"
+    say "BOOTSTRAP_ENABLE / BOOTSTRAP_DISABLE / BOOTSTRAP_SKIP_APPS)."
+    exit 1
+  fi
+  run_new_mac; exit $?
+fi
 
 [ -t 0 ] || { say "bootstrap needs an interactive terminal"; exit 1; }
 
@@ -1655,6 +1817,11 @@ esac
 # for), then the machine's part, then the remaining one-time sign-ins, then a
 # second switch only if Drive was mounted too late for the first.
 HOST=""
+# Silent for a Mac the registry declares. For one it does not, the host
+# prompt comes before the account check, because 'new' there leaves the
+# owner's path for the chooser, whose account is whoever runs it.
+pick_host offer-new
+if [ "$ROUTE" = new ]; then run_new_mac; exit $?; fi
 step_user
 pick_host
 step_handover

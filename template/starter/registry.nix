@@ -3,7 +3,10 @@
 # field; its checks name a missing or malformed one.
 {
   my-mac = {
-    role = "personal";            # a label; fleet ships "personal" and "work"
+    role = "mac";                 # a label of your own; with no hosts/roles/mac.nix
+                                  # this Mac gets fleet's safe minimal base and the
+                                  # toggles its own default.nix turns on (fleet's
+                                  # "personal" and "work" are its author's two Macs)
     system = "aarch64-darwin";    # Apple Silicon
     user = "you";                 # your macOS short name (`id -un`)
     claudeAccount = "you@example.com";    # the Google account whose Drive holds this Mac's data

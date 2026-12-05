@@ -171,6 +171,16 @@ printf 'priv-2\n' > "$SD/id_ed25519"
 out="$(ssh_run)"
 is "a changed iCloud key replaces the local one" "$(cat "$T/sh/.ssh/id_ed25519")" "priv-2"
 is "still 0600" "$(/usr/bin/stat -f %Lp "$T/sh/.ssh/id_ed25519")" "600"
+# Review r3, M6: the local key it replaced is kept beside it, still private.
+bk="$(find "$T/sh/.ssh" -maxdepth 1 -name 'id_ed25519.pre-fleet.*' | head -1)"
+is "the replaced local key is kept as id_ed25519.pre-fleet.<time>" "$(cat "$bk" 2>/dev/null)" "priv-1"
+is "  at 0600" "$(/usr/bin/stat -f %Lp "$bk" 2>/dev/null)" "600"
+says "  and the run says so" "$out" "kept this Mac's own ~/.ssh/id_ed25519"
+rm -f "$T/sh/.ssh/"*.pre-fleet.*
+printf 'touch /tmp/ran\n' > "$SD/rc"; printf 'PATH=/tmp\n' > "$SD/environment"
+out="$(ssh_run)"
+if [ ! -e "$T/sh/.ssh/rc" ] && [ ! -e "$T/sh/.ssh/environment" ]; then ok "sshd's rc and environment are never seeded"; else bad "sshd's rc and environment are never seeded"; fi
+rm -f "$SD/rc" "$SD/environment"
 printf 'loose\n' > "$T/sh/.ssh/id_ed25519"; chmod 644 "$T/sh/.ssh/id_ed25519"
 out="$(ssh_run)"
 is "a truncated or loose leftover is repaired, not skipped" "$(/usr/bin/stat -f %Lp "$T/sh/.ssh/id_ed25519") $(cat "$T/sh/.ssh/id_ed25519")" "600 priv-2"

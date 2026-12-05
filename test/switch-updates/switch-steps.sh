@@ -32,10 +32,19 @@ says()  { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 -- no '$3' in: $2" ;; esac;
 saysnt(){ case "$2" in *"$3"*) bad "$1 -- '$3' is in: $2" ;; *) ok "$1" ;; esac; }
 
 mkdir -p "$T/home"
+# declared_env <repo> <file>: this Mac's paths.env with <repo> as the declared
+# clone. nix-switch runs only the declared clone or one of its worktrees
+# (review r3, M2), and every checkout this suite runs it in is, for the run,
+# the one being switched -- this worktree included, which need not be a
+# worktree of the clone this Mac declares.
+declared_env() {
+  printf '[ -r /etc/system-config/paths.env ] && . /etc/system-config/paths.env\nSC_SYSTEM_REPO=%q\n' "$1" >"$2"
+}
+declared_env "$W" "$T/paths-w.env"
 # The real checkout is the repo under test for the dry-run half: --dry-run
 # stops before `nix flake update`, the build, the root block, tools-update and
 # the lock commit, so running it against this worktree changes nothing.
-plan() { (cd "$W" && HOME="$T/home" bash "$NS" --dry-run "$@" 2>&1); }
+plan() { (cd "$W" && HOME="$T/home" SC_PATHS_ENV="$T/paths-w.env" bash "$NS" --dry-run "$@" 2>&1); }
 
 echo "================ 1. the plain switch runs the tools step ================="
 out="$(plan)"
@@ -101,14 +110,14 @@ says "the lock step would skip"    "$out" "would skip: --no-commit-lock"
 says "the tools step still runs"   "$out" "would run tools-update"
 
 echo "================ 7. an unknown flag is refused =========================="
-rc="$( (cd "$W" && HOME="$T/home" bash "$NS" --nonsense >/dev/null 2>&1); echo $? )"
+rc="$( (cd "$W" && HOME="$T/home" SC_PATHS_ENV="$T/paths-w.env" bash "$NS" --nonsense >/dev/null 2>&1); echo $? )"
 is   "exit 2"                      "$rc" "2"
 
 echo "================ 7b. the installed symlink runs the checkout's driver ===="
 # ~/.local/bin/nix-switch is a symlink into the store and the libraries come
 # from the checkout, so a checkout that predates lib/switch-ui.sh (a worktree
 # branched before #199) must run ITS OWN driver, not exit 1 on a missing lib.
-OLD="$T/old-checkout"; RUNS="$T/home/old-driver-runs"
+OLD="$T/old-checkout"; RUNS="$T/home/old-driver-runs"; declared_env "$OLD" "$T/paths-old.env"
 mkdir -p "$OLD/hosts/common" "$OLD/scripts" "$T/bin"
 git init -q --initial-branch=main "$OLD" >/dev/null 2>&1
 printf '{ outputs = _: { }; }\n' >"$OLD/flake.nix"
@@ -124,17 +133,17 @@ EOF
 # file need not be either.
 mkdir -p "$T/store"; cp "$NS" "$T/store/nix-switch"; chmod +x "$T/store/nix-switch"
 ln -sf "$T/store/nix-switch" "$T/bin/nix-switch"
-out="$( (cd "$OLD" && HOME="$T/home" "$T/bin/nix-switch" --dry-run --no-update 2>&1); echo "rc=$?")"
+out="$( (cd "$OLD" && HOME="$T/home" SC_PATHS_ENV="$T/paths-old.env" "$T/bin/nix-switch" --dry-run --no-update 2>&1); echo "rc=$?")"
 says   "the checkout's driver ran"     "$out" "old driver: args=--dry-run --no-update guard=1"
 says   "with its own exit status"      "$out" "rc=0"
 saysnt "no missing-library failure"    "$out" "missing"
 rm -f "$RUNS"
-out="$( (cd "$OLD" && HOME="$T/home" bash "$NS" --dry-run 2>&1); echo "rc=$?")"
+out="$( (cd "$OLD" && HOME="$T/home" SC_PATHS_ENV="$T/paths-old.env" bash "$NS" --dry-run 2>&1); echo "rc=$?")"
 says   "a driver run by path defers too" "$out" "old driver: args=--dry-run guard=1"
 # The checkout's copy hands straight back to the store driver: the guard must
 # stop it there (it then fails on the libraries this checkout lacks), once.
 rm -f "$RUNS"
-out="$( (cd "$OLD" && HOME="$T/home" LOOP_BACK="$T/bin/nix-switch" "$T/bin/nix-switch" --dry-run 2>&1); echo "rc=$?")"
+out="$( (cd "$OLD" && HOME="$T/home" SC_PATHS_ENV="$T/paths-old.env" LOOP_BACK="$T/bin/nix-switch" "$T/bin/nix-switch" --dry-run 2>&1); echo "rc=$?")"
 is     "SC_SWITCH_EXEC stops a loop"   "$(cat "$RUNS")" "1"
 says   "and says what is missing"      "$out" "lib/nix-gc.sh is missing"
 
@@ -154,6 +163,10 @@ git -C "$DEP" commit -q -m "v1"
 
 R="$T/repo"
 mkdir -p "$R"
+# The scratch repo is the switch's declared clone: nix-switch refuses a
+# checkout that is not a worktree of SC_SYSTEM_REPO (review r3, M2). The rest
+# of this Mac's paths.env still applies.
+declared_env "$R" "$T/paths-repo.env"
 git init -q --initial-branch=main "$R" >/dev/null 2>&1
 git -C "$R" config user.name  "Test"
 git -C "$R" config user.email "test@example.invalid"
@@ -218,7 +231,7 @@ else
       alarm 120; waitpid($pid, 0); my $s = $?; alarm 0;
       exit(($s & 127) ? 128 + ($s & 127) : $s >> 8)' "$@"
   }
-  switch_() { (cd "$R" && HOME="$T/home" NIX_SWITCH_SUDO="$FAKE_SUDO" NIX_GC_FLOOR_BYTES=0 NIX_CONFIG="substituters =" as_job bash "$NS" "$@" 2>&1 </dev/null; echo "rc=$?"); }
+  switch_() { (cd "$R" && HOME="$T/home" SC_PATHS_ENV="$T/paths-repo.env" NIX_SWITCH_SUDO="$FAKE_SUDO" NIX_GC_FLOOR_BYTES=0 NIX_CONFIG="substituters =" as_job bash "$NS" "$@" 2>&1 </dev/null; echo "rc=$?"); }
   move_dep() { printf '%s\n' "$1" >"$DEP/payload.txt"; git -C "$DEP" add payload.txt >/dev/null 2>&1; git -C "$DEP" commit -q -m "$1" >/dev/null 2>&1; }
 
   echo "================ 8. a failed build restores flake.lock =================="

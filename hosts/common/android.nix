@@ -81,7 +81,9 @@ in {
       "the Android emulator + system image (multi-GB; currently no host)";
   };
 
-  config = {
+  # sc.features.androidSdk (hosts/common/sc.nix); the SDK above is lazy, so
+  # a Mac with it off never builds it.
+  config = lib.mkIf config.sc.features.androidSdk {
     environment.systemPackages = [
       pkgs.android-tools     # standalone adb/fastboot on PATH, so no shell has
                              # to prepend platform-tools/ for the basics

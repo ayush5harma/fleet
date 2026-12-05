@@ -3,8 +3,8 @@
 # grant once it is past its deadline (review F15). Driven against a scratch
 # grant through the script's own overrides (CLAUDE_SUDO_GRANT, and
 # CLAUDE_SUDO_EXPIRE_NOW for the clock); nothing here touches /etc or needs
-# root. The deadline is the rule's NOTAFTER, capped at its mtime plus 12 h;
-# the mtime plus 12 h alone when there is no NOTAFTER.
+# root. The deadline is the rule's NOTAFTER, capped at its mtime plus 1 h;
+# the mtime plus 1 h alone when there is no NOTAFTER.
 set -u
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 S="$W/scripts/claude-sudo-expire.sh"
@@ -44,26 +44,26 @@ rule "$(stamp "$now")"; reap
 is "exactly at the deadline: removed (sudo stops honouring it there too)" "$(exists "$G")" "no"
 
 echo
-echo "================ no NOTAFTER outlives the file's mtime plus 12 h ================"
+echo "================ no NOTAFTER outlives the file's mtime plus 1 h ================"
 # The hook chose the NOTAFTER (its TTL can come from its environment), so this
 # job caps it: an ancient file whose rule claims to be in date goes, and a
-# fresh one dated 13 h out goes at 12 h (review L3).
+# fresh one dated 2 h out goes at 1 h (review L3).
 rule "$(stamp $((now + 3600)))"; /usr/bin/touch -t 202501010000 "$G"; reap
 is "an old file with a future NOTAFTER is removed" "$(exists "$G")" "no"
 says "and the log says the cap, not the NOTAFTER, decided" "$OUT" "later than that cap"
-rule "$(stamp $((now + 46800)))"; reap
-is "a fresh grant dated 13 h out is kept for now" "$(exists "$G")" "yes"
-reap $((now + 43200 - 60))
-is "and a minute short of 12 h" "$(exists "$G")" "yes"
-reap $((now + 43200 + 5))
-is "and removed at 12 h, an hour before its own NOTAFTER" "$(exists "$G")" "no"
+rule "$(stamp $((now + 7200)))"; reap
+is "a fresh grant dated 2 h out is kept for now" "$(exists "$G")" "yes"
+reap $((now + 3600 - 60))
+is "and a minute short of 1 h" "$(exists "$G")" "yes"
+reap $((now + 3600 + 5))
+is "and removed at 1 h, an hour before its own NOTAFTER" "$(exists "$G")" "no"
 
 echo
 echo "================ a rule from before NOTAFTER goes by its mtime ================"
 printf 'someone ALL=(ALL) NOPASSWD: ALL\n' > "$G"; reap
 is "a fresh legacy grant is kept" "$(exists "$G")" "yes"
-reap $((now + 43200 + 5))
-is "the same grant 12 h later is removed" "$(exists "$G")" "no"
+reap $((now + 3600 + 5))
+is "the same grant 1 h later is removed" "$(exists "$G")" "no"
 says "and the log says it went by the mtime" "$OUT" "no NOTAFTER"
 printf 'someone ALL=(ALL) NOTAFTER=2026Z NOPASSWD: ALL\n' > "$G"; reap
 is "an unreadable date falls back to the mtime (fresh: kept)" "$(exists "$G")" "yes"
@@ -73,6 +73,10 @@ echo "================ the rule the hook writes ================"
 # The grant script's own date command, evaluated here, then read back.
 line=$(bash "$H" --print-grant-script | /usr/bin/grep -E '^d=\$\(/bin/date ')
 says "the grant script computes a UTC NOTAFTER at install time" "$line" "/bin/date -u -v+"
+# The script now takes the TTL as its third argument; bind the one the hook
+# passes (read by the eval'd date line).
+# shellcheck disable=SC2034
+ttl=$(bash "$H" --print-grant-argv | /usr/bin/sed -n 4p)
 d=""; eval "$line"
 case "$d" in
   [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]Z) ok "it is yyyymmddHHMMSSZ ($d)" ;;
@@ -80,8 +84,8 @@ case "$d" in
 esac
 rule "$d"; reap
 is "a grant the hook just wrote is kept" "$(exists "$G")" "yes"
-reap $((now + 43200 + 120))
-is "and removed once its 12 h are up" "$(exists "$G")" "no"
+reap $((now + 3600 + 120))
+is "and removed once its 1 h is up" "$(exists "$G")" "no"
 
 echo
 echo "================ only the one path, and a failure is not fatal ================"

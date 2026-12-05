@@ -65,6 +65,22 @@
     "Installers on a managed Mac) the flake only ensures it exists and never",
     "copies a dmg over the running app.",
     "",
+    "AUTHENTICITY (2026-12-05): every .pkg/.dmg/.iso/.zip entry declares",
+    "'team_id' (the vendor's 10-character Apple Developer Team ID: an app",
+    "copied out of it must pass codesign --verify --deep --strict against an",
+    "Apple-anchored requirement naming that team plus spctl (notarised), and",
+    "a pkg pkgutil --check-signature as a Developer ID Installer of that team",
+    "plus spctl -t install) or 'sha256' (the exact bytes), or, for a GitHub",
+    "release with no Developer ID, \"trust\": \"github-digest\" (resolver",
+    "github only: root reads the asset's sha256 digest from the releases API",
+    "itself and the bytes must match it; no digest, no install). An entry",
+    "with none of these is REFUSED by install-apps, and so is a 'run' entry",
+    "without a team. Checks run on a root-owned copy",
+    "(scripts/lib/installer-trust.sh).",
+    "The teams below were read on 2026-12-05 from the signatures of the",
+    "installed apps (codesign -dv: TeamIdentifier); a vendor's pkg is signed",
+    "by its Developer ID Installer certificate of the same team.",
+    "",
     "Top-level 'unmanaged' (2026-09-08): install-apps' phase 3 walks",
     "/Applications/*.app and, per host, either reports ('mode': 'report', the",
     "default) or uninstalls ('mode': 'uninstall') every app that is not Apple's",
@@ -104,7 +120,8 @@
       ],
       "resolver": "direct",
       "url": "https://dl.google.com/release2/j33ro/release/Gemini.dmg",
-      "_note": "The release2 path has served the current build for months (verified live 2026-08-22). If it ever 404s, flip resolver to manual and re-grab from https://gemini.google.com/."
+      "_note": "The release2 path has served the current build for months (verified live 2026-08-22). If it ever 404s, flip resolver to manual and re-grab from https://gemini.google.com/.",
+      "team_id": "EQHXZ8M8AV"
     },
     "common/GoogleDrive.dmg": {
       "produces": [
@@ -113,7 +130,8 @@
       "resolver": "direct",
       "url": "https://dl.google.com/drive-file-stream/GoogleDrive.dmg",
       "present_is_current": true,
-      "_note": "ENSURED, NOT MANAGED (2026-09-13, the Google Chrome precedent): Drive updates itself, and since the same day bootstrap.sh installs it from this very image BEFORE the first switch so both accounts can be signed in at the hand-over; without present_is_current the first switch would download the image again and run the pkg over the freshly signed-in app. The entry still installs Drive on a Mac that lacks it."
+      "_note": "ENSURED, NOT MANAGED (2026-09-13, the Google Chrome precedent): Drive updates itself, and since the same day bootstrap.sh installs it from this very image BEFORE the first switch so both accounts can be signed in at the hand-over; without present_is_current the first switch would download the image again and run the pkg over the freshly signed-in app. The entry still installs Drive on a Mac that lacks it.",
+      "team_id": "EQHXZ8M8AV"
     },
     "common/NetBird.pkg": {
       "produces": [
@@ -121,7 +139,8 @@
       ],
       "resolver": "direct",
       "url": "https://pkgs.netbird.io/macos/arm64",
-      "_note": "THE VPN for this fleet (OpenVPN was removed 2026-08-01). 302-redirects to the latest github.com/netbirdio/netbird darwin_arm64 pkg. Deliberately the .pkg and NOT nixpkgs' netbird: the pkg installs the system daemon (/Library/LaunchDaemons/netbird.plist) plus the /usr/local/bin/netbird CLI symlink, and a second Nix-provided netbird daemon would fight it over the same WireGuard interface."
+      "_note": "THE VPN for this fleet (OpenVPN was removed 2026-08-01). 302-redirects to the latest github.com/netbirdio/netbird darwin_arm64 pkg. Deliberately the .pkg and NOT nixpkgs' netbird: the pkg installs the system daemon (/Library/LaunchDaemons/netbird.plist) plus the /usr/local/bin/netbird CLI symlink, and a second Nix-provided netbird daemon would fight it over the same WireGuard interface.",
+      "team_id": "TA739QLA7A"
     },
     "common/Zoom.pkg": {
       "resolver": "direct",
@@ -130,7 +149,8 @@
         "zoom.us.app"
       ],
       "present_is_current": true,
-      "_note": "Both hosts (2026-10-26, the owner's request). Zoom's own latest-client link, 302 to cdn.zoom.us/prod/<version>/arm64/Zoom.pkg (7.2.2.88465, 38 MB, Developer ID Installer: Zoom Communications, Inc. (BJ4HAAB9B3), notarized, on 2026-10-26). ENSURED, NOT MANAGED, like Google Chrome on the work host: Zoom updates itself, and on the work Mac Jamf App Installers owned it (receipt com.jamf.appinstallers.ZoomClientforMeetings), so a version-comparing entry would reinstall over a newer self-updated or Jamf-installed copy, the two-managers loop this manifest used to avoid by leaving Zoom out altogether. present_is_current installs it only on a Mac that lacks it."
+      "_note": "Both hosts (2026-10-26, the owner's request). Zoom's own latest-client link, 302 to cdn.zoom.us/prod/<version>/arm64/Zoom.pkg (7.2.2.88465, 38 MB, Developer ID Installer: Zoom Communications, Inc. (BJ4HAAB9B3), notarized, on 2026-10-26). ENSURED, NOT MANAGED, like Google Chrome on the work host: Zoom updates itself, and on the work Mac Jamf App Installers owned it (receipt com.jamf.appinstallers.ZoomClientforMeetings), so a version-comparing entry would reinstall over a newer self-updated or Jamf-installed copy, the two-managers loop this manifest used to avoid by leaving Zoom out altogether. present_is_current installs it only on a Mac that lacks it.",
+      "team_id": "BJ4HAAB9B3"
     },
     "common/IINA.dmg": {
       "produces": [
@@ -138,7 +158,8 @@
       ],
       "resolver": "github",
       "repo": "iina/iina",
-      "asset": "^IINA\\.v[0-9.]+\\.dmg$"
+      "asset": "^IINA\\.v[0-9.]+\\.dmg$",
+      "team_id": "67CQ77V27R"
     },
     "common/JumpDesktopConnect.dmg": {
       "produces": [
@@ -146,7 +167,8 @@
       ],
       "resolver": "direct",
       "url": "https://jumpdesktop.com/downloads/connect/mac",
-      "_note": "Jump Desktop's official latest endpoint for the unattended-access companion on both hosts (verified 2026-09-22). The image contains a signed embedded pkg that installs /Applications/Jump Desktop Connect.app; install-apps handles embedded pkgs before recording the declared bundle."
+      "_note": "Jump Desktop's official latest endpoint for the unattended-access companion on both hosts (verified 2026-09-22). The image contains a signed embedded pkg that installs /Applications/Jump Desktop Connect.app; install-apps handles embedded pkgs before recording the declared bundle.",
+      "team_id": "2HCKV38EEC"
     },
     "common/Rockxy.dmg": {
       "produces": [
@@ -154,7 +176,8 @@
       ],
       "resolver": "github",
       "repo": "RockxyApp/Rockxy",
-      "asset": "^Rockxy-[0-9.]+-[0-9]+\\.dmg$"
+      "asset": "^Rockxy-[0-9.]+-[0-9]+\\.dmg$",
+      "team_id": "9YNS969KZE"
     },
     "common/TablePro.dmg": {
       "produces": [
@@ -163,7 +186,8 @@
       "resolver": "github",
       "repo": "TableProApp/TablePro",
       "asset": "^TablePro-[0-9.]+-arm64\\.dmg$",
-      "_note": "Upstream stopped shipping the per-arch zips after v0.80.0 (v0.82.x has only a universal dmg and a tar.xz), so the old 'arm64\\.zip$' matched nothing. The dmg holds TablePro.app under its own name, so no zip_app repack is needed; the pattern excludes -beta, -dSYMs and plugin assets. Since v0.89.0 (2026-12) the dmg is per-arch again (TablePro-<v>-arm64.dmg and -x86_64.dmg), so the universal-dmg pattern matched nothing and the fetch failed on every switch; the pattern takes the arm64 one."
+      "_note": "Upstream stopped shipping the per-arch zips after v0.80.0 (v0.82.x has only a universal dmg and a tar.xz), so the old 'arm64\\.zip$' matched nothing. The dmg holds TablePro.app under its own name, so no zip_app repack is needed; the pattern excludes -beta, -dSYMs and plugin assets. Since v0.89.0 (2026-12) the dmg is per-arch again (TablePro-<v>-arm64.dmg and -x86_64.dmg), so the universal-dmg pattern matched nothing and the fetch failed on every switch; the pattern takes the arm64 one.",
+      "team_id": "D7HJ5TFYCU"
     },
     "common/AppleConfigurator.mas": {
       "resolver": "mas",

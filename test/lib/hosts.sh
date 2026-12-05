@@ -23,7 +23,7 @@
 #                          (the two labels whose modules this tree ships in
 #                          hosts/roles/; empty where no host carries one)
 #   REG_USER               the first declared host's primary user (REG_ANY's)
-#   REG_PERSONAL_ACCOUNT   the personal Google account
+#   REG_PERSONAL_ACCOUNT   the personal Google account (every entry names it)
 #   REG_WORK_ACCOUNT       the work Google account (hosts/owner.nix)
 #   REG_WORK_HOST_ACCOUNT  the account the work host's own data lives in
 #   REG_LABEL_PREFIX       the launchd label prefix (hosts/owner.nix)

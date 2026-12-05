@@ -245,7 +245,7 @@ in {
     # Nix store file (mode 444), cp gave the first copy that mode, every later cp
     # then failed with EACCES and the published bootstrapper silently froze at
     # its 2026-08-31 version (found by the 2026-09-05 review).
-    if [ -d "${icloud}" ]; then
+    if ${lib.optionalString (!config.sc.features.bootstrapCopy) "false && "}[ -d "${icloud}" ]; then
       ${actRun "bootstrap-publish"} act_publish_bootstrap "${paths.bootstrapCopy}" "${bootstrapScript}"
     fi
 
@@ -259,7 +259,7 @@ in {
     # MODEL_BRAIN_FLEET names the `fleet` wrapper by store path: the generator
     # asks model-brain for Codex's and agy's models, model-brain asks `fleet
     # rank`, and this PATH has no python3 and no ~/.local/bin to find it on.
-    ${actRun "mcp-config"} launchctl asuser "$(id -u ${user})" sudo -H -u ${user} ${lib.optionalString config.sc.fleet.enable "env MODEL_BRAIN_FLEET=${fleetBin}/bin/fleet "}bash ${scriptsDir}/generate-mcp-config.sh "${hostname}" "${config.sc.role}" "${config.sc.mcp.registryFile}"
+    ${lib.optionalString (!config.sc.features.mcpConfigs) "# sc.features.mcpConfigs is off: "}${actRun "mcp-config"} launchctl asuser "$(id -u ${user})" sudo -H -u ${user} ${lib.optionalString config.sc.fleet.enable "env MODEL_BRAIN_FLEET=${fleetBin}/bin/fleet "}bash ${scriptsDir}/generate-mcp-config.sh "${hostname}" "${config.sc.role}" "${config.sc.mcp.registryFile}"
 
     # sc.features.appInstallers (on unless a host turns it off): the vendor
     # apps of app-sources.json, with the Xcode sign-in offer and the App Store.
@@ -311,9 +311,10 @@ in {
       "${repoSource}/app-sources.json" "${installersCache}"
 
     # ── Install what the cache holds, reconcile against the manifest ──────────
-    # HOME override so the script's state dir lands in the user's home, not
-    # /var/root (activation runs as root); it chowns the dir afterward so
-    # user-shell `install-apps` runs share the records. A STORE bash, not `bash`:
+    # HOME override so the script finds the user's home (the Trash, the user's
+    # own records it imports); since 2026-12-05 a root run keeps its records
+    # in /var/db/nix-app-installer, root's, never chowned to the user (security
+    # review r3, H1). A STORE bash, not `bash`:
     # the activation PATH resolves bare `bash` to /bin/bash 3.2, and the script's
     # own re-exec into a 4+ bash probes /run/current-system/sw/bin/bash, which
     # does not exist yet on the very first switch of a fresh Mac (it is linked
@@ -339,7 +340,7 @@ in {
     # removes the root updater daemon and plist, the LaunchAgents plist and the
     # support folder; the user's agent and grants are retired by
     # retire-removed-tools.sh. Never the RightSight product.
-    ${actRun "retire-logi"} ${pkgs.bash}/bin/bash ${scriptsDir}/retire-logi-root.sh
+    ${lib.optionalString (!config.sc.features.migrations) "# sc.features.migrations is off: "}${actRun "retire-logi"} ${pkgs.bash}/bin/bash ${scriptsDir}/retire-logi-root.sh
     '')
 
     # ── What still needs a human ─────────────────────────────────────────────

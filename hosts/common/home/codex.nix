@@ -90,7 +90,7 @@ in {
       # dscl and awk are called by absolute path inside the script).
       codexHooks = lib.mkIf osConfig.sc.features.codexCli (
         lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-          $DRY_RUN_CMD ${pkgs.bash}/bin/bash ${scriptsDir}/retire-removed-tools.sh || true
+          ${lib.optionalString (!osConfig.sc.features.migrations) "# sc.features.migrations is off: "}$DRY_RUN_CMD ${pkgs.bash}/bin/bash ${scriptsDir}/retire-removed-tools.sh || true
           $DRY_RUN_CMD ${pkgs.bash}/bin/bash ${scriptsDir}/codex-hooks-sync.sh || true
         ''
       );

@@ -1,24 +1,28 @@
-# A stranger's first switch, on a fresh Mac (issue #301).
+# A stranger's fresh Mac, configured with exactly what they chose (issue #301).
 #
-# template/starter/README.md is the whole of what someone who has never seen
-# this repository is given. This job follows it on a GitHub-hosted macOS
-# runner, which is a Mac nobody has configured: install Determinate Nix,
-# `nix flake init -t` the starter, fill in the registry and the owner file
-# with the runner's own user and host and invented accounts, evaluate, then
-# `sudo nix run <fleet>#darwin-rebuild -- switch`. It then checks the switch
-# by its effects, not its exit status: the system profile is the new
-# generation, paths.env names the declared host, and commands the modules
-# install resolve on the user's login PATH.
+# README.md's "A fresh Mac in one command" is the whole of what someone who
+# has never seen this repository runs: fetch scripts/bootstrap.sh and run it
+# with --init. This job does that on a GitHub-hosted macOS runner, a Mac
+# nobody has configured, once per preset, unattended through the
+# environment the quickstart documents (BOOTSTRAP_PRESET, BOOTSTRAP_DISABLE).
+# The bootstrapper installs Determinate Nix itself, runs fleet-init (`nix run
+# <fleet>#init`), locks the flake it wrote and switches it with the
+# darwin-rebuild that lock pins.
 #
-# Two departures from the README, both so the run tests THIS commit rather
-# than the published fleet: the template comes from the checkout, and the
-# starter's `fleet` input is pointed at the checkout (`path:`), so the lock
-# it writes pins the commit under test and fleet's own flake.lock below it.
+# Then it checks by effect, not exit status: the system profile is the new
+# generation, paths.env names the host, the commands land on the login PATH,
+# and EVERY feature in fleet's catalogue is probed with its own `probe`: a
+# feature the run chose must pass, one it skipped must fail. The table and
+# the first switch's wall time go to the job summary.
+#
+# One departure from the README, so the run tests THIS commit rather than the
+# published fleet: BOOTSTRAP_FLEET points the chooser, the new flake's input
+# and so its lock at the checkout (`path:`).
 #
 # What a runner cannot do is a human's: an Apple Account, the App Store, an
-# iCloud or Google Drive mount. The host the job writes turns off the
-# features that copy into those (hosts/common/sc.nix); everything else stays
-# at the starter's defaults, so the switch exercises what a stranger gets.
+# iCloud or Google Drive mount, a consent click. `everything` therefore
+# skips the features that need one, each named below with its reason, and
+# those are then expected to probe as off like any other skipped feature.
 #
 # Runs on the public repository, where macOS minutes are free; the private
 # one reaches it through scripts/public-export.sh.
@@ -33,101 +37,77 @@ concurrency:
   group: starter-e2e-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  switch:
-    name: starter flake, first switch on a fresh Mac
+  fresh-mac:
+    name: fresh Mac, preset ${{ matrix.preset }}
     runs-on: macos-26
     timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - preset: minimal
+            # name|reason, one per line: what this run turns off on top of
+            # the preset, and why a runner cannot have it.
+            ci_skip: |
+              appInstallers|the App Store and Xcode entries need a signed-in Apple Account; on a runner `mas get` sat out its 15-minute bound
+          - preset: everything
+            ci_skip: |
+              appInstallers|the App Store and Xcode entries need a signed-in Apple Account; on a runner `mas get` sat out its 15-minute bound
+              icloudFiling|moves ~/Documents and ~/Desktop into iCloud Drive, which needs an Apple Account signed in
+              icloudMirror|mirrors iCloud Drive, which needs an Apple Account signed in
+              safariIosExport|exports into iCloud Drive, which needs an Apple Account signed in
+              messagesBackup|copies Messages into the iCloud filing tree, which needs an Apple Account
+              mdmEnrollment|a device-management profile only a person can approve in System Settings
+              wblock|built from source with Xcode at the first update; the runner's build did not produce it (e2e/integ3-1, 2026-12-05)
     env:
-      STARTER: ${{ github.workspace }}/../my-macs
+      FLAKE_DIR: ${{ github.workspace }}/../my-macs
+      PRESET: ${{ matrix.preset }}
+      CI_SKIP: ${{ matrix.ci_skip }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: DeterminateSystems/determinate-nix-action@dc616ff0f765e3d16f5719801515cdfbddd37cd2 # v3.24.4
 
-      - name: nix flake init -t (the checkout's template)
+      - name: what this run skips, and why
         run: |
-          mkdir -p "$STARTER" && cd "$STARTER"
-          nix flake init -t "path:$GITHUB_WORKSPACE"
-          ls -la . hosts
-
-      - name: fill in registry.nix and owner.nix, as the README says
-        run: |
-          cd "$STARTER"
-          host="$(scutil --get LocalHostName | sed 's/[^A-Za-z0-9-]/-/g')"
-          user="$(id -un)"
-          echo "HOST=$host" >> "$GITHUB_ENV"
-          echo "host: $host  user: $user"
-          cat > registry.nix <<EOF
           {
-            $host = {
-              role = "personal";
-              system = "aarch64-darwin";
-              user = "$user";
-              claudeAccount = "ci@example.com";
-              personalAccount = "ci@example.com";
-            };
-          }
-          EOF
-          cat > owner.nix <<'EOF'
-          {
-            labelPrefix = "org.example.ci";
-            workAccount = "work@example.com";
-            timeZone    = "Europe/London";
-            repoDir     = "my-macs";
-            repoUrl     = "https://github.com/example/my-macs.git";
-            git = {
-              name  = "CI";
-              email = "ci@example.com";
-            };
-          }
-          EOF
-          mv hosts/my-mac "hosts/$host"
-          # The starter's default.nix, with the features that need a human's
-          # Apple Account, App Store, iCloud or Drive turned off (fleet's
-          # hosts/common/sc.nix). appInstallers: the App Store and Xcode
-          # entries need a signed-in person; on a runner `mas get` sat out
-          # its 15-minute bound and failed the essential install step.
-          cat > "hosts/$host/default.nix" <<'EOF'
-          { inputs, ... }: {
-            imports = [ inputs.self.darwinModules.default ];
-            sc.features = {
-              icloudMirror = false;
-              icloudFiling = false;
-              safariIosExport = false;
-              messagesBackup = false;
-              appInstallers = false;
-            };
-          }
-          EOF
-          # The commit under test, not the published fleet.
-          sed -i '' "s#github:ayush5harma/fleet#path:$GITHUB_WORKSPACE#" flake.nix
-          grep -n 'fleet.url' flake.nix
+            echo "### preset \`$PRESET\`: skipped on a runner"
+            echo
+            echo "| feature | why a runner cannot have it |"
+            echo "|---|---|"
+            printf '%s\n' "$CI_SKIP" | sed '/^$/d' | awk -F'|' '{ printf "| %s | %s |\n", $1, $2 }'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          disable=$(printf '%s\n' "$CI_SKIP" | sed '/^$/d' | cut -d'|' -f1 | paste -sd, -)
+          echo "BOOTSTRAP_DISABLE=$disable" >> "$GITHUB_ENV"
 
-      - name: git init && git add -A
-        run: |
-          cd "$STARTER"
-          git init -q -b main
-          git add -A
-          git status --short
-
-      - name: evaluate
-        run: |
-          cd "$STARTER"
-          nix eval ".#darwinConfigurations.$HOST.system.drvPath"
-
-      - name: switch (sudo nix run fleet#darwin-rebuild -- switch)
+      - name: the one command (bash scripts/bootstrap.sh --init, unattended)
         # A step that hangs keeps its log until it ends; this ends it.
-        timeout-minutes: 120
+        timeout-minutes: 150
         run: |
-          cd "$STARTER"
           set -o pipefail
-          sudo nix run "path:$GITHUB_WORKSPACE#darwin-rebuild" -- switch --flake ".#$HOST" 2>&1 \
-            | tee "$RUNNER_TEMP/switch.log"
+          host="$(scutil --get LocalHostName | tr -c 'A-Za-z0-9-' '-' | sed -e 's/--*/-/g' -e 's/^-//' -e 's/-$//')"
+          echo "HOST=$host" >> "$GITHUB_ENV"
+          echo "host: $host  user: $(id -un)  preset: $PRESET  disable: $BOOTSTRAP_DISABLE"
+          BOOTSTRAP_FLEET="path:$GITHUB_WORKSPACE" \
+          BOOTSTRAP_FLAKE_DIR="$FLAKE_DIR" \
+          BOOTSTRAP_PRESET="$PRESET" \
+          BOOTSTRAP_ROSETTA=1 \
+            bash scripts/bootstrap.sh --init </dev/null 2>&1 | tee "$RUNNER_TEMP/bootstrap.log"
+          secs="$(sed -n 's/^BOOTSTRAP_FIRST_SWITCH_SECONDS=//p' "$RUNNER_TEMP/bootstrap.log" | tail -1)"
+          echo "SWITCH_SECONDS=$secs" >> "$GITHUB_ENV"
+          printf '\n**First switch: %s s** (%s min)\n\n' "$secs" "$((secs / 60))" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: what fleet-init wrote
+        run: |
+          cd "$FLAKE_DIR"
+          git status --short
+          sed -n '/BEGIN fleet-init choices/,/END fleet-init choices/p' "hosts/$HOST/default.nix"
+          test -f flake.lock && grep -n '"path"' flake.lock | head -3
 
       - name: verify by effect
         run: |
-          cd "$STARTER"
+          . /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+          cd "$FLAKE_DIR"
           rc=0
           # check NAME CMD...: PASS when CMD succeeds.
           check() { local n="$1"; shift; if "$@"; then echo "PASS  $n"; else echo "FAIL  $n"; rc=1; fi; }
@@ -137,24 +117,110 @@ jobs:
           check "/run/current-system is the new system" test "$built" = "$current"
           check "paths.env exists" test -f /etc/system-config/paths.env
           check "paths.env declares SC_HOST='$HOST'" grep -qx "SC_HOST='$HOST'" /etc/system-config/paths.env
-          check "paths.env declares the role" grep -qx "SC_ROLE='personal'" /etc/system-config/paths.env
+          check "the Mac is renamed to its registry key" test "$(scutil --get LocalHostName)" = "$HOST"
           # The last activation step writes this, unless an essential step failed.
           check "activation.complete was written" test -f "$HOME/.cache/system-config/activation.complete"
           check "no vendor app was installed (appInstallers off)" test ! -d "$HOME/.local/state/nix-app-installer/installed"
+          # Since 2026-12-05 a root run keeps its records here instead (review r3, H1).
+          check "  nor recorded by a root run" test ! -d /var/db/nix-app-installer/installed
+          check "flake.lock belongs to the user, not root" test "$(stat -f %Su flake.lock)" = "$(id -un)"
           # A new login shell, as the user: what someone opening Terminal gets.
-          for c in nix-switch secrets-doctor pending-setup fleet; do
+          for c in fleet-init pending-setup secrets-doctor; do
             p="$(zsh -l -c "command -v $c" 2>/dev/null)"
             echo "  $c -> ${p:-not found}"
             check "$c on the login PATH" test -n "$p"
           done
           exit "$rc"
 
+      - name: every feature's probe (chosen pass, skipped fail)
+        run: |
+          . /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+          f="$FLAKE_DIR/hosts/$HOST/default.nix"
+          nix eval --json "path:$GITHUB_WORKSPACE#fleetCatalogue" > "$RUNNER_TEMP/catalogue.json"
+          rc=0; n=0; bad=0
+          {
+            echo "### preset \`$PRESET\`: every feature in the catalogue, probed"
+            echo
+            echo "| feature | chosen | probe | result |"
+            echo "|---|---|---|---|"
+          } > "$RUNNER_TEMP/table.md"
+          for name in $(jq -r '.features | keys[]' "$RUNNER_TEMP/catalogue.json"); do
+            n=$((n + 1))
+            chosen="$(sed -nE "s/^[[:space:]]*sc\.features\.$name = (true|false);.*/\1/p" "$f")"
+            probe="$(jq -r --arg n "$name" '.features[$n].probe // ""' "$RUNNER_TEMP/catalogue.json")"
+            if [ -z "$probe" ]; then got=none
+            # The user's own login shell, as a person at Terminal would have it.
+            elif zsh -l -c "$probe" >/dev/null 2>&1; then got=pass
+            else got=fail; fi
+            case "$chosen:$got" in
+              true:pass|false:fail) res=ok ;;
+              *) res=WRONG; bad=$((bad + 1)); rc=1 ;;
+            esac
+            printf '| %s | %s | %s | %s |\n' "$name" "${chosen:-absent}" "$got" "$res" >> "$RUNNER_TEMP/table.md"
+          done
+          printf '\n%d features, %d wrong.\n' "$n" "$bad" >> "$RUNNER_TEMP/table.md"
+          cat "$RUNNER_TEMP/table.md" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+      - name: the components no toggle used to reach (minimal leaves them off)
+        # review-usability.md's "Forced components" (2026-12-05): what a switch
+        # installed with every sc.features toggle off. On a minimal Mac each
+        # must now be off, unless FORCED_CORE names it as part of the core
+        # every Mac keeps; other presets only report the inventory.
+        if: success() || failure()
+        env:
+          # The two Nix housekeeping daemons are sc.features.nixGc, which the
+          # minimal preset itself chooses (catalogue presets.minimal).
+          FORCED_CORE: "nix-housekeeping nix-lowdisk-gc"
+        run: |
+          . /etc/system-config/paths.env 2>/dev/null || { echo "no paths.env: the switch did not land"; exit 1; }
+          p="$SC_LABEL_PREFIX"; uid="$(id -u)"; rc=0; bad=0
+          enforce=no; [ "$PRESET" = minimal ] && enforce=yes
+          row() { # NAME KIND ON(yes|no)
+            local res=-
+            if [ "$enforce" = yes ]; then
+              case " $FORCED_CORE " in
+                *" $1 "*) res="ok (core)" ;;
+                *) if [ "$3" = no ]; then res=ok; else res=WRONG; bad=$((bad + 1)); rc=1; fi ;;
+              esac
+            fi
+            printf '| %s | %s | %s | %s |\n' "$1" "$2" "$3" "$res" >> "$RUNNER_TEMP/forced.md"
+          }
+          {
+            echo "### preset \`$PRESET\`: the formerly forced components"
+            echo
+            echo "| component | kind | on | result |"
+            echo "|---|---|---|---|"
+          } > "$RUNNER_TEMP/forced.md"
+          for n in sysctl-net-tuning nix-housekeeping nix-lowdisk-gc claude-sudo-expire; do
+            if sudo launchctl print "system/$p.$n" >/dev/null 2>&1; then on=yes; else on=no; fi
+            row "$n" "root daemon" "$on"
+          done
+          for n in audio-route disk-cleanup chrome-ua-update downloads-sweep mcp-auth-warm filing-sweep \
+                   resilience-backup git-wip-backup claude-hive usage-meter stay-awake claude-safari-bridge; do
+            if launchctl print "gui/$uid/$p.$n" >/dev/null 2>&1; then on=yes; else on=no; fi
+            row "$n" "user agent" "$on"
+          done
+          # Activation's copy of bootstrap.sh into iCloud Drive's filing tree.
+          if ls "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Documents/"*"/bootstrap.sh" >/dev/null 2>&1; then on=yes; else on=no; fi
+          row "bootstrap.sh published to iCloud" activation "$on"
+          # macOS settings: the values fleet writes, which a stock runner does not have.
+          if [ "$(defaults read com.apple.dock autohide 2>/dev/null)" = 1 ]; then on=yes; else on=no; fi
+          row "Dock autohide" "macOS setting" "$on"
+          if [ "$(defaults read -g KeyRepeat 2>/dev/null)" = 1 ]; then on=yes; else on=no; fi
+          row "KeyRepeat 1" "macOS setting" "$on"
+          if [ "$(defaults read com.apple.screencapture location 2>/dev/null)" = "$HOME/Pictures/Screenshots" ]; then on=yes; else on=no; fi
+          row "screenshots to ~/Pictures/Screenshots" "macOS setting" "$on"
+          printf '\nenforced: %s; %d wrong.\n' "$enforce" "$bad" >> "$RUNNER_TEMP/forced.md"
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/forced.md"
+          exit "$rc"
+
       - name: the switch's warnings
         if: always()
         run: |
-          f="$RUNNER_TEMP/switch.log"
+          f="$RUNNER_TEMP/bootstrap.log"
           [ -f "$f" ] || exit 0
-          grep -nE 'WARNING|warning:|ERROR|error:|FAILED|failed' "$f" | head -200 || true
+          grep -nE 'WARNING|warning:|ERROR|error:|FAILED|failed|CAUTION' "$f" | head -200 || true
           echo "---- the activation record"
           ls -la /var/db/system-config 2>/dev/null || true
           cat "$HOME/.cache/system-config/activation.complete" 2>/dev/null || echo "no activation.complete"

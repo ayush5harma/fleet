@@ -1,0 +1,1412 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One Flake, Every Mac</title>
+<meta name="description" content="fleet: a nix-darwin and Home Manager flake that sets up Apple-silicon Macs from one repository. The architecture, every toggle you can choose or skip, the fresh-Mac bootstrap, customisation, the binary cache, the agent tooling and daily use.">
+<style>
+  :root {
+    --bg: #F5F4F1; --ink: #23262B; --muted: #6C7178; --line: #DCD8D1; --faint: #C9C4BB;
+    --codebg: #ECEAE4; --card: #FBFAF8;
+    --ember: #B5502F; --steel: #41678A; --ember-soft: #B5502F22; --steel-soft: #41678A22;
+    --good: #4A7A52; --good-soft: #4A7A5224; --warm: #8C6A1D; --warm-soft: #8C6A1D24;
+    --bad: #A23B34; --bad-soft: #A23B3422;
+    --f-sans: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+    --f-cond: "IBM Plex Sans Condensed", "Arial Narrow", "IBM Plex Sans", sans-serif;
+    --f-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    --gutter: 16px;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #17191D; --ink: #E9E7E2; --muted: #9AA0A7; --line: #2E3238; --faint: #3B4048;
+      --codebg: #1F2227; --card: #1C1F24;
+      --ember: #D5744E; --steel: #82A7C9; --ember-soft: #D5744E26; --steel-soft: #82A7C926;
+      --good: #7FAE87; --good-soft: #7FAE8726; --warm: #C9A45A; --warm-soft: #C9A45A26;
+      --bad: #E0857B; --bad-soft: #E0857B26;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #17191D; --ink: #E9E7E2; --muted: #9AA0A7; --line: #2E3238; --faint: #3B4048;
+    --codebg: #1F2227; --card: #1C1F24;
+    --ember: #D5744E; --steel: #82A7C9; --ember-soft: #D5744E26; --steel-soft: #82A7C926;
+    --good: #7FAE87; --good-soft: #7FAE8726; --warm: #C9A45A; --warm-soft: #C9A45A26;
+    --bad: #E0857B; --bad-soft: #E0857B26;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-padding-top: 62px; }
+  body { background: var(--bg); color: var(--ink); font-family: var(--f-sans);
+    font-size: 15px; line-height: 1.55; margin: 0; padding: 0 var(--gutter) 72px; overflow-wrap: break-word; }
+  @media (min-width: 760px) { :root { --gutter: 24px; } }
+  .shell { max-width: 1000px; margin: 0 auto; }
+  header.masthead { padding: 44px 0 20px; border-bottom: 1px solid var(--line); }
+  .eyebrow { font-family: var(--f-cond); font-weight: 600; font-size: 12.5px;
+    letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; }
+  h1 { font-family: var(--f-cond); font-weight: 600; font-size: clamp(32px, 7vw, 48px);
+    line-height: 1.05; letter-spacing: -.01em; margin: 0 0 12px; text-wrap: balance; }
+  .standfirst { color: var(--muted); font-size: 16.5px; max-width: 66ch; margin: 0 0 16px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { font-family: var(--f-mono); font-size: 12px; padding: 3px 10px;
+    border: 1px solid var(--line); border-radius: 999px; color: var(--muted); background: var(--card); }
+  .chip.new { color: var(--ember); border-color: var(--ember); }
+
+  /* Tab bar: real buttons, sideways-scrolling on a phone, never the page. */
+  nav.tabs { position: sticky; top: 0; z-index: 20; background: var(--bg);
+    border-bottom: 1px solid var(--line); margin: 0; padding: 0; }
+  nav.tabs .rail { display: flex; gap: 1px; max-width: 1000px; margin: 0 auto; padding: 8px 0;
+    overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  nav.tabs .rail::-webkit-scrollbar { display: none; }
+  nav.tabs button { flex: none; white-space: nowrap; font-family: var(--f-cond); font-weight: 500;
+    font-size: 13px; line-height: 1.4; padding: 5px 9px; border-radius: 999px; color: var(--muted);
+    background: transparent; border: 1px solid transparent; cursor: pointer; font-feature-settings: inherit; }
+  nav.tabs button:hover { color: var(--ink); }
+  nav.tabs button[aria-selected="true"] { color: var(--ink); background: var(--codebg); border-color: var(--line); }
+  nav.tabs button:focus-visible { outline: 2px solid var(--steel); outline-offset: 2px; }
+  /* Every panel is visible until the script marks the page interactive, so a
+     page whose script never runs is simply the long version of itself. */
+  :root.js .tp { display: none; }
+  :root.js .tp.on { display: block; }
+  .tp[hidden] { display: none; }
+  [role="tabpanel"]:focus { outline: none; }
+
+  section { padding: 36px 0 4px; }
+  h2 { font-family: var(--f-cond); font-weight: 600; font-size: 25px; margin: 0 0 4px; text-wrap: balance; }
+  .rule { height: 1px; background: var(--line); margin: 6px 0 18px; }
+  h3 { font-family: var(--f-cond); font-weight: 600; font-size: 13px;
+    letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin: 28px 0 10px; }
+  p { margin: 0 0 12px; max-width: 72ch; }
+  .lede { font-size: 16px; max-width: 70ch; }
+  .note { color: var(--muted); font-size: 13.5px; max-width: 80ch; }
+  a { color: inherit; text-decoration-color: var(--muted); text-underline-offset: 3px; }
+  a:focus-visible { outline: 2px solid var(--steel); outline-offset: 2px; }
+  code, .mono { font-family: var(--f-mono); font-size: .88em; }
+  code { background: var(--codebg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+  pre { margin: 0; overflow-x: auto; font: 13px/1.6 var(--f-mono); }
+  pre code { background: none; padding: 0; font-size: inherit; overflow-wrap: normal; }
+  .codecard { background: var(--codebg); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; min-width: 0; margin: 0 0 14px; }
+  .codecard h4 { margin: 0; padding: 9px 14px; font: 500 12px/1.2 var(--f-mono); color: var(--muted); border-bottom: 1px solid var(--line); }
+  .codecard pre { padding: 12px 14px; color: var(--ink); }
+  .codecard .c { color: var(--muted); }
+  ul.plain { margin: 0 0 12px; padding-left: 18px; max-width: 76ch; }
+  ul.plain li { margin-bottom: 6px; }
+
+  /* Feature rows: what it does on the left, how to use it on the right. */
+  .rows { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); border-top: 1px solid var(--line); margin-bottom: 12px; }
+  .rows > div { padding: 11px 0; border-bottom: 1px solid var(--line); }
+  .rows .what { padding-right: 22px; }
+  .rows .use { color: var(--muted); font-size: 13.5px; padding-left: 18px; border-left: 1px solid var(--line); }
+  .rows .use code { color: var(--ink); }
+  .k { font-weight: 600; }
+  @media (max-width: 720px) {
+    .rows { grid-template-columns: minmax(0, 1fr); }
+    .rows .use { border-left: none; padding-left: 0; padding-top: 0; }
+    .rows .what { border-bottom: none; padding-bottom: 4px; padding-right: 0; }
+  }
+
+  .tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--card); margin: 0 0 12px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th { font-family: var(--f-cond); font-weight: 600; font-size: 12px; letter-spacing: .1em;
+    text-transform: uppercase; color: var(--muted); text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  td { padding: 8px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: none; }
+  td code { overflow-wrap: break-word; }
+  td.nw, th.nw { white-space: nowrap; }
+  table.wide { min-width: 720px; }
+  /* On a phone each row of a .cards table becomes a small card instead of a sideways scroll. */
+  @media (max-width: 640px) {
+    table.cards { min-width: 0; }
+    table.cards thead { display: none; }
+    table.cards tr { display: block; border-bottom: 1px solid var(--line); padding: 8px 0; }
+    table.cards tr:last-child { border-bottom: none; }
+    table.cards td { display: block; border: 0; padding: 3px 14px; }
+    table.cards td:first-child { font-weight: 600; }
+  }
+
+  /* Status pills. */
+  .st { display: inline-block; font-family: var(--f-cond); font-weight: 600; font-size: 11.5px; letter-spacing: .04em;
+    padding: 1px 8px; border-radius: 999px; white-space: nowrap; margin: 1px 2px 1px 0; }
+  .st.done { background: var(--good-soft); color: var(--good); }
+  .st.todo { background: var(--warm-soft); color: var(--warm); }
+  .st.move { background: var(--steel-soft); color: var(--steel); }
+  .st.del { background: var(--bad-soft); color: var(--bad); }
+  .st.auto { background: var(--codebg); color: var(--muted); }
+
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; margin-bottom: 12px; }
+  .cols.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  @media (max-width: 720px) { .cols, .cols.three { grid-template-columns: minmax(0, 1fr); } }
+  .panel { border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: 16px 18px; min-width: 0; }
+  .panel.you { border-top: 3px solid var(--ember); }
+  .panel.fleet { border-top: 3px solid var(--steel); }
+  .panel.plain { border-top: 3px solid var(--muted); }
+  .panel.warn { border-top: 3px solid var(--warm); }
+  .panel.ok { border-top: 3px solid var(--good); }
+  .panel h3 { margin-top: 0; }
+  .panel ul { margin: 6px 0 0; padding-left: 18px; }
+  .panel li { margin-bottom: 6px; }
+  .panel p:last-child { margin-bottom: 0; }
+  a.go { font-family: var(--f-cond); font-weight: 600; font-size: 12.5px; letter-spacing: .04em; color: var(--steel); text-decoration: none; white-space: nowrap; }
+  a.go:hover { text-decoration: underline; }
+
+  /* The generated catalogue: preset tiles above the toggle table. */
+  .presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0 0 14px; }
+  @media (max-width: 720px) { .presets { grid-template-columns: minmax(0, 1fr); } }
+  .presets .panel { border-top: 3px solid var(--steel); }
+  .presets .num { font-family: var(--f-mono); font-variant-numeric: tabular-nums; font-size: 26px; line-height: 1; margin: 0 0 6px; }
+  .presets code { display: inline-block; margin: 0 2px 4px 0; }
+
+  /* Steps and phases. */
+  ol.steps { margin: 0 0 12px; padding-left: 22px; columns: 2 300px; column-gap: 34px; }
+  ol.steps li { margin: 0 0 6px; break-inside: avoid; font-size: 14px; }
+  .phases { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; }
+  .phase { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--steel); border-radius: 6px; padding: 12px 16px; }
+  .phase.you { border-left-color: var(--warm); }
+  .phase .head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-bottom: 6px; }
+  .phase .head .eyebrow { margin: 0; color: var(--steel); }
+  .phase.you .head .eyebrow { color: var(--warm); }
+  .phase .head b { font-weight: 600; }
+  .phase ul { margin: 0; padding-left: 18px; }
+  .phase li { margin-bottom: 4px; }
+  .phase p:last-child { margin-bottom: 0; }
+
+  .ladder { display: flex; flex-direction: column; gap: 14px; margin: 0 0 12px; }
+  .ladder .step { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: 12px; align-items: start; }
+  .ladder .n { font-family: var(--f-cond); font-weight: 600; font-size: 24px; color: var(--steel); line-height: 1; padding-top: 1px; }
+  .ladder b { display: block; font-weight: 600; margin-bottom: 2px; }
+  .ladder .why { color: var(--muted); font-size: 14px; }
+
+  /* ---- Figures: hand-authored SVG, namespaced fg- ----------------------------
+     Strokes and text are currentColor, so a figure reads in both themes without
+     a second palette. Ember marks a file you edit, steel fleet's machinery,
+     good the running result. */
+  figure.fig { margin: 20px 0 16px; }
+  .fig .fg-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px;
+    background: var(--card); padding: 16px 14px; }
+  .fig svg { display: block; height: auto; color: var(--ink); }
+  .fig figcaption { font-size: 13px; color: var(--muted); margin-top: 8px; max-width: 84ch; }
+  svg .fg-n { fill: var(--bg); stroke: currentColor; stroke-opacity: .34; stroke-width: 1.25; }
+  svg .fg-nf { fill: none; stroke: currentColor; stroke-opacity: .28; stroke-width: 1; stroke-dasharray: 4 4; }
+  svg .fg-th { fill: currentColor; font: 600 13px var(--f-cond); letter-spacing: .03em; }
+  svg .fg-ts { fill: currentColor; fill-opacity: .64; font: 400 11px var(--f-sans); }
+  svg .fg-tm { fill: currentColor; fill-opacity: .72; font: 400 11px var(--f-mono); }
+  svg .fg-lab { fill: currentColor; fill-opacity: .6; font: 400 11px var(--f-sans); }
+  svg .fg-l { fill: none; stroke: currentColor; stroke-opacity: .45; stroke-width: 1.4; }
+  svg .fg-l.fg-d { stroke-dasharray: 5 4; }
+  svg .fg-ar { fill: currentColor; fill-opacity: .5; }
+  svg .fg-em { color: var(--ember); }
+  svg .fg-st { color: var(--steel); }
+  svg .fg-gd { color: var(--good); }
+  svg .fg-wm { color: var(--warm); }
+
+  .holder { border: 1px dashed var(--warm); border-radius: 10px; background: var(--warm-soft);
+    padding: 14px 18px; margin: 0 0 14px; }
+  .holder h3 { margin-top: 0; color: var(--warm); }
+  .holder p:last-child { margin-bottom: 0; }
+
+  ul.names { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+  ul.names li { margin: 0; }
+
+  footer { margin-top: 44px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px;
+    display: flex; flex-wrap: wrap; gap: 6px 24px; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
+  @media (max-width: 520px) { .fig .fg-scroll { padding: 12px 10px; } }
+</style>
+</head>
+<body>
+<div class="shell">
+
+<header class="masthead">
+  <p class="eyebrow">fleet &middot; a nix-darwin and Home Manager flake for Apple-silicon Macs &middot; MIT</p>
+  <h1>One Flake, Every Mac</h1>
+  <p class="standfirst">
+    fleet sets up a Mac from a repository: packages, macOS settings, apps, background jobs, shell,
+    secrets, and three agentic coding CLIs, all declared once and rebuilt the same way on every Mac
+    you own. You choose what it turns on and skip the rest, keep your own values in three small files,
+    and switch. One tab per question, each with the mechanism rather than a list of names.
+  </p>
+  <div class="chips">
+    <span class="chip">nix-darwin</span><span class="chip">Home Manager</span>
+    <span class="chip">Determinate Nix</span><span class="chip">aarch64-darwin</span>
+    <span class="chip">age secrets</span><span class="chip">Cachix</span>
+    <span class="chip">Claude Code &middot; Codex &middot; agy</span>
+    <span class="chip new">choose what you want</span>
+  </div>
+</header>
+
+<nav class="tabs" aria-label="Sections">
+  <div class="rail" role="tablist" aria-label="Sections of this page">
+    <button type="button" role="tab" id="tb-home" data-tab="home" aria-controls="pn-home" aria-selected="true">Home</button>
+    <button type="button" role="tab" id="tb-choose" data-tab="choose" aria-controls="pn-choose" aria-selected="false" tabindex="-1">Choose</button>
+    <button type="button" role="tab" id="tb-fresh" data-tab="fresh" aria-controls="pn-fresh" aria-selected="false" tabindex="-1">Fresh Mac</button>
+    <button type="button" role="tab" id="tb-customise" data-tab="customise" aria-controls="pn-customise" aria-selected="false" tabindex="-1">Customise</button>
+    <button type="button" role="tab" id="tb-cache" data-tab="cache" aria-controls="pn-cache" aria-selected="false" tabindex="-1">Cache</button>
+    <button type="button" role="tab" id="tb-agents" data-tab="agents" aria-controls="pn-agents" aria-selected="false" tabindex="-1">Agents</button>
+    <button type="button" role="tab" id="tb-daily" data-tab="daily" aria-controls="pn-daily" aria-selected="false" tabindex="-1">Daily use</button>
+    <button type="button" role="tab" id="tb-reference" data-tab="reference" aria-controls="pn-reference" aria-selected="false" tabindex="-1">Reference</button>
+    <button type="button" role="tab" id="tb-contribute" data-tab="contribute" aria-controls="pn-contribute" aria-selected="false" tabindex="-1">Contribute</button>
+  </div>
+</nav>
+<script>document.documentElement.className += " js";</script>
+
+<main>
+
+<!-- ============================ HOME ============================ -->
+<div class="tp on" id="pn-home" role="tabpanel" data-tab="home" aria-labelledby="tb-home" tabindex="-1">
+
+<section id="what">
+  <h2>What fleet is</h2>
+  <div class="rule"></div>
+  <p class="lede">A <a href="https://github.com/nix-darwin/nix-darwin">nix-darwin</a> and <a href="https://github.com/nix-community/home-manager">Home Manager</a> flake that configures any number of Apple-silicon Macs from one Git repository. A Mac is one entry in a registry; everything it gets follows from that entry, the role it carries and the toggles you choose. Nothing is discovered at run time: the flake computes every path once per Mac and hands it to every module and script.</p>
+  <div class="rows">
+    <div class="what"><span class="k">The whole system, not only dotfiles.</span> System packages, macOS defaults (Dock, Finder, keyboard, trackpad, screenshots), <code>sudo</code> with Touch ID and an Apple Watch, the network stack, launchd daemons and agents, your shell, git and SSH, vendor GUI apps from upstream, Xcode, encrypted secrets, and the settings of Claude Code, Codex and Google's Antigravity CLI.</div>
+    <div class="use">Everything is a module under <code>hosts/common/</code> (system) and <code>hosts/common/home/</code> (your user). <a class="go" href="#reference">Reference &rarr;</a></div>
+    <div class="what"><span class="k">Modular by toggles.</span> Shared modules never test a hostname or a role name. They read options such as <code>sc.features.tailscale</code>, which a role sets as a default and one Mac can override. A preset (minimal, recommended, everything) is a starting set of toggles; you add and remove from there.</div>
+    <div class="use">Pick at bootstrap with <code>fleet-init</code>, or edit the choices block later. <a class="go" href="#choose">Choose &rarr;</a></div>
+    <div class="what"><span class="k">Yours to customise.</span> Your identity lives in <code>owner.nix</code>, your Macs in <code>registry.nix</code>, one Mac's own settings in <code>hosts/&lt;name&gt;/</code>. Keep fleet as a flake input and hold only those files, or fork the whole repository.</div>
+    <div class="use">Two routes, the same modules. <a class="go" href="#customise">Customise &rarr;</a></div>
+    <div class="what"><span class="k">Fast on a new Mac.</span> A public binary cache carries what fleet's Macs build, so a new Mac downloads instead of compiling; a Mac the cache does not suit builds locally and can push what it built for the next one.</div>
+    <div class="use"><a class="go" href="#cache">Cache &rarr;</a></div>
+  </div>
+</section>
+
+<section id="architecture">
+  <h2>The architecture</h2>
+  <div class="rule"></div>
+  <p class="lede">Five layers, each a plain Nix file you can read. Your three files go in at the top, fleet's function turns each registry entry into a system, roles and your choices set toggles, the shared modules read the toggles, and one switch builds and activates the result.</p>
+
+  <figure class="fig">
+    <div class="fg-scroll">
+      <svg viewBox="0 0 1000 690" style="width:100%;min-width:820px" role="img" aria-label="flake.lock, registry.nix, owner.nix and your flake.nix feed lib.mkFleet. mkFleet builds one darwinConfiguration per registry entry. For each host, the role module sets toggle defaults and the host folder's choices block overrides them; together they set the sc options. nix-darwin modules and Home Manager modules read those options. They build one system closure, which activation applies to the running Mac. nix-switch wraps the build and activation with an input update, the tools and apps step and a lock commit.">
+        <defs>
+          <marker id="ar-a" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path class="fg-ar" d="M0 0 L10 5 L0 10 z"/></marker>
+        </defs>
+
+        <!-- Row A: the inputs -->
+        <rect class="fg-n" x="14" y="20" width="225" height="78" rx="9"/>
+        <text class="fg-th" x="30" y="44">flake.lock</text>
+        <text class="fg-tm" x="30" y="62">nixpkgs &#183; nix-darwin &#183; HM</text>
+        <text class="fg-ts" x="30" y="80">every input at one exact revision</text>
+        <g class="fg-em">
+          <rect class="fg-n" x="263" y="20" width="225" height="78" rx="9"/>
+          <text class="fg-th" x="279" y="44">registry.nix</text>
+          <text class="fg-tm" x="279" y="62">one entry per Mac</text>
+          <text class="fg-ts" x="279" y="80">role &#183; system &#183; user &#183; accounts</text>
+          <rect class="fg-n" x="512" y="20" width="225" height="78" rx="9"/>
+          <text class="fg-th" x="528" y="44">owner.nix</text>
+          <text class="fg-tm" x="528" y="62">true on every Mac</text>
+          <text class="fg-ts" x="528" y="80">label prefix &#183; time zone &#183; git identity</text>
+          <rect class="fg-n" x="761" y="20" width="225" height="78" rx="9"/>
+          <text class="fg-th" x="777" y="44">your flake.nix</text>
+          <text class="fg-tm" x="777" y="62">a fork, or the starter</text>
+          <text class="fg-ts" x="777" y="80">calls fleet.lib.mkFleet</text>
+        </g>
+        <path class="fg-l" d="M126 98 V150" marker-end="url(#ar-a)"/>
+        <path class="fg-l" d="M375 98 V150" marker-end="url(#ar-a)"/>
+        <path class="fg-l" d="M624 98 V150" marker-end="url(#ar-a)"/>
+        <path class="fg-l" d="M873 98 V150" marker-end="url(#ar-a)"/>
+
+        <!-- Row B: mkFleet -->
+        <g class="fg-st">
+          <rect class="fg-n" x="60" y="150" width="880" height="64" rx="9"/>
+          <text class="fg-th" x="80" y="174">lib.mkFleet</text>
+          <text class="fg-ts" x="80" y="194">validates every field (an error names the file and the field), computes each Mac's paths once, and builds darwinConfigurations.&lt;host&gt;</text>
+        </g>
+
+        <!-- Row C: what sets the options -->
+        <g class="fg-em">
+          <rect class="fg-n" x="14" y="270" width="270" height="96" rx="9"/>
+          <text class="fg-th" x="30" y="294">hosts/roles/&lt;role&gt;.nix</text>
+          <text class="fg-tm" x="30" y="312">lib.mkDefault values</text>
+          <text class="fg-ts" x="30" y="330">what a label turns on, on every</text>
+          <text class="fg-ts" x="30" y="346">Mac that carries it</text>
+          <rect class="fg-n" x="716" y="270" width="270" height="96" rx="9"/>
+          <text class="fg-th" x="732" y="294">hosts/&lt;host&gt;/default.nix</text>
+          <text class="fg-tm" x="732" y="312"># BEGIN fleet-init choices</text>
+          <text class="fg-ts" x="732" y="330">this Mac's own values: they win</text>
+          <text class="fg-ts" x="732" y="346">over the role's defaults</text>
+        </g>
+        <g class="fg-st">
+          <rect class="fg-n" x="365" y="270" width="270" height="96" rx="9"/>
+          <text class="fg-th" x="381" y="294">sc options</text>
+          <text class="fg-tm" x="381" y="312">sc.features.* &#183; sc.apps.skip</text>
+          <text class="fg-tm" x="381" y="330">sc.cache.* &#183; sc.fleet &#183; sc.mcp</text>
+          <text class="fg-ts" x="381" y="348">declared in sc.nix, off unless set</text>
+        </g>
+        <path class="fg-l" d="M149 214 V270" marker-end="url(#ar-a)"/>
+        <path class="fg-l" d="M851 214 V270" marker-end="url(#ar-a)"/>
+        <path class="fg-l" d="M500 214 V270" marker-end="url(#ar-a)"/>
+        <path class="fg-l" d="M284 318 H365" marker-end="url(#ar-a)"/>
+        <path class="fg-l" d="M716 318 H635" marker-end="url(#ar-a)"/>
+        <text class="fg-lab" x="292" y="310">defaults</text>
+        <text class="fg-lab" x="664" y="310">wins</text>
+        <text class="fg-lab" x="160" y="246">imports the role's file</text>
+        <text class="fg-lab" x="680" y="246" text-anchor="end">the host's folder, if any</text>
+
+        <!-- Row D: the modules -->
+        <g class="fg-st">
+          <rect class="fg-n" x="120" y="420" width="340" height="86" rx="9"/>
+          <text class="fg-th" x="136" y="444">nix-darwin modules</text>
+          <text class="fg-tm" x="136" y="462">hosts/common/*.nix</text>
+          <text class="fg-ts" x="136" y="480">packages &#183; macOS defaults &#183; sudo &#183; network</text>
+          <text class="fg-ts" x="136" y="496">launchd daemons &#183; /etc &#183; paths.env</text>
+          <rect class="fg-n" x="540" y="420" width="340" height="86" rx="9"/>
+          <text class="fg-th" x="556" y="444">Home Manager modules</text>
+          <text class="fg-tm" x="556" y="462">hosts/common/home/*.nix</text>
+          <text class="fg-ts" x="556" y="480">shell &#183; git &#183; ssh &#183; agent CLIs &#183; MCP</text>
+          <text class="fg-ts" x="556" y="496">launchd agents &#183; the commands on PATH</text>
+        </g>
+        <path class="fg-l" d="M500 366 V393 H290 V420" marker-end="url(#ar-a)"/>
+        <path class="fg-l" d="M500 393 H710 V420" marker-end="url(#ar-a)"/>
+        <text class="fg-lab" x="512" y="386">modules read toggles, never a hostname</text>
+
+        <!-- Row E: build and activate, inside nix-switch -->
+        <rect class="fg-nf" x="6" y="546" width="988" height="136" rx="12"/>
+        <rect class="fg-n" x="14" y="560" width="290" height="80" rx="9"/>
+        <text class="fg-th" x="30" y="584">system closure</text>
+        <text class="fg-tm" x="30" y="602">/nix/store/&#8230;-darwin-system</text>
+        <text class="fg-ts" x="30" y="620">built as you; pure; nothing changed yet</text>
+        <rect class="fg-n" x="355" y="560" width="290" height="80" rx="9"/>
+        <text class="fg-th" x="371" y="584">activation</text>
+        <text class="fg-tm" x="371" y="602">root, then your user</text>
+        <text class="fg-ts" x="371" y="620">/etc &#183; defaults &#183; launchd &#183; secrets &#183; apps</text>
+        <g class="fg-gd">
+          <rect class="fg-n" x="696" y="560" width="290" height="80" rx="9"/>
+          <text class="fg-th" x="712" y="584">the running Mac</text>
+          <text class="fg-tm" x="712" y="602">/run/current-system</text>
+          <text class="fg-ts" x="712" y="620">a numbered generation to roll back to</text>
+        </g>
+        <path class="fg-l" d="M290 506 V533 H159 V560" marker-end="url(#ar-a)"/>
+        <path class="fg-l" d="M710 506 V533 H159"/>
+        <path class="fg-l" d="M304 600 H355" marker-end="url(#ar-a)"/>
+        <path class="fg-l" d="M645 600 H696" marker-end="url(#ar-a)"/>
+        <text class="fg-lab" x="22" y="668">nix-switch: update the lock &#183; build &#183; activate &#183; refresh tools and apps outside Nix &#183; commit the lock that worked</text>
+      </svg>
+    </div>
+    <figcaption>Ember boxes are files you edit, steel boxes are fleet's machinery, green is the result. A role module only sets defaults, so a Mac's own folder always has the last word; a label with no role file is legal and turns nothing on. The dashed frame is one <code>nix-switch</code>. On a narrow screen the drawing scrolls sideways.</figcaption>
+  </figure>
+
+  <div class="rows">
+    <div class="what"><span class="k">1. The flake and its lock.</span> <code>flake.nix</code> names its inputs (nixpkgs, nix-darwin, Home Manager, Determinate Nix, and a few skill packs and side projects); <code>flake.lock</code> pins each to one revision. Your own flake (a fork, or the starter) is what you switch.</div>
+    <div class="use"><code>nix flake update</code> moves the lock; <code>nix-switch --no-update</code> builds exactly what it pins.</div>
+    <div class="what"><span class="k">2. <code>lib.mkFleet</code>, the registry and the owner file.</span> <code>mkFleet { registry; owner; hostsDir; rev; shortRev; }</code> maps over <code>registry.nix</code>, checks every field, computes each Mac's paths (home, clone, cloud folders) once, and returns <code>darwinConfigurations</code>. fleet builds its own Macs with the same call.</div>
+    <div class="use">Every generation's name carries your repository's short revision, so <code>--list-generations</code> tells them apart.</div>
+    <div class="what"><span class="k">3. Roles and choices set toggles.</span> A host imports <code>hosts/roles/&lt;role&gt;.nix</code> when that file exists; its values are <code>lib.mkDefault</code>. The host's own <code>default.nix</code>, including the block <code>fleet-init</code> writes, sets the same options plainly and wins.</div>
+    <div class="use"><a class="go" href="#precedence">Who wins &rarr;</a></div>
+    <div class="what"><span class="k">4. Modules read the options.</span> Every module in <code>hosts/common/</code> takes its decisions from <code>sc.*</code> options and its values from the <code>owner</code> and <code>paths</code> arguments. Scripts outside Nix read the same values from <code>/etc/system-config/paths.env</code>, which the switch renders.</div>
+    <div class="use">A check in <code>checks.lint</code> refuses a shared module that compares a hostname or a role name.</div>
+    <div class="what"><span class="k">5. Build, activate, switch.</span> The closure is built as you, without root and without changing anything. Activation then runs as root (the <code>/etc</code> preflight, system defaults, daemons) and as you (dotfiles, agents, the generated agent settings, secrets, the app installers), as many small idempotent steps: a failed step is reported and the rest go on.</div>
+    <div class="use"><a class="go" href="#daily">nix-switch, step by step &rarr;</a></div>
+  </div>
+</section>
+
+<section id="reproducible">
+  <h2>Why this gives you a reproducible Mac</h2>
+  <div class="rule"></div>
+  <p class="lede">Setting up a Mac by hand is a sequence nobody can replay. Here the sequence is a function of a few committed files, so the same commit builds the same system on any Apple-silicon Mac.</p>
+  <div class="cols">
+    <div class="panel fleet">
+      <h3>What Nix guarantees</h3>
+      <ul>
+        <li><span class="k">Pinned inputs.</span> <code>flake.lock</code> records the exact revision and hash of nixpkgs, nix-darwin, Home Manager and every other input. Two Macs on one lock evaluate the same package set.</li>
+        <li><span class="k">Declarative.</span> You state the end result (this package, this default, this agent), not the steps; activation converges the Mac to it, and running it again changes nothing.</li>
+        <li><span class="k">Pure builds.</span> The system is a store path built in a sandbox from its inputs; a build that fails leaves the running system untouched.</li>
+        <li><span class="k">Generations and rollback.</span> Every switch is a numbered generation; the previous one stays until upkeep retires it, and <code>darwin-rebuild --rollback</code> returns to it.</li>
+        <li><span class="k">Provenance.</span> <code>system.configurationRevision</code> records the commit each generation was built from.</li>
+      </ul>
+    </div>
+    <div class="panel warn">
+      <h3>What is deliberately not pinned</h3>
+      <ul>
+        <li><span class="k">Vendor apps.</span> <code>app-sources.json</code> asks upstream for the latest build at each switch, checks it and installs it only when it changed. The list is declared; the versions are the vendors'.</li>
+        <li><span class="k">Tools kept outside Nix.</span> Claude Code, Codex, agy, gcloud and the AWS CLI follow their own releases through <code>tools-update</code>, so they are current rather than a packaging cycle behind. The version moves only at a switch, never in the background.</li>
+        <li><span class="k">App Store apps</span> are kept current by the App Store once installed.</li>
+        <li><span class="k">What only a person can do.</span> Privacy grants, sign-ins, the secrets key, licences: macOS offers no declarative way. <code>pending</code> lists each one until it is done.</li>
+      </ul>
+    </div>
+  </div>
+  <p class="note">So a rebuild from the same commit gives the same packages, settings, agents and generated files; the apps and the outside-Nix tools come back at whatever version their vendors ship that day, and the human steps come back as a checklist rather than as surprises. Turn the app pipeline off with <code>sc.features.appInstallers = false</code> when you want only the pinned part.</p>
+</section>
+
+<section id="start">
+  <h2>Set up your Mac with it</h2>
+  <div class="rule"></div>
+  <div class="cols three">
+    <div class="panel you">
+      <h3>1. Choose</h3>
+      <p>Pick a preset and the toggles and apps you want or do not want. Nothing you skip is built or installed.</p>
+      <p><a class="go" href="#choose">Choose &rarr;</a></p>
+    </div>
+    <div class="panel you">
+      <h3>2. Describe your Mac</h3>
+      <p>Your name, time zone and label prefix in <code>owner.nix</code>; the Mac, its user and its role in <code>registry.nix</code>.</p>
+      <p><a class="go" href="#customise">Customise &rarr;</a></p>
+    </div>
+    <div class="panel ok">
+      <h3>3. Switch</h3>
+      <p>On a fresh Mac the bootstrapper does every step in order and resumes after any interruption; on a Mac with Nix, one command.</p>
+      <p><a class="go" href="#fresh">Fresh Mac &rarr;</a></p>
+    </div>
+  </div>
+  <div class="codecard"><h4>The shortest path, with Determinate Nix installed</h4><pre><code>mkdir my-macs &amp;&amp; cd my-macs
+nix flake init -t github:ayush5harma/fleet       <span class="c"># owner.nix, registry.nix, hosts/my-mac/</span>
+nix run github:ayush5harma/fleet#init             <span class="c"># fleet-init: pick a preset, toggles and apps</span>
+git init &amp;&amp; git add -A
+sudo nix run github:ayush5harma/fleet#darwin-rebuild -- switch --flake .#&lt;hostname&gt;</code></pre></div>
+</section>
+</div><!-- /home -->
+
+<!-- ============================ CHOOSE ============================ -->
+<div class="tp" id="pn-choose" role="tabpanel" data-tab="choose" aria-labelledby="tb-choose" tabindex="-1" hidden>
+
+<section id="choose-how">
+  <h2>Choose what you want, skip what you do not</h2>
+  <div class="rule"></div>
+  <p class="lede">Every optional part of fleet is a toggle under <code>sc.features</code>, and every vendor app can be skipped by name. A toggle that is off contributes nothing to the build: no package, no file, no agent, no activation step. You choose once at bootstrap and change your mind later by editing one block.</p>
+  <div class="rows">
+    <div class="what"><span class="k">At bootstrap: <code>fleet-init</code>.</span> It asks for a preset, then lets you turn single toggles on or off and skip apps, and writes the answers into your own flake (made from the starter template when you have none). Interactive by default, in plain <code>/bin/bash</code>, which is all a fresh Mac has. With <code>--yes</code> it takes the preset and the flags without asking.</div>
+    <div class="use"><code>fleet-init [--dir DIR] [--host NAME] [--preset minimal|recommended|everything] [--enable a,b] [--disable c,d] [--skip-apps x,y] [--yes] [--catalogue FILE]</code>; also <code>nix run github:ayush5harma/fleet#init</code>.</div>
+    <div class="what"><span class="k">Unattended, through the bootstrapper.</span> For a Mac its registry does not declare, <code>bootstrap.sh</code> runs the chooser and passes your environment through, so a fresh Mac can be set up with no prompt at all.</div>
+    <div class="use"><code>BOOTSTRAP_PRESET</code>, <code>BOOTSTRAP_ENABLE</code>, <code>BOOTSTRAP_DISABLE</code>, <code>BOOTSTRAP_SKIP_APPS</code>.</div>
+    <div class="what"><span class="k">Later: edit the choices block.</span> The answers live in <code>hosts/&lt;host&gt;/default.nix</code> between two marker lines. Change a line and switch; or re-run <code>fleet-init</code>, which edits only that block and leaves the rest of the file alone.</div>
+    <div class="use"><code>nix-switch</code> (a fork) or the <code>darwin-rebuild</code> line (a starter flake).</div>
+    <div class="what"><span class="k">For every Mac of one kind: a role.</span> A role module sets toggles as defaults for every Mac carrying that label; <code>personal</code> and <code>work</code> ship as examples. In a fork you can add your own label.</div>
+    <div class="use"><a class="go" href="#roles">Roles &rarr;</a></div>
+  </div>
+
+  <div class="codecard"><h4>hosts/&lt;host&gt;/default.nix, the block fleet-init owns</h4><pre><code>{ inputs, ... }: {
+  imports = [ inputs.self.darwinModules.default ];
+
+  # BEGIN fleet-init choices
+  sc.features.tailscale = false;
+  sc.features.codexCli = true;
+  sc.apps.skip = [ "Zoom" "Xcode_27_beta" ];
+  # END fleet-init choices
+
+  system.defaults.dock.autohide = true;   <span class="c"># anything else you like, outside the block</span>
+}</code></pre></div>
+
+  <h3 id="precedence">Who wins</h3>
+  <div class="ladder">
+    <div class="step"><span class="n">1</span><div><b>The option's own default</b><span class="why">Declared in <code>hosts/common/sc.nix</code> (or beside the module that uses it). Almost all are off, so a Mac with no role gets a safe minimal base: Nix housekeeping and the modern command-line set. Anything that moves data, opens remote access or runs with privilege (the app installers, the remote shell, the Apple Watch for <code>sudo</code> among them) waits for you to choose it.</span></div></div>
+    <div class="step"><span class="n">2</span><div><b>The role's <code>lib.mkDefault</code></b><span class="why">Overrides the option default on every Mac with that label.</span></div></div>
+    <div class="step"><span class="n">3</span><div><b>The host's plain value</b><span class="why">The choices block or any other line in the host's own files. Set one option in one place: two plain values that differ are a Nix conflict, which the build reports by name.</span></div></div>
+  </div>
+</section>
+
+<section id="catalogue">
+  <h2>Every toggle and every app</h2>
+  <div class="rule"></div>
+  <p class="lede">Generated from the flake's catalogue (<code>nix eval --json .#fleetCatalogue</code>) by <code>scripts/public-page-build.sh</code>, so this table cannot fall behind the tree: a toggle without a row fails <code>test/public-page</code>. The descriptions are the first sentence of each option's own text; the full reasoning is in the option.</p>
+<!-- BEGIN generated by scripts/public-page-build.sh from catalogue (edit the source, then run it; do not edit by hand) -->
+<div id="feature-catalogue" data-source="catalogue">
+<div class="presets">
+  <div class="panel preset"><h3>minimal</h3><p class="num">2</p><p class="note">The smallest working Mac: the base modules and only what everything else needs.</p>
+    <p><code>modernCli</code> <code>nixGc</code></p></div>
+  <div class="panel preset"><h3>recommended</h3><p class="num">16</p><p class="note">What most people want on a Mac of their own; the bootstrap&#x27;s default.</p>
+    <p><code>claudeCode</code> <code>skillPacks</code> <code>fleet</code> <code>claudeRouter</code> <code>devToolchains</code> <code>modernCli</code> <code>nixGc</code> <code>macosDefaults</code> <code>macosDock</code> <code>macosTrackpad</code> <code>macosScreenshots</code> <code>finderDefaults</code> <code>windowShortcuts</code> <code>terminalProfile</code> <code>networkTuning</code> <code>safariSettings</code></p></div>
+  <div class="panel preset"><h3>everything</h3><p class="num">49</p><p class="note">Every toggle on, as the maintainer&#x27;s own Macs run.</p>
+    <p><code>androidSdk</code> <code>antigravityCli</code> <code>appInstallers</code> <code>audioRoute</code> <code>backups</code> <code>bootstrapCopy</code> <code>claudeAutoApprove</code> <code>claudeCode</code> <code>claudeHive</code> <code>claudeRouter</code> <code>claudeSudoSession</code> <code>cloudClis</code> <code>codexCli</code> <code>devToolchains</code> <code>devenvCache</code> <code>diskCleanup</code> <code>downloadsSweep</code> <code>filing</code> <code>finderDefaults</code> <code>fleet</code> <code>icloudFiling</code> <code>icloudMirror</code> <code>isoTools</code> <code>macosDefaults</code> <code>macosDock</code> <code>macosScreenshots</code> <code>macosTrackpad</code> <code>mailRules</code> <code>mcpConfigs</code> <code>menubarApps</code> <code>messagesBackup</code> <code>migrations</code> <code>modernCli</code> <code>networkTuning</code> <code>nixGc</code> <code>remoteShell</code> <code>safariAutomation</code> <code>safariBridge</code> <code>safariIosExport</code> <code>safariSettings</code> <code>skillPacks</code> <code>sshKeySync</code> <code>tailscale</code> <code>terminalProfile</code> <code>terraform</code> <code>toolsUpdate</code> <code>watchIdSudo</code> <code>wblock</code> <code>windowShortcuts</code></p></div>
+</div>
+<div class="tablewrap"><table class="wide cat">
+  <thead><tr><th>Toggle</th><th>Group</th><th>Default</th><th>In presets</th><th>What it adds</th></tr></thead>
+  <tbody>
+    <tr id="ft-antigravityCli"><td class="nw"><code>antigravityCli</code></td><td class="nw">agents</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>Google's Antigravity CLI (<code>agy</code>): the tools-update install and its MCP config. <span class="note">Needs <code>toolsUpdate</code>.</span></td></tr>
+    <tr id="ft-claudeAutoApprove"><td class="nw"><code>claudeAutoApprove</code></td><td class="nw">agents</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>Claude Code starts in auto permission mode and every MCP server the registry marks "approve" gets an allow rule, so its tools run without a prompt. <span class="note">Needs <code>claudeCode</code>.</span></td></tr>
+    <tr id="ft-claudeCode"><td class="nw"><code>claudeCode</code></td><td class="nw">agents</td><td><span class="st auto">off</span></td><td><span class="st move">recommended</span> <span class="st move">everything</span></td><td>Claude Code, set up: its settings floor (~/.claude/settings.json merged from claude-settings.base.json, hooks, status line, MCP permissions), the personal second identity (~/.claude-personal), the shared agents and rules, the session helpers in ~/.local/bin (claude-launch, claude-session, title and guard hooks) and the conversation archive hook.</td></tr>
+    <tr id="ft-claudeHive"><td class="nw"><code>claudeHive</code></td><td class="nw">agents</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>The agent memory hive: Claude's rules, agents, commands, plans and project memory linked into a folder of this Mac's Google Drive, so every Mac (and every session) shares them. <span class="note">Needs <code>claudeCode</code>.</span></td></tr>
+    <tr id="ft-claudeRouter"><td class="nw"><code>claudeRouter</code></td><td class="nw">agents</td><td><span class="st auto">off</span></td><td><span class="st move">recommended</span> <span class="st move">everything</span></td><td>claude-launch in front of the <code>claude</code> command (the aliases claude, claude-personal, claude-extended, claude-remote, claude-headless): named sessions, the fleet's login routing, resume from a summary and a per-session colour. <span class="note">Needs <code>claudeCode</code>.</span></td></tr>
+    <tr id="ft-claudeSudoSession"><td class="nw"><code>claudeSudoSession</code></td><td class="nw">agents</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>The Claude session sudo grant: a hook that, after an administrator dialog, writes a passwordless sudo rule for the running Claude Code session, removed when the session ends and by a five-minute expiry daemon. <span class="note">Needs <code>claudeCode</code>.</span></td></tr>
+    <tr id="ft-codexCli"><td class="nw"><code>codexCli</code></td><td class="nw">agents</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>OpenAI's Codex CLI (<code>codex</code>): the tools-update install of its upstream release, the declared ~/.codex/config.toml floor, its MCP block, the <code>codex-session</code> tmux route, and the Codex panel of the Claude for Safari bridge (<code>BRIDGE_CODEX_PANEL</code>), through which pages open in the signed-in browser reach Codex. <span class="note">Needs <code>toolsUpdate</code>.</span></td></tr>
+    <tr id="ft-fleet"><td class="nw"><code>fleet</code></td><td class="nw">agents</td><td><span class="st auto">off</span></td><td><span class="st move">recommended</span> <span class="st move">everything</span></td><td>The fleet router: the <code>fleet</code> command that picks which agent CLI, login and model a piece of work goes to, its quota policy, the shared ledger and memory, and its four small background agents.</td></tr>
+    <tr id="ft-mcpConfigs"><td class="nw"><code>mcpConfigs</code></td><td class="nw">agents</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>Every switch writes the MCP server configuration of Claude Code, Codex and agy from the registry (secrets come from secrets.env.age), and a login agent warms the OAuth servers' sign-ins.</td></tr>
+    <tr id="ft-skillPacks"><td class="nw"><code>skillPacks</code></td><td class="nw">agents</td><td><span class="st auto">off</span></td><td><span class="st move">recommended</span> <span class="st move">everything</span></td><td>Curated skill packs for the agent CLIs (agent-skills, ECC, SwiftUI and the fleet's own picks) under ~/.claude/skills, shared with Codex and agy where those are on, plus the marketplace plugins (language servers) Claude Code installs. <span class="note">Needs <code>claudeCode</code>.</span></td></tr>
+    <tr id="ft-appInstallers"><td class="nw"><code>appInstallers</code></td><td class="nw">apps</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>The vendor apps of app-sources.json (the root's <code>common/</code> entries, this host's own file and app-sources.custom.json): every switch fetches what is not current, offers the Xcode Apple sign-in, installs through installer(8), the App Store (<code>mas</code>) and the vendors' own installers, and reconciles /Applications against the manifest; the weekly <code>installer-refresh</code> agent pre-fetches the same set.</td></tr>
+    <tr id="ft-audioRoute"><td class="nw"><code>audioRoute</code></td><td class="nw">apps</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>Clamshell audio routing: a resident helper that moves the default output and input to the external devices when the lid is shut and back when it opens.</td></tr>
+    <tr id="ft-mailRules"><td class="nw"><code>mailRules</code></td><td class="nw">apps</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>Apple Mail filing: Quick Actions bound to keys that file the selected messages, and the mailboxes they file into.</td></tr>
+    <tr id="ft-menubarApps"><td class="nw"><code>menubarApps</code></td><td class="nw">apps</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>Two small menu bar apps built from their public sources: Usage Meter (Claude, Codex and agy usage at a glance) and Stay Awake (one click keeps the Mac awake with the lid shut). <span class="note">Needs <code>toolsUpdate</code>.</span></td></tr>
+    <tr id="ft-backups"><td class="nw"><code>backups</code></td><td class="nw">cloud</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>Weekly resilience backups: git bundles of this flake, tars of the agent hive and ~/.claude settings, written where <code>sc.resilience.destination</code> says (never the age key), and a snapshot of the git work no remote holds yet (uncommitted and unpushed changes in ~/Github).</td></tr>
+    <tr id="ft-bootstrapCopy"><td class="nw"><code>bootstrapCopy</code></td><td class="nw">cloud</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>Every switch republishes bootstrap.sh into iCloud (<code>paths.bootstrapCopy</code>), so a fresh Mac can start from a copy it can reach before Git.</td></tr>
+    <tr id="ft-downloadsSweep"><td class="nw"><code>downloadsSweep</code></td><td class="nw">cloud</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>A watcher that moves whatever settles in ~/Downloads (and a finished Desktop item) into this Mac's Google Drive <code>Downloads</code> folder.</td></tr>
+    <tr id="ft-filing"><td class="nw"><code>filing</code></td><td class="nw">cloud</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>The cloud filing system: every switch reconciles this Mac's Google Drive (and iCloud with <code>icloudFiling</code>) into the numbered folder tree, a watcher sweeps ~/Downloads into it, and a weekly sweep tidies it.</td></tr>
+    <tr id="ft-icloudFiling"><td class="nw"><code>icloudFiling</code></td><td class="nw">cloud</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>iCloud Drive is part of this Mac's filing: its Documents tree is a filing root every switch reconciles beside this Mac's own Drive, and its Downloads folder (where an iPhone's Safari saves) is swept like ~/Downloads. <span class="note">Needs <code>filing</code>.</span></td></tr>
+    <tr id="ft-icloudMirror"><td class="nw"><code>icloudMirror</code></td><td class="nw">cloud</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>The one-way iCloud -&gt; Drive document mirror: its command and its daily agent.</td></tr>
+    <tr id="ft-messagesBackup"><td class="nw"><code>messagesBackup</code></td><td class="nw">cloud</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>The Messages backup (scripts/messages-backup.sh): a dated copy of chat.db and the non-media attachments into this host's own Drive on every switch, plus an incremental imessage-exporter transcript beside it.</td></tr>
+    <tr id="ft-sshKeySync"><td class="nw"><code>sshKeySync</code></td><td class="nw">cloud</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>Every switch restores ~/.ssh keys from the iCloud folder <code>paths.sshDir</code> and rebuilds authorized_keys from the public keys there.</td></tr>
+    <tr id="ft-finderDefaults"><td class="nw"><code>finderDefaults</code></td><td class="nw">macos</td><td><span class="st auto">off</span></td><td><span class="st move">recommended</span> <span class="st move">everything</span></td><td>Finder opens every folder without a saved view of its own in list view with large icons, and the widgets placed on the desktop are cleared.</td></tr>
+    <tr id="ft-macosDefaults"><td class="nw"><code>macosDefaults</code></td><td class="nw">macos</td><td><span class="st auto">off</span></td><td><span class="st move">recommended</span> <span class="st move">everything</span></td><td>macOS preferences as code: Dock, Finder, keyboard, trackpad, screenshots, dark mode, a black wallpaper, the "More Space" display scaling, Power Nap off, no Time Machine prompt for new disks, TextEdit plain text, animation settings, and the Safari web apps a host declares (<code>sc.safariWebApps</code>).</td></tr>
+    <tr id="ft-macosDock"><td class="nw"><code>macosDock</code></td><td class="nw">macos</td><td><span class="st auto">off</span></td><td><span class="st move">recommended</span> <span class="st move">everything</span></td><td>The Dock as code (inside macosDefaults): auto-hide, sizes, the pinned apps and the Downloads stack. <span class="note">Needs <code>macosDefaults</code>.</span></td></tr>
+    <tr id="ft-macosScreenshots"><td class="nw"><code>macosScreenshots</code></td><td class="nw">macos</td><td><span class="st auto">off</span></td><td><span class="st move">recommended</span> <span class="st move">everything</span></td><td>Screenshot settings (inside macosDefaults): PNG, no shadow, the thumbnail, the date in the name, saved to ~/Pictures/Screenshots. <span class="note">Needs <code>macosDefaults</code>.</span></td></tr>
+    <tr id="ft-macosTrackpad"><td class="nw"><code>macosTrackpad</code></td><td class="nw">macos</td><td><span class="st auto">off</span></td><td><span class="st move">recommended</span> <span class="st move">everything</span></td><td>Trackpad settings (inside macosDefaults): tap to click, two-finger secondary click, three-finger swipe gestures. <span class="note">Needs <code>macosDefaults</code>.</span></td></tr>
+    <tr id="ft-networkTuning"><td class="nw"><code>networkTuning</code></td><td class="nw">macos</td><td><span class="st auto">off</span></td><td><span class="st move">recommended</span> <span class="st move">everything</span></td><td>Larger TCP socket buffers (a boot-time sysctl daemon), for faster large downloads on a fast link.</td></tr>
+    <tr id="ft-terminalProfile"><td class="nw"><code>terminalProfile</code></td><td class="nw">macos</td><td><span class="st auto">off</span></td><td><span class="st move">recommended</span> <span class="st move">everything</span></td><td>A dark Terminal.app profile ("Warp Dark") set as the default, with the JetBrains Mono Nerd Font it renders in.</td></tr>
+    <tr id="ft-watchIdSudo"><td class="nw"><code>watchIdSudo</code></td><td class="nw">macos</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>Apple Watch as the FIRST sudo authenticator, before Touch ID and the password (hosts/common/sudo.nix, issue #197).</td></tr>
+    <tr id="ft-windowShortcuts"><td class="nw"><code>windowShortcuts</code></td><td class="nw">macos</td><td><span class="st auto">off</span></td><td><span class="st move">recommended</span> <span class="st move">everything</span></td><td>Keyboard shortcuts for macOS's own window tiling (Window &gt; Move &amp; Resize): control-option with the arrows and u/i/j/k for halves and quarters, Fill, Center and Return to Previous Size.</td></tr>
+    <tr id="ft-diskCleanup"><td class="nw"><code>diskCleanup</code></td><td class="nw">maintenance</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>A daily, conservative cleanup of bytes this flake can recreate (old source work copies, installer download leftovers).</td></tr>
+    <tr id="ft-migrations"><td class="nw"><code>migrations</code></td><td class="nw">maintenance</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>One-time clean-ups of what tools this flake no longer installs left behind (a removed app's support files and agents, retired CLIs and their state, stale hook entries).</td></tr>
+    <tr id="ft-nixGc"><td class="nw"><code>nixGc</code></td><td class="nw">maintenance</td><td><span class="st done">on</span></td><td><span class="st move">minimal</span> <span class="st move">recommended</span> <span class="st move">everything</span></td><td>Nix store housekeeping as root: a daily sweep that retires old generations and collects garbage, and a five-minute low-disk check that frees space before the disk fills.</td></tr>
+    <tr id="ft-mdmEnrollment"><td class="nw"><code>mdmEnrollment</code></td><td class="nw">managed</td><td><span class="st auto">off</span></td><td><span class="note">none</span></td><td>This Mac is meant to be enrolled in device management: paths.env carries <code>SC_MDM_PROFILE</code>, the enrolment profile's place in iCloud, and <code>pending</code> names the file while the Mac is not enrolled.</td></tr>
+    <tr id="ft-androidSdk"><td class="nw"><code>androidSdk</code></td><td class="nw">packages</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>The Android SDK and NDK from nixpkgs (platform tools, build tools, ANDROID_HOME): several gigabytes, rebuilt on nixpkgs updates.</td></tr>
+    <tr id="ft-cloudClis"><td class="nw"><code>cloudClis</code></td><td class="nw">packages</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>Cloud and cluster command-line tools: kubectl, k9s, kubectx and terraform from nixpkgs, the Google Cloud CLI, the AWS CLI (with an ~/.aws/config whose credentials come from secrets) and HashiCorp's vault, which tools-update keeps at the vendors' latest releases.</td></tr>
+    <tr id="ft-devToolchains"><td class="nw"><code>devToolchains</code></td><td class="nw">packages</td><td><span class="st auto">off</span></td><td><span class="st move">recommended</span> <span class="st move">everything</span></td><td>Language toolchains and developer tools from nixpkgs: Node, Go, Lua, Ruby, Rust, JDK 17 (and JAVA_HOME), Maven, the Nix language servers, lazygit, fastlane and the iOS/Android device tools (libimobiledevice, ifuse, scrcpy).</td></tr>
+    <tr id="ft-devenvCache"><td class="nw"><code>devenvCache</code></td><td class="nw">packages</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>The devenv binary cache as a substituter in the user's nix.conf.</td></tr>
+    <tr id="ft-isoTools"><td class="nw"><code>isoTools</code></td><td class="nw">packages</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>Disk-image and Windows-image tools: cabextract, wimlib, chntpw and cdrkit.</td></tr>
+    <tr id="ft-modernCli"><td class="nw"><code>modernCli</code></td><td class="nw">packages</td><td><span class="st done">on</span></td><td><span class="st move">minimal</span> <span class="st move">recommended</span> <span class="st move">everything</span></td><td>Modern replacements for the classic command-line tools: ripgrep, fd, eza, bat, delta, fzf, zoxide and btop.</td></tr>
+    <tr id="ft-terraform"><td class="nw"><code>terraform</code></td><td class="nw">packages</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>HashiCorp terraform from nixpkgs (licensed BSL, built locally).</td></tr>
+    <tr id="ft-toolsUpdate"><td class="nw"><code>toolsUpdate</code></td><td class="nw">packages</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>The tools installed outside Nix and kept at their vendors' latest releases by every switch: Claude Code itself, uv tools, the GitHub release binaries and the app builds the other toggles name.</td></tr>
+    <tr id="ft-remoteShell"><td class="nw"><code>remoteShell</code></td><td class="nw">remote</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>The phone's terminal route into this Mac: Apple's sshd asserted on and hardened to keys only, plus the application-firewall allowance mosh-server needs (hosts/common/remote-shell.nix).</td></tr>
+    <tr id="ft-tailscale"><td class="nw"><code>tailscale</code></td><td class="nw">remote</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>The personal Tailscale mesh (hosts/common/tailscale.nix): nixpkgs' tailscaled as a root daemon, so the iPhone reaches this Mac on a fixed 100.x address from anywhere, and the home Pixel relay that unlocks FileVault after a cold boot sits on the same tailnet.</td></tr>
+    <tr id="ft-safariAutomation"><td class="nw"><code>safariAutomation</code></td><td class="nw">safari</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>Lets other processes drive Safari: "Allow remote automation" (<code>safaridriver --enable</code>, for the WebDriver MCP server) and "Allow JavaScript from Apple Events" (for claude-tab and the Safari bridge).</td></tr>
+    <tr id="ft-safariBridge"><td class="nw"><code>safariBridge</code></td><td class="nw">safari</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>Claude for Safari: the browser extension's local bridge (a resident agent), its Xcode build by tools-update, and the commands agents use to read and drive Safari tabs (claude-tab, safari-open, agent-screen). <span class="note">Needs <code>safariAutomation</code>, <code>toolsUpdate</code>.</span></td></tr>
+    <tr id="ft-safariIosExport"><td class="nw"><code>safariIosExport</code></td><td class="nw">safari</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>This Mac hands the Claude for Safari iOS build over: paths.env carries <code>SC_SAFARI_EXTENSIONS_DIR</code>, the iCloud folder the export is written to, and the export script and its <code>tools-update</code> step run where that variable is set. <span class="note">Needs <code>safariBridge</code>.</span></td></tr>
+    <tr id="ft-safariSettings"><td class="nw"><code>safariSettings</code></td><td class="nw">safari</td><td><span class="st auto">off</span></td><td><span class="st move">recommended</span> <span class="st move">everything</span></td><td>Safari's own settings (tabs, Develop menu, the honest user agent with a per-site Chrome spoof kept current by a weekly agent, remote automation for safaridriver).</td></tr>
+    <tr id="ft-wblock"><td class="nw"><code>wblock</code></td><td class="nw">safari</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>wBlock, the Safari content blocker, built from its newest stable source tag and signed with this Mac's development identity. <span class="note">Needs <code>toolsUpdate</code>.</span></td></tr>
+  </tbody>
+</table></div>
+<h3 id="app-catalogue">Vendor apps (<code>app-sources.json</code>)</h3>
+<div class="tablewrap"><table class="cat">
+  <thead><tr><th>App</th><th>Source</th><th>Default</th><th>What it is</th></tr></thead>
+  <tbody>
+    <tr><td class="nw"><code>AppleConfigurator</code></td><td class="nw">developer</td><td><span class="st auto">off</span></td><td>Apple Configurator, from the App Store (needs an App Store sign-in).</td></tr>
+    <tr><td class="nw"><code>Gemini</code></td><td class="nw">ai</td><td><span class="st auto">off</span></td><td>Google's Gemini desktop app.</td></tr>
+    <tr><td class="nw"><code>GoogleDrive</code></td><td class="nw">cloud</td><td><span class="st done">on</span></td><td>Google Drive for desktop: the Drive mount the filing, backups and agent hive write to.</td></tr>
+    <tr><td class="nw"><code>IINA</code></td><td class="nw">media</td><td><span class="st done">on</span></td><td>IINA, a modern media player for macOS.</td></tr>
+    <tr><td class="nw"><code>JumpDesktopConnect</code></td><td class="nw">remote</td><td><span class="st auto">off</span></td><td>Jump Desktop Connect, the unattended-access companion for Jump Desktop.</td></tr>
+    <tr><td class="nw"><code>NetBird</code></td><td class="nw">network</td><td><span class="st auto">off</span></td><td>NetBird, a WireGuard mesh VPN client with its own system daemon.</td></tr>
+    <tr><td class="nw"><code>Rockxy</code></td><td class="nw">developer</td><td><span class="st auto">off</span></td><td>Rockxy, an HTTP(S) debugging proxy.</td></tr>
+    <tr><td class="nw"><code>TablePro</code></td><td class="nw">developer</td><td><span class="st auto">off</span></td><td>TablePro, a database client.</td></tr>
+    <tr><td class="nw"><code>Xcode_27_beta</code></td><td class="nw">developer</td><td><span class="st auto">off</span></td><td>Xcode (the current beta), through Apple's developer sign-in; about 30 GB installed.</td></tr>
+    <tr><td class="nw"><code>Zoom</code></td><td class="nw">communication</td><td><span class="st auto">off</span></td><td>Zoom, installed where it is missing; Zoom's own updater keeps it current.</td></tr>
+  </tbody>
+</table></div>
+</div>
+<!-- END generated by scripts/public-page-build.sh -->
+  <p class="note">Skip an app with <code>sc.apps.skip = [ "&lt;app&gt;" ];</code> in a host, or skip all of them with <code>sc.features.appInstallers = false</code>. A Mac's own apps go in <code>hosts/&lt;host&gt;/app-sources.json</code> (<a href="#own-apps">own apps</a>).</p>
+</section>
+
+<section id="options">
+  <h2>Options that are not on/off</h2>
+  <div class="rule"></div>
+  <div class="tablewrap"><table class="cards">
+    <thead><tr><th>Option</th><th>What it decides</th></tr></thead>
+    <tbody>
+      <tr><td><code>sc.fleet.enable</code></td><td>On by default: the <code>fleet</code> routing, quota, ledger and memory wiring for the agent CLIs.</td></tr>
+      <tr><td><code>sc.agy.accounts</code></td><td>The Google accounts agy may use on this Mac, each a profile with its own <code>agy-&lt;name&gt;</code> alias; needs <code>antigravityCli</code>.</td></tr>
+      <tr><td><code>sc.claude.archiveMode</code>, <code>.footerLinks</code>, <code>.artifactsLayout</code></td><td>Whether Claude Code transcripts are archived whole, the link badges in its footer, and where published artifacts land.</td></tr>
+      <tr><td><code>sc.filing.*</code></td><td>Expiry days and apply switches of the Downloads and QuickShare sweeps.</td></tr>
+      <tr><td><code>sc.network.*</code></td><td>TCP receive-buffer ceiling and the DNS servers per network service.</td></tr>
+      <tr><td><code>sc.resilience.destination</code></td><td>Where the weekly resilience snapshot goes: <code>icloud</code> or <code>drive</code>.</td></tr>
+      <tr><td><code>sc.credentials.*</code></td><td>Local-only credential files kept inside the encrypted secrets file.</td></tr>
+      <tr><td><code>sc.mcp.registryLayers</code></td><td>Your own MCP server files, folded over the shared registry.</td></tr>
+      <tr><td><code>sc.selectiveVpn.enable</code></td><td>A per-app and per-site VPN route (sing-box), with the apps and sites listed.</td></tr>
+      <tr><td><code>sc.safariWebApps</code></td><td>Websites kept as Safari web apps in the Dock.</td></tr>
+      <tr><td><code>sc.installerRefreshHour</code></td><td>The hour the weekly installer pre-fetch runs.</td></tr>
+      <tr><td><code>sc.cache.*</code></td><td>Which binary caches this Mac reads, and whether it pushes what it built (<a href="#cache">Cache</a>).</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="slices">
+  <h2>Coarser still: module slices</h2>
+  <div class="rule"></div>
+  <p>Toggles choose inside fleet's modules. You can also take only some modules: <code>darwinModules.default</code> and <code>homeModules.default</code> are everything; each other name is one file. <code>sc</code> and <code>mcp-registry</code> are always needed, because every other slice reads the options they declare. The slices are listed under <a href="#modules">Reference</a>, and the starter's <code>hosts/my-mac/default.nix</code> shows a slice list in a comment.</p>
+</section>
+</div><!-- /choose -->
+
+<!-- ============================ FRESH MAC ============================ -->
+<div class="tp" id="pn-fresh" role="tabpanel" data-tab="fresh" aria-labelledby="tb-fresh" tabindex="-1" hidden>
+
+<section id="fresh-before">
+  <h2>From a fresh Mac to a configured one</h2>
+  <div class="rule"></div>
+  <p class="lede">The bootstrapper takes a Mac from "signed in" to "configured" in one resumable run. Re-run the same command after any interruption; it skips what it can prove is done. Nothing it does erases or repartitions anything.</p>
+  <div class="cols">
+    <div class="panel you">
+      <h3>Before you start</h3>
+      <ul>
+        <li>An Apple-silicon Mac (the bootstrapper refuses Intel) on macOS 27, and an administrator account.</li>
+        <li>iCloud signed in, with Desktop &amp; Documents Folders off: the flake links those two folders into a filing tree of its own.</li>
+        <li>For a second Mac of an existing set: the age key and an SSH key in iCloud Drive under <code>Documents/[90] System/</code>. With neither, it waits <code>BOOTSTRAP_SECRETS_GRACE</code> seconds (180) for iCloud to list them, then carries on without secrets.</li>
+      </ul>
+    </div>
+    <div class="panel ok">
+      <h3>Run it</h3>
+      <div class="codecard"><pre><code>curl -fsSLO https://raw.githubusercontent.com/&lt;you&gt;/fleet/main/scripts/bootstrap.sh
+bash bootstrap.sh
+
+<span class="c"># no prompts: a preset, extra toggles, apps to skip</span>
+BOOTSTRAP_PRESET=recommended BOOTSTRAP_DISABLE=tailscale \
+BOOTSTRAP_SKIP_APPS=Zoom bash bootstrap.sh</code></pre></div>
+      <p class="note">Once a Mac has switched, every switch also publishes the current bootstrapper into iCloud Drive (<code>Documents/[03] Reference Docs/bootstrap.sh</code>), so the next Mac can run it from there.</p>
+    </div>
+  </div>
+</section>
+
+<section id="phases">
+  <h2>What each phase does</h2>
+  <div class="rule"></div>
+  <div class="phases">
+    <div class="phase"><div class="head"><span class="eyebrow">Identify</span><b>The account and the host</b></div><p>Checks that the account it runs from is the user the registry declares (nothing can repair that later: every path starts at <code>/Users/&lt;user&gt;</code>), then picks the host: by name, or by asking which declared Mac this is. A Mac the registry does not declare goes to the chooser, <code>fleet-init</code>, which writes a flake of your own with your choices.</p></div>
+    <div class="phase you"><div class="head"><span class="eyebrow">You, once</span><b>Every human step up front</b></div><p>Lists the sign-ins and grants it will wait for, in order, so one switch can wire everything instead of two: iCloud, Full Disk Access for the terminal, the Google Drive accounts the host declares.</p></div>
+    <div class="phase"><div class="head"><span class="eyebrow">Machine</span><b>Tools</b></div><ul><li>Command Line Tools (git, the Swift compiler a few small apps need).</li><li>Rosetta (<code>--rosetta</code> retries it alone).</li><li>Determinate Nix and its daemon. Exit status 75 means "restart this Mac, then run me again": macOS could not create <code>/nix</code> on this boot.</li></ul></div>
+    <div class="phase"><div class="head"><span class="eyebrow">Keys and clone</span><b>SSH, the repository, Xcode</b></div><p>Restores <code>~/.ssh</code> from iCloud and fixes its modes, clones your fork to the <code>repoDir</code> your owner file names, and offers the Xcode sign-in so the first switch can install it.</p></div>
+    <div class="phase"><div class="head"><span class="eyebrow">Switch</span><b>The first build, pinned</b></div><p>Runs <code>nix-switch --no-update</code>: exactly what <code>flake.lock</code> pins, never an update on a machine that has not yet proved itself on the lock. It asks for your password once and renames the Mac to its registry key.</p></div>
+    <div class="phase you"><div class="head"><span class="eyebrow">You, once</span><b>The one-time sign-ins</b></div><p>Walks each remaining sign-in and privacy pane (<code>--auths</code> repeats it), switches once more only if a Drive account mounted after the first switch, takes the first resilience snapshot, and ends with <code>pending</code>.</p></div>
+  </div>
+  <div class="codecard"><h4>Afterwards</h4><pre><code>bash ~/Github/fleet/scripts/bootstrap.sh --status   <span class="c"># the whole checklist, changes nothing</span>
+bash ~/Github/fleet/scripts/bootstrap.sh --auths    <span class="c"># the one-time sign-ins again</span>
+bash ~/Github/fleet/scripts/bootstrap.sh --switch   <span class="c"># one more lock-pinned switch</span>
+secrets-doctor
+pending</code></pre></div>
+</section>
+
+<section id="first-mac">
+  <h2>Your very first Mac</h2>
+  <div class="rule"></div>
+  <p>The bootstrapper expects a set that already exists (a fork with your Mac declared, keys in iCloud). For the first Mac, take one of the two routes by hand; <a href="https://github.com/ayush5harma/fleet/blob/main/docs/quickstart.md">docs/quickstart.md</a> has every command.</p>
+  <div class="cols">
+    <div class="panel fleet">
+      <h3>Route A: the starter</h3>
+      <p>Install Determinate Nix, <code>nix flake init -t github:ayush5harma/fleet</code>, fill in <code>owner.nix</code> and <code>registry.nix</code>, choose with <code>fleet-init</code>, <code>git add -A</code>, and switch with <code>sudo nix run github:ayush5harma/fleet#darwin-rebuild -- switch --flake .#&lt;hostname&gt;</code>.</p>
+    </div>
+    <div class="panel fleet">
+      <h3>Route B: a fork</h3>
+      <p>Fork and clone, edit <code>hosts/owner.nix</code> and <code>hosts/registry.nix</code>, rename <code>hosts/example</code>, paste the host block <code>nix flake check</code> prints into <code>bootstrap.sh</code>, commit, then <code>SC_HOST=&lt;hostname&gt; bash scripts/nix-switch.sh --no-update</code>. Create your key with <code>secrets-init</code>.</p>
+    </div>
+  </div>
+</section>
+
+<section id="consents">
+  <h2>Permissions macOS asks for</h2>
+  <div class="rule"></div>
+  <p>macOS has no headless grant for any of these: each is one click by a person. <code>bootstrap.sh --auths</code> opens each pane in turn, and <code>bootstrap.sh --status</code> and <code>pending</code> report what is still open (a row reads <code>[ ? ]</code> where macOS hides the answer from every reader).</p>
+  <div class="tablewrap"><table class="cards">
+    <thead><tr><th>Consent</th><th>What it gains</th></tr></thead>
+    <tbody>
+      <tr><td>Full Disk Access for the terminal you switch from</td><td>The first switch's writes to protected preferences, and backups that read protected folders; a launchd agent cannot hold this grant itself.</td></tr>
+      <tr><td><code>claude-tcc grant</code>: Full Disk Access, Accessibility and Screen Recording for Claude Code and the terminal</td><td>Agent sessions that read protected folders and drive the screen, under one identity that survives Claude Code updates.</td></tr>
+      <tr><td>Accessibility for <code>WorkflowServiceRunner.xpc</code></td><td>Keyboard shortcuts that run Shortcuts actions (the Mail filing keys).</td></tr>
+      <tr><td>Screen Recording for the terminal</td><td>Tools built on <code>screencapture</code>.</td></tr>
+      <tr><td>Screen Recording and Accessibility for AgenticScreens; Automation for Safari and System Events</td><td>Agent screens (<code>agent-screen selftest</code> checks them all); offered only when AgenticScreens is installed.</td></tr>
+      <tr><td>Automation prompts during the first switch (System Events, Mail, Google Chrome)</td><td>The generated wallpaper, the Mail filing mailboxes, and Chrome web apps on a host that declares them.</td></tr>
+      <tr><td>Reminders, Calendars, Contacts, and Automation for Mail, Notes and Messages</td><td>The <code>apple</code> and <code>apple-events</code> MCP servers.</td></tr>
+      <tr><td>Safari &gt; Settings &gt; Extensions &gt; Claude for Safari: enable, Always Allow</td><td>The in-page chat panel and the per-site user agent; needs the wrapper app, which <code>tools-update</code> builds once Xcode and a signing certificate exist.</td></tr>
+      <tr><td>Apple Account &gt; iCloud &gt; Optimize Mac Storage</td><td>Lets macOS move cloud files off the disk; nothing declarative can set it.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+</div><!-- /fresh -->
+
+<!-- ============================ CUSTOMISE ============================ -->
+<div class="tp" id="pn-customise" role="tabpanel" data-tab="customise" aria-labelledby="tb-customise" tabindex="-1" hidden>
+
+<section id="routes">
+  <h2>Make it yours</h2>
+  <div class="rule"></div>
+  <p class="lede">fleet is one person's working configuration, published as a base. Everything personal is in three small files with invented examples; everything else reads them. Pick how much of fleet you want to own.</p>
+  <div class="tablewrap"><table class="wide">
+    <thead><tr><th></th><th>Starter flake (fleet as an input)</th><th>Fork</th></tr></thead>
+    <tbody>
+      <tr><td class="nw"><span class="k">You keep</span></td><td><code>owner.nix</code>, <code>registry.nix</code>, <code>hosts/&lt;host&gt;/</code></td><td>The whole repository</td></tr>
+      <tr><td class="nw"><span class="k">Updates</span></td><td><code>nix flake update fleet</code> moves fleet and everything it pins</td><td>Merge upstream when you choose to</td></tr>
+      <tr><td class="nw"><span class="k">Change shared modules</span></td><td>No (override per host, or point the input at a fork)</td><td>Yes</td></tr>
+      <tr><td class="nw"><span class="k">Your own role labels</span></td><td>Set toggles in each host instead; roles are fleet's</td><td><code>hosts/roles/&lt;label&gt;.nix</code></td></tr>
+      <tr><td class="nw"><span class="k">Upkeep commands</span></td><td>The <code>darwin-rebuild</code> line</td><td><code>nix-switch</code>, <code>tools-update</code>, <code>clone-repos</code>, <code>bootstrap.sh</code></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="owner">
+  <h2>owner.nix: what is true of you</h2>
+  <div class="rule"></div>
+  <div class="tablewrap"><table class="cards">
+    <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>labelPrefix</code></td><td>Reverse-DNS prefix of every launchd job (<code>&lt;prefix&gt;.tmux-server</code>). Pick one you will keep: changing it renames every job.</td></tr>
+      <tr><td><code>workAccount</code></td><td>The Google account for an employer's material. With no employer, any address of yours that no host uses as its <code>personalAccount</code>.</td></tr>
+      <tr><td><code>timeZone</code></td><td>A tz identifier in the spelling <code>systemsetup</code> accepts.</td></tr>
+      <tr><td><code>repoDir</code>, <code>repoUrl</code></td><td>Where your clone lives (relative to home) and the remote a fresh Mac clones from.</td></tr>
+      <tr><td><code>git</code></td><td><code>name</code> and <code>email</code> of your commits.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="registry">
+  <h2>registry.nix: your Macs</h2>
+  <div class="rule"></div>
+  <div class="codecard"><h4>registry.nix</h4><pre><code>{
+  studio = {                         <span class="c"># the key IS the hostname; the first switch renames the Mac to it</span>
+    role = "personal";               <span class="c"># a label of your own; hosts/roles/&lt;role&gt;.nix says what it turns on</span>
+    system = "aarch64-darwin";
+    user = "you";                    <span class="c"># the admin account's short name (id -un)</span>
+    claudeAccount = "you@example.com";    <span class="c"># whose Drive holds this Mac's agent memory and artifacts</span>
+    personalAccount = "you@example.com";  <span class="c"># your personal Google account, named on every host</span>
+  };
+}</code></pre></div>
+  <h3 id="add-host">Adding a Mac</h3>
+  <ol class="steps">
+    <li>Add its entry to <code>registry.nix</code> from a Mac that already runs the flake.</li>
+    <li>Optionally add <code>hosts/&lt;name&gt;/default.nix</code> and <code>home.nix</code> for what only this Mac needs, and <code>git add</code> them: a flake sees tracked files only.</li>
+    <li>Run <code>nix flake check</code>; in a fork its <code>bootstrap-block</code> check prints the host lines to paste into <code>scripts/bootstrap.sh</code>.</li>
+    <li>Commit and push, switch a configured Mac (it republishes the bootstrapper), then run the bootstrapper on the new one.</li>
+  </ol>
+</section>
+
+<section id="roles">
+  <h2>Roles</h2>
+  <div class="rule"></div>
+  <p>A role is a label in the registry and, when a file has its name, an ordinary module every Mac with that label imports. Everything in it is a default.</p>
+  <div class="codecard"><h4>hosts/roles/studio.nix (a fork)</h4><pre><code>{ lib, ... }: {
+  sc.features = {
+    codexCli = lib.mkDefault true;
+    tailscale = lib.mkDefault true;
+    messagesBackup = lib.mkDefault false;
+  };
+  sc.resilience.destination = lib.mkDefault "drive";
+}</code></pre></div>
+</section>
+
+<section id="own-modules">
+  <h2>Your own modules, packages and overlays</h2>
+  <div class="rule"></div>
+  <div class="rows">
+    <div class="what"><span class="k">Per-Mac settings.</span> <code>hosts/&lt;host&gt;/default.nix</code> is a nix-darwin module and <code>home.nix</code> a Home Manager module. Put any nix-darwin or Home Manager option there; import your own files from them.</div>
+    <div class="use">Modules receive <code>owner</code>, <code>paths</code>, <code>hostname</code>, <code>username</code>, <code>userHome</code> and <code>inputs</code>.</div>
+    <div class="what"><span class="k">Packages.</span> Add to <code>environment.systemPackages</code> or <code>home.packages</code>. A package of your own: <code>pkgs.callPackage ./my-tool.nix { }</code> in the host module.</div>
+    <div class="use">nixpkgs comes from fleet's lock, with unfree packages allowed.</div>
+    <div class="what"><span class="k">Overlays.</span> In a fork, <code>overlays/default.nix</code> is applied to the one package set every host uses. A starter flake receives that package set ready-made, so build its own packages with <code>callPackage</code> as above.</div>
+    <div class="use"><code>nix build .#&lt;name&gt;</code> for a fork's own packages.</div>
+    <div class="what"><span class="k">A new toggle (fork).</span> Declare it in <code>hosts/common/sc.nix</code> with a description, gate the module on it, set it in a role, and run <code>scripts/public-page-build.sh</code> so this page lists it.</div>
+    <div class="use"><code>bash test/public-page/run-all.sh</code> fails until it is listed.</div>
+  </div>
+</section>
+
+<section id="own-apps">
+  <h2>Your own apps</h2>
+  <div class="rule"></div>
+  <p>Vendor apps outside nixpkgs are entries in <code>app-sources.json</code> (every Mac) or <code>hosts/&lt;host&gt;/app-sources.json</code> (one Mac). Every switch asks upstream for the latest build, downloads only one that is not installed, verifies it, installs it, and deletes the download. Removing an entry moves the app to the Trash on the next switch.</p>
+  <div class="codecard"><h4>hosts/&lt;host&gt;/app-sources.json</h4><pre><code>{ "apps": {
+    "IINA.dmg": { "resolver": "github", "repo": "iina/iina", "asset": "\\.dmg$", "produces": ["IINA.app"] }
+} }</code></pre></div>
+  <p class="note">Resolvers: <code>direct</code> (a vendor's "latest" URL), <code>github</code> (latest release asset), <code>appcast</code> (Sparkle feed), <code>scrape</code> (first matching link on a page), <code>mas</code> (App Store by id), <code>xcodes</code> (Xcode through Apple's sign-in), <code>adobe</code>, and <code>manual</code>. <code>update-apps</code> fetches in your terminal, <code>install-apps</code> installs, and the weekly <code>installer-refresh</code> pre-fetches.</p>
+</section>
+
+<section id="own-mcp">
+  <h2>Your own MCP servers</h2>
+  <div class="rule"></div>
+  <p><code>mcp-registry.json</code> is the one list of MCP servers, rendered into Claude Code's, Codex's and agy's own formats with each client's approvals. Add yours as a layer file and name it in <code>sc.mcp.registryLayers</code>; a server may say <code>"after": "&lt;id&gt;"</code> to sit behind another, and <code>signals</code> say which task words attach it.</p>
+  <div class="codecard"><h4>hosts/&lt;host&gt;/mcp.json, then <code>sc.mcp.registryLayers = [ ./mcp.json ];</code></h4><pre><code>{ "servers": [ {
+    "id": "docs", "purpose": "Fetch current library documentation.",
+    "kind": "stdio", "command": "$npx", "args": ["-y", "@upstash/context7-mcp@latest"],
+    "headless": true,
+    "signals": { "keywords": ["library docs"], "patterns": [], "repos": [] }
+} ] }</code></pre></div>
+  <p class="note">A server that needs a token starts through <code>mcp-secret-launcher</code>, which reads it from the secrets file when the server starts, so no generated config holds a secret.</p>
+</section>
+
+<section id="secrets">
+  <h2>Secrets</h2>
+  <div class="rule"></div>
+  <div class="rows">
+    <div class="what"><span class="k">Two halves.</span> <code>secrets.env.age</code>, the ciphertext, is committed beside <code>flake.nix</code>; <code>age-key.txt</code>, the key, lives in iCloud Drive and never in the repository, the store or a log. Neither service alone can read your secrets.</div>
+    <div class="use"><code>secrets-init</code> creates both; <code>secrets-edit</code> edits; <code>secrets-doctor</code> checks.</div>
+    <div class="what"><span class="k">Without any.</span> A fork starts with no secrets file and switches anyway: the switch says so, and <code>pending</code> keeps one item until you create them.</div>
+    <div class="use"><code>secrets-edit --set-stdin KEY</code> keeps a value off the command line.</div>
+    <div class="what"><span class="k">Local-only credential files.</span> A tool login a flake cannot recreate (an <code>.npmrc</code>, say) is declared in <code>sc.credentials</code>, captured into the secrets file and restored on a new Mac by <code>sync-credentials</code>.</div>
+    <div class="use"><a href="https://github.com/ayush5harma/fleet/blob/main/docs/secrets.md">docs/secrets.md</a></div>
+  </div>
+</section>
+</div><!-- /customise -->
+
+<!-- ============================ CACHE ============================ -->
+<div class="tp" id="pn-cache" role="tabpanel" data-tab="cache" aria-labelledby="tb-cache" tabindex="-1" hidden>
+
+<section id="cache-why">
+  <h2>The binary cache: download, do not compile</h2>
+  <div class="rule"></div>
+  <p class="lede">Nix asks its caches for each store path before building it. <code>cache.nixos.org</code> covers most of nixpkgs, but not what fleet builds itself (its helpers, its overlays, its configuration) and never unfree packages. fleet adds a public Cachix cache for those, so a new Mac on a known lock spends its first switch downloading.</p>
+  <div class="phases">
+    <div class="phase"><div class="head"><span class="eyebrow">Hit</span><b>A path the caches have</b></div><p>Downloaded and checked against the cache's public key; a path with a bad or missing signature is refused, never installed.</p></div>
+    <div class="phase you"><div class="head"><span class="eyebrow">Miss</span><b>A path no cache has</b></div><p>Built on this Mac from its pinned inputs, exactly as without a cache: a cache can only make a switch faster, never different. A Mac the shared cache does not suit simply builds more.</p></div>
+    <div class="phase"><div class="head"><span class="eyebrow">Push</span><b>So the next Mac does not have to</b></div><p>A host with pushing turned on sends what it built to a Cachix cache, so a similar Mac on the same lock finds it there.</p></div>
+  </div>
+</section>
+
+<section id="cache-options">
+  <h2>The options</h2>
+  <div class="rule"></div>
+  <div class="tablewrap"><table class="cards">
+    <thead><tr><th>Option</th><th>Default</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>sc.cache.substituters</code></td><td>fleet's public cache, <code>https://ayush5harma-fleet.cachix.org</code></td><td>A list of <code>{ url; publicKey; }</code> this Mac reads from, besides <code>cache.nixos.org</code>.</td></tr>
+      <tr><td><code>sc.cache.push.enable</code></td><td>off</td><td>Push what this Mac built.</td></tr>
+      <tr><td><code>sc.cache.push.cache</code></td><td>none</td><td>The Cachix cache name to push to.</td></tr>
+      <tr><td><code>sc.cache.push.tokenSecret</code></td><td>none</td><td>The key in <code>secrets.env.age</code> that holds the Cachix auth token; the token never enters the store or a generated file.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">The module is <code>hosts/common/cache.nix</code>; its option text is the source of truth for the details.</p>
+</section>
+
+<section id="cache-own">
+  <h2>Your own cache</h2>
+  <div class="rule"></div>
+  <ol class="steps">
+    <li>Create a cache at <a href="https://www.cachix.org">cachix.org</a> and note its URL and public key.</li>
+    <li>Store a write token: <code>secrets-edit --set-stdin CACHIX_AUTH_TOKEN</code>.</li>
+    <li>In a host: add <code>{ url = "https://&lt;name&gt;.cachix.org"; publicKey = "&lt;name&gt;.cachix.org-1:..."; }</code> to <code>sc.cache.substituters</code>, and set <code>sc.cache.push.enable = true</code>, <code>push.cache = "&lt;name&gt;"</code>, <code>push.tokenSecret = "CACHIX_AUTH_TOKEN"</code>.</li>
+    <li>Switch the fastest Mac first; the others then download what it built.</li>
+    <li>In CI: the <code>cache</code> workflow builds the configuration and pushes when the repository secret <code>CACHIX_AUTH_TOKEN</code> exists, and skips the push (it does not fail) when it does not.</li>
+  </ol>
+  <p class="note">Keep a cache public only if everything it holds may be public: a store path of your configuration contains your configuration.</p>
+</section>
+</div><!-- /cache -->
+
+<!-- ============================ AGENTS ============================ -->
+<div class="tp" id="pn-agents" role="tabpanel" data-tab="agents" aria-labelledby="tb-agents" tabindex="-1" hidden>
+
+<section id="agents-what">
+  <h2>Three agent CLIs, one set of rules</h2>
+  <div class="rule"></div>
+  <p class="lede">fleet configures Claude Code on every Mac, and Codex and agy where <code>codexCli</code> and <code>antigravityCli</code> are on. Each gets a settings floor the switch renders, the same MCP servers in its own format, and the same router deciding which tool, login and model a piece of work goes to.</p>
+
+  <figure class="fig">
+    <div class="fg-scroll">
+      <svg viewBox="0 0 1000 300" style="width:100%;min-width:780px" role="img" aria-label="A task goes to a launcher (claude-launch, claude-task or agent-arm), which asks fleet route for a role, tier, tool, login and model, using fleet-roles.json, the quota and model-brain. The work then runs on Claude Code, Codex or agy. Their hooks report back to the fleet state: ledger, findings, memory and shared dev servers.">
+        <defs>
+          <marker id="ar-b" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path class="fg-ar" d="M0 0 L10 5 L0 10 z"/></marker>
+        </defs>
+        <g class="fg-em">
+          <rect class="fg-n" x="14" y="110" width="170" height="70" rx="9"/>
+          <text class="fg-th" x="30" y="134">a task</text>
+          <text class="fg-ts" x="30" y="152">words, a repository,</text>
+          <text class="fg-ts" x="30" y="168">a role</text>
+        </g>
+        <rect class="fg-n" x="230" y="110" width="230" height="70" rx="9"/>
+        <text class="fg-th" x="246" y="134">launchers</text>
+        <text class="fg-tm" x="246" y="152">claude &#183; claude-task</text>
+        <text class="fg-tm" x="246" y="168">agent-arm &#183; fm-task</text>
+        <g class="fg-st">
+          <rect class="fg-n" x="506" y="110" width="220" height="70" rx="9"/>
+          <text class="fg-th" x="522" y="134">fleet route</text>
+          <text class="fg-tm" x="522" y="152">role &#8594; tier &#8594; tool</text>
+          <text class="fg-ts" x="522" y="168">login &#183; model &#183; effort &#183; MCP</text>
+          <rect class="fg-n" x="506" y="214" width="220" height="70" rx="9"/>
+          <text class="fg-th" x="522" y="238">fleet state</text>
+          <text class="fg-tm" x="522" y="256">ledger &#183; findings</text>
+          <text class="fg-ts" x="522" y="272">memory &#183; shared dev servers</text>
+        </g>
+        <g class="fg-gd">
+          <rect class="fg-n" x="772" y="20" width="214" height="62" rx="9"/>
+          <text class="fg-th" x="788" y="46">Claude Code</text>
+          <text class="fg-ts" x="788" y="64">every Mac</text>
+          <rect class="fg-n" x="772" y="114" width="214" height="62" rx="9"/>
+          <text class="fg-th" x="788" y="140">Codex</text>
+          <text class="fg-ts" x="788" y="158">sc.features.codexCli</text>
+          <rect class="fg-n" x="772" y="208" width="214" height="62" rx="9"/>
+          <text class="fg-th" x="788" y="234">agy</text>
+          <text class="fg-ts" x="788" y="252">sc.features.antigravityCli</text>
+        </g>
+        <path class="fg-l" d="M184 145 H230" marker-end="url(#ar-b)"/>
+        <path class="fg-l" d="M460 145 H506" marker-end="url(#ar-b)"/>
+        <path class="fg-l" d="M726 145 H750 V51 H772" marker-end="url(#ar-b)"/>
+        <path class="fg-l" d="M750 145 H772" marker-end="url(#ar-b)"/>
+        <path class="fg-l" d="M750 145 V239 H772" marker-end="url(#ar-b)"/>
+        <path class="fg-l fg-d" d="M772 262 H740 V249 H726" marker-end="url(#ar-b)"/>
+        <text class="fg-lab" x="246" y="240">fleet-roles.json &#183; fleet-policy.json</text>
+        <text class="fg-lab" x="246" y="256">model-brain.json &#183; mcp-registry.json</text>
+        <text class="fg-lab" x="790" y="292">hooks report back (dashed)</text>
+      </svg>
+    </div>
+    <figcaption>The launchers ask <code>fleet route</code>; the tools' hooks call <code>fleet-hook</code>, which keeps the shared state every session on the Mac can read. When <code>fleet</code> is unavailable a launcher carries on without it.</figcaption>
+  </figure>
+</section>
+
+<section id="claude">
+  <h2>Claude Code</h2>
+  <div class="rule"></div>
+  <div class="rows">
+    <div class="what"><span class="k">A settings floor.</span> <code>claude-settings.base.json</code> is merged into <code>~/.claude/settings.json</code> at every switch: permissions, hooks, the status line, environment. The flake is the only writer of that file.</div>
+    <div class="use">Change the base file, not the live one.</div>
+    <div class="what"><span class="k">Hooks.</span> <code>claude-guard</code> refuses writes to protected paths, <code>claude-bypass-allow</code> answers routine permission prompts, <code>claude-sudo-session</code> grants a session a time-boxed <code>sudo</code>, <code>claude-delegation-guard</code> sends heavy reading to cheaper subagents, <code>claude-precompact</code> and <code>claude-resume-compact</code> shape compaction, <code>claude-session-start</code>, <code>claude-session-title</code>, <code>claude-attention</code> and <code>claude-hold-notice</code> handle the session's start, name, bell and quota hold.</div>
+    <div class="use">Each hook is a script on PATH; its header says what it measured and why.</div>
+    <div class="what"><span class="k">Skills and plugins.</span> Addy Osmani's agent-skills, a selection of ECC, and a few skill packs come in as pinned flake inputs and are installed as plugins without their hooks or servers.</div>
+    <div class="use"><code>claude-dev</code> home module.</div>
+    <div class="what"><span class="k">Launching.</span> <code>claude</code> starts through <code>claude-launch</code> on the login with the most allowance to spare; <code>claude-task</code> dispatches a background session in its own worktree; <code>claude-team</code> turns agent teams on for one session; <code>claude-tcc</code> keeps privacy grants attached across updates.</div>
+    <div class="use"><code>claude-auth</code> snapshots and restores the logins through the secrets file.</div>
+  </div>
+</section>
+
+<section id="codex-agy">
+  <h2>Codex and agy</h2>
+  <div class="rule"></div>
+  <p>Both are installed by <code>tools-update</code> from their vendors' releases, at a version that moves only at a switch. Codex gets <code>~/.codex/config.toml</code> from <code>codex-config.base.toml</code>; agy gets its MCP config at mode 0600, and one profile per Google account (<code>agy-profile</code>, <code>sc.agy.accounts</code>), since it signs in once per home folder.</p>
+</section>
+
+<section id="router">
+  <h2>The fleet router</h2>
+  <div class="rule"></div>
+  <p>Work is described by a role, not a model name. <code>fleet-roles.json</code> maps each role to a tier and a choice rule; the router then picks the tool, login, model and effort from what each login has left this week.</p>
+  <div class="tablewrap"><table class="cards">
+    <thead><tr><th>Role</th><th>For</th></tr></thead>
+    <tbody>
+      <tr><td><code>think</code></td><td>Planning, deciding, judging: the strongest model you ranked.</td></tr>
+      <tr><td><code>implement</code></td><td>Writing code from a plan.</td></tr>
+      <tr><td><code>ui</code></td><td>Interface work.</td></tr>
+      <tr><td><code>explore</code></td><td>Reading many files, logs or documents; only a summary comes back.</td></tr>
+      <tr><td><code>review</code></td><td>An independent second look.</td></tr>
+      <tr><td><code>trivial</code></td><td>Classify, summarise, a commit message: Apple's on-device model first (<code>fm-task</code>), then the cheapest tier.</td></tr>
+    </tbody>
+  </table></div>
+  <div class="rows">
+    <div class="what"><span class="k">Quota and pace.</span> <code>fleet quota</code> tracks each login against its weekly line; <code>fleet-policy.json</code> sets when a login is held, drained or used for spare work; <code>fleet pause</code> stops all automatic work.</div>
+    <div class="use"><code>fleet quota show</code>, <code>fleet route --role explore --json</code>.</div>
+    <div class="what"><span class="k">Cross-provider arms.</span> <code>agent-arm &lt;tool&gt; &lt;role&gt;</code> runs one bounded task (on stdin) on another provider's model; <code>model-brain</code> picks each CLI's best available model from <code>model-brain.json</code>.</div>
+    <div class="use"><code>agent-arm --list</code></div>
+    <div class="what"><span class="k">Memory and shared state.</span> <code>fleet memory</code> and <code>fleet finding</code> let Claude Code, Codex and agy sessions share facts and finished explorations; <code>fleet up NAME -- CMD</code> starts a dev server once for every session; <code>claude-hive</code> links agent memory into your Drive so it follows you between Macs.</div>
+    <div class="use"><code>fleet help</code> lists every subcommand.</div>
+    <div class="what"><span class="k">Seeing the agents.</span> <code>agent-board</code> shows every running session across the three tools; <code>agent-progress</code> draws each one's plan as a bar in the status lines.</div>
+    <div class="use"><code>claude-statusline</code>, <code>agy-statusline</code>.</div>
+    <div class="what"><span class="k">From a phone.</span> <code>claude-session</code>, <code>codex-session</code> and <code>agy-session</code> attach to a durable tmux session over Mosh, kept in the login session by <code>tmux-gui-server</code>; <code>sc.features.remoteShell</code> opens the way in.</div>
+    <div class="use"><code>tm</code> opens the main tmux session.</div>
+  </div>
+</section>
+</div><!-- /agents -->
+
+<!-- ============================ DAILY USE ============================ -->
+<div class="tp" id="pn-daily" role="tabpanel" data-tab="daily" aria-labelledby="tb-daily" tabindex="-1" hidden>
+
+<section id="switch">
+  <h2>nix-switch, step by step</h2>
+  <div class="rule"></div>
+  <p class="lede">One command updates, builds and activates the Mac you are on. It asks for your password once, first, shows one live line per step, and saves everything to <code>~/.cache/system-config/nix-switch.log</code>.</p>
+  <ol class="steps">
+    <li>Fast-forward this checkout from <code>origin/main</code> when that is safe.</li>
+    <li><code>nix flake update</code>: every input to its latest revision.</li>
+    <li>Upgrade Determinate Nix (before the switch, which re-links <code>/etc</code>).</li>
+    <li>Build the system as you: no root, no change yet.</li>
+    <li>As root, in one block: the <code>/etc</code> preflight, then activate the closure.</li>
+    <li><code>tools-update</code>: the tools kept outside Nix, and the small apps built from side projects.</li>
+    <li>Start the repository sync in the background (<code>clone-repos</code>).</li>
+    <li>Commit the <code>flake.lock</code> that just worked (<code>relock-commit</code>), so the other Macs get the same lock.</li>
+    <li><code>pending</code>: what a person must still do.</li>
+  </ol>
+  <div class="tablewrap"><table class="cards">
+    <thead><tr><th>Flag</th><th>Effect</th></tr></thead>
+    <tbody>
+      <tr><td><code>--no-update</code></td><td>Rebuild exactly what the lock pins and touch nothing external. The way to try a local change.</td></tr>
+      <tr><td><code>--dry-run</code></td><td>Print what each step would do and stop before the first root call.</td></tr>
+      <tr><td><code>--tools</code></td><td>Refresh the outside-Nix tools even with <code>--no-update</code>.</td></tr>
+      <tr><td><code>--no-commit-lock</code></td><td>Leave a relocked <code>flake.lock</code> uncommitted.</td></tr>
+      <tr><td><code>--gui-auth</code></td><td>Authenticate through the macOS administrator dialog instead of <code>sudo</code> (automatic with no terminal).</td></tr>
+      <tr><td><code>--verbose</code></td><td>Every line, not the dimmed summary.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="pending">
+  <h2>pending, health and the other helpers</h2>
+  <div class="rule"></div>
+  <div class="rows">
+    <div class="what"><span class="k"><code>pending</code></span> lists every step only a person can take on this Mac (sign-ins, privacy grants, keys, licences), each with the command or pane that does it. It also runs at the end of every switch.</div>
+    <div class="use">Backed by <code>pending-setup</code>; extra checks can be dropped into <code>~/.config/system-config/pending.d/</code>.</div>
+    <div class="what"><span class="k"><code>health</code></span> is a one-second answer to "why is my Mac slow": disk, memory pressure, swap and the top consumers.</div>
+    <div class="use"><code>health-snapshot</code></div>
+    <div class="what"><span class="k"><code>nix-check</code></span> evaluates every host and builds the lint and leak checks; run it before committing.</div>
+    <div class="use"><code>aliases</code> lists every alias and helper the flake installs.</div>
+    <div class="what"><span class="k">Disk upkeep</span> runs by itself: daily Nix garbage collection that keeps the two newest system generations, a collection when the disk runs low, and a conservative cleanup of caches the flake can recreate.</div>
+    <div class="use"><code>nix-housekeeping</code>, <code>disk-cleanup</code></div>
+  </div>
+</section>
+
+<section id="updates">
+  <h2>Updates</h2>
+  <div class="rule"></div>
+  <div class="tablewrap"><table class="cards">
+    <thead><tr><th>What</th><th>How it moves</th></tr></thead>
+    <tbody>
+      <tr><td>nixpkgs, nix-darwin, Home Manager, skill packs, side projects</td><td>A plain <code>nix-switch</code> updates the lock and commits it once the switch worked; <code>nix flake update &lt;input&gt;</code> moves one. In a starter flake, <code>nix flake update fleet</code>.</td></tr>
+      <tr><td>Claude Code, Codex, agy, gcloud, the AWS CLI</td><td><code>tools-update</code>, run by every plain switch.</td></tr>
+      <tr><td>Vendor apps and Xcode</td><td>Every switch fetches and installs a changed build; <code>update-apps</code> and <code>install-apps</code> by hand; <code>installer-refresh</code> pre-fetches weekly.</td></tr>
+      <tr><td>Repositories you work in</td><td><code>clone-repos</code> keeps those <code>repos.json</code> lists cloned and current, never touching local work.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="rollback">
+  <h2>Rolling back</h2>
+  <div class="rule"></div>
+  <div class="codecard"><pre><code>sudo darwin-rebuild --list-generations          <span class="c"># each one named with its commit</span>
+sudo darwin-rebuild --rollback                  <span class="c"># back to the previous generation</span>
+sudo darwin-rebuild --switch-generation &lt;N&gt;
+git revert &lt;commit&gt; &amp;&amp; nix-switch --no-update   <span class="c"># the durable fix: the repository says what the Mac is</span></code></pre></div>
+  <p class="note">A failed build never changes the running system, so most problems need no rollback: fix the error and run the same command. Rolling back the system also restores that generation's Home Manager files. Outside-Nix tools and vendor apps are not part of a generation and stay where they are. Upkeep keeps the two newest system generations, so a rollback reaches one switch back.</p>
+</section>
+</div><!-- /daily -->
+
+<!-- ============================ REFERENCE ============================ -->
+<div class="tp" id="pn-reference" role="tabpanel" data-tab="reference" aria-labelledby="tb-reference" tabindex="-1" hidden>
+
+<section id="commands">
+  <h2>Every command on PATH</h2>
+  <div class="rule"></div>
+  <p class="lede">The switch links these into <code>~/.local/bin</code>. Some exist only where their toggle is on. <code>test/public-page</code> fails when a new one is not listed here.</p>
+
+  <h3>Switch and upkeep</h3>
+  <div class="tablewrap"><table class="cards"><tbody>
+    <tr><td class="nw"><code>nix-switch</code></td><td>Update, build and activate this Mac (<a href="#switch">step by step</a>).</td></tr>
+    <tr><td class="nw"><code>relock-commit</code></td><td>Commit the <code>flake.lock</code> a successful switch proved.</td></tr>
+    <tr><td class="nw"><code>pending-setup</code></td><td>The human-step report behind <code>pending</code>.</td></tr>
+    <tr><td class="nw"><code>nix-housekeeping</code></td><td>Daily store upkeep: keep the two newest generations, collect and deduplicate the rest.</td></tr>
+    <tr><td class="nw"><code>disk-cleanup</code></td><td>Reclaim only bytes the flake can recreate; never cloud folders, Downloads or projects.</td></tr>
+    <tr><td class="nw"><code>health-snapshot</code></td><td>Disk, memory pressure, swap and the top consumers, read-only.</td></tr>
+    <tr><td class="nw"><code>installer-refresh</code></td><td>Pre-fetch changed vendor app builds into the local installer cache.</td></tr>
+    <tr><td class="nw"><code>clone-repos</code></td><td>Keep the repositories <code>repos.json</code> declares cloned and current.</td></tr>
+    <tr><td class="nw"><code>git-wip-backup</code></td><td>Snapshot git work no remote holds (unpushed branches, stashes, uncommitted files) into Drive.</td></tr>
+    <tr><td class="nw"><code>resilience-backup</code></td><td>Weekly snapshot of what lives only on this Mac, to the declared destination.</td></tr>
+    <tr><td class="nw"><code>erase-readiness</code></td><td>What this Mac would lose if it were erased now; read-only.</td></tr>
+    <tr><td class="nw"><code>fresh-mac-vm</code></td><td>Prove the fresh-Mac path in a virtual machine.</td></tr>
+    <tr><td class="nw"><code>grant-fda</code></td><td>Open the Full Disk Access pane for your terminal.</td></tr>
+    <tr><td class="nw"><code>finder-view-defaults</code></td><td>Finder's default list view at the large icon size.</td></tr>
+    <tr><td class="nw"><code>chrome-ua-update</code></td><td>Keep the Chrome user-agent string the Safari setup uses current.</td></tr>
+  </tbody></table></div>
+
+  <h3>Secrets and keys</h3>
+  <div class="tablewrap"><table class="cards"><tbody>
+    <tr><td class="nw"><code>secrets-init</code></td><td>Create the age key and the secrets file.</td></tr>
+    <tr><td class="nw"><code>secrets-edit</code></td><td>Edit the secrets file; plaintext never outlives the command.</td></tr>
+    <tr><td class="nw"><code>secrets-doctor</code></td><td>Check the key, the decryption, the expected variables and the derived files.</td></tr>
+    <tr><td class="nw"><code>sync-credentials</code></td><td>Restore, check and capture the declared local-only credential files.</td></tr>
+    <tr><td class="nw"><code>sync-ssh-keys</code></td><td>Restore <code>~/.ssh</code> from iCloud and fix its modes.</td></tr>
+    <tr><td class="nw"><code>aws-credential-process</code></td><td>The AWS CLI's <code>credential_process</code>, reading keys from the secrets file on demand.</td></tr>
+    <tr><td class="nw"><code>claude-auth</code></td><td>Snapshot this Mac's Claude Code logins into the secrets file and put them back.</td></tr>
+  </tbody></table></div>
+
+  <h3>Claude Code</h3>
+  <div class="tablewrap"><table class="cards"><tbody>
+    <tr><td class="nw"><code>claude-launch</code></td><td>Start Claude Code with a name from context and the login, model and MCP servers the router picks.</td></tr>
+    <tr><td class="nw"><code>claude-task</code></td><td>Dispatch a background session for a development task in its own worktree.</td></tr>
+    <tr><td class="nw"><code>claude-team</code></td><td>One interactive session with agent teams on.</td></tr>
+    <tr><td class="nw"><code>claude-session</code></td><td>Attach to the durable Claude session shared by the terminal and a phone.</td></tr>
+    <tr><td class="nw"><code>claude-tcc</code></td><td>Keep Claude Code's privacy grants on an identity that survives its updates.</td></tr>
+    <tr><td class="nw"><code>claude-statusline</code></td><td>The status line: context, quota windows, the plan's progress.</td></tr>
+    <tr><td class="nw"><code>claude-session-start</code></td><td>SessionStart hook: at most two lines of context.</td></tr>
+    <tr><td class="nw"><code>claude-session-title</code></td><td>Give each session a content-based title, never over one you chose.</td></tr>
+    <tr><td class="nw"><code>claude-attention</code></td><td>Notification hook that rings the terminal bell.</td></tr>
+    <tr><td class="nw"><code>claude-guard</code></td><td>PreToolUse hook that refuses writes to protected paths.</td></tr>
+    <tr><td class="nw"><code>claude-bypass-allow</code></td><td>PermissionRequest hook that approves the routine prompts.</td></tr>
+    <tr><td class="nw"><code>claude-delegation-guard</code></td><td>Accountant and gate that send heavy reading to a cheaper subagent.</td></tr>
+    <tr><td class="nw"><code>claude-hold-notice</code></td><td>Stops a session whose login is on hold.</td></tr>
+    <tr><td class="nw"><code>claude-precompact</code></td><td>PreCompact hook: what a compaction summary must keep.</td></tr>
+    <tr><td class="nw"><code>claude-resume-compact</code></td><td>Resume a large session from a summary.</td></tr>
+    <tr><td class="nw"><code>claude-sudo-session</code></td><td>A session's time-boxed <code>sudo</code>, ended by the <code>claude-sudo-expire</code> job.</td></tr>
+    <tr><td class="nw"><code>claude-hive</code></td><td>Link agent memory, rules and plans into your Drive so they follow you between Macs.</td></tr>
+    <tr><td class="nw"><code>archive-conversation</code></td><td>Archive a finished session's transcript into Drive.</td></tr>
+    <tr><td class="nw"><code>archive-backfill</code></td><td>Archive the sessions that did not close cleanly.</td></tr>
+    <tr><td class="nw"><code>claude-meter-stats</code></td><td>Claude usage numbers from the Usage Meter app.</td></tr>
+  </tbody></table></div>
+
+  <h3>Codex and agy</h3>
+  <div class="tablewrap"><table class="cards"><tbody>
+    <tr><td class="nw"><code>codex-session</code></td><td>The durable Codex session for the terminal and a phone.</td></tr>
+    <tr><td class="nw"><code>agy-session</code></td><td>The durable agy session for the terminal and a phone.</td></tr>
+    <tr><td class="nw"><code>agy-session-run</code></td><td>Wraps agy so a clean exit closes its session record.</td></tr>
+    <tr><td class="nw"><code>agy-profile</code></td><td>One agy per Google account, each in a home folder of its own.</td></tr>
+    <tr><td class="nw"><code>agy-statusline</code></td><td>agy's status line.</td></tr>
+    <tr><td class="nw"><code>agy-usage-statusline</code></td><td>agy usage numbers from the Usage Meter app.</td></tr>
+  </tbody></table></div>
+
+  <h3>Fleet routing and agents</h3>
+  <div class="tablewrap"><table class="cards"><tbody>
+    <tr><td class="nw"><code>fleet</code></td><td>Routing, quota, ledger, memory, findings and shared setups; <code>fleet help</code>.</td></tr>
+    <tr><td class="nw"><code>fleet-hook</code></td><td>The entry every tool's hooks call.</td></tr>
+    <tr><td class="nw"><code>fleet-session-end</code></td><td>SessionEnd hook that keeps fleet's records current.</td></tr>
+    <tr><td class="nw"><code>agent-arm</code></td><td>Send one bounded task to another provider's model.</td></tr>
+    <tr><td class="nw"><code>fm-task</code></td><td>Small jobs on Apple's on-device model.</td></tr>
+    <tr><td class="nw"><code>model-brain</code></td><td>Pick each CLI's best available model from your ranking.</td></tr>
+    <tr><td class="nw"><code>agent-board</code></td><td>Every running agent session on this Mac in one view.</td></tr>
+    <tr><td class="nw"><code>agent-progress</code></td><td>Draw an agent's own plan as a progress bar.</td></tr>
+    <tr><td class="nw"><code>agent-worktree-lifecycle</code></td><td>Close only the worktrees an agent enrolled.</td></tr>
+    <tr><td class="nw"><code>usage-meter-stats</code></td><td>Usage numbers for every CLI from the Usage Meter app.</td></tr>
+  </tbody></table></div>
+
+  <h3>MCP servers</h3>
+  <div class="tablewrap"><table class="cards"><tbody>
+    <tr><td class="nw"><code>generate-mcp-config</code></td><td>Render <code>mcp-registry.json</code> into each client's own format.</td></tr>
+    <tr><td class="nw"><code>mcp-auth-warm</code></td><td>Report which OAuth-gated servers are signed in; never opens a browser.</td></tr>
+    <tr><td class="nw"><code>mcp-secret-launcher</code></td><td>Start a server with a credential read from the secrets file at start.</td></tr>
+    <tr><td class="nw"><code>mcp-grafana-launcher</code></td><td>Launcher for the Grafana server.</td></tr>
+    <tr><td class="nw"><code>mcp-google-photos-launcher</code></td><td>Launcher for a third-party Google Photos server.</td></tr>
+  </tbody></table></div>
+
+  <h3>Safari and screens</h3>
+  <div class="tablewrap"><table class="cards"><tbody>
+    <tr><td class="nw"><code>safari-open</code></td><td>Open URLs as tabs in the existing Safari window, never a new one.</td></tr>
+    <tr><td class="nw"><code>claude-safari-bridge</code></td><td>The loopback hub between the Claude for Safari extension and agents.</td></tr>
+    <tr><td class="nw"><code>claude-tab</code></td><td>The Safari extension's command-line client.</td></tr>
+    <tr><td class="nw"><code>agent-screen</code></td><td>A virtual screen of its own for one agent run.</td></tr>
+  </tbody></table></div>
+
+  <h3>Files, clouds and mail</h3>
+  <div class="tablewrap"><table class="cards"><tbody>
+    <tr><td class="nw"><code>filing-system</code></td><td>Reconcile a cloud root against the numbered filing layout; dry run by default.</td></tr>
+    <tr><td class="nw"><code>filing-sweep</code></td><td>Keep the filing roots tidy between switches.</td></tr>
+    <tr><td class="nw"><code>downloads-to-drive</code></td><td>Move every download into Drive's Downloads.</td></tr>
+    <tr><td class="nw"><code>downloads-sweep</code></td><td>Expire old downloads.</td></tr>
+    <tr><td class="nw"><code>drive-offload</code></td><td>Move large local files into Drive, leaving a symlink behind.</td></tr>
+    <tr><td class="nw"><code>icloud-drive-mirror</code></td><td>One-way iCloud to Drive document mirror (<code>icloudMirror</code>).</td></tr>
+    <tr><td class="nw"><code>messages-backup</code></td><td>A dated copy of Messages into this Mac's own Drive (<code>messagesBackup</code>).</td></tr>
+    <tr><td class="nw"><code>artifact-publish</code></td><td>Publish a final document into this Mac's artifacts folder.</td></tr>
+    <tr><td class="nw"><code>artifact-url</code></td><td>The shareable viewer link of a published artifact.</td></tr>
+    <tr><td class="nw"><code>artifacts-reconcile</code></td><td>Keep the artifacts folder flat and consistently named.</td></tr>
+    <tr><td class="nw"><code>html-sidecars</code></td><td>A viewer-link file beside every HTML page in your Drive.</td></tr>
+    <tr><td class="nw"><code>drive-viewer-deploy</code></td><td>Deploy the Drive HTML viewer as an Apps Script web app.</td></tr>
+    <tr><td class="nw"><code>drive-viewer-keys</code></td><td>The keys behind the viewer's signed links.</td></tr>
+    <tr><td class="nw"><code>mail-mailboxes</code></td><td>The three Inbox Zero folders on every Mail account.</td></tr>
+  </tbody></table></div>
+
+  <h3>Remote, network and devices</h3>
+  <div class="tablewrap"><table class="cards"><tbody>
+    <tr><td class="nw"><code>tmux-gui-server</code></td><td>Keep the tmux server in the login session before an SSH client attaches.</td></tr>
+    <tr><td class="nw"><code>selective-vpn</code></td><td>The per-app and per-site VPN route's command.</td></tr>
+    <tr><td class="nw"><code>ipa-install-on-mac</code></td><td>Install an iOS app package on an Apple-silicon Mac.</td></tr>
+  </tbody></table></div>
+</section>
+
+<section id="jobs">
+  <h2>Every background job</h2>
+  <div class="rule"></div>
+  <p>Each label starts with your <code>labelPrefix</code>. Scheduled agents run in a throttled background band, so the jobs a sleeping Mac missed do not swamp it at wake; resident ones stay up; daemons run as root.</p>
+  <div class="tablewrap"><table class="cards">
+    <thead><tr><th>Label</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td class="nw"><code>&lt;prefix&gt;.tmux-server</code></td><td>Resident: the tmux server in the login session.</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.audio-route</code></td><td>Resident: routes audio when the lid closes on a docked Mac.</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.usage-meter</code></td><td>Resident: the menu-bar usage meter for the agent CLIs.</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.stay-awake</code></td><td>Resident: the menu-bar keep-awake switch.</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.claude-safari-bridge</code></td><td>Resident: the Safari extension's loopback hub.</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.disk-cleanup</code></td><td>Scheduled cleanup of recreatable caches.</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.chrome-ua-update</code></td><td>Keeps the Chrome user-agent string current.</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.downloads-sweep</code></td><td>Expires old downloads.</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.mcp-auth-warm</code></td><td>Reports which MCP sign-ins have lapsed.</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.filing-sweep</code></td><td>Keeps the filing roots tidy.</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.resilience-backup</code></td><td>The weekly resilience snapshot.</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.git-wip-backup</code></td><td>The weekly snapshot of unpushed git work.</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.claude-hive</code></td><td>Keeps agent memory linked into Drive.</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.installer-refresh</code></td><td>Weekly pre-fetch of vendor apps (<code>appInstallers</code>).</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.archive-backfill</code></td><td>Daily archive of sessions that did not close cleanly (full archive mode).</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.icloud-drive-mirror</code></td><td>The daily iCloud to Drive mirror (<code>icloudMirror</code>).</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.fleet-quota</code></td><td>Collects each login's usage every ten minutes.</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.fleet-spare</code></td><td>Runs queued work for a login about to lose unused allowance.</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.fleet-inventory</code></td><td>Daily list of the models each tool offers.</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.fleet-rank</code></td><td>Daily ranking folded from the run records.</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.nix-housekeeping</code></td><td>Daemon: daily Nix store upkeep.</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.nix-lowdisk-gc</code></td><td>Daemon: collects the store when the disk runs low.</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.sysctl-net-tuning</code></td><td>Daemon: the TCP buffer settings at boot.</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.claude-sudo-expire</code></td><td>Daemon: removes an agent session's expired <code>sudo</code> grant.</td></tr>
+      <tr><td class="nw"><code>&lt;prefix&gt;.selective-vpn</code></td><td>Daemon: the selective VPN (<code>sc.selectiveVpn.enable</code>).</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="modules">
+  <h2>Every exported module</h2>
+  <div class="rule"></div>
+  <p>What another flake can import, through <code>lib.mkFleet</code> (the modules take its arguments). Each name is one file of <code>hosts/common/</code> or <code>hosts/common/home/</code>; <code>default</code> is all of them.</p>
+  <div class="cols">
+    <div class="panel fleet">
+      <h3>darwinModules</h3>
+      <ul class="names" id="darwin-modules">
+        <li><code>default</code></li><li><code>sc</code></li><li><code>mcp-registry</code></li><li><code>activation</code></li>
+        <li><code>android</code></li><li><code>defaults</code></li><li><code>finder-tree</code></li><li><code>network</code></li>
+        <li><code>nix-gc</code></li><li><code>packages</code></li><li><code>paths-env</code></li><li><code>remote-shell</code></li>
+        <li><code>safari</code></li><li><code>selective-vpn</code></li><li><code>shell</code></li><li><code>sudo</code></li>
+        <li><code>tailscale</code></li><li><code>cache</code></li>
+      </ul>
+    </div>
+    <div class="panel fleet">
+      <h3>homeModules</h3>
+      <ul class="names" id="home-modules">
+        <li><code>default</code></li><li><code>activation</code></li><li><code>agy</code></li><li><code>claude</code></li>
+        <li><code>claude-dev</code></li><li><code>codex</code></li><li><code>finder</code></li><li><code>fleet</code></li>
+        <li><code>git</code></li><li><code>mail</code></li><li><code>nix-conf</code></li><li><code>remote-shell</code></li>
+        <li><code>scripts</code></li><li><code>services</code></li><li><code>shell</code></li><li><code>ssh</code></li>
+        <li><code>terminal</code></li><li><code>window-shortcuts</code></li>
+      </ul>
+    </div>
+  </div>
+  <p class="note">Other flake outputs: <code>lib.mkFleet</code>, <code>templates.default</code> (the starter), <code>apps.darwin-rebuild</code> (the nix-darwin revision the lock pins), <code>packages.bootstrap</code>, <code>checks</code> (<code>lint</code>, <code>public-tree</code>, <code>bootstrap-block</code>, <code>mcp-registry</code>, <code>local-bin-libs</code> and one per host), <code>formatter</code> and a <code>devShell</code>.</p>
+</section>
+</div><!-- /reference -->
+
+<!-- ============================ CONTRIBUTE ============================ -->
+<div class="tp" id="pn-contribute" role="tabpanel" data-tab="contribute" aria-labelledby="tb-contribute" tabindex="-1" hidden>
+
+<section id="contributing">
+  <h2>Contributing</h2>
+  <div class="rule"></div>
+  <p class="lede">The bar for a change is that it keeps working on real Macs: prove it, keep it small, and keep it free of anything personal. Open an issue first for anything beyond a typo.</p>
+  <div class="rows">
+    <div class="what"><span class="k">One issue, one branch, one pull request.</span> Keep the diff to the task; refactors and drive-by cleanups are their own pull requests. Comments record why a decision was made and what was measured; keep them true.</div>
+    <div class="use"><a href="https://github.com/ayush5harma/fleet/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a></div>
+    <div class="what"><span class="k">Tests first where there is logic.</span> Each folder under <code>test/</code> is one area's offline suite with a <code>run-all.sh</code>; tests run against scratch directories and stub tools, never your real home, launchd, keychain or <code>/Applications</code>, and never spell a real host or account.</div>
+    <div class="use"><code>bash test/&lt;area&gt;/run-all.sh</code></div>
+    <div class="what"><span class="k">Prove it by effect.</span> Build the host, and when you can, switch a Mac you can afford to and look at the result. Say in the pull request what you verified and what you could not.</div>
+    <div class="use"><code>nix build --no-link .#darwinConfigurations.&lt;host&gt;.system</code></div>
+    <div class="what"><span class="k">No secrets, no personal details.</span> A value that differs between people belongs in <code>owner.nix</code>, <code>registry.nix</code> or a host folder; a behaviour that differs between Macs is a toggle, never a test of a hostname.</div>
+    <div class="use">No emoji in code, comments, documentation or commits.</div>
+  </div>
+  <div class="codecard"><h4>The checks</h4><pre><code>nix flake check --no-build
+nix build --no-link .#checks.aarch64-darwin.lint            <span class="c"># statix, deadnix, shellcheck</span>
+nix build --no-link .#checks.aarch64-darwin.mcp-registry
+nix build --no-link .#checks.aarch64-darwin.bootstrap-block
+nix build --no-link .#checks.aarch64-darwin.local-bin-libs
+bash test/public-page/run-all.sh                            <span class="c"># this page covers the tree</span></code></pre></div>
+  <p class="note">Issue and pull request numbers in code comments (for example "issue #301") refer to the private repository fleet is developed in, not to the public tracker.</p>
+</section>
+
+<section id="security">
+  <h2>Security and licence</h2>
+  <div class="rule"></div>
+  <div class="cols">
+    <div class="panel warn">
+      <h3>Reporting a vulnerability</h3>
+      <p>Privately, through GitHub's private vulnerability reporting on <a href="https://github.com/ayush5harma/fleet/security/advisories/new">ayush5harma/fleet</a>, never in a public issue. In scope: the activation scripts (they run as root), the secrets pipeline, the installers, generated agent settings and MCP configuration, and the remote-shell hardening. Only the latest commit on <code>main</code> is supported.</p>
+      <p><a href="https://github.com/ayush5harma/fleet/blob/main/SECURITY.md">SECURITY.md</a></p>
+    </div>
+    <div class="panel ok">
+      <h3>Licence</h3>
+      <p>MIT. Contributions are licensed under the same terms. The skill packs and side projects fleet pulls in as inputs keep their own licences.</p>
+      <p><a href="https://github.com/ayush5harma/fleet/blob/main/LICENSE">LICENSE</a></p>
+    </div>
+  </div>
+</section>
+</div><!-- /contribute -->
+</main>
+
+<footer>
+  <span>fleet &middot; github.com/ayush5harma/fleet</span>
+  <span>where this page and the code disagree, the code wins</span>
+  <span>the feature and app tables are generated by <span class="mono">scripts/public-page-build.sh</span></span>
+</footer>
+
+</div>
+<script>
+(function () {
+  /* The tab bar. Real buttons, arrow-key navigation, and the active tab in
+     the URL hash so every #anchor still opens the right tab. */
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
+  var panels = Array.prototype.slice.call(document.querySelectorAll('[role="tabpanel"]'));
+  if (!tabs.length || !panels.length) return;
+
+  var byName = {};
+  panels.forEach(function (p) { byName[p.getAttribute("data-tab")] = p; });
+
+  function keepVisible(btn) {
+    var rail = btn.parentNode;
+    if (!rail || typeof rail.scrollLeft !== "number") return;
+    var left = btn.offsetLeft, right = left + btn.offsetWidth;
+    if (left < rail.scrollLeft || right > rail.scrollLeft + rail.clientWidth) {
+      rail.scrollLeft = Math.max(0, left - 16);
+    }
+  }
+
+  function show(name, focusTab) {
+    if (!byName[name]) return false;
+    tabs.forEach(function (t) {
+      var on = t.getAttribute("data-tab") === name;
+      t.setAttribute("aria-selected", on ? "true" : "false");
+      t.tabIndex = on ? 0 : -1;
+      if (on) { keepVisible(t); if (focusTab) t.focus(); }
+    });
+    panels.forEach(function (p) {
+      var on = p.getAttribute("data-tab") === name;
+      if (on) { p.classList.add("on"); p.removeAttribute("hidden"); }
+      else { p.classList.remove("on"); p.setAttribute("hidden", ""); }
+    });
+    return true;
+  }
+
+  function panelOf(el) {
+    while (el && el !== document.body) {
+      if (el.getAttribute && el.getAttribute("role") === "tabpanel") return el;
+      el = el.parentNode;
+    }
+    return null;
+  }
+
+  function setHash(h) {
+    if (window.history && history.replaceState) history.replaceState(null, "", h);
+  }
+
+  function openAnchor(id, push) {
+    /* A tab's own name wins: #cache opens the Cache tab at its top. */
+    if (byName[id]) {
+      show(id);
+      if (push) setHash("#" + id);
+      window.scrollTo(0, 0);
+      return true;
+    }
+    var target = document.getElementById(id);
+    var panel = target && panelOf(target);
+    if (!panel) return false;
+    show(panel.getAttribute("data-tab"));
+    if (push) setHash("#" + id);
+    /* The panel has only just been given layout, so scroll on the next turn. */
+    setTimeout(function () {
+      try { target.scrollIntoView({ block: "start" }); }
+      catch (e) { target.scrollIntoView(); }
+    }, 0);
+    return true;
+  }
+
+  tabs.forEach(function (t) {
+    t.addEventListener("click", function () {
+      var name = t.getAttribute("data-tab");
+      show(name);
+      setHash("#" + name);
+      window.scrollTo(0, 0);
+    });
+    t.addEventListener("keydown", function (e) {
+      var i = tabs.indexOf(t), j = null;
+      if (e.key === "ArrowRight" || e.key === "Right") j = (i + 1) % tabs.length;
+      else if (e.key === "ArrowLeft" || e.key === "Left") j = (i - 1 + tabs.length) % tabs.length;
+      else if (e.key === "Home") j = 0;
+      else if (e.key === "End") j = tabs.length - 1;
+      if (j === null) return;
+      e.preventDefault();
+      var name = tabs[j].getAttribute("data-tab");
+      show(name, true);
+      setHash("#" + name);
+      window.scrollTo(0, 0);
+    });
+  });
+
+  /* A link to an anchor in another tab switches to it first, then scrolls. */
+  document.addEventListener("click", function (e) {
+    var a = e.target;
+    while (a && a !== document.body && a.tagName !== "A") a = a.parentNode;
+    if (!a || a.tagName !== "A") return;
+    var href = a.getAttribute("href") || "";
+    if (href.charAt(0) !== "#" || href.length < 2) return;
+    var id = href.slice(1);
+    var target = document.getElementById(id);
+    var panel = target && panelOf(target);
+    if (!byName[id] && !panel) return;
+    if (!byName[id] && panel && !panel.hasAttribute("hidden")) return;  /* same tab: let the browser scroll */
+    e.preventDefault();
+    openAnchor(id, true);
+  });
+
+  window.addEventListener("hashchange", function () {
+    var id = (location.hash || "").replace(/^#/, "");
+    if (!id || !openAnchor(id, false)) show("home");
+  });
+
+  var initial = (location.hash || "").replace(/^#/, "");
+  if (!initial || !openAnchor(initial, false)) show("home");
+})();
+</script>
+</body>
+</html>

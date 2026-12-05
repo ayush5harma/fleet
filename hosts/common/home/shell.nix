@@ -15,8 +15,13 @@
   # always meant.
   fleetOn = osConfig.sc.fleet.enable;
 
+  # sc.features.claudeRouter: the aliases that put claude-launch in front of
+  # the `claude` binary. Off, `claude` is Anthropic's own command, unwrapped.
+  routerOn = osConfig.sc.features.claudeCode && osConfig.sc.features.claudeRouter;
+  routerAliases = [ "claude" "claude-personal" "claude-extended" "claude-remote" "claude-headless" ];
+
   # ── Shell aliases ───────────────────────────────────────────────────────────
-  shellAliases = {
+  shellAliases = lib.filterAttrs (name: _: routerOn || !(lib.elem name routerAliases)) ({
     # Nix lifecycle. `nix-switch` is a deployed script (scripts/nix-switch.sh,
     # 2026-09-07): flake update + Determinate Nix upgrade, build as the user,
     # the /etc preflight and the switch as root (one password, or the macOS
@@ -158,7 +163,7 @@
     cd-hive          = "cd \"${hive}\"";
     # Jump straight to the nix-darwin flake repo (~/Github/system-config)
     cd-system-config = "cd \"${systemRepo}\"";
-  } // claudeLoginAliases // agyAliases;
+  } // claudeLoginAliases // agyAliases);
   # The Claude identities: `claude` lets the router pick the login, and
   # `claude-personal` / `claude-extended` name one. With the fleet feature off
   # they are the two aliases that existed before it (no claude-personal then).

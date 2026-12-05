@@ -26,12 +26,26 @@
 # The privileged script AND the prompt are passed as ARGUMENTS, never
 # interpolated into the AppleScript source: that is the one shape in which no
 # part of them can be read as AppleScript, and it is the same lesson as
-# `secrets.env.age is data, never code`. The script's text is built here, from
-# `id -un` alone -- the model's command never reaches it -- so there is no
-# path from a tool call into a root shell. macOS shows its own authentication
-# panel; the password is typed into that panel and is never seen, passed or
-# stored by any part of this. The prompt says who is asking and for what,
-# because an unexplained administrator dialog is one a person clicks through.
+# `secrets.env.age is data, never code`. The macOS administrator dialog runs a
+# shell COMMAND STRING, so the AppleScript quotes each argument with its own
+# `quoted form of` and runs `/bin/bash -c <script> <args...>`: the script's
+# text is one fixed constant, and every variable value (the grant path, the
+# user, the TTL) reaches it as a positional parameter, i.e. as data. Round-3
+# security review H4: before, the grant path came from $CLAUDE_SUDO_GRANT --
+# an environment variable a project's .claude/settings.json `env` can set -- and
+# was spliced inside double quotes into that script, so a value carrying `"`
+# was shell injection as root, and any value moved a root-owned 0440 file over
+# an arbitrary path. Now the root half ALWAYS writes the one fixed path
+# below: CLAUDE_SUDO_GRANT is honoured only by the test suite (it also needs
+# CLAUDE_SUDO_TEST=1 and a stubbed CLAUDE_SUDO_SUDO, so it can never be paired
+# with real root) and only on the user side, and the root script re-checks
+# its own arguments (path `^/etc/sudoers.d/[A-Za-z0-9][A-Za-z0-9_-]*$`, no dot
+# because sudo ignores such files, a plain user name, a numeric TTL of at most
+# an hour) and refuses with exit 2 before creating anything. No part of the
+# model's command reaches it either. macOS shows its own authentication panel;
+# the password is typed into that panel and is never seen, passed or stored by
+# any part of this. The prompt says who is asking and for what, because an
+# unexplained administrator dialog is one a person clicks through.
 #
 # WHAT THE GRANT IS. /etc/sudoers.d/zz-claude-session, 0440 root:wheel,
 # holding one line: `<user> ALL=(ALL) NOTAFTER=<deadline>Z NOPASSWD: ALL`. Say
@@ -41,6 +55,17 @@
 # NOT what `nix-switch --gui-auth` installs (that one grants a single command
 # line and revokes itself on its first use, and stays the right shape for an
 # unattended root block).
+#
+# THE CAP IS ONE HOUR (round-3 review H4; it was 12). The grant is for whoever
+# runs as this user, so its length is the exposure: a prompt-injected `sudo`
+# in an unattended session only has to put the dialog in front of a person
+# once, and what that click buys should be short. An hour covers a switch or
+# a repair; a longer job asks once more. The dialog says all of this in so
+# many words (see PROMPT), including what it does NOT do: /clear and resume
+# leave the grant standing, because another session may be using it (see
+# "--end IS NOT EVERY SessionEnd" below), so the honest claim is "ends after
+# the cap, or when a session exits", never "removed at session end". The
+# TTL can only be shortened from the environment, never lengthened.
 #
 # THE CAP IS IN THE RULE, AND SUDO ENFORCES IT (2026-10-21, review F15). The
 # root script stamps the rule with sudoers' own NOTAFTER, install time plus
@@ -120,20 +145,47 @@ _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BAS
 . "$_LIBDIR/proc.sh"
 
 LOG="${CLAUDE_SUDO_LOG:-$HOME/.cache/system-config/claude-sudo-session.log}"
-GRANT="${CLAUDE_SUDO_GRANT:-/etc/sudoers.d/zz-claude-session}"
 STATE="${CLAUDE_SUDO_STATE:-$HOME/.cache/system-config/claude-sudo-session}"
-TTL="${CLAUDE_SUDO_TTL:-43200}"           # 12 h, the cap on the grant
-# The TTL is spelled into the script root runs, so it must be a plain number,
-# and it is never more than the 12 h the dialog promises (claude-sudo-expire
-# enforces the same cap on the file whatever this wrote).
-case "$TTL" in ''|*[!0-9]*) TTL=43200 ;; esac
-[ "$TTL" -le 43200 ] 2>/dev/null || TTL=43200   # an overflowing digit string fails the test: capped too
+MAX_TTL=3600                              # 1 h, the cap on the grant (H4); claude-sudo-expire enforces the same
+TTL="${CLAUDE_SUDO_TTL:-$MAX_TTL}"
+# The TTL is handed to the root script as an argument and is re-checked there,
+# but it is made a plain number at most MAX_TTL here too, so a bad value from
+# the environment becomes the cap instead of a refused grant.
+case "$TTL" in ''|*[!0-9]*) TTL=$MAX_TTL ;; esac
+[ "$TTL" -le "$MAX_TTL" ] 2>/dev/null || TTL=$MAX_TTL   # an overflowing digit string fails the test: capped too
+[ "$TTL" -ge 1 ] || TTL=$MAX_TTL
 DIALOG_BOUND="${CLAUDE_SUDO_DIALOG_BOUND:-120}"
 # Overridable so the offline suite can drive the paths that would otherwise
 # need a real dialog and real root; both default to the system binaries.
 SUDO="${CLAUDE_SUDO_SUDO:-/usr/bin/sudo}"
 OSASCRIPT="${CLAUDE_SUDO_OSASCRIPT:-/usr/bin/osascript}"
-PROMPT="Claude Code: passwordless sudo on this Mac for 12 hours (removed at session end)"
+
+# The path root writes is a constant. CLAUDE_SUDO_GRANT moves only the paths
+# THIS (unprivileged) half looks at, and only for the offline suite: it takes
+# CLAUDE_SUDO_TEST=1 and a stubbed CLAUDE_SUDO_SUDO, so no environment a
+# project can set pairs a different path with the real `sudo -n rm` (H4). The
+# value root is handed (ROOT_GRANT) never follows the override at all.
+ROOT_GRANT=/etc/sudoers.d/zz-claude-session
+GRANT="$ROOT_GRANT"
+GRANT_IGNORED=0   # logged once the print-only modes are past, so they write nothing
+if [ -n "${CLAUDE_SUDO_GRANT:-}" ] && [ "$CLAUDE_SUDO_GRANT" != "$ROOT_GRANT" ]; then
+  if [ "${CLAUDE_SUDO_TEST:-}" = 1 ] && [ -n "${CLAUDE_SUDO_SUDO:-}" ]; then
+    GRANT="$CLAUDE_SUDO_GRANT"
+  else
+    GRANT_IGNORED=1
+  fi
+fi
+
+# ttl_words <seconds>: the dialog's own words for the TTL.
+ttl_words() {
+  if [ "$1" -eq 3600 ]; then echo "1 hour"
+  else echo "$(( ($1 + 59) / 60 )) minutes"; fi
+}
+# The dialog is the only thing between a person and `NOPASSWD: ALL`, so it says
+# what the rule covers and how it ends, truthfully (H4): every program the
+# user runs, not only Claude; the TTL; and that /clear and resume do NOT end
+# it (they leave the grant for the sessions still using it).
+PROMPT="Claude Code wants passwordless sudo for every program you run on this Mac, not only Claude, for $(ttl_words "$TTL"). It ends by itself after that, or when a Claude session exits; /clear and resume do not end it."
 
 # needs_sudo <command>: true when the command really runs sudo, rather than
 # merely mentioning it. The command is cut at the shell separators (newline,
@@ -173,28 +225,63 @@ needs_sudo() {
         END { exit(found ? 0 : 1) }'
 }
 
-# The script root runs. Built here, from this user and the numeric TTL alone;
-# nothing from the tool call reaches it. `command -v` is not used: root's PATH
-# is not ours. The deadline is taken when root runs it, so the dialog's wait
-# does not shorten the grant -- see THE CAP above.
+# The script root runs: ONE FIXED TEXT, a quoted heredoc with nothing expanded
+# into it. Its three variable inputs -- the grant path, the user and the TTL --
+# arrive as $1 $2 $3 (see grant_argv and APPLESCRIPT) and are re-validated here,
+# in root's own shell, because this is the last place they can be stopped;
+# every refusal is exit 2 and happens before anything is created. `command -v`
+# is not used: root's PATH is not ours. The deadline is taken when root runs
+# it, so the dialog's wait does not shorten the grant -- see THE CAP above.
+# The path pattern has no dot in the name (sudo ignores such files, so a grant
+# under one would be silently inert) and no `..`; `[[ =~ ]]` is whole-string,
+# so a newline cannot smuggle a second line past the anchors the way grep would.
 grant_script() {
-  local u; u="$(id -un)"
-  cat <<SCRIPT
+  cat <<'SCRIPT'
 set -e
-d=\$(/bin/date -u -v+${TTL}S +%Y%m%d%H%M%SZ)
-t=\$(/usr/bin/mktemp "$(dirname "$GRANT")/.$(basename "$GRANT").XXXXXX")
-printf '%s ALL=(ALL) NOTAFTER=%s NOPASSWD: ALL\n' '$u' "\$d" > "\$t"
-/bin/chmod 0440 "\$t"
-/usr/sbin/chown root:wheel "\$t"
-if /usr/sbin/visudo -c -f "\$t" >/dev/null 2>&1; then
-  /bin/mv "\$t" "$GRANT"
+[ "$#" -eq 3 ] || exit 2
+grant=$1; user=$2; ttl=$3
+re_grant='^/etc/sudoers\.d/[A-Za-z0-9][A-Za-z0-9_-]*$'
+re_user='^[A-Za-z0-9_][A-Za-z0-9._-]*$'
+re_ttl='^[0-9]{1,4}$'
+[[ $grant =~ $re_grant ]] || exit 2
+[[ $user =~ $re_user ]] || exit 2
+[[ $ttl =~ $re_ttl ]] || exit 2
+[ "$ttl" -ge 1 ] && [ "$ttl" -le 3600 ] || exit 2
+d=$(/bin/date -u -v+"${ttl}"S +%Y%m%d%H%M%SZ)
+t=$(/usr/bin/mktemp "$(dirname "$grant")/.$(basename "$grant").XXXXXX")
+printf '%s ALL=(ALL) NOTAFTER=%s NOPASSWD: ALL\n' "$user" "$d" > "$t"
+/bin/chmod 0440 "$t"
+/usr/sbin/chown root:wheel "$t"
+if /usr/sbin/visudo -c -f "$t" >/dev/null 2>&1; then
+  /bin/mv "$t" "$grant"
 else
-  /bin/rm -f "\$t"
+  /bin/rm -f "$t"
   exit 1
 fi
 exit 0
 SCRIPT
 }
+
+# The data root's script is handed, one argument each: $0 (a label), the grant
+# path (always the constant), this user, the TTL. A user name that is not a
+# plain word is not given a dialog at all: the root script would refuse it.
+USER_NAME="$(id -un)"
+grant_argv() { printf '%s\n' claude-sudo-grant "$ROOT_GRANT" "$USER_NAME" "$TTL"; }
+
+# The AppleScript, one line per -e. The administrator dialog runs a shell
+# command STRING, so each argument is quoted with AppleScript's own `quoted
+# form of` and appended to `/bin/bash -c <script>`; nothing from `argv` is ever
+# part of the AppleScript's source or of an unquoted shell word. Items 1 and 2
+# are the script and the prompt; items 3 and up are the script's $0, $1, ....
+APPLESCRIPT=(
+  'on run argv'
+  'set cmd to "/bin/bash -c " & quoted form of (item 1 of argv)'
+  'repeat with i from 3 to (count of argv)'
+  'set cmd to cmd & " " & quoted form of (item i of argv)'
+  'end repeat'
+  'do shell script cmd with prompt (item 2 of argv) with administrator privileges'
+  'end run'
+)
 
 # expire_grant: a grant older than TTL, whoever installed it and whatever is
 # running. Called first thing on BOTH paths. The mtime is the install time
@@ -222,6 +309,9 @@ expire_grant() {
 # proves nothing. Neither mode reads stdin, touches sudo or raises a dialog.
 if [ "${1:-}" = "--needs-sudo" ]; then needs_sudo "${2:-}"; exit $?; fi
 if [ "${1:-}" = "--print-grant-script" ]; then grant_script; exit 0; fi
+if [ "${1:-}" = "--print-grant-argv" ]; then grant_argv; exit 0; fi
+if [ "${1:-}" = "--print-applescript" ]; then printf '%s\n' "${APPLESCRIPT[@]}"; exit 0; fi
+[ "$GRANT_IGNORED" -eq 0 ] || log_quiet "ignoring CLAUDE_SUDO_GRANT: the grant path is fixed at $ROOT_GRANT"
 
 # --end: the SessionEnd half. The grant itself is what makes removing it
 # possible without a second dialog, so this is a plain `sudo -n`; with no
@@ -271,17 +361,23 @@ trap 'single_flight_release "$lock"' EXIT
 # Re-check inside the lock: the run we waited behind may have installed it.
 "$SUDO" -n true 2>/dev/null && exit 0
 
+case "$USER_NAME" in
+  ''|*[!A-Za-z0-9._-]*|[.-]*)
+    log_quiet "no dialog: this user name is not one the root script accepts"
+    exit 0 ;;
+esac
+
 log_quiet "raising the administrator dialog (session $session)"
-run_bounded "$DIALOG_BOUND" "$OSASCRIPT" \
-  -e 'on run argv' \
-  -e 'do shell script (item 1 of argv) with prompt (item 2 of argv) with administrator privileges' \
-  -e 'end run' "$(grant_script)" "$PROMPT" || true
+as_args=(); for _l in "${APPLESCRIPT[@]}"; do as_args+=(-e "$_l"); done
+grant_args=(); while IFS= read -r _a; do grant_args+=("$_a"); done < <(grant_argv)
+run_bounded "$DIALOG_BOUND" "$OSASCRIPT" "${as_args[@]}" \
+  "$(grant_script)" "$PROMPT" "${grant_args[@]}" || true
 
 # The FILE is the verdict, never run_bounded's status: the bound kills the
 # process group, so a dialog answered in its last moments installs the grant
 # and is killed anyway.
 if "$SUDO" -n true 2>/dev/null; then
-  log_quiet "grant installed at $GRANT (sudo honours it for ${TTL}s, to its NOTAFTER; removed at session end)"
+  log_quiet "grant installed at $GRANT (sudo honours it for ${TTL}s, to its NOTAFTER; removed when a session exits, not on /clear or resume)"
   exit 0
 fi
 

@@ -74,6 +74,13 @@ src_build() {
 # every SC_* value is a DEFAULT, so an operator export still wins.
 sc_load_paths
 
+# sc.features.toolsUpdate off: nothing is installed outside Nix, from any
+# caller (the switch's activation entry and nix-switch alike).
+if sc_feature_off toolsUpdate; then
+  echo "tools-update: off (sc.features.toolsUpdate) -- nothing installed outside Nix"
+  exit 0
+fi
+
 # Home Manager's activation PATH is store-only; seed the Nix profile
 # locations (and the system tail, for curl/tar/codesign/pkgutil/xcrun) so the
 # tools below all resolve.
@@ -87,65 +94,94 @@ sc_seed_path
 # that inside a redirect chain. Every call below passes 900s (this script's own
 # transfers are far smaller than an Xcode xip, fetch-installers.sh's 1800s).
 
-# Run an already-downloaded installer script unattended; any extra args after the
-# script path are forwarded to it.
-# These install.sh scripts run setup steps like `claude install`, which open /dev/tty for interactive setup. During `darwin-rebuild
-# switch` the controlling terminal is attached, so that prompt would block the
-# whole activation. Detach from the TTY (setsid, when present) and feed it EOF
-# (</dev/null) so it runs non-interactively.
-run_installer_file() {
-  local name=$1 script=$2
-  shift 2
-  # Record the installer's own exit status too, not just the download's —
-  # otherwise a half-installed tool still returns 0 here and activation stamps
-  # the 24h cache, suppressing the retry for a full day. (setsid may fork, in
-  # which case the status is only "it started"; that is still strictly more
-  # signal than discarding it.)
-  if command -v setsid >/dev/null 2>&1; then
-    setsid bash "$script" "$@" </dev/null || { echo "  $name installer exited non-zero"; fail=1; return 1; }
-  else
-    bash "$script" "$@" </dev/null || { echo "  $name installer exited non-zero"; fail=1; return 1; }
-  fi
-}
-
-# Download an installer script and run it. Skip cleanly on a failed download
-# instead of piping an empty file into bash.
-run_installer() {
-  local name=$1 url=$2 tmp
-  shift 2
-  tmp=$(mktemp)
-  if ! curl_retry 900 "$url" -o "$tmp"; then
-    echo "  Failed to download $name installer — skipping"
-    fail=1
-    rm -f "$tmp"
-    return 1
-  fi
-  run_installer_file "$name" "$tmp" "$@"
-  rm -f "$tmp"
-}
-
 # ── Claude Code ──────────────────────────────────────────────────────────────
 # claude.ai/install.sh downloads and re-installs the newest build on EVERY
 # run -- 30.9 s of a 62.8 s run with nothing to do (the personal Mac, 2026-09-21) -- and a current install gains nothing from it. So
 # ask the release endpoint install.sh itself reads, for the channel `claude
-# install` follows (autoUpdatesChannel, default "latest"), and run the
-# installer only when it names another version than `claude --version`.
-# Every doubt runs it -- no claude yet, the endpoint unreachable, an answer
-# that is not a version (an HTML error page) -- so the guard can only skip
-# work, never an install that was needed (review finding F10, issue #200).
-# The installer itself verifies the binary's sha256 against the release
-# manifest, so the skip costs no integrity check either.
+# install` follows (autoUpdatesChannel, default "latest"), and install only
+# when it names another version than `claude --version` (review finding F10,
+# issue #200).
+#
+# NO DOWNLOADED SCRIPT RUNS (security review r3, M1, 2026-12-05). Until then
+# the block fetched claude.ai/install.sh on every update and ran it: whatever
+# that URL served ran as the user, checked by nothing. claude_install_verified
+# does that script's steps itself and adds the check that authenticates:
+# the binary for this platform must match the release manifest's sha256 AND
+# satisfy an Apple-anchored code requirement naming Anthropic's Developer ID
+# team (Q6L2SF6YDW) and the identifier com.anthropic.claude-code, both read
+# off the installed binary that day, before it runs `claude install` (the
+# launcher and shell setup that ends install.sh). The manifest comes from the
+# same host as the binary, so the hash alone proves only an intact download;
+# the signature is what a rewritten host could not forge. Anthropic also
+# publishes manifest.json.sig, a GPG signature whose key this fleet does not
+# pin, so it is not used. One consequence is deliberate: with the endpoint
+# unreachable, or answering something that is not a version, there is nothing
+# to verify, so the block warns and installs nothing (it used to run the
+# script anyway).
+# sc.features.claudeCode off: neither the install nor its TCC identity.
+if sc_feature_off claudeCode; then
+  echo "Claude Code: off (sc.features.claudeCode) — install and TCC identity skipped"
+else
 CLAUDE_RELEASES="${CLAUDE_RELEASES:-https://downloads.claude.ai/claude-code-releases}"
+CLAUDE_TEAM_ID="Q6L2SF6YDW"
+CLAUDE_CODESIGN="${CLAUDE_CODESIGN:-/usr/bin/codesign}"
+claude_install_verified() {   # claude_install_verified <version>
+  local v="$1" plat d want got rc=0
+  case "$(uname -m)" in
+    arm64) plat=darwin-arm64 ;;
+    x86_64) plat=darwin-x64
+            # A Rosetta shell on Apple silicon still gets the native build, as install.sh does.
+            [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ] && plat=darwin-arm64 ;;
+    *) echo "  Claude Code: no build for $(uname -m) — skipping"; fail=1; return 1 ;;
+  esac
+  d=$(mktemp -d) || { fail=1; return 1; }
+  if ! curl_retry 900 "$CLAUDE_RELEASES/$v/manifest.json" -o "$d/manifest.json"; then
+    echo "  Claude Code: could not fetch the $v manifest — skipping"; rm -rf "$d"; fail=1; return 1
+  fi
+  want=$(jq -r --arg p "$plat" '.platforms[$p].checksum // empty' "$d/manifest.json" 2>/dev/null)
+  if ! [[ "$want" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "  Claude Code: the $v manifest names no sha256 for $plat — not installed"; rm -rf "$d"; fail=1; return 1
+  fi
+  if ! curl_retry 900 "$CLAUDE_RELEASES/$v/$plat/claude" -o "$d/claude"; then
+    echo "  Claude Code: could not download $v — skipping"; rm -rf "$d"; fail=1; return 1
+  fi
+  got=$(/usr/bin/shasum -a 256 "$d/claude" 2>/dev/null | cut -d' ' -f1)
+  if [ "$got" != "$want" ]; then
+    echo "  Claude Code $v: the download does not match the manifest's sha256 — not installed"; rm -rf "$d"; fail=1; return 1
+  fi
+  if ! "$CLAUDE_CODESIGN" --verify --strict \
+       -R="anchor apple generic and identifier \"com.anthropic.claude-code\" and certificate leaf[subject.OU] = \"$CLAUDE_TEAM_ID\"" \
+       "$d/claude" >/dev/null 2>&1; then
+    echo "  Claude Code $v: not signed by Anthropic's Developer ID ($CLAUDE_TEAM_ID) — not installed"; rm -rf "$d"; fail=1; return 1
+  fi
+  chmod +x "$d/claude"
+  # `claude install` opens /dev/tty for interactive setup, and during a switch
+  # the controlling terminal is attached: detach (setsid, when present) and
+  # feed it EOF so it runs unattended. Its exit status is the step's, or a
+  # half-installed tool would read as done.
+  if command -v setsid >/dev/null 2>&1; then
+    (cd "$d" && setsid "$d/claude" install </dev/null) || rc=$?
+  else
+    (cd "$d" && "$d/claude" install </dev/null) || rc=$?
+  fi
+  rm -rf "$d"
+  [ "$rc" -eq 0 ] || { echo "  Claude Code installer exited non-zero"; fail=1; return 1; }
+  echo "  Claude Code $v installed (sha256 and Developer ID $CLAUDE_TEAM_ID verified)"
+}
 claude_channel="$(jq -r '.autoUpdatesChannel // "latest"' "$HOME/.claude/settings.json" 2>/dev/null || true)"
 case "$claude_channel" in stable|latest) ;; *) claude_channel=latest ;; esac
 claude_want="$(curl -fsS --max-time 10 "$CLAUDE_RELEASES/$claude_channel" 2>/dev/null | tr -d '[:space:]')"
-case "$claude_want" in [0-9]*.[0-9]*.[0-9]*) ;; *) claude_want="" ;; esac
+# The answer becomes a URL path below: a version and nothing else.
+[[ "$claude_want" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]] || claude_want=""
 claude_have="$(claude --version 2>/dev/null | awk 'NR == 1 { print $1 }')"
 if [ -n "$claude_want" ] && [ "$claude_have" = "$claude_want" ]; then
   echo "Claude Code $claude_have is the current $claude_channel release — installer skipped"
+elif [ -z "$claude_want" ]; then
+  echo "  WARNING: the Claude Code release endpoint gave no version — nothing to verify, so nothing installed (${claude_have:-not installed} kept)"
+  fail=1
 else
-  echo "Updating Claude Code (${claude_have:-not installed} -> ${claude_want:-the newest release})..."
-  run_installer "Claude Code" https://claude.ai/install.sh
+  echo "Updating Claude Code (${claude_have:-not installed} -> $claude_want)..."
+  claude_install_verified "$claude_want"
 fi
 unset claude_channel claude_want claude_have
 
@@ -164,6 +200,7 @@ if [ -z "$_CT" ]; then
 else
   bash "$_CT" refresh || true
 fi
+fi
 
 # ── claude-rs, retired 2026-11-30: one-time removal of what it left ─────────
 # The owner went back to stock Claude Code on both Macs (a benchmark against
@@ -177,7 +214,9 @@ fi
 # gone. Held while a claude-rs process runs, because its bridge still reads
 # files under its install root. Silent once nothing is left; drop the block
 # once both Macs have run it.
-if pgrep -x claude-rs >/dev/null 2>&1; then
+if sc_feature_off migrations; then
+  :
+elif pgrep -x claude-rs >/dev/null 2>&1; then
   echo "==> claude-rs retired: a claude-rs session is still running; its files go at the next run"
 else
   cr_removed=()
@@ -506,7 +545,7 @@ fi
 # together (scripts/lib/parallel.sh): 123 s in series on the 22 Oct switch
 # that updated them (toolbox 7, gcloud 48, AWS 49, and a 19 s block since
 # removed), the slowest of them together. A block's `fail=1` lands on its function's
-# `local fail` (run_installer_file's too, by dynamic scope) and is its status.
+# `local fail` and is its status.
 _tu_toolbox() {
 local fail=0
 # The genai-toolbox repo was renamed to googleapis/mcp-toolbox; the GitHub API
@@ -615,16 +654,44 @@ elif [ -x "$GCLOUD_DIR/bin/gcloud" ] \
   # (or the channel could not be read, so there is nothing to compare).
   :
 else
+  # Security review r3, M1 (2026-12-05): Google publishes no checksum or
+  # signature for the bundle tarball (no .sha256 beside it, none in
+  # components-2.json, which hashes only the per-component archives that
+  # `components update` above already checks), so HTTPS from dl.google.com is
+  # the only authentication this install has, and that is stated rather than
+  # hidden. What can be made safe is the extraction: the versioned tarball of
+  # the release compared above (not the moving unversioned link, so what is
+  # installed is what was compared), every member checked to stay under
+  # google-cloud-sdk/, unpacked into a scratch directory beside the old tree,
+  # and swapped in only once it holds a gcloud -- the old install was deleted
+  # first until then, so a bad download left no gcloud at all.
+  GURL="https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-cli-darwin-arm.tar.gz"
+  [[ "$gcloud_latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+    && GURL="https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-cli-$gcloud_latest-darwin-arm.tar.gz"
   GTMP=$(mktemp)
-  if download_parallel 900 "https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-cli-darwin-arm.tar.gz" "$GTMP"; then
-    rm -rf "$GCLOUD_DIR"
-    tar -xzf "$GTMP" -C "$HOME"
-    CLOUDSDK_CORE_DISABLE_PROMPTS=1 "$GCLOUD_DIR/install.sh" --quiet \
-      --usage-reporting=false --path-update=false --command-completion=false </dev/null || fail=1
-  else
+  GNEW="$HOME/.google-cloud-sdk.new.$$"
+  rm -rf "$GNEW"
+  if ! download_parallel 900 "$GURL" "$GTMP"; then
     echo "  Failed to download Google Cloud SDK — skipping"; fail=1
+  elif tar -tzf "$GTMP" 2>/dev/null | grep -Ev '^google-cloud-sdk(/|$)' | grep -q . \
+       || tar -tzf "$GTMP" 2>/dev/null | grep -Eq '(^|/)\.\.(/|$)'; then
+    echo "  Google Cloud SDK tarball has entries outside google-cloud-sdk/ — not installed"; fail=1
+  elif mkdir -p "$GNEW" && tar -xzf "$GTMP" -C "$GNEW" && [ -x "$GNEW/google-cloud-sdk/bin/gcloud" ]; then
+    GOLD="$GCLOUD_DIR.old.$$"; rm -rf "$GOLD"
+    if [ -e "$GCLOUD_DIR" ] && ! mv "$GCLOUD_DIR" "$GOLD"; then
+      echo "  could not move the previous Google Cloud SDK aside — kept"; fail=1
+    elif ! mv "$GNEW/google-cloud-sdk" "$GCLOUD_DIR"; then
+      [ ! -e "$GOLD" ] || mv "$GOLD" "$GCLOUD_DIR"
+      echo "  could not move the new Google Cloud SDK into place — previous install kept"; fail=1
+    else
+      rm -rf "$GOLD"
+      CLOUDSDK_CORE_DISABLE_PROMPTS=1 "$GCLOUD_DIR/install.sh" --quiet \
+        --usage-reporting=false --path-update=false --command-completion=false </dev/null || fail=1
+    fi
+  else
+    echo "  Google Cloud SDK tarball did not unpack to a gcloud — previous install kept"; fail=1
   fi
-  rm -f "$GTMP"
+  rm -rf "$GTMP" "$GNEW"
 fi
 # Symlink the CLI entrypoints onto systemPath (~/.local/bin) for non-zsh contexts.
 if [ -d "$GCLOUD_DIR/bin" ]; then
@@ -658,10 +725,24 @@ elif [ -z "$AWS_WANT" ] && [ -n "$AWS_HAVE" ]; then
   echo "  Could not determine latest aws-cli (offline?) -- keeping installed $AWS_HAVE"
 else
   ATMP=$(mktemp -d)
-  if download_parallel 900 "https://awscli.amazonaws.com/AWSCLIV2.pkg" "$ATMP/AWSCLIV2.pkg" \
-     && pkgutil --expand-full "$ATMP/AWSCLIV2.pkg" "$ATMP/x" >/dev/null 2>&1; then
+  # Security review r3, M1 (2026-12-05): the pkg is expanded, not installed,
+  # so installer(8) never checked its signature and nothing else did. AWS
+  # signs it as a Developer ID Installer of AMZN Mobile LLC (94KV3E626L),
+  # notarised (pkgutil and spctl on that day's download), and the bundled aws
+  # binary carries the same team: both are required before anything in it is
+  # moved onto PATH.
+  if ! download_parallel 900 "https://awscli.amazonaws.com/AWSCLIV2.pkg" "$ATMP/AWSCLIV2.pkg"; then
+    echo "  Failed to download AWS CLI v2 -- skipping"; fail=1
+  elif ! /usr/sbin/pkgutil --check-signature "$ATMP/AWSCLIV2.pkg" 2>/dev/null \
+         | grep -Eq '^[[:space:]]*1\. Developer ID Installer: .* \(94KV3E626L\)$' \
+       || ! /usr/sbin/spctl --assess --type install "$ATMP/AWSCLIV2.pkg" >/dev/null 2>&1; then
+    echo "  AWS CLI v2 pkg is not a notarised Developer ID Installer package of AWS (94KV3E626L) -- not installed"; fail=1
+  elif pkgutil --expand-full "$ATMP/AWSCLIV2.pkg" "$ATMP/x" >/dev/null 2>&1; then
     AWS_SRC=$(find "$ATMP/x" -type d -path '*/Payload/aws-cli' 2>/dev/null | head -1)
-    if [ -n "$AWS_SRC" ] && [ -x "$AWS_SRC/aws" ]; then
+    if [ -n "$AWS_SRC" ] && [ -x "$AWS_SRC/aws" ] \
+       && ! /usr/bin/codesign --verify --strict -R='anchor apple generic and certificate leaf[subject.OU] = "94KV3E626L"' "$AWS_SRC/aws" >/dev/null 2>&1; then
+      echo "  AWS CLI binary in the pkg is not signed by AWS's Developer ID (94KV3E626L) -- not installed"; fail=1
+    elif [ -n "$AWS_SRC" ] && [ -x "$AWS_SRC/aws" ]; then
       mkdir -p "$(dirname "$AWS_DIR")" "$HOME/.local/bin"
       rm -rf "$AWS_DIR"
       mv "$AWS_SRC" "$AWS_DIR"
@@ -672,7 +753,7 @@ else
       echo "  AWS CLI payload not found in expanded pkg (bad download?) -- skipping"; fail=1
     fi
   else
-    echo "  Failed to download/expand AWS CLI v2 -- skipping"; fail=1
+    echo "  Failed to expand AWS CLI v2 -- skipping"; fail=1
   fi
   rm -rf "$ATMP"
 fi
@@ -733,7 +814,8 @@ fi
 
 # What the removed Window Fill, Moshi and twg left on a Mac that already had
 # them (the flake only stops installing them). Silent when there is nothing.
-bash "$_SCRIPTDIR/retire-removed-tools.sh" || true
+# sc.features.migrations off: nothing a removed tool left is deleted.
+sc_feature_off migrations || bash "$_SCRIPTDIR/retire-removed-tools.sh" || true
 
 # Claude Code plugins: refresh every marketplace, then update every user-scope
 # plugin (2026-10-26). claude-plugins-ensure (an activation step) only installs
@@ -803,10 +885,14 @@ echo "==> Google Cloud Toolbox, gcloud, AWS CLI and Claude Code plugins (in para
 trap 'par_abort; exit 130' INT
 trap 'par_abort; exit 143' TERM HUP
 par_begin 4
-par_step "Google Cloud Toolbox" _tu_toolbox
-par_step "Google Cloud SDK" _tu_gcloud
-par_step "AWS CLI v2" _tu_aws
-par_step "Claude Code plugins" _tu_claude_plugins
+# A step whose sc.features toggle is off (cloudClis, claudeCode) is not
+# started at all.
+if ! sc_feature_off cloudClis; then
+  par_step "Google Cloud Toolbox" _tu_toolbox
+  par_step "Google Cloud SDK" _tu_gcloud
+  par_step "AWS CLI v2" _tu_aws
+fi
+sc_feature_off claudeCode || par_step "Claude Code plugins" _tu_claude_plugins
 par_end || fail=1
 trap - INT TERM HUP
 echo "  [parallel] toolbox, gcloud, AWS CLI, plugins: ${PAR_WALL}s together, ${PAR_SERIAL}s in series"
@@ -841,7 +927,9 @@ bash "$_SCRIPTDIR/signing-import.sh" || fail=1
 # moved, "rebuild" is the answer that cannot be wrong, and it costs one
 # xcodebuild on the rare switch that bumps the input.
 echo "==> Claude for Safari (wrapper app)"
-if [ -z "${SC_SRC_CLAUDE_SAFARI:-}" ] || [ ! -d "${SC_SRC_CLAUDE_SAFARI:-}" ]; then
+if sc_feature_off safariBridge; then
+  echo "  off (sc.features.safariBridge) — skipping"
+elif [ -z "${SC_SRC_CLAUDE_SAFARI:-}" ] || [ ! -d "${SC_SRC_CLAUDE_SAFARI:-}" ]; then
   echo "  source not found (SC_SRC_CLAUDE_SAFARI absent from /etc/system-config/paths.env) — skipping"
   skipped=1
 elif ! xcrun --find safari-web-extension-converter >/dev/null 2>&1; then
@@ -935,7 +1023,9 @@ fi
 # and refuses an unsigned fallback because Safari would not retain it.
 echo "==> wBlock (source build)"
 _wb_rc=0
-if [ -f "$HOME/.local/state/system-config/signing-deferred" ]; then
+if sc_feature_off wblock; then
+  echo "  off (sc.features.wblock) -- skipping"
+elif [ -f "$HOME/.local/state/system-config/signing-deferred" ]; then
   echo "  deferred: bootstrap builds it in its second switch, after codesign is given the signing keys"
   _wb_rc=75
 else
@@ -958,7 +1048,11 @@ unset _wb_rc
 # flag holds the side-project input stamp back, and this is not an input.
 echo "==> Agentic Screens (agent-screen)"
 _as_rc=0
-bash "$_SCRIPTDIR/agentic-screens-install.sh" || _as_rc=$?
+if sc_feature_off safariBridge; then
+  echo "  off (sc.features.safariBridge) — skipping"
+else
+  bash "$_SCRIPTDIR/agentic-screens-install.sh" || _as_rc=$?
+fi
 case "$_as_rc" in
   0|75) ;;
   *) fail=1 ;;
@@ -1096,6 +1190,15 @@ unset UV_COMPILE_BYTECODE
 # when it moved. One bounded `npm view` when current, never a failure.
 echo "==> mcp-remote"
 bash "$_SCRIPTDIR/mcp-remote-latest.sh" "${1:-}" || true
+
+# ── The npx/uvx-started MCP servers' packages (round-3 review H5) ────────────
+# apple-mcp, mcp-server-apple-events, context7 and prometheus-mcp-server were
+# `<package>@latest` in every generated config, fetched and run at every server
+# start. They now name an exact version, resolved here at the switch and
+# recorded (mcp-package-floors.json holds the floors); same rule as mcp-remote
+# above, one bounded registry call per package, never a failure.
+echo "==> MCP server packages"
+bash "$_SCRIPTDIR/mcp-pins-latest.sh" "${1:-}" || true
 
 # ── Google Photos MCP server (the host the registry names, 2026-12-01) ───────
 # Third-party code at one reviewed commit, installed from its own lockfile
@@ -1295,6 +1398,10 @@ gh_release_bin xcodes XcodesOrg/xcodes xcodes.zip version ZU6GR6B2FY || fail=1
 build_menubar_app() {
   local name=$1 label=$2 src=$3
   echo "==> $label (menubar)"
+  if sc_feature_off menubarApps; then
+    echo "  off (sc.features.menubarApps) — skipping"
+    return 0
+  fi
   if [ -z "$src" ] || [ ! -d "$src" ]; then
     echo "  source not found (SC_SRC_* absent from /etc/system-config/paths.env) — skipping"
     skipped=1

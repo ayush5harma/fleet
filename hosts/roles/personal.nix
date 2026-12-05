@@ -6,6 +6,11 @@
 # default, so a host's own folder still decides for itself.
 { lib, ... }: {
   sc = {
+    # What this role's Macs build that the fleet cache lacks goes up to it
+    # after each switch, so the next Mac like them fetches it (2026-12-05).
+    # The push filter (scripts/cache-push.sh) keeps anything unfree or
+    # naming a person or a Mac off the public cache.
+    cache.push.enable = lib.mkDefault true;
     features = {
       # The owner's own iCloud and Messages live on these Macs, and the
       # copies go to a Drive that is theirs.
@@ -18,6 +23,47 @@
       codexCli = lib.mkDefault true;
       antigravityCli = lib.mkDefault true;
       tailscale = lib.mkDefault true;
+      # Off for a new Mac (hosts/common/sc.nix), on for this role's Macs as
+      # they were before each became a toggle (issue #301, round 3).
+      claudeHive = lib.mkDefault true;
+      cloudClis = lib.mkDefault true;
+      androidSdk = lib.mkDefault true;
+      menubarApps = lib.mkDefault true;
+      safariBridge = lib.mkDefault true;
+      mailRules = lib.mkDefault true;
+      audioRoute = lib.mkDefault true;
+      filing = lib.mkDefault true;
+      backups = lib.mkDefault true;
+      watchIdSudo = lib.mkDefault true;
+      appInstallers = lib.mkDefault true;
+      remoteShell = lib.mkDefault true;
+      claudeCode = lib.mkDefault true;
+      skillPacks = lib.mkDefault true;
+      fleet = lib.mkDefault true;
+      devToolchains = lib.mkDefault true;
+      macosDefaults = lib.mkDefault true;
+      safariSettings = lib.mkDefault true;
+      networkTuning = lib.mkDefault true;
+      terminalProfile = lib.mkDefault true;
+      windowShortcuts = lib.mkDefault true;
+      finderDefaults = lib.mkDefault true;
+      diskCleanup = lib.mkDefault true;
+      claudeRouter = lib.mkDefault true;
+      claudeSudoSession = lib.mkDefault true;
+      claudeAutoApprove = lib.mkDefault true;
+      mcpConfigs = lib.mkDefault true;
+      downloadsSweep = lib.mkDefault true;
+      migrations = lib.mkDefault true;
+      toolsUpdate = lib.mkDefault true;
+      wblock = lib.mkDefault true;
+      safariAutomation = lib.mkDefault true;
+      sshKeySync = lib.mkDefault true;
+      bootstrapCopy = lib.mkDefault true;
+      terraform = lib.mkDefault true;
+      isoTools = lib.mkDefault true;
+      macosDock = lib.mkDefault true;
+      macosTrackpad = lib.mkDefault true;
+      macosScreenshots = lib.mkDefault true;
     };
     # The hive is in this Mac's Google Drive, so its weekly backup goes to the
     # other provider.

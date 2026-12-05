@@ -33,9 +33,17 @@ NEWACCT=owner@example.com
 known_with() { printf '%s\n' $REG_HOSTS "$@" | LC_ALL=C sort | paste -sd' ' -; }
 KNOWN_NOW=$(known_with)
 KNOWN_THIRD=$(known_with NewMac NewWork LabMac PlainWork TilesMac TilesOff)
+# "The personal Mac" below is the declared host whose own account is the
+# personal one: the host of role personal, or, in a registry with none (the
+# public tree's stand-in is role "mac", its claudeAccount the personal
+# account), the first host that is not the work Mac.
+PMAC="$REG_PERSONAL"
+if [ -z "$PMAC" ]; then
+  for h in $REG_HOSTS; do [ "$h" = "$REG_WORK" ] || { PMAC="$h"; break; }; done
+fi
 DRIVE_TABLE=""
 for h in $REG_HOSTS; do
-  if [ "$h" = "$REG_PERSONAL" ]; then DRIVE_TABLE="$DRIVE_TABLE $h=$REG_PERSONAL_ACCOUNT,$REG_WORK_ACCOUNT"
+  if [ "$h" = "$PMAC" ]; then DRIVE_TABLE="$DRIVE_TABLE $h=$REG_PERSONAL_ACCOUNT,$REG_WORK_ACCOUNT"
   else DRIVE_TABLE="$DRIVE_TABLE $h=$REG_WORK_HOST_ACCOUNT"; fi
 done
 DRIVE_TABLE=${DRIVE_TABLE# }
@@ -154,7 +162,7 @@ has "before paths.env: a new work-role entry enrols (its role's module says so)"
 has "before paths.env: a label of the user's own that declares the enrolment" 'mdm=yes chrome-apps=no' HOST=LabMac
 has "before paths.env: a Mac labelled work that declares none has none" 'mdm=no chrome-apps=no' HOST=PlainWork
 has "before paths.env: a Mac labelled personal that renders the table builds the apps" 'mdm=no chrome-apps=yes' HOST=TilesMac
-has "before paths.env: the personal Mac has neither" 'mdm=no chrome-apps=no' HOST="$REG_PERSONAL"
+has "before paths.env: the personal Mac has neither" 'mdm=no chrome-apps=no' HOST="$PMAC"
 has "before paths.env: a new personal entry has neither" 'mdm=no chrome-apps=no' HOST=NewMac
 has "before paths.env: no host picked has neither" 'mdm=no chrome-apps=no'
 has "before paths.env: a name that only begins another's is not that host" 'mdm=no chrome-apps=no' HOST=New
@@ -164,7 +172,7 @@ has "before paths.env: a name that only begins another's is not that host" 'mdm=
 printf "SC_ROLE='work'\nSC_ICLOUD_MIRROR='0'\n" > "$T/role.env"
 has "after the switch: a role called work with no declared enrolment has none" 'mdm=no chrome-apps=no' SC_PATHS_ENV="$T/role.env" HOST="$STEPPED"
 printf "SC_ROLE='lab'\nSC_ICLOUD_MIRROR='0'\nSC_MDM_PROFILE='/Users/tester/profile.mobileconfig'\n" > "$T/mdm.env"
-has "after the switch: the rendered profile path decides, under any label" 'mdm=yes chrome-apps=no' SC_PATHS_ENV="$T/mdm.env" HOST="$REG_PERSONAL"
+has "after the switch: the rendered profile path decides, under any label" 'mdm=yes chrome-apps=no' SC_PATHS_ENV="$T/mdm.env" HOST="$PMAC"
 printf "SC_ROLE='personal'\nSC_ICLOUD_MIRROR='1'\nSC_MDM_PROFILE=''\n" > "$T/nomdm.env"; : > "$T/apps.tsv"
 has "after the switch: the rendered table decides the Chrome apps" 'mdm=no chrome-apps=yes' SC_PATHS_ENV="$T/nomdm.env" TSV="$T/apps.tsv" HOST=NewMac
 has "after the switch: no table, no Chrome apps, whatever the block says" 'mdm=no chrome-apps=no' SC_PATHS_ENV="$T/nomdm.env" HOST="$STEPPED"
@@ -174,7 +182,7 @@ has "after the switch: no table, no Chrome apps, whatever the block says" 'mdm=n
 # this the personal Mac, between pulling this script and its next switch, was
 # offered the employer's profile (found by the review on the live file).
 older() { printf "SC_HOST='%s'\nSC_ROLE='%s'\nSC_MDM_PROFILE='/Users/tester/profile.mobileconfig'\n" "$1" "$2" > "$T/older.env"; }
-older "$REG_PERSONAL" personal
+older "$PMAC" personal
 has "an older paths.env on the personal Mac: its profile line is not a declaration" 'mdm=no chrome-apps=no' SC_PATHS_ENV="$T/older.env"
 older "$STEPPED" work
 has "an older paths.env on the work Mac: the block's line for the host it names" 'mdm=yes chrome-apps=no' SC_PATHS_ENV="$T/older.env"
@@ -182,7 +190,7 @@ older PlainWork work
 has "an older paths.env: a role called work decides nothing there either" 'mdm=no chrome-apps=no' SC_PATHS_ENV="$T/older.env"
 older "" personal
 has "an older paths.env that names no host: none" 'mdm=no chrome-apps=no' SC_PATHS_ENV="$T/older.env"
-older "$REG_PERSONAL" personal
+older "$PMAC" personal
 has "an older paths.env: the host pick_host chose wins over the one the file names" 'mdm=yes chrome-apps=no' SC_PATHS_ENV="$T/older.env" HOST=LabMac
 # The tests' seam: the list itself, which wins over both.
 has "the seam, empty: no step even for the declared work Mac" 'mdm=no chrome-apps=no' BOOTSTRAP_HOST_STEPS= HOST="$STEPPED"
@@ -210,7 +218,7 @@ STEPS_BROKEN=$(steps_of NewWork=mdm TilesMac=chrome-apps ${REG_WORK:+"$REG_WORK=
 expect "the broken host has no entry and every other host keeps its own" "$out" "HOST_EXTRA_STEPS=\"$STEPS_BROKEN\""
 out=$(nix eval --raw "path:$S4#packages.$SYS.bootstrap.drvPath" 2>&1)
 expect "... and the evaluation says which host was left out" "$out" 'LabMac does not evaluate'
-out=$(nix eval --raw "path:$S4#darwinConfigurations.\"$REG_PERSONAL\".config.system.build.toplevel.drvPath" 2>"$T/nix.err" || tail -1 "$T/nix.err")
+out=$(nix eval --raw "path:$S4#darwinConfigurations.\"$PMAC\".config.system.build.toplevel.drvPath" 2>"$T/nix.err" || tail -1 "$T/nix.err")
 expect "a declared Mac still evaluates beside it" "$out" '/nix/store/'
 # The final `error:` line alone: the trace above it quotes the source.
 out=$(nix eval --raw "path:$S4#darwinConfigurations.LabMac.config.system.build.toplevel.drvPath" 2>&1 | grep 'error:' | tail -1)
@@ -224,14 +232,14 @@ DA="$T/drive_accounts.sh"
   sed -n '/^drive_accounts() {$/,/^}$/p' "$R3"
   echo 'printf "%s\n" "$(drive_accounts)"'
 } > "$DA"
-expect "the personal Mac waits for the personal and the work Drive" "$(HOST="$REG_PERSONAL" bash "$DA")" "$REG_PERSONAL_ACCOUNT $REG_WORK_ACCOUNT"
+expect "the personal Mac waits for the personal and the work Drive" "$(HOST="$PMAC" bash "$DA")" "$REG_PERSONAL_ACCOUNT $REG_WORK_ACCOUNT"
 if [ -n "$REG_WORK" ]; then
   out=$(HOST="$REG_WORK" bash "$DA")
   expect "the work host waits for the work Drive" "$out" "$REG_WORK_ACCOUNT"
   refuse "the work host does not wait for the personal Drive" "$out" "$REG_PERSONAL_ACCOUNT"
 else skip "the work host's Drive: the registry declares no host of role work"; fi
 expect "a third Mac waits for its own account and the work one" "$(HOST=NewMac bash "$DA")" "$NEWACCT $REG_WORK_ACCOUNT"
-expect "without HOST the LocalHostName decides" "$(LHN="$REG_PERSONAL" bash "$DA")" "$REG_PERSONAL_ACCOUNT $REG_WORK_ACCOUNT"
+expect "without HOST the LocalHostName decides" "$(LHN="$PMAC" bash "$DA")" "$REG_PERSONAL_ACCOUNT $REG_WORK_ACCOUNT"
 out=$(LHN=Someones-MacBook-Pro bash "$DA")
 expect "an undeclared Mac is told to expect the work Drive" "$out" "$REG_WORK_ACCOUNT"
 refuse "an undeclared Mac is not told to expect a personal Drive" "$out" "$REG_PERSONAL_ACCOUNT"
@@ -276,8 +284,8 @@ answer_menu() {
   printf '%s\n\n' "$answer" | env "$@" bash "$MENU" 2>&1
 }
 
-out=$(LHN="$REG_PERSONAL" CN="Someone's MacBook Pro" bash "$LIFT" </dev/null 2>&1)
-expect "a declared LocalHostName is taken without a question" "$out" "HOST=$REG_PERSONAL"
+out=$(LHN="$PMAC" CN="Someone's MacBook Pro" bash "$LIFT" </dev/null 2>&1)
+expect "a declared LocalHostName is taken without a question" "$out" "HOST=$PMAC"
 out=$(CN="Someone's MacBook Pro" LHN=Someones-MacBook-Pro bash "$LIFT" </dev/null 2>&1)
 expect "no terminal: the declared hosts are named" "$out" "none of the declared hosts ($KNOWN_NOW)"
 expect "no terminal: the pointer to the README" "$out" "README.md, 'Adding a machine'"
@@ -298,7 +306,7 @@ for digit in 1 2; do
   refuse "a menu digit ($digit) takes no identity" "$out" 'HOST='
   expect "a menu digit ($digit) is named as undeclared" "$out" "'$digit' is not a declared host name"
 done
-typo="${REG_PERSONAL%?}"
+typo="${PMAC%?}"
 out=$(answer_menu "$typo" "${fresh[@]}")
 refuse "a mistyped name takes no identity" "$out" 'HOST='
 refuse "a mistyped name gets no warning about becoming a host" "$out" 'This Mac will become'
@@ -306,8 +314,8 @@ refuse "a mistyped name is not held at the pause" "$out" 'Return to continue'
 expect "a mistyped name is refused with the declared names" "$out" "'$typo' is not a declared host name ($KNOWN_NOW): re-run and type one exactly, or 'new'."
 # The name with its case changed: lowercased, or uppercased when it is
 # lowercase already (the stand-in registry's host is).
-recased=$(printf '%s' "$REG_PERSONAL" | tr '[:upper:]' '[:lower:]')
-[ "$recased" != "$REG_PERSONAL" ] || recased=$(printf '%s' "$REG_PERSONAL" | tr '[:lower:]' '[:upper:]')
+recased=$(printf '%s' "$PMAC" | tr '[:upper:]' '[:lower:]')
+[ "$recased" != "$PMAC" ] || recased=$(printf '%s' "$PMAC" | tr '[:lower:]' '[:upper:]')
 out=$(answer_menu "$recased" "${fresh[@]}")
 refuse "the name is matched exactly, case included" "$out" 'HOST='
 out=$(answer_menu '' "${fresh[@]}")

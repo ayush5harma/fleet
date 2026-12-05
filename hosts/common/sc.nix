@@ -224,12 +224,13 @@ in {
         which is the one thing the tool's own `agy mcp add` does not do
         (measured 2026-09-20: it writes 0644).
       '';
-      watchIdSudo = toggle true ''
+      watchIdSudo = toggle false ''
         Apple Watch as the FIRST sudo authenticator, before Touch ID and the
         password (hosts/common/sudo.nix, issue #197). Docked with the lid
         shut, the lid's sensor is out of reach and the Watch is the biometric
-        left. On for every host since 2026-10-21 at the owner's request; false
-        on a host removes the Watch line and keeps Touch ID and the password.
+        left. Off unless a role or host turns it on (both shipped roles do, at the
+        owner's request of 2026-10-21); off, sudo keeps Touch ID and the
+        password.
 
         It was off on both from 2026-09-20 (the watchid-off fix branch of that day).
         On macOS 27.2 beta 26B5086k, LocalAuthentication's Watch policy
@@ -262,7 +263,7 @@ in {
         personal tailnet on a managed machine is a policy question this flake
         does not answer.
       '';
-      appInstallers = toggle true ''
+      appInstallers = toggle false ''
         The vendor apps of app-sources.json (the root's `common/` entries,
         this host's own file and app-sources.custom.json): every switch
         fetches what is not current, offers the Xcode Apple sign-in, installs
@@ -270,17 +271,19 @@ in {
         installers, and reconciles /Applications against the manifest; the
         weekly `installer-refresh` agent pre-fetches the same set.
 
-        On for every host, as it always was. A Mac that should not take this
+        Off unless a role or host turns it on (both shipped roles do). A Mac
+        that should not take this
         fleet's app list, or that has nobody to sign in to the App Store and
         Apple's developer site (a CI runner: `mas get` waited out its 15
         minutes there and the step failed every switch), turns it off; the
         switch then installs no app and leaves /Applications alone.
       '';
-      remoteShell = toggle true ''
+      remoteShell = toggle false ''
         The phone's terminal route into this Mac: Apple's sshd asserted on and
         hardened to keys only, plus the application-firewall allowance
-        mosh-server needs (hosts/common/remote-shell.nix). Every host, because
-        either Mac may be the one left running the session someone wants to
+        mosh-server needs (hosts/common/remote-shell.nix). Off unless a role or
+        host turns it on, since it opens the Mac to the network; both shipped
+        roles do, because either Mac may be the one left running the session someone wants to
         pick up from an iPhone; the Claude Code half of that story --
         `claude remote-control` -- needs nothing declared and is not gated by
         this.
@@ -291,6 +294,223 @@ in {
         switch, so a policy that flips it back produces a tug-of-war rather
         than an error; set this false on a host whose MDM owns that setting and
         reach it another way.
+      '';
+
+      # ── The rest of what a switch sets up, one toggle each (issue #301,
+      # round 3). Until then these were unconditional on every Mac, so a
+      # stranger could only take all of them or edit the modules. Each one
+      # gates exactly what its description names, and each was on for both
+      # of the owner's Macs. Every toggle defaults to false except nixGc and
+      # modernCli, so a Mac with no role module of its own (a stranger's)
+      # gets a safe, minimal base: nothing that moves or deletes the user's
+      # data, no remote access, no auto-approval, no sudo hook. Both shipped
+      # roles (hosts/roles/*.nix) turn on what the owner's Macs have. The
+      # flake output `fleetCatalogue` (hosts/common/catalogue.nix) carries
+      # these descriptions to the chooser, so each one is written for
+      # someone deciding whether to take it.
+      claudeCode = toggle false ''
+        Claude Code, set up: its settings floor (~/.claude/settings.json
+        merged from claude-settings.base.json, hooks, status line, MCP
+        permissions), the personal second identity (~/.claude-personal), the
+        shared agents and rules, the session helpers in ~/.local/bin
+        (claude-launch, claude-session, title and guard hooks) and the
+        conversation archive hook. Off, nothing of Claude Code is installed
+        or configured.
+      '';
+      claudeHive = toggle false ''
+        The agent memory hive: Claude's rules, agents, commands, plans and
+        project memory linked into a folder of this Mac's Google Drive, so
+        every Mac (and every session) shares them. A daily agent and every
+        switch re-link it. Needs Google Drive signed in.
+      '';
+      skillPacks = toggle false ''
+        Curated skill packs for the agent CLIs (agent-skills, ECC, SwiftUI
+        and the fleet's own picks) under ~/.claude/skills, shared with Codex
+        and agy where those are on, plus the marketplace plugins (language
+        servers) Claude Code installs.
+      '';
+      fleet = toggle false ''
+        The fleet router: the `fleet` command that picks which agent CLI,
+        login and model a piece of work goes to, its quota policy, the
+        shared ledger and memory, and its four small background agents.
+        Sets `sc.fleet.enable`.
+      '';
+      devToolchains = toggle false ''
+        Language toolchains and developer tools from nixpkgs: Node, Go, Lua,
+        Ruby, Rust, JDK 17 (and JAVA_HOME), Maven, the Nix language servers,
+        lazygit, fastlane and the iOS/Android device tools (libimobiledevice,
+        ifuse, scrcpy).
+      '';
+      modernCli = toggle true ''
+        Modern replacements for the classic command-line tools: ripgrep, fd,
+        eza, bat, delta, fzf, zoxide and btop.
+      '';
+      cloudClis = toggle false ''
+        Cloud and cluster command-line tools: kubectl, k9s, kubectx and
+        terraform from nixpkgs, the Google Cloud CLI, the AWS CLI (with an
+        ~/.aws/config whose credentials come from secrets) and HashiCorp's
+        vault, which tools-update keeps at the vendors' latest releases.
+      '';
+      androidSdk = toggle false ''
+        The Android SDK and NDK from nixpkgs (platform tools, build tools,
+        ANDROID_HOME): several gigabytes, rebuilt on nixpkgs updates. The
+        emulator is a further opt-in (`mobile.android.withEmulator`).
+      '';
+      macosDefaults = toggle false ''
+        macOS preferences as code: Dock, Finder, keyboard, trackpad,
+        screenshots, dark mode, a black wallpaper, the "More Space" display
+        scaling, Power Nap off, no Time Machine prompt for new disks,
+        TextEdit plain text, animation settings, and the Safari web apps a
+        host declares (`sc.safariWebApps`).
+      '';
+      safariSettings = toggle false ''
+        Safari's own settings (tabs, Develop menu, the honest user agent with
+        a per-site Chrome spoof kept current by a weekly agent, remote
+        automation for safaridriver). Needs Full Disk Access for the
+        terminal that runs the switch.
+      '';
+      networkTuning = toggle false ''
+        Larger TCP socket buffers (a boot-time sysctl daemon), for faster
+        large downloads on a fast link. Declared DNS servers
+        (`sc.network.dnsServers`) are separate and stay as declared.
+      '';
+      nixGc = toggle true ''
+        Nix store housekeeping as root: a daily sweep that retires old
+        generations and collects garbage, and a five-minute low-disk check
+        that frees space before the disk fills.
+      '';
+      menubarApps = toggle false ''
+        Two small menu bar apps built from their public sources: Usage Meter
+        (Claude, Codex and agy usage at a glance) and Stay Awake (one click
+        keeps the Mac awake with the lid shut). Includes the sudoers rule
+        Stay Awake needs for `pmset disablesleep`.
+      '';
+      safariBridge = toggle false ''
+        Claude for Safari: the browser extension's local bridge (a resident
+        agent), its Xcode build by tools-update, and the commands agents use
+        to read and drive Safari tabs (claude-tab, safari-open,
+        agent-screen). Needs Xcode.
+      '';
+      terminalProfile = toggle false ''
+        A dark Terminal.app profile ("Warp Dark") set as the default, with
+        the JetBrains Mono Nerd Font it renders in.
+      '';
+      windowShortcuts = toggle false ''
+        Keyboard shortcuts for macOS's own window tiling (Window > Move &
+        Resize): control-option with the arrows and u/i/j/k for halves and
+        quarters, Fill, Center and Return to Previous Size.
+      '';
+      finderDefaults = toggle false ''
+        Finder opens every folder without a saved view of its own in list
+        view with large icons, and the widgets placed on the desktop are
+        cleared.
+      '';
+      mailRules = toggle false ''
+        Apple Mail filing: Quick Actions bound to keys that file the selected
+        messages, and the mailboxes they file into.
+      '';
+      audioRoute = toggle false ''
+        Clamshell audio routing: a resident helper that moves the default
+        output and input to the external devices when the lid is shut and
+        back when it opens.
+      '';
+      diskCleanup = toggle false ''
+        A daily, conservative cleanup of bytes this flake can recreate (old
+        source work copies, installer download leftovers). It never touches
+        Downloads, projects, package-manager stores, cloud folders or the
+        Trash.
+      '';
+      filing = toggle false ''
+        The cloud filing system: every switch reconciles this Mac's Google
+        Drive (and iCloud with `icloudFiling`) into the numbered folder tree,
+        a watcher sweeps ~/Downloads into it, and a weekly sweep tidies it.
+        Needs Google Drive signed in.
+      '';
+      backups = toggle false ''
+        Weekly resilience backups: git bundles of this flake, tars of the
+        agent hive and ~/.claude settings, written where
+        `sc.resilience.destination` says (never the age key), and a snapshot
+        of the git work no remote holds yet (uncommitted and unpushed changes
+        in ~/Github). Every switch also backs up the hive.
+      '';
+
+      # ── Round 3, second pass: the components the usability and security
+      # reviews found still forced (2026-12-05). Each off by default.
+      claudeRouter = toggle false ''
+        claude-launch in front of the `claude` command (the aliases claude,
+        claude-personal, claude-extended, claude-remote, claude-headless):
+        named sessions, the fleet's login routing, resume from a summary and
+        a per-session colour. Off, `claude` is Anthropic's own command.
+      '';
+      claudeSudoSession = toggle false ''
+        The Claude session sudo grant: a hook that, after an administrator
+        dialog, writes a passwordless sudo rule for the running Claude Code
+        session, removed when the session ends and by a five-minute expiry
+        daemon. Off, Claude Code's commands ask for sudo like any other.
+      '';
+      claudeAutoApprove = toggle false ''
+        Claude Code starts in auto permission mode and every MCP server the
+        registry marks "approve" gets an allow rule, so its tools run without
+        a prompt. Off, Claude Code's own default mode applies and each MCP
+        tool asks.
+      '';
+      mcpConfigs = toggle false ''
+        Every switch writes the MCP server configuration of Claude Code, Codex
+        and agy from the registry (secrets come from secrets.env.age), and a
+        login agent warms the OAuth servers' sign-ins.
+      '';
+      downloadsSweep = toggle false ''
+        A watcher that moves whatever settles in ~/Downloads (and a finished
+        Desktop item) into this Mac's Google Drive `Downloads` folder.
+        Credential-looking names stay where they are. Needs Google Drive.
+      '';
+      migrations = toggle false ''
+        One-time clean-ups of what tools this flake no longer installs left
+        behind (a removed app's support files and agents, retired CLIs and
+        their state, stale hook entries). They delete files.
+      '';
+      toolsUpdate = toggle false ''
+        The tools installed outside Nix and kept at their vendors' latest
+        releases by every switch: Claude Code itself, uv tools, the GitHub
+        release binaries and the app builds the other toggles name. Off,
+        nothing is installed outside Nix.
+      '';
+      wblock = toggle false ''
+        wBlock, the Safari content blocker, built from its newest stable
+        source tag and signed with this Mac's development identity. Needs
+        Xcode and a signing identity.
+      '';
+      safariAutomation = toggle false ''
+        Lets other processes drive Safari: "Allow remote automation"
+        (`safaridriver --enable`, for the WebDriver MCP server) and "Allow
+        JavaScript from Apple Events" (for claude-tab and the Safari bridge).
+      '';
+      sshKeySync = toggle false ''
+        Every switch restores ~/.ssh keys from the iCloud folder `paths.sshDir`
+        and rebuilds authorized_keys from the public keys there.
+      '';
+      bootstrapCopy = toggle false ''
+        Every switch republishes bootstrap.sh into iCloud (`paths.bootstrapCopy`),
+        so a fresh Mac can start from a copy it can reach before Git.
+      '';
+      terraform = toggle false ''
+        HashiCorp terraform from nixpkgs (licensed BSL, built locally).
+      '';
+      isoTools = toggle false ''
+        Disk-image and Windows-image tools: cabextract, wimlib, chntpw and
+        cdrkit.
+      '';
+      macosDock = toggle false ''
+        The Dock as code (inside macosDefaults): auto-hide, sizes, the pinned
+        apps and the Downloads stack. Off, the Dock is left as it is.
+      '';
+      macosTrackpad = toggle false ''
+        Trackpad settings (inside macosDefaults): tap to click, two-finger
+        secondary click, three-finger swipe gestures.
+      '';
+      macosScreenshots = toggle false ''
+        Screenshot settings (inside macosDefaults): PNG, no shadow, the
+        thumbnail, the date in the name, saved to ~/Pictures/Screenshots.
       '';
     };
     # The agy accounts this Mac may use (fleet routing, 2026-11-30). agy has no
@@ -352,8 +572,28 @@ in {
     # fleet-ledger rule text into Claude's and Codex's instructions for every host.
     fleet.enable = lib.mkOption {
       type = lib.types.bool;
-      default = true;
+      # The catalogue's name for it is sc.features.fleet; this stays the
+      # option every module reads.
+      default = cfg.features.fleet;
+      defaultText = lib.literalExpression "config.sc.features.fleet";
       description = "Install the fleet routing, quota, ledger and memory wiring on this Mac.";
+    };
+
+    # The vendor apps of app-sources.json this Mac does not take (issue #301,
+    # round 3). Rendered into paths.env as SC_APPS_SKIP, which the installer
+    # pipeline reads through merge_manifest_layers (scripts/lib/installers.sh).
+    apps.skip = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "[A-Za-z0-9._+-]+(/[A-Za-z0-9._+-]+)?");
+      default = [ ];
+      example = [ "Zoom" "Xcode_27_beta" ];
+      description = ''
+        Apps of the installer manifest (app-sources.json and this host's own
+        hosts/<host>/app-sources.json) that this Mac does not take. Name an
+        app by its file stem as `fleetCatalogue.apps` lists it ("Gemini"),
+        its file ("Gemini.dmg") or its full key ("common/Gemini.dmg"). A
+        skipped app is never fetched, installed or updated, and never
+        uninstalled either: a copy already on the Mac is left alone.
+      '';
     };
 
     claude = {

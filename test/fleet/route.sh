@@ -164,7 +164,7 @@ unset FLEET_FAKE_PROFILE
 is "profile_mcp passes --delegated for delegated work and not otherwise, and reads withheld" "$(PYTHONPATH="$REPO/scripts/lib" python3 - <<'PY'
 from fleetlib import router
 seen = []
-def fake(env, argv, timeout):
+def fake(env, argv, timeout, inproc=None):
     seen.append(argv)
     return {"mcp": ["github"], "withheld": [{"server": "atlassian", "reason": "no grant"}, {"nope": 1}, "x"]}
 router._json_from = fake
@@ -399,6 +399,42 @@ quota on-pace on-pace
 rt --role explore --prefer-tool agy
 is "a tool that is not available is not routed to" "$(f '.tool')" "claude"
 cp "$W/inventory.good" "$W/cache/inventory.json"
+
+# -- the route answers its sibling questions in this process (2026-12-05) -----
+# `fleet route` used to start `fleet quota order`, `fleet quota show` and
+# `fleet profile` as three more Python processes: 240 of its 290 ms, measured
+# on the personal Mac, on every interactive `claude`. They are now asked in
+# process; the answers must be the commands' own, and no `fleet` is started.
+unset FLEET_FAKE_QUOTA_ORDER FLEET_FAKE_QUOTA_SHOW FLEET_FAKE_PROFILE
+mkdir -p "$W/inproc-repo"
+printf 'look at PROJ-123 in jira\n' > "$W/inproc-task.txt"
+inproc="$(PYTHONPATH="$REPO/scripts/lib" python3 - "$REPO" "$W/inproc-repo" "$W/inproc-task.txt" <<'PY'
+import json, subprocess, sys
+from fleetlib import common, router
+repo_root, repo, task = sys.argv[1:4]
+real_run, started = common.run, []
+def spy(argv, *a, **k):
+    started.append(argv)
+    return real_run(argv, *a, **k)
+common.run = spy
+def cli(*words):
+    out = subprocess.run([sys.executable, repo_root + "/scripts/fleet.py", *words, "--json"],
+                         capture_output=True, text=True, check=False).stdout
+    return json.loads(out)
+order_in = router.quota_rows("think", False, "fable")
+order_cli = cli("quota", "order", "--role", "think", "--family", "fable")["accounts"]
+show_in = router.quota_show_rows()
+show_cli = cli("quota", "show")["accounts"]
+prof_in = router.profile_mcp(repo, task, delegated=True)
+p = cli("profile", "--repo", repo, "--task-file", task, "--delegated")
+prof_cli = (p["mcp"], p["withheld"])
+fleet_started = [a for a in started if any("fleet" in str(w) for w in a)]
+print(order_in == order_cli, show_in == show_cli, list(prof_in) == [prof_cli[0], prof_cli[1]], len(fleet_started))
+PY
+)"
+is "quota order, quota show and profile answered in process equal the commands' own answers, and no fleet process is started" \
+  "$inproc" "True True True 0"
+is "a whole route still answers in process" "$(rt --role think --interactive --prefer-tool claude; f '.tool')" "claude"
 
 # shellcheck disable=SC2154  # pass and fail are counted in fixtures/world.sh
 printf '%d passed, %d failed\n' "$pass" "$fail"

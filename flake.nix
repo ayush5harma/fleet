@@ -140,8 +140,17 @@
     #             caller's own (self.rev ...), this flake's by default
     # The scripts, the shared modules, the roles and the published
     # bootstrap.sh stay this flake's whoever calls it.
+    #   rolesDir  where hosts/roles/<role>.nix is looked up first; a role with
+    #             no module there falls back to this flake's hosts/roles/, so
+    #             a caller's file of the same name replaces a shipped one
+    #   appSources  the caller's own app manifest, layered over this flake's
+    #             app-sources.json the way app-sources.custom.json is (add an
+    #             app, change a field, null removes one); with it, or with a
+    #             hostsDir of the caller's own, each hosts/<name>/
+    #             app-sources.json there is read as that host's manifest
     mkFleet = fleetArgs: let
       hostsDir = fleetArgs.hostsDir or ./hosts;
+      rolesDir = fleetArgs.rolesDir or ./hosts/roles;
       rev = fleetArgs.rev or self.rev or self.dirtyRev or "dirty";
       shortRev = fleetArgs.shortRev or self.shortRev or "dirty";
 
@@ -602,16 +611,40 @@
       };
 
       mkSpecialArgs = host: {
-        inherit inputs hosts owner safariUserAgent sideProjects;
+        inherit inputs hosts hostRegistry owner safariUserAgent sideProjects;
         hostname    = host.name;
         username    = host.user;
         userHome    = "/Users/${host.user}";
         pkgsAndroid = pkgsAndroidFor.${host.system};
         bootstrapScript = bootstrapFor host.system;
-        repoSource = "${self}";
+        repoSource = manifestDirFor host.system;
         scriptsDir = "${self}/scripts";
         paths = mkPaths host;
       };
+
+      # The directory the installer pipeline reads its manifests from (only
+      # as `${repoSource}/app-sources.json`, with app-sources.custom.json and
+      # hosts/*/app-sources.json beside it: scripts/lib/installers.sh). For
+      # this flake's own hosts that is its own tree, unchanged. For a flake
+      # built on it (template/starter/) the caller's manifests have to be
+      # there too, or its hosts/<name>/app-sources.json is never read (r3
+      # usability review, H9): so a directory of links, this flake's curated
+      # list plus the caller's layer and per-host files.
+      callerManifests = fleetArgs ? appSources || fleetArgs ? hostsDir;
+      callerHostManifests = lib.filter (n: builtins.pathExists (hostsDir + "/${n}/app-sources.json"))
+        (lib.attrNames (lib.filterAttrs (_: t: t == "directory")
+          (if builtins.pathExists hostsDir then builtins.readDir hostsDir else { })));
+      customLayer =
+        if fleetArgs ? appSources && builtins.pathExists fleetArgs.appSources then fleetArgs.appSources
+        else if builtins.pathExists ./app-sources.custom.json then ./app-sources.custom.json
+        else null;
+      manifestDirFor = system:
+        if !callerManifests then "${self}"
+        else "${pkgsFor.${system}.linkFarm "fleet-app-manifests" (
+          [ { name = "app-sources.json"; path = ./app-sources.json; } ]
+          ++ lib.optional (customLayer != null) { name = "app-sources.custom.json"; path = customLayer; }
+          ++ map (n: { name = "hosts/${n}/app-sources.json"; path = hostsDir + "/${n}/app-sources.json"; })
+            callerHostManifests)}";
 
       # A host's own module when hosts/<name>/ has one, else the common one it
       # would import: the directory is for overrides, not for existing.
@@ -643,8 +676,10 @@
           (hostModule name "default.nix")
         ]
         # What the host's role turns on, when the user wrote a module for that
-        # label: hosts/roles/<role>.nix. A label without one is only a label.
-        ++ lib.optional (builtins.pathExists ./hosts/roles/${host.role}.nix) ./hosts/roles/${host.role}.nix
+        # label: hosts/roles/<role>.nix, the caller's rolesDir first. A label
+        # without one is only a label.
+        ++ (if builtins.pathExists (rolesDir + "/${host.role}.nix") then [ (rolesDir + "/${host.role}.nix") ]
+            else lib.optional (builtins.pathExists ./hosts/roles/${host.role}.nix) ./hosts/roles/${host.role}.nix)
         ++ [
 
           # Home-manager
@@ -696,12 +731,21 @@
     # `sc` among them) for less. template/starter/ is such a flake.
     lib = { inherit mkFleet; };
 
+    # What a Mac can choose, as plain data for a chooser (contract 1 of issue
+    # #301, round 3): every sc.features toggle with its option description,
+    # default, group, requirements, probe and caution, three presets, and the
+    # shared apps sc.apps.skip can name. hosts/common/catalogue.nix.
+    fleetCatalogue = import ./hosts/common/catalogue.nix {
+      inherit lib;
+      appSources = lib.importJSON ./app-sources.json;
+    };
+
     # Each one a module ({ imports = [ <file> ]; }), not a bare path: the
     # flake schema `nix flake check` applies wants a function or an attrset.
     darwinModules = lib.mapAttrs (_: p: { imports = [ p ]; })
       ({ default = ./hosts/common/default.nix; }
       // lib.genAttrs [
-        "activation" "android" "defaults" "finder-tree" "mcp-registry" "network"
+        "activation" "android" "cache" "defaults" "finder-tree" "mcp-registry" "network"
         "nix-gc" "packages" "paths-env" "remote-shell" "safari" "sc"
         "selective-vpn" "shell" "sudo" "tailscale"
       ] (n: ./hosts/common/${n}.nix));
@@ -828,10 +872,39 @@
     # nix-darwin revision flake.lock pins. It used to `nix run
     # github:nix-darwin/...`, a floating HEAD that could differ from the
     # modules the lock builds.
-    apps = forAllSystems (system: {
+    #
+    # It also names the fleet's binary cache (hosts/common/fleet-cache.nix)
+    # with --option, which darwin-rebuild passes to its `nix build`: the
+    # first switch of a starter flake runs as root (`sudo nix run
+    # fleet#darwin-rebuild -- switch`), the one client a fresh Mac's daemon
+    # trusts to add a substituter, and before that switch no nix.conf names
+    # the cache. Nothing is added while the key is the placeholder: Nix
+    # refuses every substitution with a malformed trusted key.
+    apps = forAllSystems (system: let
+      pkgs = pkgsFor.${system};
+      dr = "${inputs.nix-darwin.packages.${system}.darwin-rebuild}/bin/darwin-rebuild";
+      fc = import ./hosts/common/fleet-cache.nix;
+      wrapped = pkgsFor.${system}.writeShellScript "darwin-rebuild" ''
+        exec ${dr} "$@" --option extra-substituters ${fc.url} --option extra-trusted-public-keys ${fc.publicKey}
+      '';
+    in {
       darwin-rebuild = {
         type = "app";
-        program = "${inputs.nix-darwin.packages.${system}.darwin-rebuild}/bin/darwin-rebuild";
+        program = if lib.hasSuffix ":PLACEHOLDER" fc.publicKey then dr else "${wrapped}";
+      };
+      # `nix run <fleet>#init`: choose what a Mac gets and write it into a
+      # flake of your own (scripts/fleet-init.sh). It brings its own jq and
+      # git, because a fresh Mac may have neither yet, and the catalogue of
+      # THIS revision when the flake has one, so the menu and the modules the
+      # new flake builds cannot disagree.
+      init = {
+        type = "app";
+        program = "${pkgs.writeShellScript "fleet-init" ''
+          export PATH=${lib.makeBinPath [ pkgs.jq pkgs.git ]}:$PATH
+          ${lib.optionalString (self ? fleetCatalogue)
+            "export FLEET_INIT_CATALOGUE=${pkgs.writeText "fleet-catalogue.json" (builtins.toJSON self.fleetCatalogue)}"}
+          exec /bin/bash ${self}/scripts/fleet-init.sh "$@"
+        ''}";
       };
     });
 

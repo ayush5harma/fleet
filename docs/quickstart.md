@@ -10,6 +10,68 @@ nix-darwin and Home Manager manage (`/etc/zshrc`, your shell dotfiles, launchd
 agents) and installs the apps the manifests declare, so try it on a Mac you
 can afford to reconfigure.
 
+## The short way: one command, and choose what you get
+
+Route A without the typing. In Terminal on the new Mac, from the account
+you will use (an administrator):
+
+```sh
+curl -fsSLo bootstrap.sh https://raw.githubusercontent.com/ayush5harma/fleet/main/scripts/bootstrap.sh
+bash bootstrap.sh --init
+```
+
+In order, each step skipped when it is already done (re-run the same command
+after any interruption):
+
+1. Full Disk Access for the terminal, if you grant it (the first switch
+   writes defaults macOS protects; without it they wait, and `pending` says
+   so).
+2. The Command Line Tools, headlessly where macOS allows it.
+3. Rosetta 2, only if you say yes (installing it accepts Apple's licence).
+4. Determinate Nix, from a version-tagged installer whose SHA-256 is pinned in
+   the script. Exit status 75 means "restart, then run the same command".
+5. **fleet-init** (`nix run github:ayush5harma/fleet#init`). It lists every
+   feature in fleet's catalogue by group with its description, default and
+   requirements, and the vendor apps. Type numbers to toggle, `p minimal`,
+   `p recommended` or `p everything` for a preset, `? N` for the full
+   description, Return to accept. Turning a feature on turns on what it
+   requires (it says so); turning one off turns off what requires it. A
+   feature marked CAUTION (it moves or deletes your files, or opens access)
+   needs a typed `yes`. It then writes `~/Github/my-macs`: the starter flake
+   with this Mac in `registry.nix`, you in `owner.nix`, and your choices in
+   `hosts/<hostname>/default.nix` between `# BEGIN fleet-init choices` and
+   `# END fleet-init choices`, every feature written as `true` or `false`.
+   The flake is a git repository and is locked as you, before anything runs
+   as root.
+6. The first switch:
+   `sudo nix run ~/Github/my-macs#darwin-rebuild -- switch --flake ~/Github/my-macs#<hostname>`,
+   the `darwin-rebuild` of the fleet your lock pins. It prints its wall time.
+
+Without a terminal, or to script it, put the choice in the environment:
+
+| Variable | Means |
+|---|---|
+| `BOOTSTRAP_PRESET` | `minimal`, `recommended` or `everything` |
+| `BOOTSTRAP_ENABLE`, `BOOTSTRAP_DISABLE` | comma lists of feature names, on top of the preset |
+| `BOOTSTRAP_SKIP_APPS` | comma list of app names not to install |
+| `BOOTSTRAP_FLAKE_DIR` | where the flake goes (default `~/Github/my-macs`) |
+| `BOOTSTRAP_HOSTNAME` | the registry key; the first switch renames the Mac to it |
+| `BOOTSTRAP_ROSETTA=1` | install Rosetta unattended |
+| `BOOTSTRAP_FLEET` | another fleet flake (a fork, a branch, `path:` to a checkout) |
+
+Any of the first three on a Mac the bootstrapper does not know picks this
+route even without `--init`. An unknown feature or app name stops the run
+before anything is switched.
+
+Afterwards `fleet-init` is on your `PATH`. Run it in `~/Github/my-macs` to
+choose again (it edits only the marked block, starting from what the block
+says, so hand edits there are kept), then switch with the line in step 6.
+`fleet-init --help` lists its flags (`--preset`, `--enable`, `--disable`,
+`--skip-apps`, `--yes`, `--host`, `--dir`).
+
+The longer routes below do the same by hand, and route B's bootstrapper is
+the full path for a fleet of your own Macs with iCloud-carried secrets.
+
 ## Before either route
 
 1. **Pick the account.** Every path the flake computes starts at
@@ -60,21 +122,26 @@ This writes `flake.nix`, `owner.nix`, `registry.nix` and `hosts/my-mac/`
    as its `personalAccount` if you have no employer), your time zone, where
    you keep the clone and its remote, and your git name and email.
 2. Edit `registry.nix`: rename the `my-mac` key to your hostname, and set
-   `user`, `role` (`personal`, `work`, or a label of your own),
-   `claudeAccount` and `personalAccount`.
+   `user`, `role` (`personal`, `work`, or a label of your own: write
+   `roles/<label>.nix` to say what it turns on; a file named like one of
+   fleet's roles replaces it), `claudeAccount` and `personalAccount`.
 3. Rename `hosts/my-mac/` to `hosts/<hostname>/`, or delete it to take
    fleet's shared modules with no overrides. Then `git add -A` again: a flake
-   sees tracked files only.
-4. Evaluate. An error names the file and the field.
+   sees tracked files only. `nix run .#init` chooses the features for you
+   instead (the checklist of "The short way", step 5).
+4. Evaluate, and lock as yourself (a lock written under `sudo` below would
+   belong to root). An error names the file and the field.
 
    ```sh
    nix eval .#darwinConfigurations.<hostname>.system.drvPath
+   nix flake lock && git add flake.lock
    ```
 
-5. Switch, with the nix-darwin revision fleet's lock pins:
+5. Switch, with the nix-darwin revision your `flake.lock` pins (the starter
+   re-exports fleet's `darwin-rebuild`):
 
    ```sh
-   sudo nix run github:ayush5harma/fleet#darwin-rebuild -- switch --flake .#<hostname>
+   sudo nix run .#darwin-rebuild -- switch --flake .#<hostname>
    ```
 
 6. Open a new terminal and run `pending`, which lists what only you can do
@@ -83,7 +150,7 @@ This writes `flake.nix`, `owner.nix`, `registry.nix` and `hosts/my-mac/`
 Later switches use the same `darwin-rebuild` line from this directory;
 `nix flake update fleet` moves fleet and everything it pins. The upkeep
 commands fleet installs (`nix-switch`, `tools-update`, `clone-repos`) and
-`scripts/bootstrap.sh` expect to run from a clone of fleet itself, so they
+`scripts/bootstrap.sh`'s owner path expect to run from a clone of fleet itself, so they
 are for route B.
 
 ## Route B: a fork
@@ -164,8 +231,8 @@ can prove is done.
 It needs, before it starts:
 
 - The Mac declared in `hosts/registry.nix`, committed and pushed (README,
-  "Adding a machine"). The bootstrapper refuses an undeclared Mac, and asks
-  which declared host this Mac is when its name matches none.
+  "Adding a machine"). For a Mac whose name matches none it asks which declared
+  host this is, or `new` for the short way's chooser instead.
 - The age key (`age-key.txt`) and an SSH key (`SSH/id_ed25519` or
   `SSH/id_rsa`) in iCloud Drive under `Documents/[90] System/`. `secrets-init`
   puts the key there on your first Mac; copy an SSH key into

@@ -27,7 +27,9 @@ in
   };
 
   config = {
-    launchd.daemons.nix-housekeeping = {
+    # The two jobs are sc.features.nixGc; the directories below are not: the
+    # root activation record lives in maintStateDir whatever this says.
+    launchd.daemons.nix-housekeeping = lib.mkIf config.sc.features.nixGc {
       script = ''
         exec /bin/bash ${scriptsDir}/nix-housekeeping.sh
       '';
@@ -68,7 +70,7 @@ in
       };
     };
 
-    launchd.daemons.nix-lowdisk-gc = {
+    launchd.daemons.nix-lowdisk-gc = lib.mkIf config.sc.features.nixGc {
       script = ''
         exec /bin/bash ${scriptsDir}/nix-lowdisk-gc.sh
       '';

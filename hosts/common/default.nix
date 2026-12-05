@@ -1,7 +1,8 @@
-{ pkgs, lib, username, hostname, userHome, owner, ... }: {
+{ pkgs, lib, config, username, hostname, userHome, owner, ... }: {
   imports = [
     ./activation.nix   # Imperative setup that needs ROOT or the terminal's FDA (the user-context half is home/activation.nix)
     ./android.nix      # Android SDK/NDK/platform-tools (all hosts; emulator opt-in)
+    ./cache.nix        # sc.cache: the binary caches substituted from, and pushing this Mac's builds to one
     ./defaults.nix     # macOS system preferences (system.defaults)
     ./finder-tree.nix  # ~/Documents + ~/Desktop into the cloud filing tree, sidebar pins
     ./network.nix      # TCP buffer-ceiling tuning (RunAtLoad sysctl daemon)
@@ -107,12 +108,12 @@
   # sudo matches the arguments verbatim, so ONLY these two command lines are
   # password-free; the app runs `sudo -n` and falls back to the dialog while
   # the rule is absent (a Mac before its first switch of this generation).
-  security.sudo.extraConfig = ''
+  security.sudo.extraConfig = lib.mkIf config.sc.features.menubarApps ''
     ${username} ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0
   '';
 
   # ── Fonts ─────────────────────────────────────────────────────────────────────
   # One family only: Terminal.app (the Warp Dark profile) renders JetBrainsMono NF
   # exclusively (fira-code and source-code-pro were cut 2026-08-22 — no consumer).
-  fonts.packages = [ pkgs.nerd-fonts.jetbrains-mono ];
+  fonts.packages = lib.mkIf config.sc.features.terminalProfile [ pkgs.nerd-fonts.jetbrains-mono ];
 }

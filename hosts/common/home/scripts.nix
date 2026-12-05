@@ -11,8 +11,25 @@
 { lib, pkgs, userHome, scriptsDir, sideProjects, osConfig, ... }: let
   fleetBin = import ./fleet-bin.nix { inherit pkgs scriptsDir; };
   fleetOn = osConfig.sc.fleet.enable;
+
+  # Which sc.features toggle (hosts/common/sc.nix) owns a deployed file; a
+  # path not listed is core. Same shape as services.nix: the entries keep
+  # their order and comments, and with every toggle on nothing changes.
+  # claude-safari-bridge stays core because generate-mcp-config points the
+  # MCP child at it whatever the hub agent does.
+  on = osConfig.sc.features;
+  fileGates = {
+    ".local/bin/aws-credential-process" = on.cloudClis;
+    ".aws/config" = on.cloudClis;
+    ".local/bin/mail-mailboxes" = on.mailRules;
+    ".local/bin/filing-system" = on.filing;
+    ".local/bin/downloads-to-drive" = on.filing;
+    ".local/bin/claude-tab" = on.safariBridge;
+    ".local/bin/safari-open" = on.safariBridge;
+    ".local/bin/agent-screen" = on.safariBridge;
+  };
 in {
-  home.file = {
+  home.file = lib.filterAttrs (name: _: fileGates.${name} or true) {
     ".local/bin/aws-credential-process" = { source = "${scriptsDir}/aws-credential-process.sh"; executable = true; };
     ".local/bin/generate-mcp-config"    = { source = "${scriptsDir}/generate-mcp-config.sh"; executable = true; };
     # The registry that generator reads when it is not handed one as $3
@@ -27,6 +44,16 @@ in {
     ".local/bin/secrets-init"           = { source = "${scriptsDir}/secrets-init.sh"; executable = true; };
     ".local/bin/secrets-doctor"         = { source = "${scriptsDir}/secrets-doctor.sh"; executable = true; };
     ".local/bin/clone-repos"            = { source = "${scriptsDir}/clone-repos.sh"; executable = true; };
+    # Run by its store path, not linked: fleet-init finds the starter template
+    # and the flake it reads the catalogue from beside its own file, and a
+    # link chain through home-manager's files could end at a copy.
+    ".local/bin/fleet-init" = {
+      executable = true;
+      text = ''
+        #!/bin/sh
+        exec /bin/bash ${scriptsDir}/fleet-init.sh "$@"
+      '';
+    };
     ".local/bin/grant-fda"              = { source = "${scriptsDir}/grant-fda.sh"; executable = true; };
     ".local/bin/claude-tcc"             = { source = "${scriptsDir}/claude-tcc.sh"; executable = true; };
     ".local/bin/sync-ssh-keys"          = { source = "${scriptsDir}/sync-ssh-keys.sh"; executable = true; };

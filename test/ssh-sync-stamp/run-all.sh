@@ -117,12 +117,18 @@ is "and the run after it is a skip again" "$(calls)" "0"
 echo
 echo "== a REPLACED source is copied =="
 key "$T" replacement
+cp "$DST/id_ed25519" "$T/previous-key"
 cp "$T/replacement" "$SRC/id_ed25519"; cp "$T/replacement.pub" "$SRC/id_ed25519.pub"
 touch -t 202502020000 "$SRC/id_ed25519" "$SRC/id_ed25519.pub"
 run
 cmp -s "$SRC/id_ed25519" "$DST/id_ed25519" && ok "the new private key reached ~/.ssh" || bad "the new private key reached ~/.ssh"
 has "it says it restored" "Restored id_ed25519 from iCloud" "$T/out"
 has "authorized_keys carries the new public key" "$(cut -d' ' -f2 "$SRC/id_ed25519.pub")" "$AK"
+# Review r3, M6: the local file it replaced is kept beside it, private.
+bk=$(find "$DST" -maxdepth 1 -name 'id_ed25519.pre-fleet.*' | head -1)
+[ -n "$bk" ] && cmp -s "$bk" "$T/previous-key" && ok "the key it replaced is kept as id_ed25519.pre-fleet.<time>" \
+  || bad "the key it replaced is kept as id_ed25519.pre-fleet.<time>"
+is "  with mode 0600" "$(stat -f '%Lp' "$bk" 2>/dev/null)" "600"
 
 echo
 echo "== a DELETED restored file is restored =="
@@ -225,6 +231,24 @@ has "--check still reports the match" "matches" "$T/chk.with"
 rm -f "$DST/id_extra"
 HOME="$H" SSH_SYNC_STAMP="$STAMP" bash "$SYNC" --check "$SRC" > "$T/chk.miss" 2>&1
 has "--check reports a missing file regardless of the stamp" "missing  id_extra" "$T/chk.miss"
+
+echo
+echo "== sshd's rc and environment are never restored from iCloud (review r3, M6) =="
+printf 'touch /tmp/ran-at-login\n' >"$SRC/rc"; printf 'PATH=/tmp\n' >"$SRC/environment"
+touch -t 202503030000 "$SRC/rc" "$SRC/environment"
+run
+[ -e "$DST/rc" ] && bad "rc stays in iCloud" || ok "rc stays in iCloud"
+[ -e "$DST/environment" ] && bad "environment stays in iCloud" || ok "environment stays in iCloud"
+rm -f "$SRC/rc" "$SRC/environment"
+
+echo
+echo "== a differing known_hosts is replaced without a backup (it would pile up) =="
+printf 'github.com ssh-ed25519 AAAAfleet\n' >"$SRC/known_hosts"; touch -t 202504040000 "$SRC/known_hosts"
+printf 'other.example ssh-ed25519 AAAAlocal\n' >"$DST/known_hosts"
+run
+cmp -s "$SRC/known_hosts" "$DST/known_hosts" && ok "iCloud's known_hosts is in place" || bad "iCloud's known_hosts is in place"
+is "no known_hosts backup" "$(find "$DST" -maxdepth 1 -name 'known_hosts.pre-fleet.*' | wc -l | tr -d ' ')" "0"
+rm -f "$SRC/known_hosts"
 
 echo
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"

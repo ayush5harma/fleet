@@ -24,6 +24,9 @@ unset XDG_CACHE_HOME XDG_STATE_HOME CLAUDE_CONFIG_DIR CLAUDE_SESSION_MODEL CLAUD
 # claude-tcc with no root answers the binary PATH resolves to: the stub.
 export CLAUDE_TCC_ROOT="$W/no-such-claude-root"
 export FX="$W/fx" SC_FLEET_BOUND=1
+# The pause flag is fleet's own file in its state directory, which the
+# launchers test without starting fleet (2026-12-05); $FX/paused is that file.
+export FLEET_STATE_DIR="$FX"
 
 # claude: records its arguments and the two variables a login decides.
 cat > "$W/bin/claude" <<'STUB'
@@ -248,6 +251,10 @@ is "paused: claude's arguments are the caller's" "$(field ARGV)" "-p hello"
 is "paused: personal" "$(field CFG)" "$W/home/.claude-personal"
 hasnt "paused: the router is never asked" "$(flog)" "route"
 rm -f "$FX/paused"
+: > "$FX/fleet.log"
+launch --login auto -p hello
+hasnt "not paused: the pause flag is read without starting fleet" "$(flog)" "pause"
+has "not paused: the router is asked" "$(flog)" "route"
 
 printf '7\n' > "$FX/route.sleep"
 start=$(date +%s)

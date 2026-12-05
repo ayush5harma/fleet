@@ -34,7 +34,9 @@
 #                    (hosts/owner.nix `workAccount`).
 {
   example = {
-    role = "personal";
+    # No hosts/roles/mac.nix: the safe minimal base, plus what
+    # hosts/example/default.nix turns on.
+    role = "mac";
     system = "aarch64-darwin";
     user = "you";
     claudeAccount = "you@example.com";

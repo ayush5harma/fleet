@@ -23,15 +23,24 @@ if ! . "$REPO/test/lib/hosts.sh"; then
   printf 'SKIP  the host registry could not be read\n0 passed, 0 failed\n'
   exit 0
 fi
-P="$REG_PERSONAL"; WK="$REG_WORK"
+P="$REG_PERSONAL"; WK="$REG_WORK"; ON=""
+# A registry with no Mac of role personal (the public tree's stand-in, role
+# "mac", whose base turns these off) lends its first other host, with what
+# the cases read turned on. Priority 60 sits above a role's mkDefault and
+# below a case's own mkForce, so the refusal cases still switch agy off.
+if [ -z "$P" ]; then
+  for h in $REG_HOSTS; do [ "$h" = "$WK" ] || { P="$h"; break; }; done
+  ON='sc.features.antigravityCli = lib.mkOverride 60 true; sc.features.codexCli = lib.mkOverride 60 true; sc.features.fleet = lib.mkOverride 60 true;'
+fi
 
 # ev HOST EXTRA-MODULE-TEXT ATTR-EXPRESSION (over cfg, hm)
 ev() {
+  local on=""; [ "$1" != "$P" ] || on="$ON"
   nix eval --impure --raw --expr "
     let
       flake = builtins.getFlake \"git+file://$REPO\";
       cfg = flake.darwinConfigurations.\"$1\".extendModules {
-        modules = [ ({ lib, ... }: $2) ];
+        modules = [ ({ lib, ... }: $2) ({ lib, ... }: { $on }) ];
       };
       reg = import \"\${flake}/hosts/registry.nix\";
       hm = cfg.config.home-manager.users.\${reg.\"$1\".user};

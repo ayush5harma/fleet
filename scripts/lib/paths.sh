@@ -22,6 +22,17 @@ sc_load_paths() {
   return 0
 }
 
+# sc_feature_off <name>: true when the host turned sc.features.<name> off.
+# paths.env lists the off toggles that have no SC_* line of their own in
+# SC_FEATURES_OFF, and only when there is one, so an unset variable means
+# "everything on" and a Mac that predates the toggles keeps its behaviour.
+sc_feature_off() {
+  case " ${SC_FEATURES_OFF:-} " in
+    *" $1 "*) return 0 ;;
+  esac
+  return 1
+}
+
 # sc_seed_path [extra-dir ...]: launchd agents and home-manager's activation
 # both hand scripts a sparse, store-only PATH, so every scheduled or
 # activation-run script re-seeds the Nix profile locations before relying on

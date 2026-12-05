@@ -74,7 +74,9 @@ in {
   # reads are TCC-gated and a process forked from the switch inherits the
   # terminal's Full Disk Access. messages is gated
   # inside the script (SC_MESSAGES_BACKUP), where `pending` reads the policy.
-  config.sc.driveJobs = [ "--filing" "--sidecars" "--hive-backup" "--messages" ];
+  # filing and hive-backup follow sc.features.filing and .backups.
+  config.sc.driveJobs = lib.optional osConfig.sc.features.filing "--filing" ++ [ "--sidecars" ]
+    ++ lib.optional osConfig.sc.features.backups "--hive-backup" ++ [ "--messages" ];
 
   config.home.activation = {
     # The record of failed steps describes THIS switch: the previous switch's

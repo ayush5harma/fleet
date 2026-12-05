@@ -88,7 +88,10 @@ grep -q '^args = \["--transport","stdio"\]$' "$T/codex-section" && ok "Codex: --
 # would let the album write tools run unasked once the owner enables the server.
 # Codex's AppToolApproval enum is auto | prompt | approve (read from the binary).
 is "Codex: the server's tools ask first" "$(sed -n 's/^default_tools_approval_mode = //p' "$T/codex-section")" '"prompt"'
-is "Codex: every other server keeps approve" "$(awk '/^\[mcp_servers\./{s=$0} /^default_tools_approval_mode/{print s" "$0}' "$H/.codex/config.toml" | grep -v 'google-photos' | sed 's/.* //' | sort -u | tr '\n' ' ')" '"approve" '
+# 2026-12-05 (round-3 review H5): a server that names allow_tools is prompt too,
+# with an approve table per allowed tool; test/mcp/allow-tools.sh pins which. What
+# this line guards is that no server is on any mode but approve or prompt.
+is "Codex: every other server is approve or prompt, never an unknown mode" "$(awk '/^\[mcp_servers\./{s=$0} /^default_tools_approval_mode/{print s" "$0}' "$H/.codex/config.toml" | grep -v 'google-photos' | sed 's/.* //' | sort -u | tr '\n' ' ')" '"approve" "prompt" '
 is "Codex: the denied tools are disabled_tools too" "$(sed -n 's/^disabled_tools = //p' "$T/codex-section")" \
   '["photos_upload","photos_upload_link","photos_download","photos_album_delete","photos_delete"]'
 

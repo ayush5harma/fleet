@@ -31,11 +31,18 @@ ESC="$(printf '\033')"
 RULE="━"
 
 mkdir -p "$T/home"
+# declared_env <repo> <file>: this Mac's paths.env with <repo> as the declared
+# clone, since nix-switch runs only the declared clone or one of its worktrees
+# (review r3, M2) and each checkout here is the one being switched.
+declared_env() {
+  printf '[ -r /etc/system-config/paths.env ] && . /etc/system-config/paths.env\nSC_SYSTEM_REPO=%q\n' "$1" >"$2"
+}
+declared_env "$W" "$T/paths-w.env"
 # --dry-run stops before anything external or root; HOME is scratch so the log
 # and the stamps are too.
-pipe()  { (cd "$W" && HOME="$T/home" bash "$NS" --dry-run --no-update 2>&1 </dev/null); }
+pipe()  { (cd "$W" && HOME="$T/home" SC_PATHS_ENV="$T/paths-w.env" bash "$NS" --dry-run --no-update 2>&1 </dev/null); }
 # script(1) gives the child a pty on stdout; -q silences its banner. BSD syntax.
-tty_()  { (cd "$W" && HOME="$T/home" script -q /dev/null bash "$NS" --dry-run --no-update 2>&1 </dev/null | tr -d '\r'); }
+tty_()  { (cd "$W" && HOME="$T/home" SC_PATHS_ENV="$T/paths-w.env" script -q /dev/null bash "$NS" --dry-run --no-update 2>&1 </dev/null | tr -d '\r'); }
 
 echo "================ 1. piped vs fake terminal ==============================="
 out="$(pipe)"
@@ -193,7 +200,7 @@ else
   git init -q --initial-branch=main "$DEP" >/dev/null 2>&1
   git -C "$DEP" config user.name Test; git -C "$DEP" config user.email test@example.invalid; git -C "$DEP" config commit.gpgsign false
   printf 'v1\n' >"$DEP/payload.txt"; git -C "$DEP" add payload.txt >/dev/null 2>&1; git -C "$DEP" commit -q -m v1
-  R="$T/repo"; mkdir -p "$R/hosts/common" "$R/scripts/lib"
+  R="$T/repo"; mkdir -p "$R/hosts/common" "$R/scripts/lib"; declared_env "$R" "$T/paths-repo.env"
   git init -q --initial-branch=main "$R" >/dev/null 2>&1
   git -C "$R" config user.name Test; git -C "$R" config user.email test@example.invalid; git -C "$R" config commit.gpgsign false
   printf '{\n  inputs.dep = { url = "git+file://%s"; flake = false; };\n  outputs = _: { };\n}\n' "$DEP" >"$R/flake.nix"
@@ -208,7 +215,7 @@ else
   mv "$DEP" "$T/dep-gone"
   # The fake sudo: no ticket probe, no keep-alive, no dialog (review L9); and no
   # pre-update collection of the real store.
-  run_env=(HOME="$T/home" NIX_SWITCH_SUDO="$W/test/switch-updates/fixtures/fake-sudo" NIX_GC_FLOOR_BYTES=0)
+  run_env=(HOME="$T/home" SC_PATHS_ENV="$T/paths-repo.env" NIX_SWITCH_SUDO="$W/test/switch-updates/fixtures/fake-sudo" NIX_GC_FLOOR_BYTES=0)
   out="$( (cd "$R" && env "${run_env[@]}" bash "$NS" 2>&1 </dev/null) )"
   rc="$( (cd "$R" && env "${run_env[@]}" bash "$NS" >/dev/null 2>&1 </dev/null); echo $? )"
   says   "F8: one warning, not an abort"      "$out" "nix flake update failed (offline?) — building from the committed flake.lock"

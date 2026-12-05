@@ -1,4 +1,4 @@
-{ pkgs, lib, userHome, ... }: {
+{ pkgs, lib, config, userHome, ... }: {
   environment = {
     # NOTE: the ~/development/flutter/bin entry was cut 2026-08-22 — the
     # directory existed on neither host (a PATH entry to nowhere in every shell).
@@ -21,7 +21,9 @@
       # Build JDK for `gradlew`/`mvn` in a shell. mkDefault so a host can point
       # elsewhere: the personal Mac overrides it with the Amazon Corretto 17 its .pkg
       # installer drops into /Library/Java.
-      JAVA_HOME = lib.mkDefault "${pkgs.jdk17.home}";
+      # The JDK is a devToolchains package (packages.nix); off, nothing
+      # pulls it in for this alone.
+      JAVA_HOME = lib.mkIf config.sc.features.devToolchains (lib.mkDefault "${pkgs.jdk17.home}");
     };
 
     # Shell aliases live in home-manager (home/shell.nix), not here:

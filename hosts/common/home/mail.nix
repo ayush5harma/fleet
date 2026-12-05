@@ -11,7 +11,9 @@
 # servers (Gmail labels, their IMAP visibility, Auto-Expunge, filters) or on
 # each device by hand (iPhone swipe options, Categories off, the Accessibility
 # grant for the runner).
-{ lib, userHome, scriptsDir, ... }: {
+{ lib, osConfig, userHome, scriptsDir, ... }: {
+  # sc.features.mailRules (hosts/common/sc.nix).
+  config = lib.mkIf osConfig.sc.features.mailRules {
   # A failure here must never abort a switch (the 2026-09-04 first run did,
   # on a PATH without /usr/bin): report it and move on, the next switch retries.
   home.activation.mailQuickActions = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
@@ -24,4 +26,5 @@
     HOME=${userHome} $DRY_RUN_CMD /bin/bash ${scriptsDir}/mail-mailboxes.sh \
       || echo "mail-mailboxes: failed, run it by hand with Mail open" >&2
   '';
+};
 }

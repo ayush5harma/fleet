@@ -188,7 +188,7 @@ C="$(role_run none "")"
 # typo, and a typo must close the server on every Mac rather than open it.
 for bad_role in null false '""'; do
   D="$T/doctored-$bad_role"; mkdir -p "$D"
-  cp -R "$W/scripts" "$D/scripts"; cp "$W/codex-config.base.toml" "$W/agy-settings.base.json" "$W/model-brain.json" "$D/" 2>/dev/null
+  cp -R "$W/scripts" "$D/scripts"; cp "$W/codex-config.base.toml" "$W/agy-settings.base.json" "$W/model-brain.json" "$W/mcp-package-floors.json" "$D/" 2>/dev/null
   jq --argjson r "$bad_role" '(.servers[] | select(.id == "indmoney")).role = $r' "$REG" > "$D/mcp-registry.json"
   for said in "SC_ROLE='personal'" "SC_ROLE='work'" ""; do
     C="$(ROLE_REG="$D/mcp-registry.json" role_run "bad-$bad_role-${said:+set}${said#SC_ROLE=}" "$said" "$D/scripts/generate-mcp-config.sh")"

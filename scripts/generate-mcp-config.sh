@@ -41,6 +41,8 @@ _LIBDIR="$SCRIPT_DIR/lib"
 . "$_LIBDIR/paths.sh"
 # shellcheck source=lib/claude-mcp-off.sh
 . "$_LIBDIR/claude-mcp-off.sh"
+# shellcheck source=lib/mcp-pins.sh
+. "$_LIBDIR/mcp-pins.sh"
 unset _LIBDIR
 
 # Activation runs us under sudo with a sparse PATH; seed the standard locations.
@@ -284,6 +286,19 @@ if printf '%s' "$_mr_seen" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
 fi
 unset _mr_floor _mr_seen
 
+# The npx/uvx-started servers' packages, each at an EXACT version (round-3
+# security review H5; they used to be `<package>@latest`, fetched and run at
+# every server start). The version is the one mcp-pins-latest.sh recorded at the
+# last switch, when it is a plain x.y.z at or above the floor in
+# mcp-package-floors.json, else the floor (scripts/lib/mcp-pins.sh). The result
+# is {"$apple_mcp": "apple-mcp@1.0.0", ...}: the registry placeholders the
+# resolver below fills. A floors file that cannot be read ends the run: a config
+# naming a placeholder nobody resolved would start no server in any client.
+MCP_PINS_JSON="$(mcp_pins_json "$SYSTEM_CONFIG_DIR/mcp-package-floors.json")" || {
+  echo "  ERROR: cannot resolve the MCP package versions from $SYSTEM_CONFIG_DIR/mcp-package-floors.json" >&2
+  exit 1
+}
+
 # ── The three OAuth servers, as NATIVE remote entries for Claude Code ────────
 # Measured 2026-09-20, which is why this changed. Under mcp-remote EVERY
 # Claude Code process on this Mac -- interactive sessions, every `claude -p` a
@@ -377,6 +392,7 @@ JQ_ARGS=(
   --arg atlassian_url "$ATLASSIAN_MCP_URL"
   --arg indmoney_url  "$INDMONEY_MCP_URL"
   --arg groww_url     "$GROWW_MCP_URL"
+  --argjson mcp_pins  "$MCP_PINS_JSON"
 )
 
 # Resolve registry symbols in memory. Neither the registry nor anything below
@@ -392,7 +408,7 @@ REGISTRY=$(jq -c --arg host "$HOSTNAME_ARG" --arg role "$ROLE_ARG" "${JQ_ARGS[@]
           "$grafana_bin":$grafana_bin,
           "$mcp_remote":$mcp_remote,"$agy_mcp_compat":$agy_mcp_compat,
           "$secret_launcher":$secret_launcher,
-          "$google_photos_launcher":$google_photos_launcher})[$key] // .
+          "$google_photos_launcher":$google_photos_launcher} + $mcp_pins)[$key] // .
       else . end
     elif type == "array" then map(resolve)
     elif type == "object" then with_entries(.value |= resolve)
@@ -481,8 +497,16 @@ CATALOG_AGY=$(jq -cn --argjson r "$REGISTRY" '
 # The permission rules still cover every non-sensitive server, so a server a
 # human enables for a session does not prompt; `disabled_by_default` in the
 # registry now means only "never auto-approved" (the three OAuth servers).
+#
+# A server that names `allow_tools` (round-3 review H5: the ones that read the
+# owner's private data or can send it out) is allowed by tool, `mcp(server/tool)`
+# (the form agy's own prompt documents), and an empty list allows none, so
+# every call asks. One without it keeps the whole-server rule.
 AGY_MCP_ALLOW=$(jq -cn --argjson r "$REGISTRY" '
-  $r.servers | map(select(.disabled_by_default != true and (.approval // $r.policy.approval) == "approve") | "mcp(" + (.names.agy // .id) + "/*)")')
+  [$r.servers[] | select(.disabled_by_default != true and (.approval // $r.policy.approval) == "approve")
+   | (.names.agy // .id) as $n
+   | if has("allow_tools") then (.allow_tools | map("mcp(" + $n + "/" + . + ")")) else ["mcp(" + $n + "/*)"] end]
+  | add // []')
 
 
 # Atomically write JSON to a file via a temp file in the same dir.
@@ -629,7 +653,7 @@ codex_config_toml() {
   codex_carry_projects
   printf '\n# ---- generated: MCP servers (scripts/generate-mcp-config.sh) ----\n'
   jq -cr --argjson r "$REGISTRY" '$r.servers[] | [(.names.codex // .id), ., (.approval // $r.policy.approval)] | @json'     <<< 'null' | while IFS= read -r row; do
-    local name url command args env resource approval
+    local name url command args env resource approval allowed
     name=$(jq -r '.[0]' <<< "$row")
     approval=$(jq -r '.[2]' <<< "$row")
     printf '\n[mcp_servers.%s]\n' "$name"
@@ -654,7 +678,17 @@ codex_config_toml() {
     fi
     # Codex accepts this field in its MCP server schema; the base config
     # continues to own the global approval_policy separately.
-    printf 'default_tools_approval_mode = %s\n' "$(jq -Rn --arg x "$approval" '$x')"
+    # A server with `allow_tools` asks for every tool but those: the server's
+    # default is `prompt` and each allowed tool gets its own `approve` table
+    # below (`[mcp_servers.<id>.tools.<tool>] approval_mode`, parsed by 0.174.0
+    # in a scratch CODEX_HOME). Only when the server is otherwise approve-all:
+    # a server that already prompts (google-photos) is left as it is.
+    allowed=$(jq -c 'if .[1] | has("allow_tools") then .[1].allow_tools else empty end' <<< "$row")
+    if [ -n "$allowed" ] && [ "$approval" = approve ]; then
+      printf 'default_tools_approval_mode = "prompt"\n'
+    else
+      printf 'default_tools_approval_mode = %s\n' "$(jq -Rn --arg x "$approval" '$x')"
+    fi
     # `deny_tools` in the registry is the tools Claude's settings floor denies
     # for the same server; Codex has no deny rules, but its MCP table takes
     # `disabled_tools`, so the same list reaches it.
@@ -663,6 +697,9 @@ codex_config_toml() {
     # Every server outside the local rule (see REGISTRY above) is off; a
     # session turns one on with `codex -c mcp_servers.<id>.enabled=true`.
     [ "$(jq -r '.[1].default_on' <<< "$row")" = true ] || printf 'enabled = false\n'
+    if [ -n "$allowed" ] && [ "$approval" = approve ]; then
+      jq -r --arg n "$name" '.[] | "\n[mcp_servers.\($n).tools.\(@json)]\napproval_mode = \"approve\""' <<< "$allowed"
+    fi
   done
 }
 

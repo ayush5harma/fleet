@@ -27,8 +27,14 @@ What it gives you:
   a command that routes work to a tool, login and model by quota and lets
   concurrent agent sessions on one Mac see each other.
 - **App installers.** Vendor apps outside nixpkgs are declared in
-  `app-sources.json` and installed or updated on every switch, with
-  checksum, signature and format checks at each boundary.
+  `app-sources.json` and installed or updated on every switch. Each vendor
+  entry names the vendor's Apple Developer Team ID (`team_id`) or pins a
+  `sha256` (a GitHub release without a Developer ID may use the digest
+  GitHub publishes, `"trust": "github-digest"`), and one with none of
+  these is refused: before anything is installed,
+  an app must pass `codesign --verify --deep --strict` against that team
+  and Gatekeeper's notarisation check, and a pkg must be a Developer ID
+  Installer package of that team, all on a root-owned copy of the download.
 - **Cloud filing.** Paths into iCloud Drive and each Mac's Google Drive
   account are computed once and exported to scripts through
   `/etc/system-config/paths.env`, so nothing guesses a mount.
@@ -54,12 +60,47 @@ you are expected to read and trim them.
   and an SSH key to a new Mac), and a Google Drive account per Mac if you
   want the Drive-backed features.
 
+## A fresh Mac in one command
+
+On a Mac you can afford to reconfigure, in Terminal:
+
+```sh
+curl -fsSLo bootstrap.sh https://raw.githubusercontent.com/ayush5harma/fleet/main/scripts/bootstrap.sh
+bash bootstrap.sh --init
+```
+
+It installs the Command Line Tools and Determinate Nix (a version-tagged
+installer checked against a pinned SHA-256), asks before installing Rosetta,
+then runs **fleet-init**: a checklist of every feature fleet has, grouped,
+each with its description, its default and what it requires, plus the
+presets `minimal`, `recommended` and `everything` and the vendor apps you can
+skip. A feature that moves your files or opens access says so and is turned
+on only when you type `yes`. Your choice is written to a flake of your own in
+`~/Github/my-macs` (this Mac in its registry, the choices in
+`hosts/<hostname>/default.nix`), locked, and switched once. Nothing outside
+what you chose is turned on.
+
+Unattended, the same run takes its choice from the environment and needs no
+terminal:
+
+```sh
+BOOTSTRAP_PRESET=minimal BOOTSTRAP_ENABLE=tailscale BOOTSTRAP_SKIP_APPS=Zoom bash bootstrap.sh --init
+```
+
+(`BOOTSTRAP_DISABLE` takes names off a preset; `BOOTSTRAP_FLAKE_DIR` and
+`BOOTSTRAP_HOSTNAME` move the flake and rename the Mac.) To choose again
+later, run `fleet-init` (installed by the switch) or `nix run .#init` in your
+flake, then `sudo nix run .#darwin-rebuild -- switch --flake .#<hostname>`.
+A Mac whose name the bootstrapper's own registry declares keeps the full
+owner's path described under "Every later Mac" in the quickstart; any other
+Mac is offered this one at its host prompt (type `new`).
+
 ## Two ways to use it
 
 **A. The starter template (keep fleet as an input).** A small flake of your own
 holds only your registry, your owner file and any per-Mac overrides, and
 builds them with `fleet.lib.mkFleet`, the same function this flake builds its
-own hosts with:
+own hosts with. The one-command path above writes exactly this; by hand:
 
 ```sh
 mkdir my-macs && cd my-macs
@@ -67,11 +108,15 @@ nix flake init -t github:ayush5harma/fleet
 ```
 
 Then fill in `owner.nix`, `registry.nix` and `hosts/<hostname>/` as
-[`template/starter/README.md`](template/starter/README.md) describes, and
-switch with
-`sudo nix run github:ayush5harma/fleet#darwin-rebuild -- switch --flake .#<hostname>`.
-The scripts, shared modules, roles and MCP registry stay fleet's at the
-revision your `flake.lock` pins; `nix flake update fleet` moves them.
+[`template/starter/README.md`](template/starter/README.md) describes (or run
+`nix run github:ayush5harma/fleet#init` there to do it and choose features),
+and switch with
+`sudo nix run .#darwin-rebuild -- switch --flake .#<hostname>`: the starter
+re-exports fleet's `darwin-rebuild`, so the nix-darwin that runs is the one
+your `flake.lock` pins. The scripts, shared modules and MCP registry stay
+fleet's at that revision; `nix flake update fleet` moves them. Your own
+`roles/<role>.nix`, `app-sources.json` and `hosts/<hostname>/app-sources.json`
+are read too (a role file replaces fleet's role of the same name).
 
 **B. Fork it.** Fork this repository, then edit `hosts/registry.nix` and
 `hosts/owner.nix`, which in the published repository are the examples
@@ -85,6 +130,8 @@ from to be the flake itself.
 
 [`docs/quickstart.md`](docs/quickstart.md) takes both routes from a fresh Mac
 to a first switch, command by command.
+[`docs/index.html`](docs/index.html) is the illustrated guide: the architecture,
+every toggle you can choose or skip, customisation, the cache and the agents.
 
 ## Layout
 

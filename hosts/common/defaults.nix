@@ -118,9 +118,20 @@ in {
     assertion = let ids = map (a: a.uuid) safariWebApps;
       in lib.length (lib.unique ids) == lib.length ids;
     message = "safariWebApps: a UUID is listed twice (two apps would share one bundle id and its logins)";
+  } {
+    # The apps are made by the activation block below, which is
+    # sc.features.macosDefaults: a list with it off would silently do nothing.
+    assertion = safariWebApps == [ ] || config.sc.features.macosDefaults;
+    message = "sc.safariWebApps is set but sc.features.macosDefaults is off: the web apps are made by its activation step";
   }];
 
-  system.defaults = {
+  # sc.features.macosDefaults (hosts/common/sc.nix): these defaults and the
+  # activation block below. Off, a switch writes no preference of its own.
+  # The Dock, the trackpad and the screenshot settings are three further
+  # toggles inside it (macosDock, macosTrackpad, macosScreenshots), because
+  # those are the groups a person most often wants to keep as they are.
+  # mkMerge keeps the merged result identical when all are on.
+  system.defaults = lib.mkIf config.sc.features.macosDefaults (lib.mkMerge [ {
     NSGlobalDomain = {
       NSAutomaticSpellingCorrectionEnabled = false;
       # The rest of the auto-text family: none of it belongs in a terminal/IDE
@@ -184,6 +195,7 @@ in {
       "com.apple.springing.delay"         = 0.1;
     };
 
+  } (lib.mkIf config.sc.features.macosDock {
     dock = {
       autohide            = true;
       # Minimised windows collapse into their app's icon instead of sprouting
@@ -247,7 +259,7 @@ in {
         "/System/Applications/iPhone Mirroring.app"
       ];
     };
-
+  }) {
     finder = {
       AppleShowAllExtensions        = true;
       FXPreferredViewStyle          = "Nlsv";   # List view
@@ -276,6 +288,7 @@ in {
       FXRemoveOldTrashItems         = true;
     };
 
+  } (lib.mkIf config.sc.features.macosTrackpad {
     trackpad = {
       Clicking                          = true;
       TrackpadRightClick                = true;
@@ -284,7 +297,7 @@ in {
       TrackpadThreeFingerTapGesture     = 0;
       TrackpadThreeFingerVertSwipeGesture = 2;
     };
-
+  }) (lib.mkIf config.sc.features.macosScreenshots {
     screencapture = {
       location        = "${userHome}/Pictures/Screenshots";
       type            = "png";
@@ -303,7 +316,7 @@ in {
       "location-screenshot"      = config.system.defaults.screencapture.location;
       "location-screenrecording" = config.system.defaults.screencapture.location;
     };
-
+  }) {
     loginwindow = {
       GuestEnabled          = false;
       DisableConsoleAccess  = true;
@@ -414,7 +427,7 @@ in {
         WebAutomaticSpellingCorrectionEnabled = false;
       };
     };
-  };
+  } ]);
 
   # Root and user-context steps alike are idempotent and harmless to re-run:
   # the root Power Nap and Time Machine writes (read first), the sandboxed
@@ -424,7 +437,7 @@ in {
   # stamp would make the toggle one-way (zeroed -> stock -> zeroed would skip
   # the second cleanup); deleting an absent key is a cheap no-op, and
   # Dock/Finder are bounced only when something was actually removed.
-  system.activationScripts.postActivation.text = lib.mkAfter (''
+  system.activationScripts.postActivation.text = lib.mkIf config.sc.features.macosDefaults (lib.mkAfter (''
     # Measured 2026-09-20: System Events' still-image API updates WallpaperKit's
     # live choice on macOS 27. It targets every desktop System Events exposes;
     # inactive Spaces need a live check after switching (2026-10-15). System
@@ -538,6 +551,6 @@ in {
         echo "  Stock animations restored ($deleted zeroed duration keys removed; Dock/Finder relaunched)"
       fi
     '
-  '');
+  ''));
   };
 }

@@ -25,6 +25,10 @@
 #   nix-switch --dry-run       print what each step WOULD do and stop before the
 #                              first root call: no update, no build, no switch,
 #                              no tools, no commit
+#   nix-switch --this-checkout build the checkout the shell is in even when it
+#                              is not a worktree of the declared clone
+#                              (SC_SYSTEM_REPO); without it such a checkout is
+#                              refused, since its scripts would run as root
 #   nix-switch --verbose       every line of the switch; the default dims the
 #                              indented detail. The full log is always written to
 #                              ~/.cache/system-config/nix-switch.log (a build nom
@@ -73,10 +77,34 @@ set -uo pipefail
 # shellcheck disable=SC1090
 [ -r "${SC_PATHS_ENV:-/etc/system-config/paths.env}" ] && . "${SC_PATHS_ENV:-/etc/system-config/paths.env}"
 REPO="${SC_SYSTEM_REPO:-$HOME/Github/system-config}"
-# Inside a checkout (a task worktree, say), that checkout is the target.
+# Inside a checkout (a task worktree, say), that checkout is the target --
+# but only a worktree of the DECLARED clone (security review r3, M2,
+# 2026-12-05). Until then any directory that looked like this repository
+# became REPO: its nix-switch.sh was exec'd, its libraries sourced and its
+# etc-preflight run as root, so typing `nix-switch` inside a fork or a PR
+# branch under review ran that code before asking for the password it then
+# used. Same repository = the same git common directory as SC_SYSTEM_REPO.
+# Any other checkout needs --this-checkout, said out loud. With no declared
+# clone (a fresh Mac before its first switch wrote paths.env) the checkout is
+# taken as before: there is nothing yet to compare it with.
+_this=0
+for _a in "$@"; do [ "$_a" = "--this-checkout" ] && _this=1; done
 _top="$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null || true)"
-[ -n "$_top" ] && [ -f "$_top/flake.nix" ] && [ -d "$_top/hosts/common" ] && REPO="$_top"
-unset _top
+if [ -n "$_top" ] && [ -f "$_top/flake.nix" ] && [ -d "$_top/hosts/common" ] && [ "$_top" != "$REPO" ]; then
+  _common_here="$(cd "$_top" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P)"
+  _common_repo="$( [ -e "$REPO/.git" ] && cd "$REPO" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P)"
+  if [ -z "${SC_SYSTEM_REPO:-}" ] || [ "$_this" -eq 1 ] \
+     || { [ -n "$_common_here" ] && [ "$_common_here" = "$_common_repo" ]; }; then
+    REPO="$_top"
+  else
+    printf 'nix-switch: %s is not a worktree of the declared clone %s.\n' "$_top" "$REPO" >&2
+    printf '  Its scripts would run here, some as root. To build THAT checkout anyway, run: nix-switch --this-checkout\n' >&2
+    printf '  To build the declared clone, run nix-switch from outside this checkout.\n' >&2
+    exit 2
+  fi
+  unset _common_here _common_repo
+fi
+unset _top _this _a
 # ONE VERSION OF THE DRIVER AND ITS LIBRARIES (PR #212 review, L12). The
 # installed nix-switch is a symlink into the store, while the libraries below
 # (lib/nix-gc.sh, lib/switch-ui.sh, lib/proc.sh) come from the checkout being
@@ -111,6 +139,7 @@ for a in "$@"; do
     --tools)     TOOLS=1 ;;
     --no-commit-lock) COMMIT_LOCK=0 ;;
     --dry-run)   DRYRUN=1 ;;
+    --this-checkout) ;;   # read before the re-exec above
     -h|--help)   awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
     *) echo "nix-switch: unknown flag $a" >&2; exit 2 ;;
   esac
@@ -192,6 +221,13 @@ STEP=0
 # updating run (like the inputs). --dry-run counts the same list.
 register_step
 [ "$UPDATE" -eq 1 ] && register_step
+# The binary-cache push (sc.cache.push, hosts/common/cache.nix): a step only
+# on a Mac that turned it on, and like the tools and the repos never on
+# --no-update. Read from the generation that is running, so the switch that
+# first turns it on pushes from the next one.
+CACHE_PUSH_ENV="${SC_CACHE_PUSH_ENV:-/etc/system-config/cache-push.env}"
+cache_push_wanted() { [ "$UPDATE" -eq 1 ] && [ -r "$CACHE_PUSH_ENV" ] && [ -r "$REPO/scripts/cache-push.sh" ]; }
+cache_push_wanted && register_step
 TOTAL=5; [ "$UPDATE" -eq 1 ] && TOTAL=7
 TOTAL=$((TOTAL + EXTRA_STEPS))
 fmt_elapsed() {   # $1 = variable to set, $2 = start, in $SECONDS
@@ -526,6 +562,14 @@ trap cleanup EXIT
 # trap on it, and a trapped TERM would wait for the foreground job to finish
 # (measured: a SIGTERM during a 3 s child then took the full 3 s).
 trap 'printf "\n  interrupted — nothing after this step runs\n" >&2; exit 130' INT
+# store_preflight <closure>: the etc-preflight.sh that closure's activate
+# script calls -- a /nix/store path, which nothing but the daemon can write.
+store_preflight() {
+  local p
+  p="$(grep -oE '/nix/store/[a-z0-9]{32}-[^/[:space:]"]+/scripts/etc-preflight\.sh' "$1/activate" 2>/dev/null | head -n 1)"
+  [ -n "$p" ] && [ -f "$p" ] && printf '%s\n' "$p"
+  return 0
+}
 write_root_block() {   # $1 = the system closure built as the user
   {
     echo 'set -u'
@@ -541,7 +585,19 @@ write_root_block() {   # $1 = the system closure built as the user
       echo 'echo "@@ done"'
     fi
     echo 'echo "@@ Preflight"'
-    printf 'bash %q\n' "$REPO/scripts/etc-preflight.sh"
+    # The STORE copy the closure's own activate script runs (review r3, M3,
+    # 2026-12-05), never $REPO's: the checkout is the user's to write, and a
+    # grant the dialog path leaves behind (run_root_block) would otherwise
+    # let any process of the user put its own text in a script root runs.
+    # A closure that names none still gets its preflight: preActivation runs
+    # it inside the activate script below.
+    local pf
+    pf="$(store_preflight "$1")"
+    if [ -n "$pf" ]; then
+      printf 'bash %q\n' "$pf"
+    else
+      echo 'echo "preflight: the activate script runs it (none named in this closure)"'
+    fi
     echo 'rc=$?; [ "$rc" -eq 0 ] || exit "$rc"; echo "@@ done"'
     echo 'echo "@@ Activate"'
     printf 'nix-env -p /nix/var/nix/profiles/system --set %q && %q/activate\n' "$1" "$1"
@@ -618,10 +674,24 @@ run_root_block() {
     # /private/tmp/nix-switch-root.sh once: it is the artefact of the hole this
     # closes, and leaving a root-owned 0755 script at a world-writable path
     # would keep the bait around after the trap is gone.
+    #
+    # THE RESIDUAL WAS NOT IDEMPOTENT, SO THE GRANT NOW EXPIRES (review r3, M3,
+    # 2026-12-05). The previous block ran `bash $REPO/scripts/etc-preflight.sh`,
+    # a file the user owns, so a leaked grant was passwordless root for any
+    # process of the user. The block now runs only store paths (write_root_block
+    # takes the preflight from the closure), and the rule carries NOTAFTER, 15
+    # minutes out: sudo itself stops honouring it then, whatever happens to
+    # this run (an agent's Bash timeout killing it while the dialog is up was
+    # the realistic way to leak one). The dialog writes the rule beside its
+    # final name with a leading dot (sudo skips such files in sudoers.d),
+    # checks it with visudo and only then moves it into place, so a malformed
+    # line can never break sudo for the whole Mac.
     block="/var/root/nix-switch-root.sh"
+    local notafter
+    notafter="$(date -u -v+15M +%Y%m%d%H%M%S)Z"
     if ! osascript -e 'on run argv' \
-        -e 'do shell script "/bin/rm -f /etc/sudoers.d/zz-nix-switch-once /private/tmp/nix-switch-root.sh && /usr/bin/install -m 0700 -o root -g wheel " & quoted form of item 1 of argv & " " & quoted form of item 2 of argv & " && /bin/echo " & quoted form of item 3 of argv & " > /etc/sudoers.d/zz-nix-switch-once && /bin/chmod 0440 /etc/sudoers.d/zz-nix-switch-once" with administrator privileges' \
-        -e 'end run' "$ROOT_BLOCK" "$block" "$(id -un) ALL=(root) NOPASSWD: /bin/bash $block" >/dev/null 2>>"$LOG"; then
+        -e 'do shell script "/bin/rm -f /etc/sudoers.d/zz-nix-switch-once /etc/sudoers.d/.zz-nix-switch-once.new /private/tmp/nix-switch-root.sh && /usr/bin/install -m 0700 -o root -g wheel " & quoted form of item 1 of argv & " " & quoted form of item 2 of argv & " && /bin/echo " & quoted form of item 3 of argv & " > /etc/sudoers.d/.zz-nix-switch-once.new && /bin/chmod 0440 /etc/sudoers.d/.zz-nix-switch-once.new && /usr/sbin/visudo -cqf /etc/sudoers.d/.zz-nix-switch-once.new && /bin/mv -f /etc/sudoers.d/.zz-nix-switch-once.new /etc/sudoers.d/zz-nix-switch-once" with administrator privileges' \
+        -e 'end run' "$ROOT_BLOCK" "$block" "$(id -un) ALL=(root) NOTAFTER=$notafter NOPASSWD: /bin/bash $block" >/dev/null 2>>"$LOG"; then
       echo "  ${RD}the administrator dialog was cancelled or refused — see $LOG${R}"
       return 1
     fi
@@ -803,12 +873,42 @@ if [ "$DRYRUN" -eq 1 ]; then
   tools_plan
   banner "Repos"
   repos_plan
+  if cache_push_wanted; then
+    banner "Cache"
+    done_line "would push this Mac's new builds no upstream cache has (scripts/cache-push.sh)"
+  fi
   banner "Lock"
   lock_plan
   echo
   printf '%s%s%s dry run — nothing was updated, built, activated or committed%s\n' "$G" "$B" "$OKM" "$R"
   echo "${D}  log: $LOG${R}"
   exit 0
+fi
+# ── Fleet cache, on a Mac's first switch ─────────────────────────────────────
+# The binary caches sc.cache declares reach the daemon through
+# /etc/nix/nix.custom.conf, which this very switch writes, and until then
+# only a TRUSTED client may name a substituter: a fresh Mac trusts root
+# alone, so the build below, run as the user, would see cache.nixos.org and
+# nothing else. Root fetches from them first, substitution only (--max-jobs
+# 0: whatever needs building is left to the user's build, which then finds
+# the rest already valid). A flake nixConfig would not do: the daemon
+# ignores it from an untrusted user, Nix rejects a computed one ("expected a
+# set but got a thunk"), so it could not skip the placeholder key, and it
+# asks a trusted user y/N in a terminal. Only on a Mac with no generation
+# yet, with sudo's ticket alive (sudo_upfront), and never fatal.
+if [ ! -e /run/current-system ] && [ "$DRYRUN" -eq 0 ] && sudo -n true 2>/dev/null; then
+  t_cache=$SECONDS
+  cache_cfg="$(cd "$REPO" && nix eval --raw ".#darwinConfigurations.$HOST.config.sc.cache.active" \
+    --apply 'l: builtins.concatStringsSep " " (map (s: s.url) l) + "\n" + builtins.concatStringsSep " " (map (s: s.publicKey) l)' 2>>"$LOG")" || cache_cfg=""
+  cache_urls="$(printf '%s\n' "$cache_cfg" | sed -n 1p)"
+  cache_keys="$(printf '%s\n' "$cache_cfg" | sed -n 2p)"
+  if [ -n "$cache_urls" ] && [ -n "$cache_keys" ]; then
+    out "  fetching from the fleet cache as root first (this Mac's first switch): $cache_urls"
+    (cd "$REPO" && sudo -n "$(command -v nix)" build --no-link --max-jobs 0 --keep-going \
+      --option extra-substituters "$cache_urls" --option extra-trusted-public-keys "$cache_keys" \
+      ".#darwinConfigurations.$HOST.system") >>"$LOG" 2>&1 || true
+    done_line "fleet cache: substitution as root done · $(elapsed "$t_cache")"
+  fi
 fi
 BUILD_OUT="$(mktemp "${TMPDIR:-/tmp}/nix-switch-out.XXXXXX")"
 (cd "$REPO" && nix_build ".#darwinConfigurations.$HOST.system" --out-link "$RESULT_LINK" --print-out-paths >"$BUILD_OUT") 2>&1 | build_sink
@@ -905,6 +1005,23 @@ else
     *)        [ "$repos_next" = "next one started" ] && step_ok "last sync: $repos_totals · next one started · $(elapsed $t)"
               summary_note Repos "last sync: $repos_totals · $repos_next" ;;
   esac
+fi
+
+# ── Binary cache ─────────────────────────────────────────────────────────────
+# What this Mac built and no upstream cache has goes to the fleet's Cachix
+# cache, so the next Mac like it substitutes instead of building
+# (sc.cache.push, scripts/cache-push.sh says what stays local and why).
+# Optional in STEP_POLICY and bounded inside the script: a push never fails
+# a switch and never holds it longer than its timeout.
+if cache_push_wanted; then
+  banner "Cache"; t=$SECONDS
+  cache_out="$(bash "$REPO/scripts/cache-push.sh" --env "$CACHE_PUSH_ENV" /run/current-system 2>&1)"
+  cache_rc=$?
+  printf '%s\n' "$cache_out" >>"$LOG"
+  cache_line="$(printf '%s\n' "$cache_out" | tail -n 1)"
+  if [ "$cache_rc" -eq 0 ]; then step_ok "${cache_line#cache: } · $(elapsed $t)"
+  else step_failed cache-push "$cache_line"; fi
+  summary_note Cache "${cache_line#cache: }"
 fi
 
 # The closure diff the lock commit message carries; the summary draws its own

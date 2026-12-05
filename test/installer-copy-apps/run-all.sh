@@ -31,6 +31,9 @@ saysnt(){ case "$2" in *"$3"*) bad "$1 -- '$3' is in: $2" ;; *) ok "$1" ;; esac;
 fn() { awk -v f="$1" '$0 ~ "^"f"\\(\\) \\{" {p=1} p{print} /^\}/{if(p)exit}' "$IA" >"$T/fn.$1.sh"; . "$T/fn.$1.sh"; }
 for f in bounded_capture seal_check copy_apps staged_bundle_ok swap_into_place sweep_staging_leftovers install_zip; do fn "$f"; done
 manifest_field() { echo ""; }   # no "run" entry: install_zip copies
+# The authenticity gate copy_apps calls first is test/installer-trust's
+# subject; here every bundle passes it, so these cases see only the copy.
+trust_app_gate() { return 0; }
 # shellcheck disable=SC2034  # read by the sourced install_zip / copy_apps
 CURRENT_DEST=common/Foo.zip STAGED_VERIFIED=0
 
@@ -146,8 +149,11 @@ echo "================ 8. a whole run: a missing 'produces' bundle fails it ====
 rm -rf "$A"; mkdir -p "$A" "$T/home" "$T/cache/common"
 mkapp "$T/zsrc" Foo 3.0
 (cd "$T/zsrc" && /usr/bin/ditto -c -k --keepParent Foo.app "$T/cache/common/Foo.zip")
-cat >"$T/manifest.json" <<'J'
-{ "apps": { "common/Foo.zip": { "produces": ["Foo.app", "Missing.app"] } },
+# Pinned by its sha256: an entry with neither a team nor a hash is refused
+# before it reaches the copy this case is about.
+zsha=$(shasum -a 256 "$T/cache/common/Foo.zip" | awk '{print $1}')
+cat >"$T/manifest.json" <<J
+{ "apps": { "common/Foo.zip": { "produces": ["Foo.app", "Missing.app"], "sha256": "$zsha" } },
   "unmanaged": { "common": { "leave": [] }, "ScratchHost": { "mode": "report", "leave": [] } } }
 J
 out="$(HOME="$T/home" APPS_ROOT="$A" bash "$IA" --no-uninstall --manifest "$T/manifest.json" --host ScratchHost "$T/cache" 2>&1)"; rc=$?

@@ -1,0 +1,29 @@
+{
+  "_comment": [
+    "The packages an MCP server is started from with npx or uvx, and the oldest",
+    "version of each the generated configs may name (round-3 security review H5;",
+    "before this they named `<package>@latest`, so every server start fetched and",
+    "ran whatever the registry served at that moment, with no switch involved).",
+    "",
+    "The configs now name `<package>@<exact version>`, never a tag. The version is",
+    "the newest release scripts/mcp-pins-latest.sh found at the last switch,",
+    "recorded in ~/.cache/system-config/mcp-pin-<package>, and the FLOOR here when",
+    "none is recorded. It is taken only when it is a plain x.y.z at or above the",
+    "floor, the rule mcp-remote already follows (scripts/mcp-remote-latest.sh):",
+    "a garbled, pre-release or older answer changes nothing. 'Pinned' means",
+    "resolved to an exact version at switch time and recorded, not frozen: the",
+    "owner's rule is that everything installed here follows its latest.",
+    "",
+    "Raise a floor when a release is reviewed and known good, or when an older one",
+    "is withdrawn. `var` is the registry placeholder (`$var` in mcp-registry.json",
+    "or a layer); `registry` is where the newest version is asked for: npm (`npm",
+    "view`) or pypi (the JSON API). The floors below were the newest releases on",
+    "2026-12-05."
+  ],
+  "packages": {
+    "apple-mcp":               { "var": "apple_mcp",        "registry": "npm",  "floor": "1.0.0" },
+    "mcp-server-apple-events": { "var": "apple_events_mcp", "registry": "npm",  "floor": "1.6.2" },
+    "@upstash/context7-mcp":   { "var": "context7_mcp",     "registry": "npm",  "floor": "4.9.4" },
+    "prometheus-mcp-server":   { "var": "prometheus_mcp",   "registry": "pypi", "floor": "1.6.2" }
+  }
+}

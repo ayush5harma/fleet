@@ -117,16 +117,22 @@ echo "== what a role turns on is read by option, never by its label"
 # devenv cache, iCloud's Downloads in the sweep, iCloud's Documents as a
 # filing root and the hand-off folder of the iOS export. Each reads an option
 # now, so a label of the user's own can turn each on and a shipped label off.
+# Two of them ride on something that is a toggle of its own since round 3 of
+# issue #301 and off where no role turns it on: the Codex panel is a variable
+# of the Safari bridge's agent, and iCloud's Downloads a watch path of the
+# downloads-sweep agent. CARRY turns those carriers on in the lab role, so each
+# case still asks only about the option it names.
 S="$T/caps"; scratch_flake "$S"
+CARRY='safariBridge = true; downloadsSweep = true;'
 printf '{ %s }\n' "$(entry LabMac lab) $(entry HomeMac personal) $(entry DeskMac work)" > "$S/hosts/registry.nix"
 sites() { nix eval --json "path:$1#darwinConfigurations.$2.config" --apply 'c: let
     h = c.home-manager.users.tester; flat = builtins.replaceStrings ["\n"] [" "]; has = re: t: builtins.match ".*${re}.*" (flat t) != null;
   in {
     agyBridge = h.home.file ? ".local/bin/agy-usage-statusline";
-    codexPanel = h.launchd.agents.claude-safari-bridge.config.EnvironmentVariables ? BRIDGE_CODEX_PANEL;
+    codexPanel = (h.launchd.agents.claude-safari-bridge.config.EnvironmentVariables or { }) ? BRIDGE_CODEX_PANEL;
     devenvCache = builtins.any (l: builtins.isString l && builtins.match "extra-substituters = .*devenv[.]cachix[.]org.*" l != null) (builtins.split "\n" h.home.file.".config/nix/nix.conf".text);
     icloudFilingVar = has "SC_ICLOUD_FILING=.1." c.environment.etc."system-config/paths.env".text;
-    icloudDownloads = builtins.any (has "CloudDocs/Downloads") h.launchd.agents.downloads-sweep.config.WatchPaths;
+    icloudDownloads = builtins.any (has "CloudDocs/Downloads") (h.launchd.agents.downloads-sweep.config.WatchPaths or [ ]);
     icloudFilingRoot = has "--filing-root [^-]*CloudDocs/Documents" h.home.activation.driveJobs.data;
     iosExportDir = has "SC_SAFARI_EXTENSIONS_DIR=" c.environment.etc."system-config/paths.env".text;
   }' 2>"$T/nix.err" || tail -1 "$T/nix.err"; }
@@ -134,7 +140,7 @@ ALL_OFF='{"agyBridge":false,"codexPanel":false,"devenvCache":false,"icloudDownlo
 is_json "the personal role's hosts: everything but the devenv cache" "$(sites "$S" HomeMac)" '.' '{"agyBridge":true,"codexPanel":true,"devenvCache":false,"icloudDownloads":true,"icloudFilingRoot":true,"icloudFilingVar":true,"iosExportDir":true}'
 is_json "the work role's hosts: the devenv cache alone" "$(sites "$S" DeskMac)" '.' '{"agyBridge":false,"codexPanel":false,"devenvCache":true,"icloudDownloads":false,"icloudFilingRoot":false,"icloudFilingVar":false,"iosExportDir":false}'
 is_json "a label with no module: none of them" "$(sites "$S" LabMac)" '.' "$ALL_OFF"
-printf '{ ... }: { sc.features = { antigravityCli = true; codexCli = true; devenvCache = true; icloudFiling = true; safariIosExport = true; }; }\n' > "$S/hosts/roles/lab.nix"
+printf '{ ... }: { sc.features = { %s antigravityCli = true; codexCli = true; devenvCache = true; icloudFiling = true; safariIosExport = true; }; }\n' "$CARRY" > "$S/hosts/roles/lab.nix"
 is_json "a label of the user's own can turn every one on" "$(sites "$S" LabMac)" '.' '{"agyBridge":true,"codexPanel":true,"devenvCache":true,"icloudDownloads":true,"icloudFilingRoot":true,"icloudFilingVar":true,"iosExportDir":true}'
 mkdir -p "$S/hosts/HomeMac" "$S/hosts/DeskMac"
 printf '{ ... }: { imports = [ ../common ]; sc.features = { antigravityCli = false; codexCli = false; icloudFiling = false; safariIosExport = false; }; }\n' > "$S/hosts/HomeMac/default.nix"
@@ -143,10 +149,10 @@ is_json "a personal host can turn each of them off" "$(sites "$S" HomeMac)" '.' 
 is_json "a work host can do without the devenv cache" "$(sites "$S" DeskMac)" '.' "$ALL_OFF"
 # One at a time, so that no site reads its neighbour's option.
 for one in antigravityCli:agyBridge codexCli:codexPanel devenvCache:devenvCache safariIosExport:iosExportDir; do
-  printf '{ ... }: { sc.features.%s = true; }\n' "${one%%:*}" > "$S/hosts/roles/lab.nix"
+  printf '{ ... }: { sc.features = { %s %s = true; }; }\n' "$CARRY" "${one%%:*}" > "$S/hosts/roles/lab.nix"
   is_json "${one%%:*} alone turns on ${one##*:} and nothing else here" "$(sites "$S" LabMac)" '[to_entries[] | select(.value) | .key]' "[\"${one##*:}\"]"
 done
-printf '{ ... }: { sc.features.icloudFiling = true; }\n' > "$S/hosts/roles/lab.nix"
+printf '{ ... }: { sc.features = { %s icloudFiling = true; }; }\n' "$CARRY" > "$S/hosts/roles/lab.nix"
 is_json "icloudFiling alone turns on the two iCloud folders and its variable, and nothing else here" "$(sites "$S" LabMac)" '[to_entries[] | select(.value) | .key]' '["icloudDownloads","icloudFilingRoot","icloudFilingVar"]'
 
 echo "== what scripts read from paths.env instead of asking the label"

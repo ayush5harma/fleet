@@ -10,16 +10,19 @@
 # switch from it): see that script for what it keeps and verifies. The tmux
 # keys that go with it are hosts/common/home/tmux-keys.conf, appended to
 # tmux.conf in shell.nix; the cheat sheet is the header of tmux-keys.conf.
-{ lib, pkgs, scriptsDir, ... }:
+{ lib, pkgs, osConfig, scriptsDir, ... }:
 let
   profileName = "Warp Dark";
   profile = pkgs.runCommand "terminal-warp-dark.plist" { nativeBuildInputs = [ pkgs.python3 ]; } ''
     python3 -I ${../../../scripts/terminal-profile.py} --name ${lib.escapeShellArg profileName} > $out
   '';
 in {
+  # sc.features.terminalProfile (hosts/common/sc.nix).
+  config = lib.mkIf osConfig.sc.features.terminalProfile {
   # A failure here must never abort a switch: report it, the next switch retries.
   home.activation.terminalProfile = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     $DRY_RUN_CMD /bin/bash ${scriptsDir}/terminal-defaults.sh ${profile} ${lib.escapeShellArg profileName} \
       || echo "terminal: the Warp Dark profile was not applied (scripts/terminal-defaults.sh)" >&2
   '';
+};
 }
