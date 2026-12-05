@@ -19,7 +19,13 @@ in {
   hosts           = names;
   inherit personal work roles;
   inherit (builtins.head (builtins.attrValues registry)) user;
-  personalAccount = of personal "personalAccount";
+  # Every entry names the personal account (hosts/registry.nix), so a registry
+  # with no host of role personal (the public tree's stand-in is role "mac")
+  # still has one: the first host's (null for a hand-written test registry
+  # whose entries leave it out).
+  personalAccount = if personal != null then of personal "personalAccount"
+    else if names == [ ] then null
+    else registry.${builtins.head names}.personalAccount or null;
   workHostAccount = of work "claudeAccount";
   inherit (owner) workAccount labelPrefix repoDir;
   # Who the declared remote belongs to ("host:OWNER/name.git" or a URL ending

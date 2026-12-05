@@ -296,26 +296,36 @@ echo "== a layer declared on a real host reaches the readers that take the value
 # nothing in the tree changes). Its server must be in the folded registry AND
 # have its Claude allow rule: a reader still on the shared file would evaluate
 # fine and simply never mention it.
-ext() { # ext EXPRESSION, over cfg (the extended host) and hm (its home-manager config)
+# Claude's allow rules exist only with sc.features.claudeCode and
+# claudeAutoApprove, which a host of a role with no module (the public tree's
+# stand-in, role "mac") leaves off; both are forced on here, with and without
+# the layer, so the case asks about the layer alone. On a host whose role
+# already turns them on this changes nothing.
+ext() { # ext LAYERS EXPRESSION, over cfg (the extended host) and hm (its home-manager config)
   nix eval --impure --raw --expr "
     let
       flake = builtins.getFlake \"git+file://$W\";
       cfg = flake.darwinConfigurations.\"$REG_ANY\".extendModules {
-        modules = [ { sc.mcp.registryLayers = [ (/. + \"$W/test/lib/mcp-layer.json\") ]; } ];
+        modules = [ ({ lib, ... }: {
+          sc.features.claudeCode = lib.mkForce true;
+          sc.features.claudeAutoApprove = lib.mkForce true;
+          sc.mcp.registryLayers = $1;
+        }) ];
       };
       hm = cfg.config.home-manager.users.\"$REG_USER\";
-    in $1" 2>&1
+    in $2" 2>&1
 }
-got=$(ext 'builtins.concatStringsSep " " (map (s: s.id) cfg.config.sc.mcp.registry.servers)')
+layer="[ (/. + \"$W/test/lib/mcp-layer.json\") ]"
+activation='builtins.concatStringsSep "\n" (map (n: hm.home.activation.${n}.data) (builtins.attrNames hm.home.activation))'
+got=$(ext "$layer" 'builtins.concatStringsSep " " (map (s: s.id) cfg.config.sc.mcp.registry.servers)')
 case " $got " in
   *" warehouse "*" dashboards "*) pass "the added layer's servers are in the host's folded registry" ;;
   *) fail "the added layer's servers are in the host's folded registry (got: $(printf '%s' "$got" | tail -1 | cut -c1-200))" ;;
 esac
-plain=$(nix eval --raw "$W#darwinConfigurations.\"$REG_ANY\".config.home-manager.users.\"$REG_USER\".home.activation" \
-  --apply 'a: builtins.concatStringsSep "\n" (map (n: a.${n}.data) (builtins.attrNames a))' 2>/dev/null)
+plain=$(ext '[ ]' "$activation")
 refuse "without the layer no allow rule names its server" "$plain" 'mcp__warehouse__*'
 expect "(and the unextended host does have allow rules to compare with)" "$plain" 'mcp__context7__*'
-got=$(ext 'builtins.concatStringsSep "\n" (map (n: hm.home.activation.${n}.data) (builtins.attrNames hm.home.activation))')
+got=$(ext "$layer" "$activation")
 expect "with it, the server has its Claude allow rule" "$got" 'mcp__warehouse__*'
 expect "and so has the one behind a launcher" "$got" 'mcp__dashboards__*'
 
@@ -332,7 +342,9 @@ for h in $REG_HOSTS; do
   [ -r "$S/hosts/roles/$r.mcp-registry.json" ] && { target="$S/hosts/roles/$r.mcp-registry.json"; break; }
 done
 if [ -z "$target" ]; then
-  fail "no declared host's role ships a registry layer (hosts/roles/<role>.mcp-registry.json): nothing to probe"
+  # A tree whose hosts' roles ship no layer of their own (the public tree's
+  # stand-in, role "mac") folds none, so there is no role layer to break.
+  skip "no declared host's role ships a registry layer (hosts/roles/<role>.mcp-registry.json): nothing to probe"
 else
   jq '.servers += [{"id":"schema-probe","kind":"nonsense","command":"c"}]' "$target" > "$T/probe.json" && cp "$T/probe.json" "$target"
   out=$(nix eval --raw "path:$S#checks.aarch64-darwin.mcp-registry.drvPath" 2>&1)

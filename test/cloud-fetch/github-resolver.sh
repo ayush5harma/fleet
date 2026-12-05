@@ -167,6 +167,21 @@ eq "an asset with no digest prints the URL alone" "$(resolve_github TableProApp/
 sed 's/"digest":"sha256:88772fab[0-9a-f]*"/"digest":"md5:abc"/' "$T/photos.json" > "$T/photos-odd.json"
 eq "a digest that is not sha256 is not passed on" "$(STUB_JSON="$T/photos-odd.json" resolve_github "$PB_REPO" "$PB_ASSET")" "https://x/Photos-Backup-0.5.0-macOS-arm64.dmg"
 
+echo "================ 7. Photos Backup is \"trust\": \"github-digest\", and root picks the asset the fetch picked"
+# The release is ad-hoc signed (no team to check), so the digest is its only
+# authentication (2026-12-05): installer-trust.sh asks the API again as root.
+eq "the entry declares github-digest" "$(jq -r '.apps["PhotosBackup.dmg"].trust // empty' "${PB_FILE:-/dev/null}")" "github-digest"
+cat > "$T/bin/root-curl" <<EOF2
+#!/bin/sh
+cat "$T/photos.json"
+EOF2
+chmod +x "$T/bin/root-curl"
+manifest_field() { jq -r --arg d "$1" "(.apps[\$d] | $2) // empty" "$PB_FILE" 2>/dev/null; }
+eval "$(/usr/bin/sed -E -n '/^GH_REPO_RE=/p; /^trust_github_digest\(\) \{/,/^\}/p' "$W/scripts/lib/installer-trust.sh")"
+eq "root's digest is the fetch's digest" "$(IT_CURL="$T/bin/root-curl" trust_github_digest PhotosBackup.dmg)" "88772fab950ef378640fdf9c41641239331106ce5a8e755a0ffb663faec3bdea"
+grep -q 'trust.)" = github-digest' "$W/scripts/fetch-installers.sh" \
+  && ok "the fetch refuses a github-digest asset with no digest" || bad "the fetch refuses a github-digest asset with no digest"
+
 echo
 echo "cloud-fetch (github-resolver): $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

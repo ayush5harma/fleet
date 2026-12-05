@@ -44,6 +44,9 @@
 #                      fast-forwarded and handed to the pulled script once,
 #                      numbered as one run, and that the Repos step's report
 #                      (fixtures: a clone-repos stub) reaches the summary
+#   checkout-guard.sh  only the declared clone or one of its worktrees is run
+#                      without --this-checkout (review r3, M2); the root
+#                      block takes the store copy of etc-preflight (M3)
 #
 # What is NOT here, because it cannot be: a real `nix-switch` (it activates a
 # system profile as root), a real push to the real origin, and tools-update
@@ -56,7 +59,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 # Determinate daemon's own bin and /usr/bin, the way a login shell here does.
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-SUITES="relock-commit.sh self-sync.sh switch-steps.sh render-contract.sh output-layer.sh"
+SUITES="relock-commit.sh self-sync.sh switch-steps.sh render-contract.sh output-layer.sh checkout-guard.sh"
 LOGDIR="$(mktemp -d)"
 rc=0
 

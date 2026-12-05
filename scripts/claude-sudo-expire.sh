@@ -11,9 +11,11 @@
 # inert. That matters because past its deadline the grant can no longer
 # remove itself (`sudo -n rm` is refused by the very rule it would delete).
 # A rule with no NOTAFTER (written by the hook before 2026-10-21) has only its
-# mtime to go by, and goes once that is older than the 12 h cap the hook has
-# always used. A rule this job cannot read a date from is treated the same.
-# And a NOTAFTER later than mtime + 12 h is cut back to that: the hook picked
+# mtime to go by, and goes once that is older than the cap (1 h since round-3
+# review H4; the hook's cap was 12 h before, so a 12 h grant already on a Mac
+# is cut to 1 h from its install time). A rule this job cannot read a date
+# from is treated the same.
+# And a NOTAFTER later than mtime + 1 h is cut back to that: the hook picked
 # the date (its TTL can come from its environment), and this job is the one
 # enforcer that does not take the hook's word for it (PR #215 review, L3).
 #
@@ -34,7 +36,7 @@
 set -u
 
 GRANT="${CLAUDE_SUDO_GRANT:-/etc/sudoers.d/zz-claude-session}"
-TTL=43200
+TTL=3600
 NOW="${CLAUDE_SUDO_EXPIRE_NOW:-$(/bin/date -u +%s)}"
 
 say() { printf '%s claude-sudo-expire: %s\n' "$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ)" "$1"; }

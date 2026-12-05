@@ -22,6 +22,17 @@ git init && git add -A
    how to pick slices instead. Delete the folder to take the whole set with
    no overrides.
 
+Or let `nix run github:ayush5harma/fleet#init` do all three: it fills in this
+Mac and you, and offers fleet's features as a checklist (presets `minimal`,
+`recommended`, `everything`), writing the choice into
+`hosts/<hostname>/default.nix` between two marker lines it alone rewrites.
+`nix run .#init` runs it again later, at the fleet revision your lock pins.
+
+Optional files of your own, read when present: `roles/<role>.nix` (what a
+role label turns on; it replaces fleet's role of the same name),
+`app-sources.json` (adds to or changes fleet's app list) and
+`hosts/<hostname>/app-sources.json` (one Mac's own apps).
+
 Every field is checked when the flake evaluates, and an error names the file
 and the field.
 
@@ -31,8 +42,10 @@ With Nix installed (fleet expects Determinate Nix's daemon):
 
 ```sh
 nix eval .#darwinConfigurations.<hostname>.system.drvPath   # evaluates
-# applies, with the nix-darwin revision fleet's lock pins
-sudo nix run github:ayush5harma/fleet#darwin-rebuild -- switch --flake .#<hostname>
+nix flake lock && git add flake.lock                         # as you, not root
+# applies, with the nix-darwin revision YOUR flake.lock pins (this flake
+# re-exports fleet's darwin-rebuild)
+sudo nix run .#darwin-rebuild -- switch --flake .#<hostname>
 ```
 
 `nix flake update fleet` moves fleet and everything it pins.

@@ -192,10 +192,11 @@ in
   # whether or not any hook ever runs again (review F15). This job removes the
   # dead file. Being past its deadline, the grant can no longer remove itself
   # with `sudo -n rm`. The job also removes a grant written before the
-  # deadline existed, once its mtime is older than the 12 h cap, and holds
+  # deadline existed, once its mtime is older than the 1 h cap, and holds
   # every NOTAFTER to that same cap, the hook having chosen it. RunAtLoad
   # sweeps after every boot and switch; every 5 minutes after that.
-  launchd.daemons.claude-sudo-expire = {
+  # The reaper of the grant claude-sudo-session writes, so Claude Code's.
+  launchd.daemons.claude-sudo-expire = lib.mkIf (config.sc.features.claudeCode && config.sc.features.claudeSudoSession) {
     script = ''
       exec /bin/bash ${scriptsDir}/claude-sudo-expire.sh
     '';

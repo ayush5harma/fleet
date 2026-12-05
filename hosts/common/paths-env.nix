@@ -18,6 +18,16 @@
 #     [ -r /etc/system-config/paths.env ] && . /etc/system-config/paths.env
 #     HIVE="${CLAUDE_HIVE_DIR:-${SC_HIVE_DIR:-$fallback}}"
 { lib, paths, owner, hostname, username, config, sideProjects, ... }:
+let
+  # The toggles older than the catalogue, each rendered (or acted on) through
+  # a line or a module of its own, and fleet, which is SC_FLEET.
+  ownLine = [
+    "icloudFiling" "safariIosExport" "devenvCache" "icloudMirror" "mdmEnrollment"
+    "messagesBackup" "codexCli" "antigravityCli" "watchIdSudo" "tailscale"
+    "appInstallers" "remoteShell" "fleet"
+  ];
+  featuresOff = lib.attrNames (lib.filterAttrs (name: on: !on && !(lib.elem name ownLine)) config.sc.features);
+in
 {
   # The credential table (sc.credentials), for scripts/lib/credential-files.sh.
   # Rendered on every Mac, also with no row: a missing file then means a
@@ -143,7 +153,7 @@
     SC_WORK_MY_DRIVE='${paths.workMyDrive}'
     # Follow the effective host override: the personal Mac captures to its personal
     # iCloud tree while the work host uses the work Drive (verified 2026-09-22).
-    SC_CAPTURES_DIR='${config.system.defaults.screencapture.location}'
+    SC_CAPTURES_DIR='${toString config.system.defaults.screencapture.location}'
     # The personal account by name, on every host, for the one job that acts
     # for BOTH accounts from one Mac (drive-viewer-deploy). Never a target
     # for this host's own data -- that is SC_DRIVE_ACCOUNT above.
@@ -240,5 +250,18 @@
     # The owner's time zone (hosts/owner.nix), for a script that writes one
     # into something it generates (the Drive viewer's Apps Script manifest).
     SC_TIME_ZONE='${owner.timeZone}'
+  ''
+  # Both lines below appear only when they say something, so a host that
+  # skips nothing and turns nothing off renders the file it always did.
+  # sc.apps.skip, for merge_manifest_layers (scripts/lib/installers.sh): the
+  # option's type allows no quote or space inside a name.
+  + lib.optionalString (config.sc.apps.skip != [ ]) ''
+    SC_APPS_SKIP='${lib.concatStringsSep " " config.sc.apps.skip}'
+  ''
+  # The sc.features toggles that have no SC_* line of their own and are off,
+  # for scripts that act on them outside a switch (tools-update.sh reads it
+  # through sc_feature_off in scripts/lib/paths.sh).
+  + lib.optionalString (featuresOff != [ ]) ''
+    SC_FEATURES_OFF='${lib.concatStringsSep " " featuresOff}'
   '';
 }

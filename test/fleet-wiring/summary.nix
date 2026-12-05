@@ -6,10 +6,22 @@ let
   # has no work Mac); run-all.sh skips that half and says so.
   ofRole = role: let hs = builtins.filter (n: registry.${n}.role == role) (builtins.attrNames registry);
     in if hs == [ ] then null else builtins.head hs;
-  half = role: let h = ofRole role; in if h == null then null else { on = summary h true; off = summary h false; };
-  summary = host: on: let
+  # A registry with neither role (the public tree's stand-in, one host of
+  # role "mac", whose base turns the fleet's neighbours off) lends its first
+  # host the personal role's defaults and checks it as the personal half, so
+  # the wiring is still evaluated there rather than skipped whole.
+  names = builtins.attrNames registry;
+  standIn = if ofRole "personal" == null && ofRole "work" == null && names != [ ] then builtins.head names else null;
+  half = role: let h = ofRole role; in
+    if h != null then { on = summary h [ ] role true; off = summary h [ ] role false; }
+    else if role == "personal" && standIn != null then let lend = [ "${flake}/hosts/roles/personal.nix" ]; own = registry.${standIn}.role; in
+      { on = summary standIn lend own true; off = summary standIn lend own false; }
+    else null;
+  # wantRole: the role the switch must hand the generator, the half's label
+  # for a declared host and the stand-in's own label for a lent one.
+  summary = host: extra: wantRole: on: let
     cfg = flake.darwinConfigurations.${host}.extendModules {
-      modules = [ ({ lib, ... }: { sc.fleet.enable = lib.mkForce on; }) ];
+      modules = extra ++ [ ({ lib, ... }: { sc.fleet.enable = lib.mkForce on; }) ];
     };
     hm = cfg.config.home-manager.users.${registry.${host}.user};
     files = hm.home.file;
@@ -24,6 +36,8 @@ let
   in {
     home = hm.home.homeDirectory;
     inherit (registry.${host}) user role;
+    inherit wantRole;
+    standIn = extra != [ ];
     name = host;
     aliases = {
       claude = alias "claude"; claude-personal = alias "claude-personal";

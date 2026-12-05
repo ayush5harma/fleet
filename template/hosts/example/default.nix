@@ -12,7 +12,8 @@ _: {
 
   # Examples of per-Mac overrides; uncomment what applies.
   #
-  # sc.features.tailscale = false;     # this Mac stays off the tailnet
-  # sc.features.remoteShell = false;   # no Remote Login on this one
+  # sc.features.claudeCode = true;     # Claude Code, set up
+  # sc.features.macosDefaults = true;  # macOS preferences as code
+  # sc.apps.skip = [ "Zoom" ];         # an app of app-sources.json not taken
   # system.defaults.dock.autohide = true;
 }

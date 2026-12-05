@@ -30,6 +30,30 @@ particular
   more than it declares;
 - the remote-shell hardening (`hosts/common/remote-shell.nix`).
 
+What the installers check before installing, so a report can say which
+check failed (`scripts/lib/installer-trust.sh` has the detail):
+
+- a vendor `.pkg`, `.dmg`, `.iso` or `.zip` entry must declare a `team_id`
+  or a `sha256`, and is refused otherwise; with a team, every app is checked
+  with `codesign --verify --deep --strict` against an Apple-anchored
+  requirement naming it, `spctl`, and its TeamIdentifier, and every pkg with
+  `pkgutil --check-signature` and `spctl -t install`;
+- a GitHub release with no Developer ID may instead declare
+  `"trust": "github-digest"`: root reads the asset's sha256 `digest` from
+  GitHub's releases API itself and installs only bytes that match it. That
+  proves the file is the repository owner's upload, not that Apple notarised
+  it;
+- root verifies and installs a copy staged in a root-owned directory, and
+  keeps its install records in `/var/db/nix-app-installer`, never in the
+  user's home;
+- `tools-update` installs Claude Code only after the binary matches the
+  release manifest and Anthropic's Developer ID, and the AWS CLI only from a
+  notarised AWS Developer ID Installer package; the Google Cloud SDK tarball
+  has no published checksum or signature, so it rests on HTTPS alone;
+- `nix-switch` runs only the declared clone or one of its worktrees unless
+  `--this-checkout` is given, and its root block runs nothing from the
+  checkout.
+
 Out of scope: vulnerabilities in the upstream projects fleet uses (nixpkgs,
 nix-darwin, Home Manager, the agent CLIs, the vendor apps); report those to
 their maintainers. A configuration choice that is documented and deliberate

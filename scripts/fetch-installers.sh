@@ -228,6 +228,16 @@ stamp_write() { printf '%s\n' "$2" > "$(stamp_path "$1")" 2>/dev/null || true; }
 # an app removed by hand is fetched and installed again, and an upstream
 # change is fetched exactly once.
 export INSTALLED_DIR="$HOME/.local/state/nix-app-installer/installed"
+# Root's records (install-apps.sh, "WHOSE STATE"; rec_read_path takes the
+# newer of the two). Only for the account's own home: a run with a scratch
+# HOME (every test) must not read this Mac's real records.
+ROOT_INSTALLED_DIR=""
+if [ -n "${INSTALL_APPS_ROOT_STATE:-}" ]; then
+  ROOT_INSTALLED_DIR="$INSTALL_APPS_ROOT_STATE/installed"
+elif [ "$HOME" = "$(/usr/bin/dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | awk '{print $2}')" ]; then
+  ROOT_INSTALLED_DIR=/var/db/nix-app-installer/installed
+fi
+export ROOT_INSTALLED_DIR
 # APPS_ROOT is a parameter with the production default purely so the two
 # up-to-date decisions below can be exercised against a planted bundle: their
 # whole job is to compare what is INSTALLED with what upstream names, and a
@@ -237,7 +247,7 @@ APPS_ROOT="${APPS_ROOT:-/Applications}"
 # rec_path (scripts/lib/installers.sh) — shared with install-apps.sh, which
 # writes the records this reads.
 installed_current() {   # installed_current <dest> <fingerprint>
-  local f app; f=$(rec_path "$1")
+  local f app; f=$(rec_read_path "$1")
   [ -f "$f" ] || return 1
   [ "$(sed -n 's/^fingerprint=//p' "$f" | head -1)" = "$2" ] || return 1
   while IFS= read -r app; do
@@ -270,7 +280,7 @@ ver_in_text() {   # ver_in_text <version> <text>: not a part of a longer number
   return 1
 }
 installed_build_in_url() {   # installed_build_in_url <dest> <resolved-url>
-  local f app plist v; f=$(rec_path "$1")
+  local f app plist v; f=$(rec_read_path "$1")
   [ -f "$f" ] || return 1
   grep -q '^app=' "$f" || return 1
   while IFS= read -r app; do
@@ -849,7 +859,14 @@ url_fetch() {
     # A manifest sha256 still wins; otherwise GitHub's own digest is the pin.
     github)  gh_out=$(resolve_github "$repo" "$asset")
              resolved=$(printf '%s\n' "$gh_out" | sed -n 1p)
-             [ -n "$sha256" ] || sha256=$(printf '%s\n' "$gh_out" | sed -n 2p) ;;
+             [ -n "$sha256" ] || sha256=$(printf '%s\n' "$gh_out" | sed -n 2p)
+             # "trust": "github-digest" makes the digest the entry's only
+             # authentication, so an asset without one is not fetched at all
+             # (install-apps would refuse it anyway, after a wasted download).
+             if [ -z "$sha256" ] && [ "$(entry_field "$dest" '.trust')" = github-digest ]; then
+               echo "    ERROR: GitHub publishes no sha256 digest for this release asset, and the entry is \"trust\": \"github-digest\"; not downloaded"
+               return 1
+             fi ;;
     appcast) resolved=$(resolve_appcast "$appcast" "$kind" "$asset") ;;
     # 'url' is the page to scrape, 'asset' the link regex — same meaning that
     # field already has for the github resolver, so no new manifest field.
@@ -1041,7 +1058,7 @@ dmg_probe() {
 dmg_version_gate() {
   local dest="$1" src="$2" fp="$3" sha256="$4" cache_only="${5:-}" rec a app name cache probe="" v
   local s b is ib c cb ds isd msg="" apps=()
-  rec=$(rec_path "$dest")
+  rec=$(rec_read_path "$dest")
   if [ -f "$rec" ] && grep -q '^app=' "$rec"; then
     while IFS= read -r a; do case "$a" in app=*) apps+=("${a#app=}") ;; esac; done < "$rec"
   else

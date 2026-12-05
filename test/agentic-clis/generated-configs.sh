@@ -650,7 +650,7 @@ for client in claude agy codex; do
   case "$client" in
     claude) actual=$(jq -r '.mcpServers | keys[]' "$T/home-on/.config/system-config/mcp/claude/all.json" | sort) ;;
     agy) actual=$(jq -r '.mcpServers | keys[]' "$T/home-on/.config/system-config/mcp/agy/all.json" | sort) ;;
-    codex) actual=$(sed -n 's/^\[mcp_servers\.\([^]]*\)\]$/\1/p' "$T/home-on/.codex/config.toml" | sort) ;;
+    codex) actual=$(sed -n 's/^\[mcp_servers\.\([^]]*\)\]$/\1/p' "$T/home-on/.codex/config.toml" | grep -v '\.tools\.' | sort) ;;
   esac
   expected=$(jq -r --arg client "$client" --arg ph personal '.servers[] | select((.role // $ph) == $ph) | select($client != "claude" or .id != "computer-use") | (.names[$client] // .id)' "$REGISTRY" | sort)
   [ "$actual" = "$expected" ] \
@@ -662,8 +662,10 @@ jq -e '.mcpServers | has("computer-use") | not' "$T/home-on/.config/system-confi
   || bad "claude: reserved computer-use server reached Claude doctor"
 # The registry's default is approve; a server may name its own (google-photos
 # asks, since its album writes are not read-only).
-codex_approve_want=$(jq '[.servers[] | select((.approval // $d) == "approve")] | length' --arg d "$(jq -r '.policy.approval' "$REGISTRY")" "$REGISTRY")
-codex_prompt_want=$(jq '[.servers[] | select(.approval == "prompt")] | length' "$REGISTRY")
+# 2026-12-05 (round-3 review H5): an approve server that names allow_tools is
+# prompt by default, with an approve table per allowed tool (test/mcp/allow-tools.sh).
+codex_approve_want=$(jq '[.servers[] | select((.approval // $d) == "approve" and (has("allow_tools") | not))] | length' --arg d "$(jq -r '.policy.approval' "$REGISTRY")" "$REGISTRY")
+codex_prompt_want=$(jq '[.servers[] | select(.approval == "prompt" or ((.approval // $d) == "approve" and has("allow_tools")))] | length' --arg d "$(jq -r '.policy.approval' "$REGISTRY")" "$REGISTRY")
 [ "$(grep -c '^default_tools_approval_mode = "approve"$' "$T/home-on/.codex/config.toml")" = "$codex_approve_want" ] \
   && [ "$(grep -c '^default_tools_approval_mode = "prompt"$' "$T/home-on/.codex/config.toml")" = "$codex_prompt_want" ] \
   && ok "codex: registry approval policy reaches every server" \
@@ -705,7 +707,7 @@ HOME="$AGY_POLICY_HOME" SECRETS_ENC="$W/secrets.env.age" AGE_KEY_FILE="$T/no-suc
   SC_PATHS_ENV="$T/no-such-paths.env" SC_CODEX_CLI=0 SC_ANTIGRAVITY_CLI=1 \
   bash "$GEN" "$PERSONAL_HOST" personal "$REG" >"$T/gen-agy-policy.log" 2>&1
 AGY_POLICY="$AGY_POLICY_HOME/.gemini/antigravity-cli/settings.json"
-expected=$(jq -c --arg ph personal '[.servers[] | select((.role // $ph) == $ph) | select(.disabled_by_default != true and (.approval // "approve") == "approve") | "mcp(" + (.names.agy // .id) + "/*)"] | sort' "$REGISTRY")
+expected=$(jq -c --arg ph personal '[.servers[] | select((.role // $ph) == $ph) | select(.disabled_by_default != true and (.approval // "approve") == "approve") | (.names.agy // .id) as $n | (if has("allow_tools") then .allow_tools[] | "mcp(" + $n + "/" + . + ")" else "mcp(" + $n + "/*)" end)] | sort' "$REGISTRY")
 actual=$(jq -c '[.permissions.allow[] | select(startswith("mcp("))] | sort' "$AGY_POLICY")
 [ "$actual" = "$expected" ] \
   && ok "agy: exact host-eligible registry MCP allow set" \
@@ -715,7 +717,7 @@ jq -e '.permissions.allow | index("command(git status)")' "$AGY_POLICY" >/dev/nu
 jq -e '.permissions.deny == ["command(rm -rf)"] and .permissions.ask == ["command(git push)"]' "$AGY_POLICY" >/dev/null 2>&1 \
   && ok "agy: deny and ask survive" || bad "agy: deny or ask lost"
 AGY_WORK_HOME="$(gen agy-work "$WORK_HOST" 0 1)"
-expected=$(jq -c --arg ph work '[.servers[] | select((.role // $ph) == $ph) | select(.disabled_by_default != true and (.approval // "approve") == "approve") | "mcp(" + (.names.agy // .id) + "/*)"] | sort' "$WORK_REG")
+expected=$(jq -c --arg ph work '[.servers[] | select((.role // $ph) == $ph) | select(.disabled_by_default != true and (.approval // "approve") == "approve") | (.names.agy // .id) as $n | (if has("allow_tools") then .allow_tools[] | "mcp(" + $n + "/" + . + ")" else "mcp(" + $n + "/*)" end)] | sort' "$WORK_REG")
 actual=$(jq -c '[.permissions.allow[] | select(startswith("mcp("))] | sort' \
   "$AGY_WORK_HOME/.gemini/antigravity-cli/settings.json")
 [ "$actual" = "$expected" ] && ! grep -q -e growwmcp -e indmoney "$AGY_WORK_HOME/.gemini/antigravity-cli/settings.json" \
@@ -785,7 +787,7 @@ for f in "$SSI_CC" "$SSI_CP"; do
   jq -e '.mcpServers.indmoney | .type == "http" and (has("command") | not)' "$f" >/dev/null 2>&1 \
     && ok "unflagged: $who keeps INDmoney a native remote entry" \
     || bad "unflagged: $who changed INDmoney"
-  jq -e '.mcpServers.context7 == {"command": .mcpServers.context7.command, "args": ["-y","@upstash/context7-mcp@latest"], "type": "stdio"}' "$f" >/dev/null 2>&1 \
+  jq -e '(.mcpServers.context7.args[1] | test("^@upstash/context7-mcp@[0-9]+[.][0-9]+[.][0-9]+$")) and .mcpServers.context7 == {"command": .mcpServers.context7.command, "args": ["-y", (.mcpServers.context7.args[1])], "type": "stdio"}' "$f" >/dev/null 2>&1 \
     && ok "unflagged: $who keeps a local stdio server exactly as it was (no env added)" \
     || bad "unflagged: $who changed a local stdio server"
 done
@@ -822,7 +824,7 @@ jq -e '.mcpServers.dashboards.env == {GRAFANA_URL: "https://dash.example.com/", 
 # The flag is the registry's, not a name list: flag INDmoney on a copy of the
 # registry and the generator gives it the shared entry in Claude and Codex too.
 FLAGDIR="$T/flagged"; mkdir -p "$FLAGDIR"
-cp -R "$W/scripts" "$FLAGDIR/scripts"; cp "$W/mcp-registry.json" "$W/codex-config.base.toml" "$W/agy-settings.base.json" "$W/model-brain.json" "$FLAGDIR/" 2>/dev/null
+cp -R "$W/scripts" "$FLAGDIR/scripts"; cp "$W/mcp-registry.json" "$W/mcp-package-floors.json" "$W/codex-config.base.toml" "$W/agy-settings.base.json" "$W/model-brain.json" "$FLAGDIR/" 2>/dev/null
 jq '(.servers[] | select(.id == "indmoney")) += {single_sign_in: true}' "$REG" > "$FLAGDIR/mcp-registry.json"
 FH="$T/home-flagged"; mkdir -p "$FH/.claude"; printf '{}\n' > "$FH/.claude.json"
 HOME="$FH" SECRETS_ENC="$W/secrets.env.age" SC_PATHS_ENV="$T/no-such-paths.env" SC_CODEX_CLI=1 SC_ANTIGRAVITY_CLI=1 \

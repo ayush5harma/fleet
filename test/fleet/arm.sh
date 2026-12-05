@@ -355,10 +355,10 @@ arm auto explore
 is "no fleet: auto is the claude arm of the role" "$(field claude.1 ARGV)" "$today_claude"
 has "no fleet: and says so" "$(cat "$W/err")" "auto runs the claude arm"
 mv "$W/fleet.away" "$W/bin/fleet"
-: > "$FX/paused"; arm claude explore
+: > "$FLEET_STATE_DIR/paused"; arm claude explore
 is "paused: as before" "$(field claude.1 ARGV)" "$today_claude"
 is "paused: the router is not asked" "$(flog | grep -c '^route')" "0"
-rm -f "$FX/paused"
+rm -f "$FLEET_STATE_DIR/paused"
 printf '7\n' > "$FX/route.sleep"
 start=$(date +%s); arm claude explore; took=$(( $(date +%s) - start ))
 is "slow: as before" "$(field claude.1 ARGV)" "$today_claude"
@@ -381,8 +381,8 @@ agy_never_bare() {   # agy_never_bare <what happened to fleet>
 arm agy review; agy_never_bare "the router gave not JSON"
 printf '1\n' > "$FX/route.rc"; printf '{}\n' > "$FX/route.json"; arm agy implement; agy_never_bare "status 1"
 rm -f "$FX/route.rc"
-: > "$FX/paused"; arm agy review; agy_never_bare "fleet paused"
-rm -f "$FX/paused"
+: > "$FLEET_STATE_DIR/paused"; arm agy review; agy_never_bare "fleet paused"
+rm -f "$FLEET_STATE_DIR/paused"
 printf '7\n' > "$FX/route.sleep"; printf '{}\n' > "$FX/route.json"; arm agy review; agy_never_bare "fleet slow"
 rm -f "$FX/route.sleep"
 mv "$W/bin/fleet" "$W/fleet.away"; arm agy review; agy_never_bare "fleet missing"

@@ -35,6 +35,41 @@
   };
   scLog = name: "${userHome}/.cache/system-config/${name}.launchd.log";
   fleetOn = osConfig.sc.fleet.enable;
+
+  # Which sc.features toggle (hosts/common/sc.nix) owns each agent and each
+  # deployed file below. A name not listed is core and always deployed. A
+  # table rather than a mkIf per entry so the entries keep their order and
+  # their comments, and a host with every toggle on renders exactly what it
+  # did before the toggles existed.
+  on = osConfig.sc.features;
+  agentGates = {
+    audio-route = on.audioRoute;
+    disk-cleanup = on.diskCleanup;
+    chrome-ua-update = on.safariSettings;
+    downloads-sweep = on.downloadsSweep;
+    mcp-auth-warm = on.mcpConfigs;
+    filing-sweep = on.filing;
+    resilience-backup = on.backups;
+    git-wip-backup = on.backups;
+    claude-hive = on.claudeHive;
+    usage-meter = on.menubarApps;
+    stay-awake = on.menubarApps;
+    claude-safari-bridge = on.safariBridge;
+  };
+  fileGates = {
+    ".local/bin/nix-housekeeping" = on.nixGc;
+    ".local/bin/claude-hive" = on.claudeHive;
+    ".local/bin/resilience-backup" = on.backups;
+    ".local/bin/chrome-ua-update" = on.safariSettings;
+    ".local/bin/downloads-sweep" = on.downloadsSweep;
+    ".local/bin/mcp-auth-warm" = on.mcpConfigs;
+    ".local/bin/filing-sweep" = on.filing;
+    ".local/bin/git-wip-backup" = on.backups;
+    ".local/bin/usage-meter-stats" = on.menubarApps;
+    ".local/bin/claude-meter-stats" = on.menubarApps;
+    ".local/bin/disk-cleanup" = on.diskCleanup;
+  };
+  gated = gates: lib.filterAttrs (name: _: gates.${name} or true);
   mkAgent = name: args: schedule: {
     enable = true;
     config = {
@@ -88,7 +123,7 @@
     "/usr/bin" "/bin" "/usr/sbin" "/sbin"
   ];
 in {
-  home.file = {
+  home.file = gated fileGates ({
     ".local/bin/nix-housekeeping"   = { source = "${scriptsDir}/nix-housekeeping.sh"; executable = true; };
     ".local/bin/claude-hive"        = { source = "${scriptsDir}/claude-hive.sh"; executable = true; };
     ".local/bin/resilience-backup"  = { source = "${scriptsDir}/resilience-backup.sh"; executable = true; };
@@ -155,9 +190,9 @@ in {
     # host whose Drive is a corporate account.
     #
     ".local/bin/icloud-drive-mirror" = { source = "${scriptsDir}/icloud-drive-mirror.sh"; executable = true; };
-  };
+  });
 
-  launchd.agents = {
+  launchd.agents = gated agentGates ({
     # Clamshell audio routing (helpers/audio-route.m), on both hosts: a Mac
     # without a lid never reports AppleClamshellState, so there it only
     # listens and never routes. The store build directly, because setting a
@@ -441,5 +476,5 @@ in {
       StartCalendarInterval = [{ Hour = 3; Minute = 30; }];
     };
 
-  };
+  });
 }

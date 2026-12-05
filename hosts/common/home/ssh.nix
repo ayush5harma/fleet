@@ -9,7 +9,7 @@
 # names not starting with "Host "/"Match " are auto-prefixed with "Host ", and
 # the "*" key renders last as the default block. `enableDefaultConfig = false`
 # is REQUIRED here so the module injects no implicit "*" defaults of its own.
-{ lib, paths, scriptsDir, ... }: {
+{ lib, osConfig, paths, scriptsDir, ... }: {
   # ── Restore ~/.ssh from iCloud Drive ────────────────────────────────────────
   # See CLAUDE.md, "iCloud Drive syncs SSH keys, and every switch restores
   # `~/.ssh` from it". It writes user-owned files into the user's own home, so
@@ -30,9 +30,10 @@
   # script probes the retired root folder too, so either order restores the
   # keys; declaring the order means the usual case is the declared path rather
   # than the fallback.
-  home.activation.sshKeysFromICloud = lib.hm.dag.entryAfter [ "cloudLayoutMigrate" ] ''
+  # sc.features.sshKeySync: off, ~/.ssh is left as it is.
+  home.activation.sshKeysFromICloud = lib.mkIf osConfig.sc.features.sshKeySync (lib.hm.dag.entryAfter [ "cloudLayoutMigrate" ] ''
     $DRY_RUN_CMD bash ${scriptsDir}/sync-ssh-keys.sh ${lib.escapeShellArg paths.sshDir} || true
-  '';
+  '');
 
   programs.ssh = {
     enable = true;

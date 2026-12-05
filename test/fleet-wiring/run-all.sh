@@ -39,6 +39,8 @@ q() { jq -c "$2" "$T/s.json" | sed "s/^null\$/null/"; }   # q <label> <path>
 declared() { [ "$(jq -r ".$1 != null" "$T/s.json")" = true ]; }
 skip() { printf '  SKIP  %s\n' "$1"; }
 declared personal || declared work || bad "the registry declares neither a personal nor a work Mac"
+[ "$(jq -r '.personal.on.standIn // false' "$T/s.json")" = true ] && \
+  printf '  NOTE  no host of role personal or work: the first host stands in for the personal Mac, with the personal role'"'"'s defaults lent\n'
 
 for host in personal work; do
   if ! declared "$host"; then skip "the $host Mac: the registry declares no host of role $host"; continue; fi
@@ -46,11 +48,11 @@ for host in personal work; do
   p=".$host.on"
   home="$(jq -r "$p.home" "$T/s.json")"
   is "the home directory is the declared user's" "$home" "/Users/$(jq -r "$p.user" "$T/s.json")"
-  regfile="$(jq -r "$p.registryFile" "$T/s.json")"
+  regfile="$(jq -r "$p.registryFile" "$T/s.json")"; wrole="$(jq -r "$p.wantRole" "$T/s.json")"
   case "$regfile" in /nix/store/*-mcp-registry.json) ok "the host's folded MCP registry is a store file" ;; *) bad "the host's folded MCP registry is a store file (got '$regfile')" ;; esac
-  is "mcp-refresh hands the generator this host's name, its role and that registry" "$(jq -r "$p.aliases[\"mcp-refresh\"]" "$T/s.json")" "generate-mcp-config $(jq -r "$p.name" "$T/s.json") $host $regfile"
+  is "mcp-refresh hands the generator this host's name, its role and that registry" "$(jq -r "$p.aliases[\"mcp-refresh\"]" "$T/s.json")" "generate-mcp-config $(jq -r "$p.name" "$T/s.json") $wrole $regfile"
   is "a generator run handed no registry finds the same file in the home" "$(jq -r "$p.homeRegistry" "$T/s.json")" "$regfile"
-  is "and the role is the registry's" "$(jq -r "$p.role" "$T/s.json")" "$host"
+  is "and the role is the registry's" "$(jq -r "$p.role" "$T/s.json")" "$wrole"
   is "the switch hands the generator the same three" "$(q . "$p.activationNamesRole")" "true"
   is "claude is the launcher with --login auto"      "$(q . "$p.aliases.claude")"          '"claude-launch --login auto"'
   is "claude-personal names the personal login"      "$(q . "$p.aliases[\"claude-personal\"]")" '"claude-launch --login personal"'

@@ -44,6 +44,13 @@
 #                          the real generator reads that cache
 #   google-photos-registry.sh  its registry entry, the generated output and
 #                          the denied tools in the settings floor
+#   mcp-pins.sh            (2026-12-05, round-3 review H5) the npx/uvx servers
+#                          name an exact version, never @latest: resolved at a
+#                          switch, recorded per package, floors in
+#                          mcp-package-floors.json, the real generator reads them
+#   allow-tools.sh         (2026-12-05, round-3 review H5) servers that read
+#                          private data or send it out are approved by tool name
+#                          (an empty list: none) in Claude, Codex and agy
 #
 # generated-config.sh also plants a readable secrets file full of credential-
 # shaped values and requires that none lands in any generated file, and checks
@@ -62,7 +69,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 # /usr/bin, the way a login shell here does.
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-ASSERTING="generated-config.sh headless-scoping.sh off-servers-listed.sh secret-launcher.sh grafana-launcher.sh registry-signals.sh mcp-remote-latest.sh google-photos-launcher.sh google-photos-install.sh google-photos-registry.sh"
+ASSERTING="generated-config.sh headless-scoping.sh off-servers-listed.sh secret-launcher.sh grafana-launcher.sh registry-signals.sh mcp-remote-latest.sh mcp-pins.sh allow-tools.sh google-photos-launcher.sh google-photos-install.sh google-photos-registry.sh"
 LOGDIR="$(mktemp -d)"
 rc=0
 

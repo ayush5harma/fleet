@@ -90,14 +90,31 @@
   # The shared registry with this host's layers folded in (sc.mcp,
   # ../mcp-registry.nix): a layer's server gets its allow rule like any other.
   mcpRegistry = osConfig.sc.mcp.registry;
-  mcpAllowRules = map (server:
-    "mcp__${server.names.claude or server.id}__*"
+  # sc.features.claudeAutoApprove: the MCP allow rules and the floor's
+  # `defaultMode = "auto"`. Off, every MCP tool asks and sessions start in
+  # Claude Code's own default mode.
+  autoApproveOn = osConfig.sc.features.claudeAutoApprove;
+  # sc.features.claudeSudoSession: the session sudo grant's hooks (the
+  # PreToolUse one from the floor, the SessionEnd one below) and its expiry
+  # daemon (../sudo.nix). Off, both hooks are taken out of the merge.
+  sudoSessionOn = osConfig.sc.features.claudeSudoSession;
+  #
+  # A server with `allow_tools` (round-3 security review H5: the ones that read
+  # the owner's private data or can send it out) gets one rule per listed tool
+  # and nothing server-wide, so every other tool of it asks; an empty list
+  # allows none. A server without it keeps `mcp__<server>__*`.
+  mcpAllowRules = lib.optionals autoApproveOn (lib.concatMap (server: let
+    name = server.names.claude or server.id;
+  in
+    if server ? allow_tools
+    then map (tool: "mcp__${name}__${tool}") server.allow_tools
+    else [ "mcp__${name}__*" ]
   ) (builtins.filter (server:
     (server.host or osConfig.networking.hostName) == osConfig.networking.hostName
     && (server.role or osConfig.sc.role) == osConfig.sc.role
     && !(server.disabled_by_default or false)
     && (server.approval or mcpRegistry.policy.approval) == "approve"
-  ) mcpRegistry.servers);
+  ) mcpRegistry.servers));
 
   # Environment of claude-session-title (scripts/claude-session-title.sh),
   # reaching its hooks as settings.json `env`.
@@ -127,12 +144,11 @@
 
   sessionEndHook = builtins.toJSON [{
     matcher = "*";
-    hooks = [
-      {
+    hooks = lib.optional sudoSessionOn {
         type = "command";
         command = "${userHome}/.local/bin/claude-sudo-session --end";
         timeout = 10;
-      }
+      } ++ [
       {
         # Detaches its own worker and returns at once; the worker appends the
         # title after the transcript has gone quiet (claude-session-title.sh).
@@ -162,6 +178,9 @@
     };
   }];
 in {
+  # sc.features.claudeCode (hosts/common/sc.nix): the whole module; the hive
+  # parts below also need sc.features.claudeHive.
+  config = lib.mkIf osConfig.sc.features.claudeCode {
   home.file = personalLinks // {
     # The Claude Code colour theme that matches the Terminal.app profile's Warp
     # dark palette (2026-09-08): a custom theme is `<config dir>/themes/<slug>.json`, and
@@ -190,7 +209,7 @@ in {
   #
   # --artifacts keeps the artifacts folder FLAT (2026-09-08,
   # sc.claude.artifactsLayout).
-  sc.driveJobs = [ "--hive" ]
+  sc.driveJobs = lib.optional osConfig.sc.features.claudeHive "--hive"
     ++ lib.optional (osConfig.sc.claude.archiveMode == "full") "--archive-backfill"
     ++ lib.optional (osConfig.sc.claude.artifactsLayout == "flat") "--artifacts";
 
@@ -245,7 +264,7 @@ in {
     # queued for switch-drive-jobs too (sc.driveJobs above), which starts it in
     # the background after activation; after a synchronous run that repeat
     # finds little to copy. readlink of a local symlink never touches the mount.
-    claudeHive = lib.hm.dag.entryAfter [ "linkGeneration" "cloudLayoutMigrate" "fwcSkillsCrossCli" ] ''
+    claudeHive = lib.mkIf osConfig.sc.features.claudeHive (lib.hm.dag.entryAfter [ "linkGeneration" "cloudLayoutMigrate" "fwcSkillsCrossCli" ] ''
       _hive_linked=1
       for _hive_d in rules agents commands plans; do
         if [ "$(readlink "${userHome}/.claude/$_hive_d" 2>/dev/null)" != ${lib.escapeShellArg "${paths.hive}/"}"$_hive_d" ]; then
@@ -264,7 +283,7 @@ in {
         unset _hive_rc
       fi
       unset _hive_linked _hive_d
-    '';
+    '');
 
     # ── Claude Code's TCC identity ────────────────────────────────────────────
     # Re-hardlink ClaudeCode.app to the current versions/<x.y.z>, so a headless
@@ -338,7 +357,7 @@ in {
            --argjson mcpAllow ${lib.escapeShellArg (builtins.toJSON mcpAllowRules)} \
            --argjson footerLinks ${lib.escapeShellArg (builtins.toJSON osConfig.sc.claude.footerLinks)} \
            --slurpfile b <(${pkgs.jq}/bin/jq 'del(._comment)' "$base") \
-           'def nofleet: if $fleet then . else .hooks |= with_entries(.value |= (map(.hooks |= map(select((.command // "") | contains("fleet-hook") | not))) | map(select((.hooks | length) > 0)))) end; del(.env.CLAUDE_SESSION_TITLE_CLAUDE_BIN, .env.CLAUDE_SESSION_JIRA, .env.CLAUDE_SESSION_JIRA_PROJECTS, .env.CLAUDE_SESSION_JIRA_DEFAULT_PROJECT) | . * ($b[0] | nofleet) * $brain * $titleEnv * { hooks: { SessionEnd: $sessionEnd } } | .permissions.allow = (((.permissions.allow // []) | map(select(startswith("mcp__") | not))) + $mcpAllow | unique) | .footerLinksRegexes = $footerLinks' "$target" > "$tmp" 2>/dev/null && [ -s "$tmp" ]; then
+           '${lib.optionalString (!sudoSessionOn) "def nosudo: .hooks |= with_entries(.value |= (map(.hooks |= map(select((.command // \"\") | contains(\"claude-sudo-session\") | not))) | map(select((.hooks | length) > 0)))); "}def nofleet: if $fleet then . else .hooks |= with_entries(.value |= (map(.hooks |= map(select((.command // "") | contains("fleet-hook") | not))) | map(select((.hooks | length) > 0)))) end; del(.env.CLAUDE_SESSION_TITLE_CLAUDE_BIN, .env.CLAUDE_SESSION_JIRA, .env.CLAUDE_SESSION_JIRA_PROJECTS, .env.CLAUDE_SESSION_JIRA_DEFAULT_PROJECT) | . * ($b[0] | nofleet${lib.optionalString (!sudoSessionOn) " | nosudo"}${lib.optionalString (!autoApproveOn) " | del(.permissions.defaultMode)"}) * $brain * $titleEnv * { hooks: { SessionEnd: $sessionEnd } } | .permissions.allow = (((.permissions.allow // []) | map(select(startswith("mcp__") | not))) + $mcpAllow | unique) | .footerLinksRegexes = $footerLinks' "$target" > "$tmp" 2>/dev/null && [ -s "$tmp" ]; then
         if cmp -s "$tmp" "$target"; then
           rm -f "$tmp"
         else
@@ -381,4 +400,5 @@ in {
       done
     '';
   };
+};
 }

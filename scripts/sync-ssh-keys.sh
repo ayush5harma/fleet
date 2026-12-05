@@ -98,6 +98,10 @@ wanted() {   # wanted <path>: a regular file we restore
   # file, and a hand-made copy in iCloud would fight the composition on every
   # switch (whichever ran last would win, silently).
   case "$n" in .*|config|authorized_keys) return 1 ;; esac
+  # sshd RUNS ~/.ssh/rc at every login and reads ~/.ssh/environment: neither
+  # is key material, and a copy from a synced folder would be code on every
+  # Mac it reaches (security review r3, M6).
+  case "$n" in rc|environment) return 1 ;; esac
   return 0
 }
 
@@ -317,6 +321,15 @@ for f in "$SRC"/*; do
     missing=$((missing + 1)); warned=1; continue
   fi
   if [ ! -f "$target" ] || ! cmp -s "$f" "$target"; then
+    # A different local file is kept beside it before iCloud's replaces it
+    # (review r3, M6): a Mac that already had its own key must not lose it.
+    # Not known_hosts: it differs after every new host this Mac meets, holds
+    # no secret, and a copy per switch would pile up.
+    case "$n" in known_hosts|known_hosts.old) bk=0 ;; *) bk=1 ;; esac
+    if [ "$bk" -eq 1 ] && [ -f "$target" ] && ! cp -p "$target" "$target.pre-fleet.$(date +%s)"; then
+      echo "  WARNING: could not back up $n before replacing it — left as it is"
+      warned=1; continue
+    fi
     if cp "$f" "$target"; then
       chmod "$(mode_for "$n")" "$target"
       echo "  Restored $n from iCloud"; restored=$((restored + 1))

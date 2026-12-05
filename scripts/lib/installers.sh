@@ -10,6 +10,23 @@
 # and install-apps.sh (writing the record) key off the same path.
 rec_path() { printf '%s/%s\n' "$INSTALLED_DIR" "${1//\//__}"; }
 
+# rec_read_path <dest>: the record a READER (fetch-installers) should consult.
+# Since 2026-12-05 a root run of install-apps keeps its records under
+# $ROOT_INSTALLED_DIR (/var/db/nix-app-installer/installed) and a user-shell
+# run its own under $INSTALLED_DIR; the newer of the two describes what was
+# installed last. A record only ever lets a reader skip a download, so a
+# reader may take the user's copy; install-apps' root run never does.
+rec_read_path() {
+  local u r
+  u=$(rec_path "$1")
+  r="${ROOT_INSTALLED_DIR:-}/${1//\//__}"
+  if [ -n "${ROOT_INSTALLED_DIR:-}" ] && [ -f "$r" ] && { [ ! -f "$u" ] || [ "$r" -nt "$u" ]; }; then
+    printf '%s\n' "$r"
+  else
+    printf '%s\n' "$u"
+  fi
+}
+
 stage_vendor_payload() {
   local app_path="$1" stage="$2"
   "${INSTALLER_PREFIX[@]}" /usr/bin/ditto "$app_path" "$stage/$(basename "$app_path")"
@@ -63,6 +80,57 @@ stage_vendor_payload() {
 #     a human to complete has. Only the empty STRING is stripped: an explicit
 #     null keeps its documented meaning of removing the curated field (jq's *
 #     sets it to null, and every reader spells the field `// ""`).
+# apps_skip_names: the apps this Mac does not take (sc.apps.skip, rendered
+# into paths.env as SC_APPS_SKIP, space separated), one per line. The
+# environment wins, so a test or a one-off run can say it without a switch;
+# otherwise only that one variable is read from paths.env, in a subshell, so
+# the caller's environment is not changed by a library function.
+apps_skip_names() {
+  local list
+  if [ -n "${SC_APPS_SKIP+x}" ]; then
+    list="$SC_APPS_SKIP"
+  else
+    # shellcheck disable=SC1090
+    list=$( SC_APPS_SKIP=""; . "${SC_PATHS_ENV:-/etc/system-config/paths.env}" >/dev/null 2>&1; printf '%s' "${SC_APPS_SKIP:-}" )
+  fi
+  printf '%s\n' "$list" | tr ' ' '\n' | sed '/^$/d'
+}
+
+# apps_skip_apply: the last step of the merge. An entry is skipped when a
+# name in the list is its full key ("common/Gemini.dmg"), its file
+# ("Gemini.dmg") or its file stem ("Gemini", what the catalogue lists). A
+# skipped entry leaves .apps, so nothing fetches or installs it; its key goes
+# to .skipped, which install-apps' phase 2 counts as still expected, and its
+# bundles go to the shared leave list, which phase 3 never touches. Skipping
+# means the flake stops managing the app, never that it trashes a copy the
+# Mac already has: that is what removing an entry does. A name that matches
+# nothing is a warning, not a failure (an app may leave the manifest while a
+# host still names it). Uses the caller's $merged (dynamic scope).
+apps_skip_apply() {
+  local names tmp
+  names=$(apps_skip_names | jq -R . | jq -s -c .) || return 1
+  [ "$names" != "[]" ] || return 0
+  tmp=$(mktemp) || return 1
+  if ! jq --argjson skip "$names" '
+      def stem: split("/") | last | sub("\\.[^.]*$"; "");
+      def hit($k): ($skip | index($k)) or ($skip | index($k | split("/") | last)) or ($skip | index($k | stem));
+      ([.apps | keys[] | select(hit(.))]) as $gone
+      | if ($gone | length) == 0 then .
+        else .skipped = ((.skipped // []) + $gone)
+          | .unmanaged.common.leave = (((.unmanaged.common.leave // []) + [$gone[] as $k | .apps[$k].produces[]?]) | unique)
+          | .apps |= with_entries(select(.key as $k | $gone | index($k) | not))
+        end' "${merged:-$MANIFEST}" > "$tmp"; then
+    rm -f "$tmp"; return 1
+  fi
+  jq -r --argjson skip "$names" '
+      def stem: split("/") | last | sub("\\.[^.]*$"; "");
+      [(.apps | keys[]), (.skipped // [])[]] as $all
+      | $skip[] | select(. as $n | $all | any(. == $n or (split("/") | last) == $n or stem == $n) | not)
+      | "WARNING: sc.apps.skip names \(.), which is no app of the manifest"' "$tmp" >&2
+  rm -f "$merged"
+  merged="$tmp"
+}
+
 merge_manifest_layers() {
   local dir custom host_file host merged="" tmp msg
   dir="$(dirname "$MANIFEST")"
@@ -133,6 +201,8 @@ merge_manifest_layers() {
       merged="$tmp"
     fi
   fi
+
+  apps_skip_apply || { rm -f "$merged"; return 1; }
 
   [ -n "$merged" ] || return 0
   # Read by the caller's EXIT trap, which removes the temp file.

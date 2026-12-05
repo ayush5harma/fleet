@@ -1,0 +1,103 @@
+{
+  "features": {
+    "appInstallers": {
+      "description": "Install the vendor apps of app-sources.json on every switch. Off for a headless Mac or CI.",
+      "group": "Apps",
+      "default": true,
+      "requires": [],
+      "probe": "test -d \"$HOME/.local/state/nix-app-installer\""
+    },
+    "codexCli": {
+      "description": "OpenAI's Codex CLI, its settings floor and its MCP config.",
+      "group": "Agents",
+      "default": false,
+      "requires": [],
+      "probe": "command -v codex"
+    },
+    "antigravityCli": {
+      "description": "Google's Antigravity CLI (agy) and its settings.",
+      "group": "Agents",
+      "default": false,
+      "requires": [],
+      "probe": "command -v agy"
+    },
+    "icloudFiling": {
+      "description": "Link ~/Documents and ~/Desktop into a numbered filing tree in iCloud Drive.\nNeeds an Apple Account.",
+      "group": "Cloud",
+      "default": false,
+      "requires": [],
+      "probe": "test -L \"$HOME/Documents\"",
+      "caution": "Moves ~/Documents and ~/Desktop into iCloud Drive."
+    },
+    "icloudMirror": {
+      "description": "Mirror iCloud Drive into Google Drive nightly.",
+      "group": "Cloud",
+      "default": false,
+      "requires": [
+        "icloudFiling"
+      ],
+      "probe": "launchctl print gui/$(id -u) | grep -q icloud-drive-mirror"
+    },
+    "messagesBackup": {
+      "description": "Back up Messages to the filing tree at every switch.",
+      "group": "Cloud",
+      "default": false,
+      "requires": [
+        "icloudMirror"
+      ],
+      "probe": "test -n \"$SC_MESSAGES_BACKUP\""
+    },
+    "tailscale": {
+      "description": "Tailscale, as the open-source daemon.",
+      "group": "Network",
+      "default": false,
+      "requires": [],
+      "probe": "command -v tailscale",
+      "caution": "Opens remote access to this Mac."
+    },
+    "watchIdSudo": {
+      "description": "Touch ID and Apple Watch for sudo.",
+      "group": "System",
+      "default": true,
+      "requires": [],
+      "probe": "grep -q pam_tid /etc/pam.d/sudo_local"
+    }
+  },
+  "presets": {
+    "minimal": [
+      "watchIdSudo"
+    ],
+    "recommended": [
+      "watchIdSudo",
+      "appInstallers",
+      "codexCli"
+    ],
+    "everything": [
+      "appInstallers",
+      "codexCli",
+      "antigravityCli",
+      "icloudFiling",
+      "icloudMirror",
+      "messagesBackup",
+      "tailscale",
+      "watchIdSudo"
+    ]
+  },
+  "apps": {
+    "Firefox": {
+      "description": "Mozilla's browser.",
+      "group": "Browsers",
+      "default": true
+    },
+    "Visual Studio Code": {
+      "description": "Microsoft's editor.",
+      "group": "Editors",
+      "default": true
+    },
+    "Zoom": {
+      "description": "Video calls.",
+      "group": "Meetings",
+      "default": false
+    }
+  }
+}

@@ -1,0 +1,130 @@
+# The fleet's binary cache, filled from a fresh Mac (round 3 of issue #301).
+#
+# Builds what a stranger's first switch builds -- the stand-in host systems
+# and this flake's packages -- on a GitHub macOS runner, then pushes to the
+# Cachix cache named in hosts/common/fleet-cache.nix whatever cache.nixos.org
+# does not already have, through scripts/cache-push.sh: the same filter a
+# Mac's own push uses, so nothing that may not be redistributed (the Android
+# SDK, anything whose meta.license says so), nothing naming a person or a
+# Mac, and nothing Nix would never substitute (the stand-in's generated
+# config) is ever pushed. The next Mac then substitutes what this run compiled
+# (terraform's Go build alone was 333 s here, measured 2026-12-05).
+#
+# Which hosts: with the catalogue's presets and the chooser (`fleetCatalogue`,
+# `nix run .#init`), one starter flake per preset, `minimal` and
+# `everything`; without them, the stand-in host `example`.
+#
+# No CACHIX_AUTH_TOKEN secret: everything is built and the push is reported
+# as a dry run (what would be pushed), with a notice; the run still passes.
+#
+# Third-party actions are pinned to a commit (the tag in the comment).
+name: cache
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: cache-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build-and-push:
+    name: build the stand-in hosts and push to the fleet cache
+    runs-on: macos-26
+    timeout-minutes: 240
+    env:
+      HAS_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN != '' }}
+      WORK: ${{ github.workspace }}/../cache-work
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/determinate-nix-action@dc616ff0f765e3d16f5719801515cdfbddd37cd2 # v3.24.4
+
+      - name: read the cache settings (hosts/common/fleet-cache.nix)
+        id: fc
+        run: |
+          mkdir -p "$WORK"
+          f=hosts/common/fleet-cache.nix
+          echo "name=$(nix eval --raw --file "$f" name)" >> "$GITHUB_OUTPUT"
+          nix eval --raw --file "$f" pushExclude --apply 'l: builtins.concatStringsSep "|" l' > "$WORK/exclude"
+          # The words that keep a path local, from this tree's own registry
+          # and owner file (a fork's real ones, or the stand-ins).
+          nix eval --raw --impure --file "$f" privateWords --apply \
+            "w: builtins.concatStringsSep \"\n\" (w { hosts = import $PWD/hosts/registry.nix; owner = import $PWD/hosts/owner.nix; })" \
+            > "$WORK/words"
+          echo "exclude: $(cat "$WORK/exclude")"; echo "words: $(wc -l < "$WORK/words")"
+
+      - name: cachix (pull, and the push credentials)
+        if: env.HAS_TOKEN == 'true'
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: ${{ steps.fc.outputs.name }}
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          # scripts/cache-push.sh decides what may be pushed; the action's
+          # own push would send every new path, the Android SDK included.
+          skipPush: true
+      - name: no token, no push
+        if: env.HAS_TOKEN != 'true'
+        run: echo "::notice title=cache::CACHIX_AUTH_TOKEN is not set; building only, the push is a dry run"
+
+      - name: what to build
+        run: |
+          : > "$WORK/targets"
+          sys=aarch64-darwin
+          presets=""
+          if nix eval --json .#fleetCatalogue.presets --apply builtins.attrNames > "$WORK/presets.json" 2>/dev/null \
+             && nix eval --json ".#apps.$sys" --apply 'a: a ? init' 2>/dev/null | grep -qx true; then
+            presets="minimal everything"
+          fi
+          for p in $presets; do
+            d="$WORK/preset-$p"
+            if nix run .#init -- --dir "$d" --host "ci-$p" --preset "$p" --yes > "$WORK/init-$p.log" 2>&1; then
+              # The commit under test, not the published fleet.
+              sed -i '' "s#github:ayush5harma/fleet#path:$GITHUB_WORKSPACE#" "$d/flake.nix"
+              (cd "$d" && git init -q -b main && git add -A)
+              echo "$d#darwinConfigurations.ci-$p.system" >> "$WORK/targets"
+            else
+              echo "::warning title=cache::fleet-init --preset $p failed; see the log below"; cat "$WORK/init-$p.log"
+            fi
+          done
+          [ -s "$WORK/targets" ] || echo "$GITHUB_WORKSPACE#darwinConfigurations.example.system" >> "$WORK/targets"
+          for a in $(nix eval --raw ".#packages.$sys" --apply 'p: builtins.concatStringsSep " " (builtins.attrNames p)'); do
+            echo "$GITHUB_WORKSPACE#packages.$sys.$a" >> "$WORK/targets"
+          done
+          cat "$WORK/targets"
+
+      - name: build
+        run: |
+          : > "$WORK/roots"; : > "$WORK/exclude-paths"
+          while IFS= read -r t; do
+            echo "::group::nix build $t"
+            nix build --no-link --print-out-paths "$t" | tee -a "$WORK/roots"
+            echo "::endgroup::"
+            # A host's packages whose licence forbids redistribution
+            # (hosts/common/cache.nix, sc.cache.push.unredistributable).
+            case "$t" in
+              *"#darwinConfigurations."*)
+                flake="${t%%#*}"; attr="${t#*#}"; attr="${attr%.system}"
+                nix eval --raw "$flake#$attr.config.sc.cache.push.unredistributable" \
+                  --apply 'l: builtins.concatStringsSep "\n" l + "\n"' >> "$WORK/exclude-paths" ;;
+              *"#packages."*)
+                nix eval --raw "$t" --apply 'p: let ls = if p ? meta.license then (if builtins.isList p.meta.license then p.meta.license else [ p.meta.license ]) else [ ]; ok = builtins.all (l: !(builtins.isAttrs l) || (l.redistributable or (l.free or true))) ls; in if ok then "" else p.outPath + "\n"' >> "$WORK/exclude-paths" ;;
+            esac
+          done < "$WORK/targets"
+
+      - name: push (scripts/cache-push.sh)
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          args=(--cache "${{ steps.fc.outputs.name }}" --cachix cachix
+                --upstreams https://cache.nixos.org --exclude "$(cat "$WORK/exclude")"
+                --words "$WORK/words" --exclude-paths "$WORK/exclude-paths"
+                --list "$WORK/pushed" --timeout 3600)
+          [ "$HAS_TOKEN" = true ] || args+=(--dry-run)
+          roots=(); while IFS= read -r r; do roots+=("$r"); done < "$WORK/roots"
+          SC_CACHE_PUSH_LOG="$WORK/push.log" bash scripts/cache-push.sh "${args[@]}" "${roots[@]}" | tee "$WORK/summary"
+          echo "::notice title=cache::$(tail -n 1 "$WORK/summary")"
+          echo "::group::paths"; cat "$WORK/pushed" 2>/dev/null; echo "::endgroup::"
+          echo "::group::log"; cat "$WORK/push.log"; echo "::endgroup::"

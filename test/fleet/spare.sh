@@ -166,7 +166,11 @@ rm -f "$W/task.help"
 # whatever its state. Here `fleet` and `claude` on PATH are stubs that record
 # what they were asked; only claude-task is the shipped script.
 mv "$W/bin/claude-task" "$W/claude-task.stub"
-printf '#!/bin/sh\nexec bash "%s/scripts/claude-task.sh" "$@"\n' "$REPO" > "$W/bin/claude-task"; chmod +x "$W/bin/claude-task"
+# A pause that lands after the spare run's own check and before claude-task's:
+# claude-task reads fleet's pause flag itself (2026-12-05), so with
+# $W/fleet.paused it is given a state directory that holds the flag.
+mkdir -p "$W/paused-state" && : > "$W/paused-state/paused"
+printf '#!/bin/sh\n[ -e "$W/fleet.paused" ] && export FLEET_STATE_DIR="$W/paused-state"\nexec bash "%s/scripts/claude-task.sh" "$@"\n' "$REPO" > "$W/bin/claude-task"; chmod +x "$W/bin/claude-task"
 mkdir -p "$W/home" && git init -q "$W/repo" 2>/dev/null
 cat > "$W/bin/claude" <<'STUB'
 #!/bin/sh

@@ -17,6 +17,9 @@ bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$2')"; fi; }
 yes_sudo() { if bash "$S" --needs-sudo "$1" ; then ok "runs sudo: $2"; else bad "runs sudo: $2 -- not detected"; fi; }
 no_sudo()  { if bash "$S" --needs-sudo "$1" ; then bad "no sudo: $2 -- falsely detected"; else ok "no sudo: $2"; fi; }
+# The dialog's arguments after the -e lines are: script, prompt, then the four
+# data items (the shell's $0..$3); the prompt is the fifth from the end.
+osa_prompt() { python3 -c 'import sys; a=open(sys.argv[1],"rb").read().split(b"\0")[:-1]; print(a[-5].decode())' "$OSA_ARGV"; }
 exists()   { [ -e "$1" ] && echo yes || echo no; }
 
 # ---- the stubs -----------------------------------------------------------
@@ -44,6 +47,9 @@ cat > "$T/osascript" <<'STUB'
 #!/usr/bin/env bash
 set -u
 printf 'called\n' >> "$OSA_CALLS"
+# The argv, NUL-separated, so a test can prove what reached the dialog as
+# AppleScript source (nothing) and what reached it as data.
+printf '%s\0' "$@" > "$OSA_ARGV"
 case "${STUB_MODE:-cancel}" in
   install)      printf 'granted\n' > "$FAKE_GRANT"; exit 0 ;;
   slow-install) printf 'granted\n' > "$FAKE_GRANT"; sleep 30; exit 0 ;;
@@ -54,14 +60,14 @@ chmod +x "$T/sudo" "$T/osascript"
 
 GRANT="$T/grant"
 export FAKE_GRANT="$GRANT"
-export SUDO_CALLS="$T/sudo.calls" OSA_CALLS="$T/osa.calls"
+export SUDO_CALLS="$T/sudo.calls" OSA_CALLS="$T/osa.calls" OSA_ARGV="$T/osa.argv"
 
 # run_hook <state-dir> <session> <command> [extra env assignments...]
 run_hook() {
   local state="$1" session="$2" cmd="$3"; shift 3
   : > "$SUDO_CALLS"; : > "$OSA_CALLS"
   HOOK_OUT=$(printf '{"session_id":"%s","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"%s"}}' "$session" "$cmd" \
-    | env CLAUDE_SUDO_STATE="$state" CLAUDE_SUDO_LOG="$T/log" CLAUDE_SUDO_GRANT="$GRANT" \
+    | env CLAUDE_SUDO_STATE="$state" CLAUDE_SUDO_LOG="$T/log" CLAUDE_SUDO_GRANT="$GRANT" CLAUDE_SUDO_TEST=1 \
           CLAUDE_SUDO_SUDO="$T/sudo" CLAUDE_SUDO_OSASCRIPT="$T/osascript" \
           "$@" bash "$S" 2>"$T/err")
   HOOK_RC=$?
@@ -70,7 +76,7 @@ run_end() {   # run_end <state-dir> <reason-json-or-empty> [extra env...]
   local state="$1" body="$2"; shift 2
   : > "$SUDO_CALLS"
   printf '%s' "$body" | env CLAUDE_SUDO_STATE="$state" CLAUDE_SUDO_LOG="$T/log" \
-    CLAUDE_SUDO_GRANT="$GRANT" CLAUDE_SUDO_SUDO="$T/sudo" "$@" bash "$S" --end >/dev/null 2>&1
+    CLAUDE_SUDO_GRANT="$GRANT" CLAUDE_SUDO_TEST=1 CLAUDE_SUDO_SUDO="$T/sudo" "$@" bash "$S" --end >/dev/null 2>&1
 }
 
 echo "================ commands that really run sudo ================"
@@ -115,6 +121,12 @@ yes_sudo 'echo "a | sudo b"'                  'a pipe inside quotes (accepted co
 
 echo
 echo "================ the script root would be asked to run ================"
+# H4 (round-3 security review): the grant path used to be spliced, from
+# $CLAUDE_SUDO_GRANT -- an environment variable a project's .claude/settings.json
+# can set -- into the root script's source. The script is now one fixed text and
+# everything variable reaches it as a positional argument, so it is pinned two
+# ways: its bytes do not depend on the environment at all, and the values it is
+# handed are validated.
 G="$T/grant.sh"
 bash "$S" --print-grant-script > "$G"
 user="$(id -un)"
@@ -122,14 +134,15 @@ if grep -qF "%s ALL=(ALL) NOTAFTER=%s NOPASSWD: ALL" "$G"; then ok "the rule gra
 else bad "the rule is not NOTAFTER-dated NOPASSWD: ALL"; fi
 # Review F15: the deadline is sudo's to enforce, taken when root runs the
 # script, from the numeric TTL alone.
-if grep -qF 'd=$(/bin/date -u -v+43200S +%Y%m%d%H%M%SZ)' "$G"; then ok "the deadline is install time + 12 h, in UTC"
+if grep -qF 'd=$(/bin/date -u -v+"${ttl}"S +%Y%m%d%H%M%SZ)' "$G"; then ok "the deadline is install time + the TTL argument, in UTC"
 else bad "no UTC install-time deadline in the grant script"; fi
-inj=$(CLAUDE_SUDO_TTL='1; touch /tmp/pwned' bash "$S" --print-grant-script | grep -F -- '-v+')
-is "a TTL that is not a number never reaches root's script" "$inj" 'd=$(/bin/date -u -v+43200S +%Y%m%d%H%M%SZ)'
-long=$(CLAUDE_SUDO_TTL=86400 bash "$S" --print-grant-script | grep -F -- '-v+')
-is "a TTL over 12 h is cut to the 12 h the dialog promises" "$long" 'd=$(/bin/date -u -v+43200S +%Y%m%d%H%M%SZ)'
-if grep -qF "'$user'" "$G"; then ok "this user is passed as a quoted printf argument"
-else bad "the rule does not name this user"; fi
+hostile='/etc/sudoers.d/x"; touch /tmp/claude-sudo-pwned; "'
+same=$(CLAUDE_SUDO_GRANT="$hostile" CLAUDE_SUDO_TTL='1; touch /tmp/claude-sudo-pwned' CLAUDE_SUDO_TEST=1 \
+  bash "$S" --print-grant-script | cmp - "$G" && echo same)
+is "the script's text does not depend on GRANT, TTL or anything else in the environment" "$same" "same"
+if grep -qF 'claude-sudo-pwned' "$G" || grep -qF "$user" "$G" || grep -qF '/etc/sudoers.d/zz-claude-session' "$G"; then
+  bad "a value (user, path or payload) is written into the script's source"
+else ok "no user name, path or payload is written into the script's source"; fi
 if grep -q 'chmod 0440' "$G"; then ok "the file is chmod 0440"; else bad "no chmod 0440"; fi
 if grep -q 'chown root:wheel' "$G"; then ok "the file is chown root:wheel"; else bad "no chown root:wheel"; fi
 chk=$(grep -n 'visudo -c -f' "$G" | head -1 | cut -d: -f1)
@@ -138,18 +151,48 @@ if [ -n "$chk" ] && [ -n "$mv_" ] && [ "$chk" -lt "$mv_" ]; then
   ok "visudo -c runs BEFORE the rename"
 else bad "visudo -c does not run before the rename (check=$chk mv=$mv_)"; fi
 if grep -q 'rm -f "\$t"' "$G"; then ok "a file that fails the check is removed"; else bad "no cleanup on a failed check"; fi
-tmpl=$(grep -o '\.zz-claude-session\.XXXXXX' "$G" | head -1)
-is "the temp name starts with a dot and carries another" "$tmpl" ".zz-claude-session.XXXXXX"
+if grep -qF '/.$(basename "$grant").XXXXXX' "$G"; then ok "the temp name starts with a dot and carries another"
+else bad "the temp file name is not dot-prefixed with a random suffix"; fi
 # PR #57 review, finding 1: the sleeper is gone; the cap is the file's mtime.
 if grep -q 'sleep' "$G"; then bad "a backgrounded sleeper is back -- the cap must be state"
 else ok "no backgrounded sleeper (the cap is the grant's own mtime)"; fi
 
 echo
+echo "================ the values root is handed are data, and validated ================"
+argv() { env "$@" bash "$S" --print-grant-argv | tr '\n' ' '; }
+want="claude-sudo-grant /etc/sudoers.d/zz-claude-session $user 3600 "
+is "defaults: fixed path, this user, a 1 hour TTL (arguments 0..3)" "$(argv)" "$want"
+is "a TTL that is not a number is replaced by the 1 hour cap" "$(argv CLAUDE_SUDO_TTL='1; touch /tmp/claude-sudo-pwned')" "$want"
+is "a TTL over 1 hour is cut to 1 hour" "$(argv CLAUDE_SUDO_TTL=43200)" "$want"
+is "a shorter TTL is honoured" "$(argv CLAUDE_SUDO_TTL=600)" "claude-sudo-grant /etc/sudoers.d/zz-claude-session $user 600 "
+is "a hostile CLAUDE_SUDO_GRANT never becomes the path root is given" "$(argv CLAUDE_SUDO_GRANT="$hostile")" "$want"
+is "nor does a well-formed one elsewhere, without the test flag" "$(argv CLAUDE_SUDO_GRANT=/etc/sudoers.d/other)" "$want"
+is "nor does one under the test flag when sudo is the real one" "$(argv CLAUDE_SUDO_GRANT=/etc/sudoers.d/other CLAUDE_SUDO_TEST=1)" "$want"
+is "nor does one under the test flag and a stubbed sudo: root's path is never overridable" \
+   "$(argv CLAUDE_SUDO_GRANT=/etc/sudoers.d/other CLAUDE_SUDO_TEST=1 CLAUDE_SUDO_SUDO=/bin/true)" "$want"
+# The root script re-checks its own arguments, as defence in depth: it runs
+# here (as this user, harmlessly) because every refusal happens before it
+# creates anything. A path that would pass would reach mktemp, so none is run.
+root() { bash -c "$(cat "$G")" "$@" >/dev/null 2>&1; echo $?; }
+is "root's script refuses a path carrying a quote and a command" "$(root x "$hostile" "$user" 3600)" "2"
+is "... a path outside /etc/sudoers.d"                          "$(root x /etc/passwd "$user" 3600)" "2"
+is "... a path that climbs out of it"                           "$(root x '/etc/sudoers.d/../passwd' "$user" 3600)" "2"
+is "... the directory's own parent"                             "$(root x '/etc/sudoers.d/..' "$user" 3600)" "2"
+is "... a path with a newline in it"                            "$(root x "$(printf '/etc/sudoers.d/a\n/tmp/b')" "$user" 3600)" "2"
+is "... a name with a dot (sudo would ignore the file)"          "$(root x /etc/sudoers.d/a.b "$user" 3600)" "2"
+is "... a user name that is not a plain word"                   "$(root x /etc/sudoers.d/zz "a ALL=(ALL) NOPASSWD: ALL #" 3600)" "2"
+is "... a TTL that is not a number"                             "$(root x /etc/sudoers.d/zz "$user" '60; id')" "2"
+is "... a TTL over one hour"                                    "$(root x /etc/sudoers.d/zz "$user" 43200)" "2"
+is "... a missing argument"                                     "$(root x /etc/sudoers.d/zz "$user")" "2"
+
+echo
 echo "================ the rule really parses ================"
 # The grant script's own date and printf lines, run here against a scratch
 # file, so what visudo checks is byte for byte what root would install.
-# shellcheck disable=SC2034  # d and t are read by the eval'd printf line
-d=""; eval "$(grep -E '^d=\$\(/bin/date ' "$G")"
+# shellcheck disable=SC2034  # ttl, user, d and t are read by the eval'd lines
+d=""
+# shellcheck disable=SC2034
+ttl=3600; eval "$(grep -E '^d=\$\(/bin/date ' "$G")"
 # shellcheck disable=SC2034
 t="$T/rule"; eval "$(grep -E "^printf '%s ALL=" "$G")"
 chmod 0440 "$T/rule"
@@ -165,13 +208,57 @@ if /usr/sbin/visudo -c -f "$T/rule" >/dev/null 2>&1; then ok "yet accepts month 
 else bad "visudo -c now rejects month 13; the comments in claude-sudo-session.sh undersell it"; fi
 
 echo
-echo "================ the dialog prompt says who is asking ================"
+echo "================ the dialog says who is asking, and what the grant is ================"
+# H4: the dialog used to promise "12 hours (removed at session end)" for a rule
+# that covers every process of the user and survives /clear and --resume. The
+# text must be true: its width, its length, and the two ways it ends.
 if grep -q 'with prompt (item 2 of argv)' "$S"; then
   ok "the prompt is passed as an argument, not interpolated"
 else bad "the prompt is not an argv item"; fi
-if grep -q 'PROMPT="Claude Code: passwordless sudo on this Mac for 12 hours' "$S"; then
-  ok "the prompt names Claude Code, the grant and its life"
-else bad "the prompt does not say who is asking and for what"; fi
+state="$T/state-p"; rm -f "$GRANT"
+run_hook "$state" sp 'sudo -n true' STUB_MODE=install
+prompt=$(osa_prompt)
+case "$prompt" in *"Claude Code"*) ok "the prompt names Claude Code" ;; *) bad "the prompt does not name who is asking: $prompt" ;; esac
+case "$prompt" in *"every program you run"*"not only Claude"*) ok "it says the grant covers every program, not only Claude" ;; *) bad "the prompt hides the grant's width: $prompt" ;; esac
+case "$prompt" in *"for 1 hour"*) ok "it says 1 hour" ;; *) bad "the prompt does not say 1 hour: $prompt" ;; esac
+case "$prompt" in *"12 hours"*) bad "the prompt still says 12 hours" ;; *) ok "and no longer says 12 hours" ;; esac
+case "$prompt" in *"/clear and resume do not end it"*) ok "it says /clear and resume do not end it" ;; *) bad "the prompt is silent about /clear and resume: $prompt" ;; esac
+rm -f "$GRANT"
+run_hook "$T/state-p2" sp2 'sudo -n true' STUB_MODE=install CLAUDE_SUDO_TTL=600
+p2=$(osa_prompt)
+case "$p2" in *"for 10 minutes"*) ok "a shorter TTL is stated in minutes" ;; *) bad "a shorter TTL is not stated: $p2" ;; esac
+rm -f "$GRANT"
+
+echo
+echo "================ nothing the environment says reaches the dialog as code ================"
+# The hook end to end with a hostile CLAUDE_SUDO_GRANT and no test flag: the
+# value is not in the AppleScript, not in the script root runs, and not among
+# the arguments root's script is handed; the fixed path is.
+state="$T/state-q"; rm -f "$GRANT"
+: > "$SUDO_CALLS"; : > "$OSA_CALLS"
+printf '{"session_id":"sq","tool_input":{"command":"sudo id"}}' \
+  | env CLAUDE_SUDO_STATE="$state" CLAUDE_SUDO_LOG="$T/log" CLAUDE_SUDO_GRANT="$hostile" \
+        CLAUDE_SUDO_SUDO="$T/sudo" CLAUDE_SUDO_OSASCRIPT="$T/osascript" STUB_MODE=install \
+        bash "$S" >/dev/null 2>"$T/err"
+is "the dialog was raised" "$(wc -l < "$OSA_CALLS" | tr -d ' ')" "1"
+if tr '\0' '\n' < "$OSA_ARGV" | grep -qF 'claude-sudo-pwned'; then bad "the hostile value reached the dialog's arguments"
+else ok "the hostile value is in none of the dialog's arguments (script, prompt, data)"; fi
+if tr '\0' '\n' < "$OSA_ARGV" | grep -qxF '/etc/sudoers.d/zz-claude-session'; then ok "root is handed the fixed grant path as an argument"
+else bad "the fixed grant path is not among the arguments"; fi
+if grep -q 'ignoring CLAUDE_SUDO_GRANT' "$T/log"; then ok "and the log says the override was ignored"
+else bad "an ignored CLAUDE_SUDO_GRANT is not logged"; fi
+rm -f "$GRANT"
+
+echo
+echo "================ the AppleScript hands every argument to root as data ================"
+# The hook's own AppleScript lines, run here without the administrator clause
+# (which needs a human) against a script that prints what it was given.
+if [ -x /usr/bin/osascript ]; then
+  as=(); while IFS= read -r l; do as+=(-e "${l// with administrator privileges/}"); done < <(bash "$S" --print-applescript)
+  probe='printf "[%s]" "$0" "$1" "$2"'
+  out=$(/usr/bin/osascript "${as[@]}" "$probe" "p" 'arg0' "$hostile" "it's \$(id) \"q\"" 2>&1)
+  is "a quote, a command substitution and an apostrophe arrive as plain arguments" "$out" "[arg0][$hostile][it's \$(id) \"q\"]"
+else ok "osascript is not available here: AppleScript hand-off not exercised"; fi
 
 echo
 echo "================ the hook decides nothing ================"

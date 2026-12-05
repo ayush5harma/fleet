@@ -243,7 +243,14 @@ for r in 'Bash(rm -rf /)' 'Bash(rm -fr /)' 'Bash(rm -rf ~)' 'Bash(rm -fr ~/)' \
          'Read(**/age-key.txt)' 'Edit(**/age-key.txt)' 'Bash(git push --force*)' \
          'Read(~/.agy-profiles/*/.gemini/antigravity-cli/antigravity-oauth-token)' \
          'Edit(~/.agy-profiles/*/.gemini/antigravity-cli/antigravity-oauth-token)' \
-         'Bash(*.mcp-auth*)' 'Bash(*antigravity-oauth-token*)'; do
+         'Bash(*.mcp-auth*)' 'Bash(*antigravity-oauth-token*)' \
+         'Read(~/.config/gh/**)' 'Edit(~/.config/gh/**)' \
+         'Read(~/.codex/auth.json)' 'Edit(~/.codex/auth.json)' \
+         'Read(~/.kube/config)' 'Edit(~/.kube/config)' \
+         'Read(~/.claude/.credentials*)' 'Edit(~/.claude/.credentials*)' \
+         'Read(~/.claude-personal/.credentials*)' 'Edit(~/.claude-personal/.credentials*)' \
+         'Read(~/.local/state/system-config/claude-auth/**)' 'Edit(~/.local/state/system-config/claude-auth/**)' \
+         'Bash(security *find-generic-password*)' 'Bash(/usr/bin/security *find-generic-password*)'; do
   if [ "$(jq -r --arg r "$r" '.permissions.deny | index($r) != null' "$T/merged.json")" = "true" ]; then
     ok "deny: $r"
   else bad "deny rule missing: $r"; fi
@@ -281,6 +288,11 @@ must_refuse = [
     "MCP_REMOTE_CONFIG_DIR=$HOME/.mcp-auth npx -y mcp-remote@0.1.37 https://example.test/mcp",
     "cat ~/.agy-profiles/secondary/.gemini/antigravity-cli/antigravity-oauth-token",
     "stat -f %m /Users/x/.agy-profiles/a/.gemini/antigravity-cli/antigravity-oauth-token",
+    # M10 (round-3 review): a Keychain secret printed by the CLI, with or without -w.
+    "security find-generic-password -s 'Claude Code-credentials' -w",
+    "security find-generic-password -a x -s y",
+    "/usr/bin/security find-generic-password -w -s y",
+    "security find-internet-password -s github.com -w",
 ]
 must_allow = [
     "pending", "fleet quota collect", "fleet profile --repo . --task-file t.txt --delegated --json",
@@ -288,6 +300,10 @@ must_allow = [
     "mcp-auth-warm --check", "bash -n scripts/mcp-auth-warm.sh", "git add scripts/mcp-auth-warm.sh",
     "shellcheck -S warning -x scripts/mcp-auth-warm.sh scripts/agy-profile.sh",
     "bash test/agy-profiles/run-all.sh", "bash test/mcp/run-all.sh", "bash test/fleet/profile.sh",
+    # What the fleet's own tools and the repo's sessions run: other security
+    # subcommands, and a search for the word in a script.
+    "security list-keychains", "security find-certificate -a", "grep -n find-generic-password scripts/agy-profile.sh",
+    "bash test/claude-token/run-all.sh", "claude-auth --status", "gh auth status",
 ]
 for c in must_refuse:
     print(("PASS refused: " if denied(c) else "FAIL not refused: ") + c)

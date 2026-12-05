@@ -581,11 +581,25 @@ def _fleet_argv(*words):
     return ["fleet"] + list(words)
 
 
-def _json_from(fake_env, argv, timeout):
-    """A sibling command's JSON: a fixture file when the seam names one, else the command itself."""
+def _json_from(fake_env, argv, timeout, inproc=None):
+    """A sibling command's JSON: a fixture file when the seam names one, else
+    the command's answer computed in this process (`inproc`), else the command
+    itself.
+
+    In process because `fleet route` sits on every interactive `claude`: the
+    three sibling commands it asked as subprocesses were 240 of its 290 ms
+    (measured 2026-12-05 on the personal Mac, cProfile, warm). `inproc` is the
+    same function the command prints, and the answer goes through a JSON round
+    trip so its types are exactly what the command's stdout would have parsed
+    to. Any exception is "no answer", as a failed command was."""
     fake = os.environ.get(fake_env)
     if fake:
         return common.load_json(fake, None)
+    if inproc is not None:
+        try:
+            return json.loads(json.dumps(inproc(), sort_keys=True))
+        except Exception:  # noqa: BLE001 -- a failed sibling is no answer, never a failed route
+            return None
     status, out, _ = common.run(argv, timeout=timeout)
     if status != 0:
         return None
@@ -599,14 +613,21 @@ def quota_rows(role, delegated, family=None):
     """`fleet quota order`: one object whose `accounts` are best first. Accounts on hold, out or blind are not in it."""
     argv = _fleet_argv("quota", "order", "--role", role) + (["--delegated"] if delegated else [])
     argv += (["--family", family] if family else []) + ["--json"]
-    data = _json_from("FLEET_FAKE_QUOTA_ORDER", argv, 15)
+
+    def inproc():   # what `fleet quota order` prints (cmd_quota.order)
+        from fleetlib import cmd_quota, pace
+        return {"accounts": pace.order(cmd_quota.views(), common.policy(), delegated=delegated, family=family)}
+    data = _json_from("FLEET_FAKE_QUOTA_ORDER", argv, 15, inproc)
     if isinstance(data, dict):
         data = data.get("accounts")
     return [r for r in data if isinstance(r, dict)] if isinstance(data, list) else None
 
 
 def quota_show_rows():
-    data = _json_from("FLEET_FAKE_QUOTA_SHOW", _fleet_argv("quota", "show", "--json"), 15)
+    def inproc():   # what `fleet quota show --json` prints (cmd_quota.show)
+        from fleetlib import cmd_quota
+        return {"accounts": cmd_quota.views()}
+    data = _json_from("FLEET_FAKE_QUOTA_SHOW", _fleet_argv("quota", "show", "--json"), 15, inproc)
     if isinstance(data, dict):
         data = data.get("accounts")
     return [r for r in data if isinstance(r, dict)] if isinstance(data, list) else []
@@ -628,7 +649,20 @@ def profile_mcp(repo, task_file, delegated=False):
         argv += ["--task-file", task_file]
     if delegated:
         argv += ["--delegated"]
-    data = _json_from("FLEET_FAKE_PROFILE", argv + ["--json"], 15)
+
+    def inproc():
+        # cmd_profile.main's own steps, without the skills and memory lines a
+        # route never reads (the memory index sits in the Drive hive). No
+        # registry is no answer, as the command's status 1 was.
+        from fleetlib import cmd_profile, mcp_registry
+        servers, _why = mcp_registry.load_servers()
+        if servers is None:
+            raise RuntimeError("the MCP registry cannot be read")
+        where = os.path.realpath(common.expand(repo) if repo else os.getcwd())
+        chosen, _matched, held = cmd_profile.choose(servers, cmd_profile.read_task(task_file),
+                                                    cmd_profile.repo_strings(where), delegated)
+        return {"mcp": chosen, "withheld": held} if delegated else {"mcp": chosen}
+    data = _json_from("FLEET_FAKE_PROFILE", argv + ["--json"], 15, inproc)
     mcp = data.get("mcp") if isinstance(data, dict) else None
     held = data.get("withheld") if isinstance(data, dict) and delegated else None
     withheld = [{"server": h["server"], "reason": h.get("reason") if isinstance(h.get("reason"), str) else ""}

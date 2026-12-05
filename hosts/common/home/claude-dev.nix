@@ -162,7 +162,7 @@
     pointer in a pack leads nowhere.
   '';
   eccRules =
-    assert lib.assertMsg (lib.all (n: builtins.pathExists "${eccPlugin}/rules/${n}") eccRulePacks)
+    assert lib.assertMsg (lib.all (n: builtins.pathExists "${inputs.ecc}/rules/${n}") eccRulePacks)
       "claude-dev: an ECC rule pack in eccRulePacks is gone upstream (${toString eccRulePacks})";
     pkgs.linkFarm "ecc-rules" (map (n: { name = n; path = "${eccPlugin}/rules/${n}"; }) eccRulePacks
       ++ [ { name = "PRECEDENCE.md"; path = eccPrecedence; } ]);
@@ -271,8 +271,11 @@
     "warp@claude-code-warp"
   ];
 in {
+  # sc.features.claudeCode (hosts/common/sc.nix).
+  config = lib.mkIf osConfig.sc.features.claudeCode {
   home = {
-    file = packFiles // fwcSkillFiles // curatedSkillFiles // {
+    # The skill packs are sc.features.skillPacks; the rest is claudeCode's.
+    file = lib.optionalAttrs osConfig.sc.features.skillPacks (packFiles // fwcSkillFiles // curatedSkillFiles) // {
       ".local/bin/claude-task" = { source = "${scriptsDir}/claude-task.sh"; executable = true; };
       ".local/bin/claude-team" = { source = "${scriptsDir}/claude-team.sh"; executable = true; };
       ".local/bin/claude-precompact" = { source = "${scriptsDir}/claude-precompact.sh"; executable = true; };
@@ -330,13 +333,13 @@ in {
       # its own checked-out sibling script as its two PATH-free fallbacks (PR #64).
       # Never fails the switch: the script itself always exits 0 and prints one
       # line per plugin it could not install, and this entry adds nothing on top.
-      claudeMarketplacePlugins = lib.hm.dag.entryAfter [ "writeBoundary" "claudeSharedDirs" ] ''
+      claudeMarketplacePlugins = lib.mkIf osConfig.sc.features.skillPacks (lib.hm.dag.entryAfter [ "writeBoundary" "claudeSharedDirs" ] ''
         $DRY_RUN_CMD env PATH="$PATH:${userHome}/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
           bash ${scriptsDir}/claude-plugins-ensure.sh \
             ${lib.escapeShellArg (builtins.toJSON marketplaces)} \
             ${lib.concatMapStringsSep " " lib.escapeShellArg marketplacePlugins} \
             --absent ${lib.concatMapStringsSep " " lib.escapeShellArg absentMarketplacePlugins}
-      '';
+      '');
 
       # Codex and agy do not read ~/.claude/skills, so a plain-Agent-Skills
       # pack above reaches them only if something LINKS it there too -- see
@@ -357,7 +360,7 @@ in {
       # home-manager's `set -e` ended the whole switch. Every pack is tried and
       # the step fails if any did, so a later success cannot clear an earlier
       # failure's record.
-      fwcSkillsCrossCli = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+      fwcSkillsCrossCli = lib.mkIf osConfig.sc.features.skillPacks (lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         . ${scriptsDir}/lib/activation-steps.sh
         _crosscli() {
           local rc=0
@@ -372,7 +375,8 @@ in {
         }
         ${actRun "skills-crosscli"} _crosscli
         unset -f _crosscli
-      '';
+      '');
     };
   };
+};
 }

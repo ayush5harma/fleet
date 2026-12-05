@@ -16,7 +16,9 @@
 #   ^~ arrows        halves          ^~ U I J K     quarters
 #   ^~ Return        Fill            ^~ C           Center
 #   ^~ Delete        previous size   ^~$ arrows     arrange two windows
-{ lib, ... }: {
+{ lib, osConfig, ... }: {
+  # sc.features.windowShortcuts (hosts/common/sc.nix).
+  config = lib.mkIf osConfig.sc.features.windowShortcuts {
   home.activation.windowTilingShortcuts = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     E=$'\033'; W="''${E}Window''${E}"; M="''${W}Move & Resize''${E}"
     $DRY_RUN_CMD /usr/bin/defaults write -g NSUserKeyEquivalents -dict-add \
@@ -30,4 +32,5 @@
       "''${M}Top & Bottom" $'^~$\uf700' "''${M}Bottom & Top" $'^~$\uf701' \
       || echo "window-shortcuts: could not write NSUserKeyEquivalents" >&2
   '';
+};
 }

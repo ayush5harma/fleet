@@ -62,6 +62,7 @@ tools       optional   network: tools-update
 retire      optional   Usage Meter retirement retry
 self-sync   optional   Checkout: fast-forward this checkout first (#200); else the local tree is built
 repo-sync   optional   Repos: the background sync of repos.json (#200); its failures are reported
+cache-push  optional   network: pushing the new builds to the binary cache (sc.cache.push)
 build       required   no closure, nothing to activate
 activate    required   the switch itself
 lock        required   the relocked flake.lock is not recorded

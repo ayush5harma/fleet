@@ -11,11 +11,11 @@
 # name is then made UNIQUE across the live fleet (2026-09-08): Claude Code
 # takes a -n name verbatim (`nameSource: user` in its session registry, no
 # suffix), so three bare `claude` launches from ~/Github, a directory that is
-# no repository, were all "Github". `claude agents --json` lists ONE
-# profile's sessions (the registry is per config dir) and the user reads
-# every session name in one place, so both identities are asked, in parallel
-# and bounded to three seconds, and a taken name gets -2, -3, ...
-# ("Github", "Github-2"). Unknown fleet (no login, a wedged daemon): the
+# no repository, were all "Github". The registry is per config dir and the
+# user reads every session name in one place, so both identities' live
+# sessions are read, and a taken name gets -2, -3, ... ("Github",
+# "Github-2"). Since 2026-12-05 they are read from the registries on disk
+# rather than `claude agents --json` (see live_names); nothing readable: the
 # name is used as is.
 #
 # COLOUR (2026-09-08). Claude Code draws the name at the end of the rule
@@ -213,6 +213,49 @@ done
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
 [ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
 
+# ── What does not depend on the route starts now, beside it (2026-12-05) ────
+# Measured on the personal Mac with a pty harness (time until the input prompt
+# is ready): a bare `claude` took 1.45 s through this launcher against 0.73 s
+# for the binary alone with the same initial /color, and the launcher's 0.7 s
+# was a chain of steps that wait on nothing but each other: the executable's
+# resolution (`claude-tcc path --refresh`, 80 ms), the worktree enrolment
+# (`agent-worktree-lifecycle begin`, 30-75 ms) and the route (300 ms then). The
+# first two run here in the background and are joined where their results
+# are needed, so the launch waits for the slowest, not for the sum. The
+# executable is still resolved, relinked and verified on every launch, and
+# the enrolment still finishes before the session (and its SessionStart
+# `register` hook) starts. Background jobs of a non-interactive script read
+# /dev/null, so neither can take a keystroke meant for the session.
+_prep_dir="$(mktemp -d "${TMPDIR:-/tmp}/claude-launch-prep.XXXXXX" 2>/dev/null)" || _prep_dir=""
+# An exit before the exec (a hold, a bad -C) removes it; the exec path removes
+# it itself, since an EXIT trap does not run on exec.
+trap 'if [ -n "$_prep_dir" ]; then rm -rf "$_prep_dir"; fi' EXIT
+_prep_bin_pid=""
+_prep_begin_pid=""
+if [ -n "$_prep_dir" ] && [ -r "$_LIBDIR/claude-bin.sh" ]; then
+  # shellcheck source=lib/claude-bin.sh
+  . "$_LIBDIR/claude-bin.sh"
+  ( sc_claude_bin > "$_prep_dir/bin" ) 2>/dev/null &
+  _prep_bin_pid=$!
+fi
+# The enrolment names the directory the session will run in: -C's, resolved
+# the way the cd below resolves it (a directory that cannot be entered fails
+# the launch there, and `begin` refuses a non-worktree here).
+if [ "$remote" -eq 0 ] && [ "$headless" -eq 0 ] && [ "$dry_run" -eq 0 ] \
+   && command -v agent-worktree-lifecycle >/dev/null 2>&1; then
+  _begin_dir="$PWD"
+  if [ -n "$run_dir" ]; then
+    _t="$run_dir"; [ "$_t" = "-" ] && _t="./-"
+    _begin_dir="$(CDPATH='' cd -- "$_t" 2>/dev/null && pwd)" || _begin_dir=""
+    unset _t
+  fi
+  if [ -n "$_begin_dir" ]; then
+    ( agent-worktree-lifecycle begin "$_begin_dir" >/dev/null 2>&1 || true ) &
+    _prep_begin_pid=$!
+  fi
+  unset _begin_dir
+fi
+
 extra_args=()        # model, effort and MCP flags from the router, applied after the -C strip
 router_model=0       # 1 when the model on this session's command line is the router's
 strict_mcp=0         # 1 once the session carries the router's own MCP file
@@ -398,7 +441,7 @@ route_session() {
   # below to do what it always did.
   if [ "$a_mcp_present" = 1 ] && [ "$has_mcp_config" -eq 0 ]; then
     mcp_dir="${XDG_CACHE_HOME:-$HOME/.cache}/system-config/claude-launch-mcp"
-    if mkdir -p "$mcp_dir" 2>/dev/null; then
+    if [ -d "$mcp_dir" ] || mkdir -p "$mcp_dir" 2>/dev/null; then
       for f in "$mcp_dir"/*.json; do   # the file is named by pid, exec keeps it
         [ -f "$f" ] || continue
         pid="${f##*/}"; pid="${pid%.json}"
@@ -465,7 +508,7 @@ if [ "$login_given" -eq 1 ]; then
   fi
   [ -n "$login_note" ] && printf 'claude-launch: %s\n' "$login_note" >&2
   if [ "$subcommand" -eq 0 ] && [ "$dry_run" -eq 0 ] && [ -n "$login_resolved" ]; then
-    ( mkdir -p "$login_state_dir" \
+    ( { [ -d "$login_state_dir" ] || mkdir -p "$login_state_dir"; } \
       && printf '%s\n' "$login_resolved" > "$login_state_dir/$(printf '%s' "$login_dir" | cksum | cut -d' ' -f1)" ) 2>/dev/null || true
   fi
 fi
@@ -541,7 +584,14 @@ export CLAUDE_SESSION_MODEL="$session_model"
 # source is guarded: this script is the one that must start even on a Mac
 # whose checkout has moved.
 CLAUDE_BIN="claude"
-if [ -r "$_LIBDIR/claude-bin.sh" ]; then
+if [ -n "$_prep_bin_pid" ]; then
+  # Started in the background above; sc_claude_bin always prints something
+  # (a bare `claude` on any failure), so an empty file means the job died.
+  wait "$_prep_bin_pid" 2>/dev/null || true
+  _b="$(cat "$_prep_dir/bin" 2>/dev/null)"
+  [ -n "$_b" ] && CLAUDE_BIN="$_b"
+  unset _b
+elif [ -r "$_LIBDIR/claude-bin.sh" ]; then
   # shellcheck source=lib/claude-bin.sh
   . "$_LIBDIR/claude-bin.sh"
   CLAUDE_BIN="$(sc_claude_bin)"
@@ -654,27 +704,57 @@ slug() {   # lowercase, non-alphanumerics to '-', first five words, at most 40 c
     | sed -E 's/^-+//; s/-+$//' | cut -d- -f1-5 | cut -c1-40 | sed -E 's/-+$//'
 }
 
-live_names() {   # the name of every live session, both identities; empty when unknown
-  local out p1 p2 n=0
-  out=$(mktemp -d "${TMPDIR:-/tmp}/claude-launch.XXXXXX") || return 0
-  env -u CLAUDE_CONFIG_DIR "$CLAUDE_BIN" agents --json >"$out/work" 2>/dev/null &
-  p1=$!
-  CLAUDE_CONFIG_DIR="${CLAUDE_PERSONAL_CONFIG_DIR:-$HOME/.claude-personal}" "$CLAUDE_BIN" agents --json >"$out/personal" 2>/dev/null &
-  p2=$!
-  while { kill -0 "$p1" || kill -0 "$p2"; } 2>/dev/null && [ "$n" -lt 30 ]; do sleep 0.1; n=$((n + 1)); done
-  kill "$p1" "$p2" 2>/dev/null; wait "$p1" "$p2" 2>/dev/null
-  for f in "$out/work" "$out/personal"; do jq -r '.[]?.name? // empty' "$f" 2>/dev/null; done
-  rm -rf "$out"
+# The names of the live sessions, from local records only (2026-12-05). This
+# asked `claude agents --json` of both identities until then: two starts of the
+# 200 MB binary, 170-240 ms in parallel, on every bare `claude` (measured on the
+# personal Mac). The names are on disk: each identity's own session registry,
+# `<config dir>/sessions/<pid>.json` (`name` and `pid` are among its keys, read
+# 2026-12-05; the registry is per profile, so both are read), and this
+# launcher's own record of the name it gave each launch,
+# `claude-launch-names/<pid>` (exec keeps the pid), which covers a launch whose
+# session has not written its registry entry yet. A record whose pid is gone is
+# not a live session. Not seen: background (`--bg`) sessions, which are the
+# daemon's and have no registry file. claude-task names those after their
+# task, so a bare `claude`'s repo@branch or directory name cannot meet one, and
+# a prompt's slug only when the same words started both; the name is a
+# placeholder the title hook replaces at the first prompt, so that rare
+# collision is cosmetic.
+NAME_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/system-config/claude-launch-names"
+live_names() {   # the name of every live session, both identities; empty when none
+  local d f pid
+  local files=()
+  for d in "$HOME/.claude" "${CLAUDE_PERSONAL_CONFIG_DIR:-$HOME/.claude-personal}"; do
+    for f in "$d"/sessions/*.json; do
+      [ -f "$f" ] || continue
+      pid="${f##*/}"; pid="${pid%.json}"
+      case "$pid" in ''|*[!0-9]*) continue ;; esac
+      kill -0 "$pid" 2>/dev/null && files+=("$f")
+    done
+  done
+  if [ "${#files[@]}" -gt 0 ]; then
+    # One jq for all of them; a torn file (a session writing its entry right
+    # now) stops the stream, and only then is each file read on its own.
+    jq -r '.name? // empty' "${files[@]}" 2>/dev/null \
+      || for f in "${files[@]}"; do jq -r '.name? // empty' "$f" 2>/dev/null; done
+  fi
+  for f in "$NAME_DIR"/*; do
+    [ -f "$f" ] || continue
+    pid="${f##*/}"
+    case "$pid" in ''|*[!0-9]*) continue ;; esac
+    if kill -0 "$pid" 2>/dev/null; then cat "$f" 2>/dev/null; else rm -f "$f"; fi
+  done
 }
 
 COLOR_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/system-config/claude-launch-colors"
 pick_color() {   # $1 = name; the first free colour from the name's slot, red last
   local f pid used="" candidate="red" i slot
   local order=(blue green yellow purple orange pink cyan)
-  mkdir -p "$COLOR_DIR" 2>/dev/null || return 0
+  # Builtins where they answer the same (2026-12-05): every fork on this path
+  # is a few milliseconds of every bare `claude`.
+  [ -d "$COLOR_DIR" ] || mkdir -p "$COLOR_DIR" 2>/dev/null || return 0
   for f in "$COLOR_DIR"/*; do
     [ -f "$f" ] || continue
-    pid="$(basename "$f")"
+    pid="${f##*/}"
     if kill -0 "$pid" 2>/dev/null; then used="$used $(cat "$f" 2>/dev/null)"; else rm -f "$f"; fi
   done
   slot=$(( $(printf '%s' "$1" | cksum | cut -d' ' -f1) % 7 ))   # the slot claude-statusline computes too
@@ -694,18 +774,22 @@ unique_name() {   # "<base>", else "<base>-2", "<base>-3", ..., skipping names i
   while [ -n "$names" ] && printf '%s\n' "$names" | grep -qxF -- "$candidate"; do
     n=$((n + 1)); candidate="$base-$n"
   done
+  if [ "$dry_run" -eq 0 ] && { [ -d "$NAME_DIR" ] || mkdir -p "$NAME_DIR" 2>/dev/null; }; then
+    printf '%s\n' "$candidate" > "$NAME_DIR/$$" 2>/dev/null
+  fi
   printf '%s' "$candidate"
 }
 
 derive_name() {   # the naming rule: prompt slug, else repo@branch, else directory
-  local top branch dir="${run_dir:-$PWD}"
+  local top branch abs dir="${run_dir:-$PWD}"
   if [ -n "$prompt" ]; then
     slug "${prompt#/}"
   elif top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null); then
     branch=$(git -C "$dir" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
-    printf '%s' "$(basename "$top")${branch:+@$branch}"
+    printf '%s' "${top##*/}${branch:+@$branch}"
   else
-    printf '%s' "$(basename "$(cd "$dir" 2>/dev/null && pwd || printf '%s' "$dir")")"
+    abs="$(cd "$dir" 2>/dev/null && pwd || printf '%s' "$dir")"
+    case "$abs" in /) printf '/' ;; *) abs="${abs%/}"; printf '%s' "${abs##*/}" ;; esac
   fi
 }
 
@@ -735,11 +819,13 @@ worked_here_recently() {   # 0 when this directory's transcripts hold one younge
 
 # The bare `claude` aliases execute this launcher directly, bypassing
 # claude-session.  Enrol only interactive local launches; `begin` rejects the
-# primary checkout and non-clean worktrees (reviewed 2026-09-23).
-if [ "$remote" -eq 0 ] && [ "$headless" -eq 0 ] && [ "$dry_run" -eq 0 ] \
-   && command -v agent-worktree-lifecycle >/dev/null 2>&1; then
-  agent-worktree-lifecycle begin "$PWD" >/dev/null 2>&1 || true
+# primary checkout and non-clean worktrees (reviewed 2026-09-23). It was
+# started in the background at the top (2026-12-05) and must have finished
+# before the session's SessionStart `register` hook looks for its marker.
+if [ -n "$_prep_begin_pid" ]; then
+  wait "$_prep_begin_pid" 2>/dev/null || true
 fi
+[ -n "$_prep_dir" ] && rm -rf "$_prep_dir"
 
 # ── Default-off MCP servers start every session disabled (2026-09-27) ───────
 # Every server is listed in this identity's .claude.json and the OFF ones are

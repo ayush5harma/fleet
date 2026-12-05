@@ -24,7 +24,10 @@ fi
 # only builds not already installed; this script is the other half.
 # Nothing is kept on disk (since 2026-09-06 an installer is fetched fresh).
 #
-# Records, under ${HOME}/.local/state/nix-app-installer/:
+# Records, under /var/db/nix-app-installer/ (root:wheel, 0755) for a root
+# run, ${HOME}/.local/state/nix-app-installer/ for a user-shell run (the
+# split and the import between them: "WHOSE STATE" below; what every
+# installer must pass before root acts on it: scripts/lib/installer-trust.sh):
 #   registry/<sha256>        lines = /Applications/<App>.app names produced by
 #                            that installer content (SENTINEL_NONE = a PKG that
 #                            drops files only under /Library). Content-keyed,
@@ -132,6 +135,11 @@ _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BAS
 . "$_LIBDIR/paths.sh"
 # shellcheck disable=SC1091
 . "$_LIBDIR/installers.sh"
+# The authenticity and staging rules every vendor installer passes before
+# root acts on it. Without it nothing may install, so a missing lib stops the
+# run instead of quietly skipping the checks.
+# shellcheck disable=SC1091
+. "$_LIBDIR/installer-trust.sh" || { echo "install-apps: $_LIBDIR/installer-trust.sh is missing; nothing installed" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$_LIBDIR/fs.sh"
 # stamp_age, for phase 3's grace period.
@@ -182,7 +190,28 @@ fi
 INSTALLER_DIRS=()
 for r in "${ROOTS[@]}"; do INSTALLER_DIRS+=("$r/common" "$r/$HOST"); done
 
-STATE_DIR="${HOME}/.local/state/nix-app-installer"
+# WHOSE STATE (security review r3, H1, 2026-12-05). A root run (activation)
+# keeps its records in a root-owned directory: until then it used the user's
+# ~/.local/state copy and chowned it back to the user after every run, so any
+# process of the user could write an installed/<dest> record whose
+# "uninstall=" argv root then ran, or whose "app=" path root moved or deleted.
+# The user's copy is now only an input: import_user_records below reads it
+# for entries the manifest still lists, through the same validation, and never
+# takes an uninstall command from it. A user-shell run keeps its own copy, as
+# before, and runs no vendor uninstaller at all (phase 2).
+USER_STATE_DIR="${HOME}/.local/state/nix-app-installer"
+if [ "$(id -u)" = 0 ]; then
+  ROOT_STATE=1
+  STATE_DIR="${INSTALL_APPS_ROOT_STATE:-/var/db/nix-app-installer}"
+  umask 022
+  if [ -L "$STATE_DIR" ]; then
+    echo "install-apps: $STATE_DIR is a symlink; refusing to keep root's records there" >&2
+    exit 1
+  fi
+else
+  ROOT_STATE=0
+  STATE_DIR="$USER_STATE_DIR"
+fi
 REGISTRY_DIR="${STATE_DIR}/registry"
 LEGACY_DB="${STATE_DIR}/installed"
 SHA_CACHE="${STATE_DIR}/sha-cache"
@@ -192,8 +221,8 @@ INSTALLED_DIR="${STATE_DIR}/installed"
 # Phase 3's memory (2026-09-08), one file per app name:
 #   unmanaged/seen/<App>.app     a previous run found it unmanaged and said so
 #   unmanaged/removed/<App>.app  this flake trashed it once, on that date
-# Both hold a date and are chowned back to the user with the rest of
-# $STATE_DIR at the end of the run.
+# Both hold a date and live in $STATE_DIR: root's own in a root run, the
+# user's in a user-shell run (WHOSE STATE above).
 UNMANAGED_DIR="${STATE_DIR}/unmanaged"
 UNMANAGED_SEEN="${UNMANAGED_DIR}/seen"
 UNMANAGED_REMOVED="${UNMANAGED_DIR}/removed"
@@ -229,7 +258,12 @@ record_installed() {
   local f un; f=$(rec_path "$dest")
   # The uninstall argv is copied into the record because phase 2 runs when
   # the manifest entry -- and with it the declaration -- is already gone.
+  # Always from the manifest (the store), never from another record.
   un=$(manifest_field "$dest" '(.uninstall | select(type == "array" and length > 0) | tojson)')
+  # The fingerprint comes from a stamp in the user's cache: one line, no
+  # control characters, so it cannot add an app= or uninstall= line to a
+  # record root acts on.
+  fp=$(printf '%s' "$fp" | head -n 1 | tr -d '[:cntrl:]')
   {
     printf 'sha=%s\n' "$sha"
     printf 'fingerprint=%s\n' "$fp"
@@ -244,10 +278,69 @@ record_installed() {
   } > "$f.tmp" && mv -f "$f.tmp" "$f"
 }
 rec_apps() {   # rec_apps <record-file>: the app names it lists (none for NONE)
-  sed -n 's/^app=//p' "$1" 2>/dev/null
+  local a
+  while IFS= read -r a; do
+    if safe_app_rel "$a"; then printf '%s\n' "$a"
+    else echo "  WARNING: ignoring an app name that is not a bundle under $APPS_ROOT in $(basename "$1")" >&2; fi
+  done < <(sed -n 's/^app=//p' "$1" 2>/dev/null)
 }
+# import_user_records: a root run's one door from the user's records into its
+# own (H1). Only for an entry the manifest STILL lists, so nothing imported can
+# make phase 2 uninstall anything on this run; and the imported record names
+# the entry's declared "produces" when it has the key (the manifest is the
+# store's, so those names are trusted), else the user record's app names that
+# pass safe_app_rel -- marked apps_from=user, so they protect the apps (phase
+# 3 ownership) but never authorise phase 2 to remove them. Its uninstall argv
+# is the manifest's (record_installed), never the user's. A user record newer
+# than root's is imported again, so a user-shell `install-apps` (xcode-signin)
+# is not reinstalled by the next switch. The sha is accepted only as 64 hex
+# digits; it is bookkeeping either way (rule 2 re-checks any pinned bytes).
+# Every read of the user's tree goes through user_run: with the user's rights,
+# a planted link reaches nothing the user could not read already.
+import_user_records() {
+  local d uf rf body sha fp apps=() a from_user
+  [ "$ROOT_STATE" -eq 1 ] || return 0
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    uf="$USER_STATE_DIR/installed/${d//\//__}"
+    rf=$(rec_path "$d")
+    [ ! -f "$rf" ] || [ "$uf" -nt "$rf" ] || continue
+    body=$(user_run /bin/cat -- "$uf" 2>/dev/null) || continue
+    [ -n "$body" ] || continue
+    sha=$(printf '%s\n' "$body" | sed -n 's/^sha=//p' | head -1)
+    [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || sha=imported
+    fp=$(printf '%s\n' "$body" | sed -n 's/^fingerprint=//p' | head -1)
+    apps=(); from_user=0
+    if [ "$(manifest_field "$d" 'has("produces")')" = "true" ]; then
+      while IFS= read -r a; do safe_app_rel "$a" && apps+=("$a"); done < <(manifest_field "$d" '.produces[]?')
+    else
+      while IFS= read -r a; do safe_app_rel "$a" && apps+=("$a"); done < <(printf '%s\n' "$body" | sed -n 's/^app=//p')
+      from_user=1
+    fi
+    record_installed "$d" "$sha" "$fp" ${apps[@]+"${apps[@]}"}
+    if [ "$from_user" -eq 1 ] && [ "${#apps[@]}" -gt 0 ]; then
+      printf 'apps_from=user\n' >> "$rf"
+    fi
+    echo "  imported the user-side record of $d into root's"
+  done < <(manifest_dests)
+  # Phase 3's protective markers come along too (removed/: never take back an
+  # app something else reinstalls; owned/: the App Store's or an iOS app's).
+  # Both can only stop a removal, so a forged one costs nothing. seen/ is not
+  # imported: a forged old stamp would skip a strike, so the clock restarts.
+  local kind n
+  for kind in removed owned; do
+    while IFS= read -r n; do
+      case "$n" in .*|*/*|'') continue ;; *.app) ;; *) continue ;; esac
+      [ -e "$UNMANAGED_DIR/$kind/$n" ] && continue
+      user_run /usr/bin/head -n 1 -- "$USER_STATE_DIR/unmanaged/$kind/$n" 2>/dev/null \
+        | tr -d '[:cntrl:]' > "$UNMANAGED_DIR/$kind/$n" 2>/dev/null || true
+    done < <(user_run /bin/ls -1 -- "$USER_STATE_DIR/unmanaged/$kind" 2>/dev/null)
+  done
+}
+# A skipped entry (sc.apps.skip; merge_manifest_layers lists it in .skipped)
+# counts as expected: its record stays and its app is never trashed.
 manifest_dests() {
-  jq -r '.apps | keys[]' "$MANIFEST" 2>/dev/null | grep -E "^(common|$HOST)/" || true
+  jq -r '(.apps | keys[]), (.skipped // [])[]' "$MANIFEST" 2>/dev/null | grep -E "^(common|$HOST)/" || true
 }
 # Every bundle those entries declare they produce -- phase 3's ownership test
 # alongside the installed/ records, so an app the manifest names is safe even
@@ -393,10 +486,19 @@ is_wrong_arch() {
 HOME_OWNER=""
 if [ "$(id -u)" = 0 ] && [ -d "$HOME" ]; then
   HOME_OWNER=$(/usr/bin/stat -f %u "$HOME" 2>/dev/null || echo "")
-  if [ -n "$HOME_OWNER" ] && [ "$HOME_OWNER" != "0" ]; then
-    chown -R "$HOME_OWNER" "$STATE_DIR" 2>/dev/null || true
-  fi
+  # Root's records are root's (WHOSE STATE above): nothing here hands them to
+  # the user any more, where three chowns used to.
 fi
+# user_run <cmd...>: a root run reads and deletes in the user's own install
+# state ($USER_STATE_DIR) with the user's rights, never its own: that tree is
+# the user's to rearrange, and a symlinked installed/ would otherwise point a
+# root `rm -f` loop at /Library/LaunchDaemons (fresh-context review,
+# 2026-12-05). A root run that cannot name the user touches none of it.
+user_run() {
+  if [ "$ROOT_STATE" -eq 0 ]; then "$@"; return; fi
+  [[ "$HOME_OWNER" =~ ^[0-9]+$ ]] && [ "$HOME_OWNER" != 0 ] || return 1
+  /usr/bin/sudo -n -u "#$HOME_OWNER" -- "$@"
+}
 
 # ── Legacy registry migration ───────────────────────────────────────────────
 # Old format was a single file with "<sha>  <basename>" lines. We didn't track
@@ -470,7 +572,7 @@ registry_apps() {
   local f="$REGISTRY_DIR/$1" app
   [ -f "$f" ] || return 0
   while IFS= read -r app; do
-    [ -n "$app" ] && [ "$app" != "$SENTINEL_NONE" ] && printf '%s\n' "$app"
+    [ -n "$app" ] && [ "$app" != "$SENTINEL_NONE" ] && safe_app_rel "$app" && printf '%s\n' "$app"
   done < "$f"
   return 0
 }
@@ -620,6 +722,9 @@ copy_apps() {
   local dir="$1" depth="$2" app app_name stage rc=1 swap_rc
   while IFS= read -r -d '' app; do
     app_name="$(basename "$app")"
+    # Authenticated before a byte reaches /Applications (installer-trust.sh,
+    # rule 1); a refusal is "found but not installed", like a failed copy.
+    trust_app_gate "$app" || return 2
     if [ -d "$APPS_ROOT/$app_name" ]; then
       echo "    Already in $APPS_ROOT: $app_name — refreshing"
     else
@@ -769,7 +874,14 @@ run_vendor_app() {
     echo "    ERROR: declared installer app not found: $run_app"
     return 1
   fi
-  want=$(manifest_field "$CURRENT_DEST" '.run_team_id')
+  # run_team_id, else the entry's team_id (installer-trust.sh). Since
+  # 2026-12-05 an entry with neither is never run: trust_policy refuses it
+  # before this, and the check here keeps that true for any other caller.
+  want=$(trust_role_team "$CURRENT_DEST" run_team_id)
+  if [ -z "$want" ]; then
+    echo "    ERROR: $run_app: no Developer ID team declared for a vendor installer that runs as root; not running it"
+    return 1
+  fi
   if [ -n "$want" ]; then
     # Verify and run the SAME bytes, and make them unwritable by the user:
     # from a user shell the extracted app sits in a user-owned temp dir, and
@@ -1061,6 +1173,10 @@ install_dmg() {
     fi
     image_root=true
   fi
+  # An image installer-trust staged under root (rule 2) is attached and
+  # detached by root as well, so its mount cannot be swapped by the user
+  # between the checks below and the copy or install that follows them.
+  [ -z "${TRUST_STAGE_DIR:-}" ] || image_root=true
   local -a attach_prefix=()
   [ "$image_root" != true ] || attach_prefix=("${INSTALLER_PREFIX[@]}")
   mount_point=$("${attach_prefix[@]}" hdiutil attach -readonly -nobrowse -noverify -noautoopen "$image" 2>/dev/null \
@@ -1074,31 +1190,32 @@ install_dmg() {
 
   local embedded_pkg; embedded_pkg=$(manifest_field "$CURRENT_DEST" '.embedded_pkg')
   if [ -n "$embedded_pkg" ]; then
-    local pkg_path="$mount_point/$embedded_pkg" pkg_team pkg_signature rc=0
-    pkg_team=$(manifest_field "$CURRENT_DEST" '.pkg_team_id')
+    local pkg_path="$mount_point/$embedded_pkg" pkg_team rc=0
+    pkg_team=$(trust_role_team "$CURRENT_DEST" pkg_team_id)
     case "$embedded_pkg" in
-      /*|*..*|'') echo "    ERROR: invalid embedded package path"; detach_image "$mount_point"; return 1 ;;
+      /*|*..*|'') echo "    ERROR: invalid embedded package path"; detach_image "$mount_point" "$image_root"; return 1 ;;
     esac
     if [[ ! "$pkg_team" =~ ^[A-Z0-9]{10}$ ]]; then
       echo "    ERROR: embedded package needs a ten-character signing team ID"
-      detach_image "$mount_point"
+      detach_image "$mount_point" "$image_root"
       return 1
     fi
     if [ ! -f "$pkg_path" ]; then
       echo "    ERROR: declared embedded package not found: $embedded_pkg"
-      detach_image "$mount_point"
+      detach_image "$mount_point" "$image_root"
       return 1
     fi
-    pkg_signature=$(pkgutil --check-signature "$pkg_path" 2>&1) || rc=1
-    if [ "$rc" -ne 0 ] || ! printf '%s\n' "$pkg_signature" | grep -Fq 'Status: signed by a developer certificate issued by Apple for distribution' \
-       || ! printf '%s\n' "$pkg_signature" | grep -Eq "^[[:space:]]*1\. Developer ID Installer: .* \($pkg_team\)$"; then
-      echo "    ERROR: embedded package signature is not trusted or is not signed by team $pkg_team"
-      detach_image "$mount_point"
+    # Signature, team and Gatekeeper (installer-trust.sh); staged under root
+    # first when the image was mounted by the user.
+    if ! trust_embedded_pkg "$pkg_path" "$([ "$image_root" = true ] && echo 1 || echo 0)"; then
+      trust_unstage_extra
+      detach_image "$mount_point" "$image_root"
       return 1
     fi
     echo "    Installing signed embedded package: $embedded_pkg"
-    run_installer "$pkg_path" || rc=$?
-    detach_image "$mount_point"
+    run_installer "$TRUST_EMBEDDED" || rc=$?
+    trust_unstage_extra
+    detach_image "$mount_point" "$image_root"
     return "$rc"
   fi
 
@@ -1147,7 +1264,7 @@ install_dmg() {
     copy_rc=0; copy_apps "$mount_point" "$depth" || copy_rc=$?
     if [ "$copy_rc" -eq 0 ]; then found=1; break; fi
     # Found but not installed: copy_apps said why; no second copy, no pkg.
-    if [ "$copy_rc" -eq 2 ]; then detach_image "$mount_point"; return 1; fi
+    if [ "$copy_rc" -eq 2 ]; then detach_image "$mount_point" "$image_root"; return 1; fi
 
     while IFS= read -r -d '' pkg; do
       if is_wrong_arch "$pkg"; then
@@ -1156,8 +1273,14 @@ install_dmg() {
       fi
       echo "    Found embedded PKG: $(basename "$pkg")"
       found=1
-      forget_orphaned_receipts "$pkg"
-      if ! run_installer "$pkg"; then
+      # Every pkg in an image is authenticated on its own (installer-trust.sh):
+      # this loop used to install whatever *.pkg the volume held, as root.
+      if ! trust_embedded_pkg "$pkg" "$([ "$image_root" = true ] && echo 1 || echo 0)"; then
+        pkg_rc=1
+        continue
+      fi
+      forget_orphaned_receipts "$TRUST_EMBEDDED"
+      if ! run_installer "$TRUST_EMBEDDED"; then
         echo "    ERROR: embedded PKG install failed: $(basename "$pkg")"
         pkg_rc=1
       fi
@@ -1165,7 +1288,8 @@ install_dmg() {
     [ "$found" -eq 1 ] && break
   done
 
-  detach_image "$mount_point"
+  trust_unstage_extra
+  detach_image "$mount_point" "$image_root"
 
   if [ "$found" -eq 0 ]; then
     echo "    WARNING: no .app or .pkg found in $dmg"
@@ -1583,6 +1707,13 @@ install_mas() {
   case "$id" in
     ""|*[!0-9]*) echo "    ERROR: no numeric mas_id in $(basename "$marker")"; return 1 ;;
   esac
+  # The marker sits in the user's cache and root acts on it: only the id the
+  # manifest declares for this entry is ever fetched (security review r3, H1).
+  local want_id; want_id=$(manifest_field "$CURRENT_DEST" '.mas_id')
+  if [ "$id" != "$want_id" ]; then
+    echo "    ERROR: $(basename "$marker") names App Store id $id, the manifest ${want_id:-none}; not installed"
+    return 1
+  fi
   echo "  Installing from the Mac App Store: id $id"
 
   mas=""
@@ -1737,6 +1868,13 @@ switch_host_app_clear() {  # switch_host_app_clear <App.app>
 uninstall_app() {
   local app="$1"
   local path="$APPS_ROOT/$app"
+  # The name came from a record: it must be a bundle path inside $APPS_ROOT
+  # with no symlink on the way, or a move, chown or rm -rf below could reach
+  # outside it (security review r3, H1).
+  if ! safe_app_rel "$app" || ! app_path_unlinked "$app"; then
+    echo "    refusing to remove '$app': not a plain bundle path under $APPS_ROOT"
+    return 1
+  fi
   if [ ! -d "$path" ]; then
     echo "    (already gone) $app"
     [ "$DRY_RUN" -eq 1 ] || switch_host_app_clear "$app"
@@ -2227,10 +2365,14 @@ if [ "$ADOPT" -eq 1 ]; then
       echo "  not adopted (never installed from this content): $dest"
     fi
   done
-  if [ -n "$HOME_OWNER" ] && [ "$HOME_OWNER" != "0" ]; then chown -R "$HOME_OWNER" "$STATE_DIR" 2>/dev/null || true; fi
   echo "install-apps: $adopted record(s) adopted."
   exit 0
 fi
+
+# Root's records start from the user's for the entries still listed (H1;
+# import_user_records has the rules). The first root run after 2026-12-05
+# migrates this way; later ones pick up what a user-shell run installed.
+[ "$DRY_RUN" -eq 1 ] || import_user_records
 
 # ── Phase 1: install / refresh ──────────────────────────────────────────────
 RUN_START="$(/bin/date +%s)"
@@ -2266,33 +2408,47 @@ for sha in "${!EXPECTED_SHA[@]}"; do
   fi
 
   if [ "$DRY_RUN" -eq 1 ]; then
-    echo "  [dry-run] would install: $(basename "$file")"
-    count_installed=$((count_installed + 1))
+    if trust_policy "$CURRENT_DEST" "$file" >/dev/null; then
+      echo "  [dry-run] would install: $(basename "$file")"
+      count_installed=$((count_installed + 1))
+    else
+      echo "  [dry-run] would refuse: $(basename "$file") (no valid \"team_id\", \"sha256\" or \"trust\" to authenticate it)"
+      count_failed=$((count_failed + 1))
+    fi
     continue
   fi
 
   rc=0
-  case "$file" in
-    *.dmg|*.iso) run_with_app_diff install_dmg "$file"; rc=$? ;;
-    *.zip)       run_with_app_diff install_zip "$file"; rc=$? ;;
-    *.xip)       run_with_app_diff install_xip "$file"; rc=$? ;;
-    *.mas)       run_with_app_diff install_mas "$file"; rc=$? ;;
-    *.ipa)       run_with_app_diff install_ipa "$file"; rc=$? ;;
-    *.pkg)
-      # Skip a pkg already installed at >= its version — see pkg_already_satisfied.
-      # Record the apps it owns (not SENTINEL_NONE) so Phase 2 reconcile still
-      # knows what to uninstall if the installer is later removed.
-      if pkg_already_satisfied "$file"; then
-        echo "  Already current (receipt satisfies its version) — skipping reinstall: $(basename "$file" .pkg)"
-        INSTALLED_APPS=()
-        while IFS= read -r pkgapp; do
-          [ -n "$pkgapp" ] && INSTALLED_APPS+=("$pkgapp")
-        done < <(pkg_app_names "$file")
-      else
-        run_with_app_diff install_pkg "$file"; rc=$?
-      fi
-      ;;
-  esac
+  if ! trust_prepare "$CURRENT_DEST" "$file"; then
+    # Refused by installer-trust.sh (no way to authenticate it, a failed
+    # signature or pin, or no root-owned copy): counted failed, kept cached.
+    rc=1
+  elif [[ "$file" == *.pkg ]] && pkg_already_satisfied "$TRUST_FILE"; then
+    # Skip a pkg already installed at >= its version — see pkg_already_satisfied.
+    # Record the apps it owns (not SENTINEL_NONE) so Phase 2 reconcile still
+    # knows what to uninstall if the installer is later removed. Read from the
+    # verified, staged copy: the bundle names it yields become root's record,
+    # and a pkg in the user's cache could name any receipt (fresh-context
+    # review, 2026-12-05).
+    echo "  Already current (receipt satisfies its version) — skipping reinstall: $(basename "$file" .pkg)"
+    INSTALLED_APPS=()
+    while IFS= read -r pkgapp; do
+      [ -n "$pkgapp" ] && INSTALLED_APPS+=("$pkgapp")
+    done < <(pkg_app_names "$TRUST_FILE")
+    trust_unstage
+  else
+    # TRUST_FILE is the root-owned copy when one was staged, else the cache
+    # file itself; the cache file is what finish_installed removes.
+    case "$TRUST_FILE" in
+      *.dmg|*.iso) run_with_app_diff install_dmg "$TRUST_FILE"; rc=$? ;;
+      *.zip)       run_with_app_diff install_zip "$TRUST_FILE"; rc=$? ;;
+      *.xip)       run_with_app_diff install_xip "$TRUST_FILE"; rc=$? ;;
+      *.mas)       run_with_app_diff install_mas "$TRUST_FILE"; rc=$? ;;
+      *.ipa)       run_with_app_diff install_ipa "$TRUST_FILE"; rc=$? ;;
+      *.pkg)       run_with_app_diff install_pkg "$TRUST_FILE"; rc=$? ;;
+    esac
+    trust_unstage
+  fi
 
   if [ "$rc" -eq 0 ]; then
     # A vendor installer's bundles sit where the depth-1 diff never looks;
@@ -2412,8 +2568,25 @@ if [ "$NO_UNINSTALL" -eq 0 ]; then
     # bundles below are then leftovers. A failing uninstaller keeps the
     # record so the app is never half-removed.
     un=$(sed -n 's/^uninstall=//p' "$rec" | head -1)
+    # Only a root run, from root's own record, runs one (H1): a user-shell
+    # run's records are the user's to write, and the argv would run through
+    # sudo. It leaves the whole entry to the next switch instead.
+    if [ -n "$un" ] && [ "$ROOT_STATE" -eq 0 ]; then
+      echo "    its vendor uninstaller runs as root at the next switch, from root's record; record kept"
+      continue
+    fi
     if [ -n "$un" ] && ! run_uninstaller "$un"; then
       echo "    WARNING: vendor uninstaller failed — record kept; uninstall by hand and re-run"
+      continue
+    fi
+    # Names a root run took from a user-writable record (import_user_records,
+    # an entry with no "produces") protect their apps but never remove them.
+    if [ "$ROOT_STATE" -eq 1 ] && grep -qx 'apps_from=user' "$rec" 2>/dev/null; then
+      echo "    its apps were named by a user-writable record: nothing removed (remove them by hand)"
+      if [ "$DRY_RUN" -eq 0 ]; then
+        rm -f "$rec"
+        user_run /bin/rm -f -- "$USER_STATE_DIR/installed/$(basename "$rec")" 2>/dev/null || true
+      fi
       continue
     fi
     deferred=0
@@ -2427,8 +2600,29 @@ if [ "$NO_UNINSTALL" -eq 0 ]; then
         if [ $? -eq 3 ]; then deferred=1; else count_uninstalled=$((count_uninstalled + 1)); fi
       fi
     done
-    [ "$DRY_RUN" -eq 1 ] || [ "$deferred" -eq 1 ] || rm -f "$rec"
+    if [ "$DRY_RUN" -eq 0 ] && [ "$deferred" -eq 0 ]; then
+      rm -f "$rec"
+      # The user's twin of a record root just acted on is stale now. Deleted
+      # with the user's rights (user_run): the directory is the user's.
+      [ "$ROOT_STATE" -eq 0 ] || user_run /bin/rm -f -- "$USER_STATE_DIR/installed/$(basename "$rec")" 2>/dev/null || true
+    fi
   done
+  # A user-side record for an entry the manifest no longer lists, with no
+  # record of root's: root never acts on it (it could have been written by
+  # anything running as the user). Said once and dropped; the app stays. The
+  # listing and the delete run as the user (user_run): a symlinked installed/
+  # must not become a root `rm -f` over another directory (fresh-context
+  # review, 2026-12-05).
+  if [ "$ROOT_STATE" -eq 1 ]; then
+    while IFS= read -r n; do
+      case "$n" in .*|*/*|''|*.tmp) continue ;; esac
+      dest="${n//__//}"
+      [ -n "${EXPECTED_DEST[$dest]:-}" ] && continue
+      [ -e "$INSTALLED_DIR/$n" ] && continue
+      echo "  NOTE: $dest left the manifest, but only a user-writable record says what it installed: nothing removed (remove its app by hand)"
+      [ "$DRY_RUN" -eq 1 ] || user_run /bin/rm -f -- "$USER_STATE_DIR/installed/$n" 2>/dev/null || true
+    done < <(user_run /bin/ls -1 -- "$USER_STATE_DIR/installed" 2>/dev/null)
+  fi
 fi
 
 # ── Phase 3: reconcile UNMANAGED apps ───────────────────────────────────────
@@ -2597,14 +2791,9 @@ if [ "$NO_UNINSTALL" -eq 0 ]; then
   fi
 fi
 
-# ── Hand state back to the user ─────────────────────────────────────────────
-# Activation runs us as root with HOME=userHome, so anything we wrote into
-# $STATE_DIR during this run (new registry rows, the SHA cache) inherits root
-# ownership. Subsequent user-shell `install-apps` invocations would then
-# silently fail to update those files. Re-chown so both run-modes share state.
-if [ -n "$HOME_OWNER" ] && [ "$HOME_OWNER" != "0" ]; then
-  chown -R "$HOME_OWNER" "$STATE_DIR" 2>/dev/null || true
-fi
+# Root's state is not handed to the user any more (WHOSE STATE, near the
+# top): a root run writes only /var/db/nix-app-installer, a user run only its
+# own ~/.local/state copy.
 
 # ── Summary ─────────────────────────────────────────────────────────────────
 prefix=""

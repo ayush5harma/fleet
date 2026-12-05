@@ -33,6 +33,10 @@
 #   - `deny_tools` (a list of non-empty tool names) is the tools the Claude
 #     settings floor denies for that server; Codex receives it as
 #     `disabled_tools`;
+#   - `allow_tools` (a list of non-empty tool names, [] allowed) narrows the
+#     auto-approval of that server to those tools (round-3 review H5), and
+#     `allow_basis` (a non-empty string) says why; a tool may not be in both
+#     `allow_tools` and `deny_tools`;
 #   - secrets are never in the registry: a `token` key fails, `secret_profile`
 #     must be one scripts/mcp-secret-launcher.sh knows, and a bearer server
 #     names the `proxy` entry that carries the launcher;
@@ -109,6 +113,12 @@ let
       "`headless` must be a boolean"
     ++ lib.optional (s ? deny_tools && !(isStringList s.deny_tools && lib.all isNonEmptyString s.deny_tools))
       "`deny_tools` must be a list of non-empty strings (tool names, without the mcp__server__ prefix)"
+    ++ lib.optional (s ? allow_tools && !(isStringList s.allow_tools && lib.all isNonEmptyString s.allow_tools))
+      "`allow_tools` must be a list of non-empty strings (the only tools approved without a prompt, without the mcp__server__ prefix; an empty list approves none)"
+    ++ lib.optional (s ? allow_tools && s ? deny_tools && lib.any (t: lib.elem t s.deny_tools) (lib.filter builtins.isString s.allow_tools))
+      "a tool is in both `allow_tools` and `deny_tools`"
+    ++ lib.optional (s ? allow_basis && !(isNonEmptyString s.allow_basis))
+      "`allow_basis` must be a non-empty string (why this server's tools are or are not approved)"
     ++ lib.optional (s ? single_sign_in && !(builtins.isBool s.single_sign_in))
       "`single_sign_in` must be a boolean"
     ++ lib.optional ((s.single_sign_in or false) == true && !(kind == "remote" && isNonEmptyString (s.url or null)))

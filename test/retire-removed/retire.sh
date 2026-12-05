@@ -162,11 +162,13 @@ out="$(HOME="$T/home7" STUB_STATE="$T/state7" bash "$RETIRE" 2>&1)"
 gone "files still go" "$T/home7/.local/bin/twg"
 is "and nothing is printed about launchd or privacy" "$(printf '%s\n' "$out" | grep -c 'stopped the\|boot out\|Accessibility')" "0"
 
-echo "================ 7. tools-update runs it on every pass ================"
-if grep -q '^bash "\$_SCRIPTDIR/retire-removed-tools.sh"' "$W/scripts/tools-update.sh"; then
-  ok "tools-update.sh calls retire-removed-tools.sh unconditionally"
+echo "================ 7. tools-update runs it on every pass with migrations on ================"
+# Since round 3 of issue #301 the removals are sc.features.migrations: on in
+# both roles, off for a Mac with no role, whose files they would delete.
+if grep -q '^sc_feature_off migrations || bash "\$_SCRIPTDIR/retire-removed-tools.sh"' "$W/scripts/tools-update.sh"; then
+  ok "tools-update.sh calls retire-removed-tools.sh whenever sc.features.migrations is on"
 else
-  bad "tools-update.sh does not call retire-removed-tools.sh"
+  bad "tools-update.sh does not call retire-removed-tools.sh behind sc.features.migrations"
 fi
 
 echo "================ 8. it works under home-manager's store-only PATH ================"
