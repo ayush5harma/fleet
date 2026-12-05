@@ -162,56 +162,62 @@ jobs:
           cat "$RUNNER_TEMP/table.md" | tee -a "$GITHUB_STEP_SUMMARY"
           exit "$rc"
 
-      - name: the components no toggle used to reach (minimal leaves them off)
+      - name: the formerly forced components follow their toggles
         # review-usability.md's "Forced components" (2026-12-05): what a switch
-        # installed with every sc.features toggle off. On a minimal Mac each
-        # must now be off, unless FORCED_CORE names it as part of the core
-        # every Mac keeps; other presets only report the inventory.
+        # installed with every sc.features toggle off. Each is now behind the
+        # feature named below, so on every preset it must be on exactly when
+        # that feature was chosen: minimal proves they are off (all but nixGc,
+        # its core), everything proves the toggles still turn them on.
         if: success() || failure()
-        env:
-          # The two Nix housekeeping daemons are sc.features.nixGc, which the
-          # minimal preset itself chooses (catalogue presets.minimal).
-          FORCED_CORE: "nix-housekeeping nix-lowdisk-gc"
         run: |
           . /etc/system-config/paths.env 2>/dev/null || { echo "no paths.env: the switch did not land"; exit 1; }
-          p="$SC_LABEL_PREFIX"; uid="$(id -u)"; rc=0; bad=0
-          enforce=no; [ "$PRESET" = minimal ] && enforce=yes
-          row() { # NAME KIND ON(yes|no)
-            local res=-
-            if [ "$enforce" = yes ]; then
-              case " $FORCED_CORE " in
-                *" $1 "*) res="ok (core)" ;;
-                *) if [ "$3" = no ]; then res=ok; else res=WRONG; bad=$((bad + 1)); rc=1; fi ;;
-              esac
-            fi
-            printf '| %s | %s | %s | %s |\n' "$1" "$2" "$3" "$res" >> "$RUNNER_TEMP/forced.md"
-          }
+          f="$FLAKE_DIR/hosts/$HOST/default.nix"
+          p="$SC_LABEL_PREFIX"; uid="$(id -u)"; rc=0; bad=0; n=0
           {
             echo "### preset \`$PRESET\`: the formerly forced components"
             echo
-            echo "| component | kind | on | result |"
-            echo "|---|---|---|---|"
+            echo "| component | feature | chosen | on | result |"
+            echo "|---|---|---|---|---|"
           } > "$RUNNER_TEMP/forced.md"
-          for n in sysctl-net-tuning nix-housekeeping nix-lowdisk-gc claude-sudo-expire; do
-            if sudo launchctl print "system/$p.$n" >/dev/null 2>&1; then on=yes; else on=no; fi
-            row "$n" "root daemon" "$on"
-          done
-          for n in audio-route disk-cleanup chrome-ua-update downloads-sweep mcp-auth-warm filing-sweep \
-                   resilience-backup git-wip-backup claude-hive usage-meter stay-awake claude-safari-bridge; do
-            if launchctl print "gui/$uid/$p.$n" >/dev/null 2>&1; then on=yes; else on=no; fi
-            row "$n" "user agent" "$on"
-          done
+          # row NAME FEATURE CHECK...: CHECK succeeds when the component is on.
+          row() {
+            local name="$1" feat="$2" chosen on res; shift 2
+            chosen="$(sed -nE "s/^[[:space:]]*sc\.features\.$feat = (true|false);.*/\1/p" "$f")"
+            if "$@" >/dev/null 2>&1; then on=yes; else on=no; fi
+            case "${chosen:-false}:$on" in
+              true:yes|false:no) res=ok ;;
+              *) res=WRONG; bad=$((bad + 1)); rc=1 ;;
+            esac
+            n=$((n + 1))
+            printf '| %s | %s | %s | %s | %s |\n' "$name" "$feat" "${chosen:-absent}" "$on" "$res" >> "$RUNNER_TEMP/forced.md"
+          }
+          daemon() { sudo launchctl print "system/$p.$1"; }
+          agent() { launchctl print "gui/$uid/$p.$1"; }
+          row sysctl-net-tuning    networkTuning     daemon sysctl-net-tuning
+          row nix-housekeeping     nixGc             daemon nix-housekeeping
+          row nix-lowdisk-gc       nixGc             daemon nix-lowdisk-gc
+          row claude-sudo-expire   claudeSudoSession daemon claude-sudo-expire
+          row audio-route          audioRoute        agent audio-route
+          row disk-cleanup         diskCleanup       agent disk-cleanup
+          row chrome-ua-update     safariSettings    agent chrome-ua-update
+          row downloads-sweep      downloadsSweep    agent downloads-sweep
+          row mcp-auth-warm        mcpConfigs        agent mcp-auth-warm
+          row filing-sweep         filing            agent filing-sweep
+          row resilience-backup    backups           agent resilience-backup
+          row git-wip-backup       backups           agent git-wip-backup
+          row claude-hive          claudeHive        agent claude-hive
+          row usage-meter          menubarApps       agent usage-meter
+          row stay-awake           menubarApps       agent stay-awake
+          row claude-safari-bridge safariBridge      agent claude-safari-bridge
           # Activation's copy of bootstrap.sh into iCloud Drive's filing tree.
-          if ls "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Documents/"*"/bootstrap.sh" >/dev/null 2>&1; then on=yes; else on=no; fi
-          row "bootstrap.sh published to iCloud" activation "$on"
-          # macOS settings: the values fleet writes, which a stock runner does not have.
-          if [ "$(defaults read com.apple.dock autohide 2>/dev/null)" = 1 ]; then on=yes; else on=no; fi
-          row "Dock autohide" "macOS setting" "$on"
-          if [ "$(defaults read -g KeyRepeat 2>/dev/null)" = 1 ]; then on=yes; else on=no; fi
-          row "KeyRepeat 1" "macOS setting" "$on"
-          if [ "$(defaults read com.apple.screencapture location 2>/dev/null)" = "$HOME/Pictures/Screenshots" ]; then on=yes; else on=no; fi
-          row "screenshots to ~/Pictures/Screenshots" "macOS setting" "$on"
-          printf '\nenforced: %s; %d wrong.\n' "$enforce" "$bad" >> "$RUNNER_TEMP/forced.md"
+          row "bootstrap.sh copied into iCloud Drive" bootstrapCopy \
+            /bin/sh -c 'ls "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Documents/"*/bootstrap.sh'
+          # macOS settings: values fleet writes that a stock runner does not have.
+          row "KeyRepeat 1" macosDefaults /bin/sh -c '[ "$(defaults read -g KeyRepeat)" = 1 ]'
+          row "Dock autohide" macosDock /bin/sh -c '[ "$(defaults read com.apple.dock autohide)" = 1 ]'
+          row "screenshots to ~/Pictures/Screenshots" macosScreenshots \
+            /bin/sh -c '[ "$(defaults read com.apple.screencapture location)" = "$HOME/Pictures/Screenshots" ]'
+          printf '\n%d components, %d wrong.\n' "$n" "$bad" >> "$RUNNER_TEMP/forced.md"
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/forced.md"
           exit "$rc"
 
