@@ -93,7 +93,7 @@
     "Mac (Self Service, Cyberhaven x2, JamfProtect, Slack).",
     "",
     "POLICY: the allowed third-party app set on every Mac is exactly Gemini, Google Drive,",
-    "NetBird, IINA, Jump Desktop Connect (2026-09-22), Rockxy, TablePro, Reveal (2026-09-07),",
+    "NetBird, IINA, Jump Desktop Connect (2026-09-22), TablePro, Reveal (2026-09-07),",
     "wBlock (built from the newest stable source tag by tools-update, 2026-09-22), Zoom (ensured), Apple",
     "Configurator (App Store, through mas), plus Xcode 27 beta. What one Mac",
     "adds to that set is listed, with its reasons, in that Mac's own file.",
@@ -170,15 +170,6 @@
       "_note": "Jump Desktop's official latest endpoint for the unattended-access companion on both hosts (verified 2026-09-22). The image contains a signed embedded pkg that installs /Applications/Jump Desktop Connect.app; install-apps handles embedded pkgs before recording the declared bundle.",
       "team_id": "2HCKV38EEC"
     },
-    "common/Rockxy.dmg": {
-      "produces": [
-        "Rockxy.app"
-      ],
-      "resolver": "github",
-      "repo": "RockxyApp/Rockxy",
-      "asset": "^Rockxy-[0-9.]+-[0-9]+\\.dmg$",
-      "team_id": "9YNS969KZE"
-    },
     "common/TablePro.dmg": {
       "produces": [
         "TablePro.app"
@@ -223,9 +214,11 @@
         "Claude for Safari.app",
         "Google Docs.app",
         "Google Sheets.app",
-        "Google Slides.app"
+        "Google Slides.app",
+        "Rockxy.app"
       ],
       "_note": "Usage Meter and Stay Awake are built by tools-update.sh, Claude for Safari by the claude-for-safari input's build-app.sh; the three Google shortcut apps (com.google.drivefs.shortcuts.*) are created by Google Drive for desktop and come back on its next launch.",
+      "_note_rockxy": "Rockxy left the manifest on 2026-12-06: its GitHub org, repositories, update feed and website went away on 2026-12-05 (no announcement found). The installed copy is kept; listing it here makes both uninstall paths leave it, and a Mac that never had it gets nothing.",
       "_note_claude_meter": "Claude Meter.app is the pre-rename bundle (2026-09-21) and stays listed for ONE release. Retiring it belongs to scripts/usage-meter-retire.sh, which removes it only once Usage Meter is built AND its agent is loaded; this reconcile has no such guard, and on the work host (mode uninstall) it would otherwise Trash the old meter two strikes after a switch whose 24h-gated tools-update had not yet built the new one -- leaving that Mac with neither. The compatibility ALIAS the input's build.sh writes at the same path is invisible here either way: the reconcile's find is -type d and does not follow symlinks."
     }
   }

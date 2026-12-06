@@ -2551,6 +2551,14 @@ for sha in "${!EXPECTED_SHA[@]}"; do
   while IFS= read -r app; do KEEP_APPS["$app"]=1; done < <(registry_apps "$sha")
 done
 
+# LEAVE_APPS: the host's leave list (common + its own). Both uninstall paths
+# honour it: phase 3 never sweeps these bundles, and phase 2 keeps one whose
+# manifest entry was dropped and lets its record go, so the app stays as an
+# unmanaged one the flake no longer fetches (2026-12-06: an upstream that
+# vanished, with the installed copy wanted).
+declare -A LEAVE_APPS=()
+while IFS= read -r p; do [ -n "$p" ] && LEAVE_APPS["$p"]=1; done < <(unmanaged_leave)
+
 if [ "$NO_UNINSTALL" -eq 0 ]; then
   for rec in "$INSTALLED_DIR"/*; do
     [ -f "$rec" ] || continue
@@ -2593,6 +2601,9 @@ if [ "$NO_UNINSTALL" -eq 0 ]; then
     for app in "${apps[@]}"; do
       if [ -n "${KEEP_APPS[$app]:-}" ]; then
         echo "    keep $app — vouched-for by another entry"
+        count_orphan_kept=$((count_orphan_kept + 1))
+      elif [ -n "${LEAVE_APPS[$app]:-}" ]; then
+        echo "    keep $app — on this host's leave list"
         count_orphan_kept=$((count_orphan_kept + 1))
       else
         uninstall_app "$app"
@@ -2645,9 +2656,6 @@ if [ "$NO_UNINSTALL" -eq 0 ]; then
     case "$p" in */*) continue ;; esac
     MANAGED_APPS["$p"]=1
   done < <(manifest_produces)
-
-  declare -A LEAVE_APPS=()
-  while IFS= read -r p; do [ -n "$p" ] && LEAVE_APPS["$p"]=1; done < <(unmanaged_leave)
 
   um_mode="$(unmanaged_mode)"
   case "$um_mode" in uninstall|report) ;; *) um_mode="report" ;; esac
