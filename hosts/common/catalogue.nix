@@ -149,7 +149,6 @@
     Zoom = { group = "communication"; description = "Zoom, installed where it is missing; Zoom's own updater keeps it current."; };
     IINA = { group = "media"; default = true; description = "IINA, a modern media player for macOS."; };
     JumpDesktopConnect = { group = "remote"; description = "Jump Desktop Connect, the unattended-access companion for Jump Desktop."; };
-    Rockxy = { group = "developer"; description = "Rockxy, an HTTP(S) debugging proxy."; };
     TablePro = { group = "developer"; description = "TablePro, a database client."; };
     AppleConfigurator = { group = "developer"; description = "Apple Configurator, from the App Store (needs an App Store sign-in)."; };
     Xcode_27_beta = { group = "developer"; description = "Xcode (the current beta), through Apple's developer sign-in; about 30 GB installed."; };

@@ -34,3 +34,6 @@ printf '2 passed, 0 failed\n'
 
 # The switch must never remove the app it runs in.
 bash "$ROOT/test/installer-reconcile/switch-ancestry.sh"
+
+# A dropped entry keeps an app the leave list names.
+bash "$ROOT/test/installer-reconcile/leave.sh"
