@@ -341,10 +341,12 @@ echo "================ 18. deferred for days is a FAILURE ==="
 # A Drive that never serves a file must not stay 'deferred' for ever.
 led="$T/home/.local/state/system-config/resilience-backup/hive-deferred.tsv"
 old="$(/bin/date -v-5d +%s)"
-printf '%s\t%s\n' "$old" "[06] Claude Hive/memory/cloudy.md" > "$led"
+# Overdue needs the days AND the attempts: this row has had six runs of prefetch
+# aimed at it (a seventh happens now), so five days is enough.
+printf '%s\t%s\t%s\n' "$old" 6 "[06] Claude Hive/memory/cloudy.md" > "$led"
 out="$(RESILIENCE_PROBE_HEAD="$T/ask-only" run --hive-only)"; krc="$(RESILIENCE_PROBE_HEAD="$T/ask-only" rc_of --hive-only)"
 is  "exit 1" "$krc" "1"
-case "$out" in *"FAILED: claude-hive -- 1 cloud-only file(s) with no copy in any earlier archive have stayed deferred for 5 day(s)"*|*"FAILED: claude-hive -- "*" cloud-only file(s) with no copy in any earlier archive have stayed deferred for 5 day(s)"*) ok "it names the days, and that the files have no copy anywhere" ;; *) bad "it names the days, and that the files have no copy anywhere (got: $out)" ;; esac
+case "$out" in *"FAILED: claude-hive -- 1 cloud-only file(s) ("*" in total) with no copy in any earlier archive have stayed deferred for 5 day(s) and 7 prefetch attempt(s) (limits 3 days and 6 attempts)"*) ok "it names the files, the days and the attempts, and that the files have no copy anywhere" ;; *) bad "it names the files, the days and the attempts, and that the files have no copy anywhere (got: $out)" ;; esac
 case "$out" in *"Available offline"*) ok "it gives the remedy" ;; *) bad "it gives the remedy" ;; esac
 
 hide()   { /usr/bin/chflags hidden "$1"; chmod 000 "$1"; }
@@ -401,9 +403,9 @@ out="$(run --hive-only)"
 case "$(cat "$D/claude-hive.manifest.txt")" in *"No copy in any earlier archive"*"memory/nocopy.md"*) ok "the manifest names the file with no copy anywhere" ;; *) bad "the manifest names the file with no copy anywhere" ;; esac
 case "$(cat "$led")" in *"memory/nocopy.md"*) ok "it is in the ledger" ;; *) bad "it is in the ledger" ;; esac
 case "$(cat "$led")" in *"memory/carry.md"*) bad "the carried file is not" ;; *) ok "the carried file is not" ;; esac
-printf '%s\t%s\n' "$(/bin/date -v-5d +%s)" "[06] Claude Hive/memory/nocopy.md" > "$led"
+printf '%s\t%s\t%s\n' "$(/bin/date -v-5d +%s)" 6 "[06] Claude Hive/memory/nocopy.md" > "$led"
 krc="$(rc_of --hive-only)"
-is  "five days without any copy fails the run" "$krc" "1"
+is  "five days and six attempts without any copy fails the run" "$krc" "1"
 # No previous archive at all: the manifest line is the true one.
 reset_hive
 hide "$H/memory/carry.md"
@@ -440,6 +442,104 @@ case "$(/usr/bin/tar -tzf "$D/claude-hive.tgz")" in *"memory/f1.md"*) ok "the re
 printf 'more\n' > "$H/memory/f1.md"
 is  "a later run is green too" "$(rc_of --hive-only)" "0"
 /bin/rm -f "$H/memory/$(printf 'bad\nname.md')"
+
+echo "================ 22. the prefetch is robust: ledger first, retried, and a failure needs days AND attempts ==="
+# 2026-12-11, the work Mac's log: four runs left 1218, 1484, 1480 and 262 files
+# cloud-only after one pass, one took 5 s because every read failed at once, and
+# the day limit alone fired after about four tries. RESILIENCE_PREFETCH_GAP=0
+# drops the wait between passes.
+export RESILIENCE_PREFETCH_GAP=0
+led="$T/home/.local/state/system-config/resilience-backup/hive-deferred.tsv"
+mem="[06] Claude Hive/memory"
+fresh22() { reset_hive; unhide_all; /bin/rm -f "$H"/memory/[abc].md "$H"/memory/big22.md "$H"/memory/slow.md; }
+printf '#!/bin/bash\nbasename "$3" >> "%s/order"\n' "$T" > "$T/log-ask"; chmod +x "$T/log-ask"
+printf '#!/bin/bash\nbasename "$3" >> "%s/calls"\nexit 1\n' "$T" > "$T/fail-fast"; chmod +x "$T/fail-fast"
+mkdir -p "$T/seen"
+printf '#!/bin/bash\nbasename "$3" >> "%s/calls"\nif [ -e "%s/seen/$(basename "$3")" ]; then /usr/bin/chflags nohidden "$3"; chmod 644 "$3"; exit 0; fi\n: > "%s/seen/$(basename "$3")"; exit 1\n' "$T" "$T" "$T" > "$T/flaky"; chmod +x "$T/flaky"
+
+# 22a. files already in the ledger are asked for first, oldest first; an old
+# two-column row still reads, and the run rewrites it with its attempts.
+fresh22; : > "$T/order"
+for f in a b c; do printf 'x\n' > "$H/memory/$f.md"; hide "$H/memory/$f.md"; done
+t_c="$(/bin/date -v-4d +%s)"; t_a="$(/bin/date -v-1d +%s)"
+mkdir -p "$(dirname "$led")"
+printf '%s\t%s\n' "$t_c" "$mem/c.md" > "$led"                  # the old two-column shape
+printf '%s\t%s\t%s\n' "$t_a" 2 "$mem/a.md" >> "$led"
+RESILIENCE_PROBE_HEAD="$T/log-ask" RESILIENCE_PREFETCH_PARALLEL=1 run --hive-only >/dev/null
+is  "ledger files first (oldest first), then the rest" "$(tr '\n' ' ' < "$T/order")" "c.md a.md b.md "
+is  "an old two-column row keeps its first-seen day" "$(/usr/bin/awk -F'\t' -v m="$mem/c.md" '$3 == m { print $1 }' "$led")" "$t_c"
+is  "and reads as no attempts, then one" "$(/usr/bin/awk -F'\t' -v m="$mem/c.md" '$3 == m { print $2 }' "$led")" "1"
+is  "a three-column row counts one more" "$(/usr/bin/awk -F'\t' -v m="$mem/a.md" '$3 == m { print $2 }' "$led")" "3"
+is  "a file new to the ledger starts at one" "$(/usr/bin/awk -F'\t' -v m="$mem/b.md" '$3 == m { print $2 }' "$led")" "1"
+
+# 22b. a read that fails is asked for again in a second pass, and succeeds.
+fresh22; : > "$T/calls"; /bin/rm -f "$T"/seen/*
+printf 'x\n' > "$H/memory/a.md"; hide "$H/memory/a.md"
+out="$(RESILIENCE_PROBE_HEAD="$T/flaky" run --hive-only)"; D="$(newest)"
+is  "the file was asked for twice" "$(/usr/bin/grep -c 'a.md' "$T/calls")" "2"
+case "$(/usr/bin/tar -tzf "$D/claude-hive.tgz")" in *"memory/a.md"*) ok "the retry hydrated it: it is in the archive" ;; *) bad "the retry hydrated it: it is in the archive" ;; esac
+case "$out" in *deferred*|*FAILED*) bad "nothing is deferred (got: $out)" ;; *) ok "nothing is deferred" ;; esac
+case "$(logline)$(cat "$T/home/.cache/system-config/resilience-backup.log")" in *"asked Drive for 1 cloud-only file(s) in 2 pass(es)"*) ok "the log says it took two passes" ;; *) bad "the log says it took two passes" ;; esac
+is  "and the ledger is empty" "$(wc -c < "$led" | tr -d ' ')" "0"
+
+# 22c. a Drive that fails at once is asked in every pass (bounded), counts as ONE
+# attempt, and is told apart from a timeout.
+fresh22; : > "$T/calls"
+printf 'x\n' > "$H/memory/a.md"; hide "$H/memory/a.md"
+RESILIENCE_PROBE_HEAD="$T/fail-fast" run --hive-only >/dev/null
+is  "three passes, each asks again" "$(/usr/bin/grep -c 'a.md' "$T/calls")" "3"
+is  "that is one attempt for the ledger" "$(/usr/bin/awk -F'\t' '{ print $2 }' "$led")" "1"
+case "$(cat "$T/home/.cache/system-config/resilience-backup.log")" in *"Drive failed 3 of 3 reads in 3 pass(es) (0 hit the 20 s per-read alarm"*) ok "the log gives the real counts: 3 of 3 reads failed, none on an alarm" ;; *) bad "the log gives the real counts: 3 of 3 reads failed, none on an alarm" ;; esac
+
+# 22d. overdue needs the days AND the attempts.
+fresh22
+printf 'x\n' > "$H/memory/a.md"; hide "$H/memory/a.md"
+row() { mkdir -p "$(dirname "$led")"; printf '%s\t%s\t%s\n' "$(/bin/date -v-"$1"d +%s)" "$2" "$mem/a.md" > "$led"; }
+d5_old2() { mkdir -p "$(dirname "$led")"; printf '%s\t%s\n' "$(/bin/date -v-5d +%s)" "$mem/a.md" > "$led"; }
+export RESILIENCE_PROBE_HEAD="$T/fail-fast"
+d5_old2
+out="$(run --hive-only)"; krc="$(rc_of --hive-only)"
+is  "five days but few attempts (an old row): not a failure" "$krc" "0"
+case "$out" in *FAILED*) bad "and says nothing FAILED (got: $out)" ;; *) ok "and says nothing FAILED" ;; esac
+row 1 40
+out="$(run --hive-only)"; krc="$(rc_of --hive-only)"
+is  "many attempts but one day: not a failure" "$krc" "0"
+row 5 5
+out="$(run --hive-only)"
+case "$out" in *"FAILED: claude-hive"*"for 5 day(s) and 6 prefetch attempt(s)"*) ok "five days and the sixth attempt: FAILED" ;; *) bad "five days and the sixth attempt: FAILED (got: $out)" ;; esac
+row 5 5
+is  "and the run exits 1" "$(rc_of --hive-only)" "1"
+row 5 1
+is  "RESILIENCE_DEFER_ATTEMPTS lowers the minimum" "$(RESILIENCE_DEFER_ATTEMPTS=2 rc_of --hive-only)" "1"
+unset RESILIENCE_PROBE_HEAD
+
+# 22e. the FAILED line: how many files, how large (from metadata), fast or timed
+# out, the one action.
+fresh22
+/usr/bin/head -c 2048 /dev/zero > "$H/memory/a.md"; hide "$H/memory/a.md"
+row 5 6
+out="$(RESILIENCE_PROBE_HEAD="$T/fail-fast" run --hive-only)"
+case "$out" in *"1 cloud-only file(s) (2 KB in total)"*) ok "it counts the files and their size" ;; *) bad "it counts the files and their size (got: $out)" ;; esac
+case "$out" in *"Drive failed 3 of 3 reads within the step's 150 s bound (0 of them hit the 20 s per-read alarm, the rest errored at once)"*) ok "it gives the real counts and names no alarm" ;; *) bad "it gives the real counts and names no alarm (got: $out)" ;; esac
+case "$out" in *"mark the hive folder 'Available offline' in Google Drive"*"run 'resilience-backup --hive-only'"*) ok "it gives the one owner action" ;; *) bad "it gives the one owner action (got: $out)" ;; esac
+row 5 6
+out="$(RESILIENCE_PROBE_HEAD="$T/slow-head" RESILIENCE_PREFETCH_SECS=2 run --hive-only)"
+case "$out" in *"the step's own 2 s bound ran out"*) ok "a stalled Drive is called the step's bound" ;; *) bad "a stalled Drive is called the step's bound (got: $out)" ;; esac
+
+# 22f. a read that hits its OWN alarm (exit 142) is one failed read: it does not
+# end passes 2 and 3 for the files that failed fast. slow.md hangs, the others
+# fail at once; every file must still be asked in every pass.
+printf '#!/bin/bash\nbasename "$3" >> "%s/calls"\n[ "$(basename "$3")" = slow.md ] && exec sleep 30\nexit 1\n' "$T" > "$T/alarm-head"; chmod +x "$T/alarm-head"
+fresh22; : > "$T/calls"; /bin/rm -f "$H"/memory/slow.md
+for f in a b slow; do printf 'x\n' > "$H/memory/$f.md"; hide "$H/memory/$f.md"; done
+row 5 6
+out="$(RESILIENCE_PROBE_HEAD="$T/alarm-head" RESILIENCE_PREFETCH_READ_SECS=1 run --hive-only)"
+is  "the fast-failing file is asked in all three passes although another read hit its alarm" "$(/usr/bin/grep -c '^a.md$' "$T/calls")" "3"
+is  "so is the other one" "$(/usr/bin/grep -c '^b.md$' "$T/calls")" "3"
+case "$out" in *"Drive failed 9 of 9 reads within the step's 150 s bound (3 of them hit the 1 s per-read alarm, the rest errored at once)"*) ok "the FAILED text has the real counts and names the per-read alarm, not the step's bound" ;; *) bad "the FAILED text has the real counts and names the per-read alarm (got: $out)" ;; esac
+case "$out" in *"the step's own"*) bad "the step's bound is not blamed (got: $out)" ;; *) ok "the step's bound is not blamed" ;; esac
+/bin/rm -f "$H"/memory/slow.md
+unset RESILIENCE_PREFETCH_GAP
 
 unset RESILIENCE_CLOUD_FLAG RESILIENCE_PROBE_HEAD
 unhide_all

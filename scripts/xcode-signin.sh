@@ -43,11 +43,16 @@
 #                absent but a session is stored (`update-apps` fetches it,
 #                nix-switch installs it -- not a sign-in).
 #   --activation run from activation (hosts/common/activation.nix). Deliberately
-#                incapable of hanging or failing a rebuild: it prompts ONLY in
-#                the --check=1 state AND with a controlling terminal, waits
-#                60 s for an EXPLICIT answer (a timeout asks again next
-#                rebuild), throttles a declined prompt for 7 days, and always
-#                exits 0.
+#                incapable of hanging or failing a rebuild: it asks ONLY in
+#                the --check=1 state. With a controlling terminal it asks
+#                there and waits 60 s for an EXPLICIT answer. With none (a
+#                switch started by an agent session or an automation) and
+#                this user at the console, it asks in a dialog and, on "Sign
+#                in", opens a Terminal window running this script, then
+#                waits for that window, bounded. With nobody at the console
+#                (the boot-time activation daemon) it stays silent. A
+#                timeout asks again next rebuild; only an explicit "no" is
+#                throttled, for 7 days. It always exits 0.
 #
 # The manifest and cache root are passed by the `xcode-signin` alias, which
 # takes them from the same Nix `paths` every other consumer uses — never
@@ -194,6 +199,8 @@ SESSION_MARKER="$HOME/.cache/system-config/xcode-session.missing"
 TWOFA_MARKER="$HOME/.cache/system-config/xcode-session.2fa"
 xcode_installed() { [ -d /Applications/Xcode.app ]; }
 installed_build() { /usr/libexec/PlistBuddy -c 'Print :ProductBuildVersion' /Applications/Xcode.app/Contents/version.plist 2>/dev/null || echo "none"; }
+# The cached file keeps its .xip name but may hold an Apple Encrypted Archive
+# (archive_is_aea in lib/installers.sh); install-apps expands either.
 cached_xip() {   # a downloaded, not-yet-installed xip in the cache
   local dest; for dest in "${DESTS[@]}"; do [ -s "$ROOT/$dest" ] && { echo "$ROOT/$dest"; return 0; }; done; return 1
 }
@@ -227,6 +234,226 @@ fi
 # offers the fetch only when the installer is genuinely unusable, so a healthy
 # tree is silent. Everything else — no terminal, no answer, declined — falls
 # through to a one-line nudge and exit 0.
+# ── A switch with no terminal still has a person to ask ─────────────────────
+# A switch started from an agent session or an automation has no controlling
+# terminal, and until 2026-12-11 that meant "skip": the switch printed the
+# two-factor ERROR, moved on, and nobody was asked (measured that day: two
+# switches in a row, the owner at the Mac both times). No terminal is not
+# nobody there. When this user owns the console, a dialog asks; on "Sign in" a
+# Terminal window runs this same script interactively, so the Apple ID, the
+# password and the code are typed into xcodes on a real terminal and nothing
+# here sees them (a dialog of ours that collected the code would put a
+# credential through this script; xcodes reading a piped code is unproven).
+# The switch waits for that window, bounded, and never fails or hangs on it.
+#
+# Seams, each with a production default that nothing sets:
+#   XCODE_SIGNIN_CONSOLE_USER  who owns the console (empty: nobody)
+#   XCODE_SIGNIN_ASK           asker: <secs> <message>, prints "Sign in",
+#                              "Not now" or "gave-up"; non-zero = no dialog
+#   XCODE_SIGNIN_OPEN          opener: <file.command>
+#   XCODE_SIGNIN_ASK_SECS      how long the dialog stays up (120)
+#   XCODE_SIGNIN_START_SECS    how long the window has to start (90)
+#   XCODE_SIGNIN_AWAY_SECS     inside tmux: how long the window's session may have
+#                              nobody attached before the switch stops waiting (10)
+#   XCODE_SIGNIN_WAIT_SECS     how long the switch waits for the window (900:
+#                              a sign-in and, on a fast line, the ~2 GB
+#                              download; a slower one finishes in the window
+#                              and the next switch installs it). A switch an
+#                              agent session started is itself bounded, so
+#                              this is not the place for a long wait.
+SIGNIN_DIR="$HOME/.cache/system-config/xcode-signin"
+
+console_user_is_me() {
+  local cu
+  cu="${XCODE_SIGNIN_CONSOLE_USER-$(/usr/bin/stat -f %Su /dev/console 2>/dev/null)}"
+  [ -n "$cu" ] && [ "$cu" = "$(/usr/bin/id -un)" ]
+}
+
+# Prints the answer. The message and the seconds travel as arguments of the
+# script, never spliced into its text.
+gui_ask() {
+  local secs="$1" msg="$2" out rc
+  if [ -n "${XCODE_SIGNIN_ASK:-}" ]; then "$XCODE_SIGNIN_ASK" "$secs" "$msg"; return; fi
+  out="$(mktemp "${TMPDIR:-/tmp}/xcode-signin-ask.XXXXXX")" || return 1
+  # Bounded past the dialog's own give-up: osascript with no window server to
+  # talk to normally fails at once, but "normally" is not a bound.
+  bounded_capture "$((secs + 20))" 1 "$out" /usr/bin/osascript \
+    -e 'on run argv' \
+    -e 'set r to display dialog (item 2 of argv) with title "Xcode needs your Apple sign-in" buttons {"Not now", "Sign in"} default button "Sign in" giving up after ((item 1 of argv) as integer)' \
+    -e 'if gave up of r then return "gave-up"' \
+    -e 'return button returned of r' \
+    -e 'end run' "$secs" "$msg"
+  rc=$?
+  # bounded_capture puts stderr in the same file, so the answer is matched and
+  # never taken as "the first line": an osascript warning ahead of it would
+  # otherwise turn a real "Sign in" into "could not show the dialog".
+  [ "$rc" -eq 0 ] && /usr/bin/grep -xE 'Sign in|Not now|gave-up' "$out" | /usr/bin/tail -1
+  rm -f "$out"
+  return "$rc"
+}
+
+open_signin_window() {
+  if [ -n "${XCODE_SIGNIN_OPEN:-}" ]; then "$XCODE_SIGNIN_OPEN" "$1"; return; fi
+  /usr/bin/open -a Terminal "$1"
+}
+
+sweep_signin_files() {
+  local f p
+  for f in "$SIGNIN_DIR"/sign-in.*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    p="${f##*/sign-in.}"; p="${p%%.*}"
+    case "$p" in ''|*[!0-9]*) ;; *) kill -0 "$p" 2>/dev/null && continue ;; esac
+    rm -f "$f"
+  done
+  return 0
+}
+
+activation_without_terminal() {
+  local ask_secs="${XCODE_SIGNIN_ASK_SECS:-120}" wait_secs="${XCODE_SIGNIN_WAIT_SECS:-900}"
+  local start_secs="${XCODE_SIGNIN_START_SECS:-90}"
+  local away_secs="${XCODE_SIGNIN_AWAY_SECS:-10}"
+  case "$away_secs" in ''|*[!0-9]*) away_secs=10 ;; esac
+  local answer cmd done_file pid_file wpid n=0 started=0 gone=0 rc msg
+  if ! console_user_is_me; then
+    echo "  No terminal and nobody at this Mac's screen — skipping sign-in. Run this when convenient:  xcode-signin"
+    exit 0
+  fi
+  msg="The switch cannot download Xcode until you sign in to your Apple ID."
+  [ -f "$TWOFA_MARKER" ] && msg="$msg Apple wants a new two-factor code."
+  msg="$msg Open a Terminal window to sign in now? You type there; this configuration never sees the password or the code."
+  echo "  No terminal: asking in a dialog (waits up to ${ask_secs}s for an answer)..."
+  answer="$(gui_ask "$ask_secs" "$msg")" || answer=""
+  case "$answer" in
+    "Sign in") ;;
+    "Not now")
+      mkdir -p "$(dirname "$STAMP")" 2>/dev/null || true
+      : > "$STAMP" 2>/dev/null || true
+      echo "  Skipped — not asking again for 7 days. Run it yourself with:  xcode-signin"
+      exit 0 ;;
+    gave-up)
+      echo "  No answer in ${ask_secs}s — will ask again next rebuild. Or run:  xcode-signin"
+      exit 0 ;;
+    *)
+      echo "  Could not show the sign-in dialog — will ask again next rebuild. Or run:  xcode-signin"
+      exit 0 ;;
+  esac
+
+  # One set of files per switch ($$): a window left open by a switch that gave
+  # up on it must not report into this one. Whatever an earlier switch left is
+  # swept (never the set of a switch still waiting: its pid is in the name);
+  # a window still running from a dead one keeps its open file and only writes
+  # a done-file nobody reads.
+  cmd="$SIGNIN_DIR/sign-in.$$.command"; done_file="$SIGNIN_DIR/sign-in.$$.done"; pid_file="$SIGNIN_DIR/sign-in.$$.pid"
+  if ! ( umask 077 && mkdir -p "$SIGNIN_DIR" && sweep_signin_files && {
+           printf '#!/bin/bash\n'
+           printf '# Written by xcode-signin --activation for the switch that is waiting on it.\n'
+           printf 'done_file=%q; pid_file=%q\n' "$done_file" "$pid_file"
+           # The status is written from an EXIT trap, so a Ctrl-C, a closed
+           # window (HUP) or a kill ends the switch's wait at once instead of
+           # costing it the whole bound. The trap ignores those signals while
+           # it writes: a hangup that lands a moment after the sign-in itself
+           # died of one cut the write short in 6 of 12 trial runs (2026-12-11).
+           # Ignoring them is itself a command, and a hangup that lands after
+           # the EXIT trap has begun and before that command ran made the
+           # signal trap `exit` out of it with nothing written (18 of 720
+           # isolated runs). So the body raises a flag, in one command with
+           # reading the sign-in's status, BEFORE it exits, and a signal trap
+           # exits only while the flag is down: then the EXIT trap has not
+           # begun and runs whole (0 of 720).
+           printf '%s\n' 'finish() { rc=$? fin=1; trap "" HUP INT TERM; trap - EXIT; printf "%s\n" "$rc" > "$done_file.tmp" && mv -f "$done_file.tmp" "$done_file"; rm -f "$pid_file"; }'
+           printf '%s\n' "fin=; trap finish EXIT; trap '[ -n \"\$fin\" ] || { fin=1; exit 129; }' HUP; trap '[ -n \"\$fin\" ] || { fin=1; exit 130; }' INT; trap '[ -n \"\$fin\" ] || { fin=1; exit 143; }' TERM"
+           printf '%s\n' 'printf "%s\n" "$$" > "$pid_file"'
+           # Inside tmux a closed window is not a hangup: where the Terminal
+           # start hook put this window in the session `main` (the first
+           # window), closing it only detaches, the sign-in stays at its
+           # prompt and the switch would wait out its whole bound. So the
+           # window watches its own session, and nobody attached for
+           # away_secs in a row releases the switch: the status `away`, and
+           # the watch ends. The sign-in itself is left alone, because the
+           # same reading comes from a client that detached on purpose,
+           # switched to another session or was suspended, and whoever comes
+           # back can finish there (a download started there runs to its end
+           # and the next switch installs it). One tmux query that fails is
+           # not an answer; thirty in a row means the server has gone.
+           printf 'away_secs=%q\n' "$away_secs"
+           printf '%s\n' 'if [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] && command -v tmux > /dev/null 2>&1; then'
+           printf '%s\n' '  ( away=0; miss=0'
+           printf '%s\n' '    while kill -0 "$$" 2>/dev/null; do'
+           printf '%s\n' '      sleep 1'
+           printf '%s\n' '      if ! att="$(tmux display-message -p -t "$TMUX_PANE" "#{session_attached}" 2>/dev/null)"; then'
+           printf '%s\n' '        miss=$((miss + 1)); [ "$miss" -lt 30 ] || exit 0; continue'
+           printf '%s\n' '      fi'
+           printf '%s\n' '      miss=0'
+           printf '%s\n' '      if [ "$att" = 0 ]; then away=$((away + 1)); else away=0; fi'
+           printf '%s\n' '      [ "$away" -ge "$away_secs" ] || continue'
+           printf '%s\n' '      kill -0 "$$" 2>/dev/null || exit 0'
+           printf '%s\n' '      printf "%s\n" away > "$done_file.away" && mv -f "$done_file.away" "$done_file"'
+           printf '%s\n' '      exit 0'
+           printf '%s\n' '    done ) > /dev/null 2>&1 &'
+           printf '%s\n' 'fi'
+           printf 'XCODE_SIGNIN_FROM_SWITCH=1 %q %q %q %q\n' "$BASH" "$SCRIPT_DIR/xcode-signin.sh" "$MANIFEST" "$ROOT"
+           printf '%s\n' 'rc=$? fin=1'
+           printf '%s\n' 'echo; echo "Done here. A switch still waiting carries on now; otherwise the next one installs Xcode. You can close this window."'
+           printf '%s\n' 'exit "$rc"'
+         } > "$cmd.tmp" && chmod 700 "$cmd.tmp" && mv -f "$cmd.tmp" "$cmd" ); then
+    echo "  Could not prepare the sign-in window — run:  xcode-signin"
+    exit 0
+  fi
+  if ! open_signin_window "$cmd"; then
+    rm -f "$cmd"
+    echo "  Could not open a Terminal window — run:  xcode-signin"
+    exit 0
+  fi
+  echo "  A Terminal window is asking for the sign-in; waiting for it (up to $((wait_secs / 60))m)..."
+  # Three ways out besides the done-file, because the person the switch waits
+  # on can walk away: the window never started, the window's process is gone
+  # without a status, or the bound. (A window inside tmux that nobody is
+  # attached to reports that itself, above, as the status `away`.)
+  while [ ! -f "$done_file" ]; do
+    if [ "$n" -ge "$wait_secs" ]; then
+      echo "  Still waiting on the sign-in window after $((wait_secs / 60))m — carrying on. Finish there; the next switch installs Xcode."
+      exit 0
+    fi
+    if [ -f "$pid_file" ]; then
+      started=1
+      wpid="$(/usr/bin/head -1 "$pid_file" 2>/dev/null)"
+      case "$wpid" in ''|*[!0-9]*) wpid="" ;; esac
+      if [ -n "$wpid" ] && ! kill -0 "$wpid" 2>/dev/null; then gone=$((gone + 1)); else gone=0; fi
+    elif [ "$started" -eq 1 ]; then
+      gone=$((gone + 1))
+    elif [ "$n" -ge "$start_secs" ]; then
+      rm -f "$cmd"
+      echo "  The sign-in window did not start within ${start_secs}s — carrying on. Run:  xcode-signin"
+      exit 0
+    fi
+    # Two looks a second apart: the window removes its pid file a moment after
+    # it writes the status.
+    if [ "$gone" -ge 2 ]; then
+      rm -f "$cmd" "$pid_file"
+      echo "  The sign-in window closed without a result — carrying on. Run it again with:  xcode-signin"
+      exit 0
+    fi
+    /bin/sleep 1; n=$((n + 1))
+    [ $((n % 60)) -ne 0 ] || echo "  ...waiting on the sign-in window ($((n / 60))m)"
+  done
+  rc="$(/usr/bin/head -1 "$done_file" 2>/dev/null)"
+  if [ "$rc" = away ]; then
+    # The window is still there: its files stay for it (a later switch sweeps
+    # them), and only the status it wrote for this switch is taken.
+    rm -f "$done_file"
+    echo "  Nobody is at the sign-in window (its tmux session has no client) — carrying on. It is still open: finish there and the next switch installs Xcode, or run:  xcode-signin"
+    exit 0
+  fi
+  rm -f "$done_file" "$cmd" "$pid_file"
+  if [ "$rc" = 0 ]; then
+    rm -f "$STAMP" 2>/dev/null
+    echo "  Signed in and fetched; this switch installs it next."
+  else
+    echo "  The sign-in window ended without a download (status ${rc:-unknown}). Run it again with:  xcode-signin"
+  fi
+  exit 0
+}
+
 if [ "$MODE" = activation ]; then
   readiness; r=$?
   [ "$r" -eq 1 ] || exit 0    # 0: fine; 2: the fetch handles it, no person needed
@@ -248,8 +475,7 @@ if [ "$MODE" = activation ]; then
   # the boot-time activate-system daemon. Test by actually opening /dev/tty —
   # it exists as a device node either way; only the open fails without one.
   if ! { exec 9<>/dev/tty; } 2>/dev/null; then
-    echo "  No terminal — skipping sign-in. Run this when convenient:  xcode-signin"
-    exit 0
+    activation_without_terminal   # always exits 0
   fi
 
   echo "" >&9
@@ -344,8 +570,15 @@ if [ "$rc_all" -eq 0 ]; then
   if c=$(cached_xip); then
     echo "Done. $(basename "$c") is in the cache, not installed yet."
     ans=""
-    printf 'Expand it into /Applications now (several minutes)? [Y/n] '
-    read -r ans </dev/tty || ans="n"
+    if [ "${XCODE_SIGNIN_FROM_SWITCH:-}" = 1 ]; then
+      # The switch that opened this window is waiting on it and runs
+      # install-apps itself, as root, as its very next step; expanding here
+      # as well would be two installers on one xip.
+      ans="n"
+    else
+      printf 'Expand it into /Applications now (several minutes)? [Y/n] '
+      read -r ans </dev/tty || ans="n"
+    fi
     case "$ans" in
       n|N|no|NO) echo "Later: nix-switch installs it (or: install-apps)" ;;
       # --no-uninstall (2026-09-12): this call exists to expand ONE xip that

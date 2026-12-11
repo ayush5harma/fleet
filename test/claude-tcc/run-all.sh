@@ -34,12 +34,22 @@
 #                         fixture database is compared by sha256 either side),
 #                         and `pending`'s item appearing only when a row's
 #                         binary is really gone
+#   disclaim.sh           every launch of the verified bundle goes through
+#                         `disclaim-exec` (so a session in a tmux pane answers
+#                         to Claude Code, not to tmux) and nothing else does;
+#                         the helper compiled from source keeps the pid, the
+#                         arguments, the environment and the exit status
 #   last-lookup.sh        every claude-tcc subcommand and every status-line
 #                         refresh leaves the BUNDLE as the most recent name of
 #                         the hardlinked binary, read through the real kernel
 #                         (proc_pidpath of a fixture process started through a
 #                         scratch bundle); SKIPs where that kernel behaviour or
 #                         a non-system bash to copy is absent
+#
+#   privacy-pane.sh       the Accessibility pane's name in every hint (claude-tcc
+#                         status/grant, pending's Mail filing item), on both
+#                         sides of the macOS 27.0 and 27.3 boundaries, through
+#                         the SC_MACOS_VERSION seam
 #
 # What is NOT here, because it cannot be: a real TCC row. One appears only
 # when a human answers a prompt or clicks a pane, and it cannot be removed
@@ -55,7 +65,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 # and /usr/bin, the way a login shell here does.
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-ASSERTING="launch-exec.sh call-sites.sh prune-and-pending.sh last-lookup.sh"
+ASSERTING="launch-exec.sh call-sites.sh disclaim.sh prune-and-pending.sh last-lookup.sh privacy-pane.sh"
 LOGDIR="$(mktemp -d)"
 rc=0
 

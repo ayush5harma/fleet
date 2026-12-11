@@ -45,6 +45,7 @@
       safariSettings = lib.mkDefault true;
       networkTuning = lib.mkDefault true;
       terminalProfile = lib.mkDefault true;
+      terminalTmux = lib.mkDefault true;
       windowShortcuts = lib.mkDefault true;
       finderDefaults = lib.mkDefault true;
       diskCleanup = lib.mkDefault true;

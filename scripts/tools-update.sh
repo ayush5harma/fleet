@@ -23,6 +23,23 @@ set -uo pipefail
 # `set -e`; failures just echo "skipping"), so a transient failure would be
 # masked for a day instead of retried on the next nix-switch.
 fail=0
+# WHICH step failed (2026-12-11). A bare `fail=1` made nix-switch say only
+# "tools-update reported a failure", and on the run after wBlock's memo took
+# over nothing on the console named the step. Every place that sets `fail`
+# calls tu_fail with the step's name instead; tu_failed_line prints the one
+# WARNING line the end of the run needs (nix-switch's summary keeps any line
+# with WARNING in it). A plain string, not an array: bash 3.2 under `set -u`.
+fail_steps=""
+tu_fail() {   # tu_fail <step name>
+  fail=1
+  case ", $fail_steps, " in
+    *", $1, "*) ;;
+    *) fail_steps="${fail_steps:+$fail_steps, }$1" ;;
+  esac
+}
+tu_failed_line() {
+  [ "$fail" -eq 0 ] || echo "WARNING: tools-update: failed step(s): ${fail_steps:-unnamed}"
+}
 # Track a side-project app whose build was SKIPPED rather than attempted, which
 # is NOT a failure (no Xcode yet, a paths.env that predates the variable) and so
 # never sets `fail`. It still has to stop the input stamp advancing: the stamp's
@@ -66,7 +83,7 @@ src_build() {
     sc_src_mark_built
   else
     echo "  $label build FAILED"
-    fail=1
+    tu_fail "$label"
   fi
 }
 
@@ -132,27 +149,27 @@ claude_install_verified() {   # claude_install_verified <version>
     x86_64) plat=darwin-x64
             # A Rosetta shell on Apple silicon still gets the native build, as install.sh does.
             [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ] && plat=darwin-arm64 ;;
-    *) echo "  Claude Code: no build for $(uname -m) — skipping"; fail=1; return 1 ;;
+    *) echo "  Claude Code: no build for $(uname -m) — skipping"; tu_fail "Claude Code"; return 1 ;;
   esac
-  d=$(mktemp -d) || { fail=1; return 1; }
+  d=$(mktemp -d) || { tu_fail "Claude Code"; return 1; }
   if ! curl_retry 900 "$CLAUDE_RELEASES/$v/manifest.json" -o "$d/manifest.json"; then
-    echo "  Claude Code: could not fetch the $v manifest — skipping"; rm -rf "$d"; fail=1; return 1
+    echo "  Claude Code: could not fetch the $v manifest — skipping"; rm -rf "$d"; tu_fail "Claude Code"; return 1
   fi
   want=$(jq -r --arg p "$plat" '.platforms[$p].checksum // empty' "$d/manifest.json" 2>/dev/null)
   if ! [[ "$want" =~ ^[0-9a-f]{64}$ ]]; then
-    echo "  Claude Code: the $v manifest names no sha256 for $plat — not installed"; rm -rf "$d"; fail=1; return 1
+    echo "  Claude Code: the $v manifest names no sha256 for $plat — not installed"; rm -rf "$d"; tu_fail "Claude Code"; return 1
   fi
   if ! curl_retry 900 "$CLAUDE_RELEASES/$v/$plat/claude" -o "$d/claude"; then
-    echo "  Claude Code: could not download $v — skipping"; rm -rf "$d"; fail=1; return 1
+    echo "  Claude Code: could not download $v — skipping"; rm -rf "$d"; tu_fail "Claude Code"; return 1
   fi
   got=$(/usr/bin/shasum -a 256 "$d/claude" 2>/dev/null | cut -d' ' -f1)
   if [ "$got" != "$want" ]; then
-    echo "  Claude Code $v: the download does not match the manifest's sha256 — not installed"; rm -rf "$d"; fail=1; return 1
+    echo "  Claude Code $v: the download does not match the manifest's sha256 — not installed"; rm -rf "$d"; tu_fail "Claude Code"; return 1
   fi
   if ! "$CLAUDE_CODESIGN" --verify --strict \
        -R="anchor apple generic and identifier \"com.anthropic.claude-code\" and certificate leaf[subject.OU] = \"$CLAUDE_TEAM_ID\"" \
        "$d/claude" >/dev/null 2>&1; then
-    echo "  Claude Code $v: not signed by Anthropic's Developer ID ($CLAUDE_TEAM_ID) — not installed"; rm -rf "$d"; fail=1; return 1
+    echo "  Claude Code $v: not signed by Anthropic's Developer ID ($CLAUDE_TEAM_ID) — not installed"; rm -rf "$d"; tu_fail "Claude Code"; return 1
   fi
   chmod +x "$d/claude"
   # `claude install` opens /dev/tty for interactive setup, and during a switch
@@ -165,7 +182,7 @@ claude_install_verified() {   # claude_install_verified <version>
     (cd "$d" && "$d/claude" install </dev/null) || rc=$?
   fi
   rm -rf "$d"
-  [ "$rc" -eq 0 ] || { echo "  Claude Code installer exited non-zero"; fail=1; return 1; }
+  [ "$rc" -eq 0 ] || { echo "  Claude Code installer exited non-zero"; tu_fail "Claude Code"; return 1; }
   echo "  Claude Code $v installed (sha256 and Developer ID $CLAUDE_TEAM_ID verified)"
 }
 claude_channel="$(jq -r '.autoUpdatesChannel // "latest"' "$HOME/.claude/settings.json" 2>/dev/null || true)"
@@ -178,7 +195,7 @@ if [ -n "$claude_want" ] && [ "$claude_have" = "$claude_want" ]; then
   echo "Claude Code $claude_have is the current $claude_channel release — installer skipped"
 elif [ -z "$claude_want" ]; then
   echo "  WARNING: the Claude Code release endpoint gave no version — nothing to verify, so nothing installed (${claude_have:-not installed} kept)"
-  fail=1
+  tu_fail "Claude Code"
 else
   echo "Updating Claude Code (${claude_have:-not installed} -> $claude_want)..."
   claude_install_verified "$claude_want"
@@ -369,25 +386,25 @@ if [ "${SC_CODEX_CLI:-0}" = "1" ]; then
       CX_SHA=$(printf '%s\n' "$CX_SUMS" | awk -v a="$CX_ASSET" '$2 == a { print $1; exit }')
       if [ -z "$CX_SHA" ]; then
         echo "  No published sha256 for $CX_ASSET in $CX_TAG — NOT installed (leaving codex at ${CX_HAVE:-not installed})"
-        fail=1
+        tu_fail "codex"
       elif ! download_parallel 900 "$CX_URL/$CX_ASSET" "$CX_TMP/codex.tar.gz"; then
-        echo "  Failed to download codex $CX_WANT — skipping"; fail=1
+        echo "  Failed to download codex $CX_WANT — skipping"; tu_fail "codex"
       elif [ "$(shasum -a 256 "$CX_TMP/codex.tar.gz" | cut -d' ' -f1)" != "$CX_SHA" ]; then
         # agy's "Security Halt", the same rule: a mismatch is a corrupted or
         # substituted payload, never something to install anyway.
-        echo "  codex $CX_WANT failed its sha256 check — NOT installed"; fail=1
+        echo "  codex $CX_WANT failed its sha256 check — NOT installed"; tu_fail "codex"
       elif ! tar -xzf "$CX_TMP/codex.tar.gz" -C "$CX_TMP" 2>/dev/null; then
-        echo "  codex $CX_WANT archive could not be extracted — skipping"; fail=1
+        echo "  codex $CX_WANT archive could not be extracted — skipping"; tu_fail "codex"
       elif [ "$(jq -r '.version // empty' "$CX_TMP/codex-package.json" 2>/dev/null)" != "$CX_WANT" ] \
         || [ "$(jq -r '.target  // empty' "$CX_TMP/codex-package.json" 2>/dev/null)" != "$CX_TARGET" ]; then
         # The payload's own manifest must agree with the release we asked for.
         # A checksum proves the bytes arrived intact, not that they are the
         # build for this tag and this architecture.
-        echo "  codex $CX_WANT does not describe itself as $CX_WANT/$CX_TARGET — skipping"; fail=1
+        echo "  codex $CX_WANT does not describe itself as $CX_WANT/$CX_TARGET — skipping"; tu_fail "codex"
       elif ! /usr/bin/file -b "$CX_TMP/bin/codex" | grep -q 'Mach-O'; then
         # Same guard as agy and the toolbox: never put something on PATH that
         # is not a binary, whatever the checksum said it was.
-        echo "  codex $CX_WANT has no Mach-O bin/codex — skipping"; fail=1
+        echo "  codex $CX_WANT has no Mach-O bin/codex — skipping"; tu_fail "codex"
       else
         mkdir -p "$CX_ROOT" "$HOME/.local/bin"
         /usr/bin/xattr -dr com.apple.quarantine "$CX_TMP" 2>/dev/null || true
@@ -410,7 +427,7 @@ if [ "${SC_CODEX_CLI:-0}" = "1" ]; then
           ln -sfn "$CX_ROOT/$CX_WANT/bin/codex" "$CX_BIN.new" \
             && mv -f "$CX_BIN.new" "$CX_BIN" \
             && echo "  codex $CX_WANT installed -> $CX_BIN -> $CX_ROOT/$CX_WANT/bin/codex" \
-            || { rm -f "$CX_BIN.new"; echo "  Could not point $CX_BIN at codex $CX_WANT — skipping"; fail=1; }
+            || { rm -f "$CX_BIN.new"; echo "  Could not point $CX_BIN at codex $CX_WANT — skipping"; tu_fail "codex"; }
           # Retire every other version. The store GC used to do this; nothing
           # does now, and each tree is 302 MB.
           for _cx_old in "$CX_ROOT"/*; do
@@ -420,7 +437,7 @@ if [ "${SC_CODEX_CLI:-0}" = "1" ]; then
           done
           unset _cx_old
         else
-          echo "  Could not publish codex $CX_WANT into $CX_ROOT — skipping"; fail=1
+          echo "  Could not publish codex $CX_WANT into $CX_ROOT — skipping"; tu_fail "codex"
         fi
       fi
       [ -n "$CX_TMP" ] && rm -rf "$CX_TMP"
@@ -498,17 +515,17 @@ if [ "${SC_ANTIGRAVITY_CLI:-0}" = "1" ]; then
     else
       AGY_TMP=$(mktemp -d)
       if ! download_parallel 900 "$AGY_URL" "$AGY_TMP/agy.tar.gz"; then
-        echo "  Failed to download agy $AGY_WANT — skipping"; fail=1
+        echo "  Failed to download agy $AGY_WANT — skipping"; tu_fail "agy"
       elif [ "$(shasum -a 512 "$AGY_TMP/agy.tar.gz" | cut -d' ' -f1)" != "$AGY_SHA" ]; then
         # The vendor's own "Security Halt". A mismatch is a corrupted or
         # substituted payload, never something to install anyway.
-        echo "  agy $AGY_WANT failed its sha512 check — NOT installed"; fail=1
+        echo "  agy $AGY_WANT failed its sha512 check — NOT installed"; tu_fail "agy"
       elif ! tar -xzf "$AGY_TMP/agy.tar.gz" -C "$AGY_TMP" antigravity 2>/dev/null; then
-        echo "  agy $AGY_WANT archive has no 'antigravity' member — skipping"; fail=1
+        echo "  agy $AGY_WANT archive has no 'antigravity' member — skipping"; tu_fail "agy"
       elif ! /usr/bin/file -b "$AGY_TMP/antigravity" | grep -q 'Mach-O'; then
         # Same guard as the toolbox: never chmod +x something that is not a
         # binary, whatever the checksum said it was.
-        echo "  agy $AGY_WANT is not a Mach-O binary — skipping"; fail=1
+        echo "  agy $AGY_WANT is not a Mach-O binary — skipping"; tu_fail "agy"
       else
         mkdir -p "$HOME/.local/bin"
         # Write-then-rename, not install-in-place (2026-09-20, PR #65 review):
@@ -524,11 +541,11 @@ if [ "${SC_ANTIGRAVITY_CLI:-0}" = "1" ]; then
             echo "  agy $AGY_WANT installed -> $AGY_BIN"
           else
             rm -f "$AGY_BIN.new"
-            echo "  Could not replace $AGY_BIN — skipping"; fail=1
+            echo "  Could not replace $AGY_BIN — skipping"; tu_fail "agy"
           fi
         else
           rm -f "$AGY_BIN.new"
-          echo "  Could not write $AGY_BIN — skipping"; fail=1
+          echo "  Could not write $AGY_BIN — skipping"; tu_fail "agy"
         fi
       fi
       rm -rf "$AGY_TMP"
@@ -893,7 +910,7 @@ if ! sc_feature_off cloudClis; then
   par_step "AWS CLI v2" _tu_aws
 fi
 sc_feature_off claudeCode || par_step "Claude Code plugins" _tu_claude_plugins
-par_end || fail=1
+par_end || tu_fail "${PAR_FAILED:-toolbox, gcloud, AWS CLI, plugins}"
 trap - INT TERM HUP
 echo "  [parallel] toolbox, gcloud, AWS CLI, plugins: ${PAR_WALL}s together, ${PAR_SERIAL}s in series"
 
@@ -902,7 +919,7 @@ echo "  [parallel] toolbox, gcloud, AWS CLI, plugins: ${PAR_WALL}s together, ${P
 # and Xcode's store (2026-10-26), so a fresh Mac's first switch signs Claude
 # for Safari, wBlock and the iOS export with the real identity, not ad hoc.
 echo "==> signing identity"
-bash "$_SCRIPTDIR/signing-import.sh" || fail=1
+bash "$_SCRIPTDIR/signing-import.sh" || tu_fail "signing identity"
 
 # ── Claude for Safari (wrapper app) ─────────────────────────────────────────────
 # The extension, this build script and the hub are the `claude-for-safari`
@@ -954,7 +971,7 @@ elif [ -f "$HOME/.local/state/system-config/signing-deferred" ]; then
   skipped=1
 elif ! sc_src_workdir claude-for-safari "$SC_SRC_CLAUDE_SAFARI"; then
   echo "  could not materialise a writable copy of $SC_SRC_CLAUDE_SAFARI — skipping"
-  fail=1
+  tu_fail "Claude for Safari"
 else
   # The UA cache chrome-ua-update.sh writes weekly. build-app.sh floors it with
   # SAFARI_USER_AGENT (the flake's pin, exported by the activation entry), so a
@@ -986,15 +1003,15 @@ else
   _safari_build() {
     local rc=0 log
     command -v bounded_capture >/dev/null 2>&1 || . "$_SCRIPTDIR/lib/proc.sh"
-    log="$(mktemp "${TMPDIR:-/tmp}/claude-safari-build.XXXXXX")" || { fail=1; return; }
+    log="$(mktemp "${TMPDIR:-/tmp}/claude-safari-build.XXXXXX")" || { tu_fail "Claude for Safari"; return; }
     echo "  Claude for Safari is signed with a keychain identity -- if macOS asks for keychain access (\"codesign wants to sign using key\"), enter the login password and choose Always Allow"
     bounded_capture "${SAFARI_BUILD_TIMEOUT:-1200}" 2 "$log" bash "$SC_SRC_DIR/build-app.sh" "$@" || rc=$?
     cat "$log"; rm -f "$log"
     case "$rc" in
       0)   sc_src_mark_built ;;
       124) echo "  WARNING: the Claude for Safari build ran past ${SAFARI_BUILD_TIMEOUT:-1200} s, most likely waiting on an unanswered keychain dialog (it may be behind other windows) -- stopped; the next run tries again"
-           fail=1 ;;
-      *)   echo "  Claude for Safari build FAILED"; fail=1 ;;
+           tu_fail "Claude for Safari" ;;
+      *)   echo "  Claude for Safari build FAILED"; tu_fail "Claude for Safari" ;;
     esac
   }
   if [ "${SC_SRC_FRESH:-0}" = 1 ]; then
@@ -1010,7 +1027,7 @@ else
   if [ -n "${SC_SAFARI_EXTENSIONS_DIR:-}" ]; then
     echo "==> Claude for Safari (iOS/iPadOS export)"
     if ! bash "$_SCRIPTDIR/claude-safari-ios-export.sh" "$SC_SRC_DIR"; then
-      fail=1
+      tu_fail "Claude for Safari iOS export"
     fi
   fi
 fi
@@ -1034,7 +1051,7 @@ fi
 case "$_wb_rc" in
   0) ;;
   75) skipped=1 ;;   # no signing identity yet: the helper said what to do
-  *) fail=1 ;;
+  *) tu_fail "wBlock (exit $_wb_rc)" ;;
 esac
 unset _wb_rc
 
@@ -1055,7 +1072,7 @@ else
 fi
 case "$_as_rc" in
   0|75) ;;
-  *) fail=1 ;;
+  *) tu_fail "Agentic Screens (exit $_as_rc)" ;;
 esac
 unset _as_rc
 
@@ -1088,7 +1105,7 @@ unset _as_rc
 # (measured 2026-12-01, uv 0.13.9: `uv tool upgrade caliper-eval` with nothing
 # to upgrade compiled all 770 files in 252 ms; 1.0 s for the whole call).
 if command -v uv >/dev/null 2>&1; then
-  uv_tools_reclaim "$(uv tool dir 2>/dev/null)" || fail=1
+  uv_tools_reclaim "$(uv tool dir 2>/dev/null)" || tu_fail "uv tools reclaim"
   export UV_COMPILE_BYTECODE=1
 fi
 
@@ -1101,10 +1118,10 @@ if command -v uv >/dev/null 2>&1; then
   else
     uv tool install caliper-eval >/dev/null 2>&1 \
       && echo "  installed caliper-eval $(uv tool list 2>/dev/null | sed -nE 's/^caliper-eval v?(.*)$/\1/p')" \
-      || { echo "  WARNING: caliper install failed"; fail=1; }
+      || { echo "  WARNING: caliper install failed"; tu_fail "caliper"; }
   fi
 else
-  echo "  WARNING: uv not found — caliper cannot be installed"; fail=1
+  echo "  WARNING: uv not found — caliper cannot be installed"; tu_fail "caliper"
 fi
 
 # ── pymobiledevice3 (PyPI wheels, latest release) ───────────────────────────
@@ -1147,7 +1164,7 @@ if command -v uv >/dev/null 2>&1; then
       echo "  pymobiledevice3 upgrade failed; reinstalled $(_pmd3_ver)"
     else
       echo "  WARNING: pymobiledevice3 upgrade and reinstall both failed (still $PMD3_CUR):"
-      uv_last_error "$_pmd3_out"; fail=1
+      uv_last_error "$_pmd3_out"; tu_fail "pymobiledevice3"
     fi
   else
     # uv's own reason is printed on failure: until 2026-11-04 this line was
@@ -1155,12 +1172,12 @@ if command -v uv >/dev/null 2>&1; then
     if _pmd3_out="$(uv tool install --force --managed-python --python 3.13 pymobiledevice3 2>&1)"; then
       echo "  installed pymobiledevice3 $(_pmd3_ver)"
     else
-      echo "  WARNING: pymobiledevice3 install failed:"; uv_last_error "$_pmd3_out"; fail=1
+      echo "  WARNING: pymobiledevice3 install failed:"; uv_last_error "$_pmd3_out"; tu_fail "pymobiledevice3"
     fi
   fi
   unset -f _pmd3_ver; unset PMD3_CUR PMD3_NEW _pmd3_out
 else
-  echo "  WARNING: uv not found — pymobiledevice3 cannot be installed"; fail=1
+  echo "  WARNING: uv not found — pymobiledevice3 cannot be installed"; tu_fail "pymobiledevice3"
 fi
 
 # ── Every other uv tool (2026-10-26) ─────────────────────────────────────────
@@ -1175,7 +1192,7 @@ if command -v uv >/dev/null 2>&1; then
   if _uv_out="$(uv tool upgrade --all 2>&1)"; then
     printf '%s\n' "$_uv_out" | grep -E '^(Updated|Upgraded|Nothing)' | sed 's/^/  /' | head -20
   else
-    echo "  WARNING: uv tool upgrade --all failed:"; printf '%s\n' "$_uv_out" | tail -3 | sed 's/^/    /'; fail=1
+    echo "  WARNING: uv tool upgrade --all failed:"; printf '%s\n' "$_uv_out" | tail -3 | sed 's/^/    /'; tu_fail "uv tools upgrade"
   fi
   unset _uv_out
 fi
@@ -1205,7 +1222,7 @@ bash "$_SCRIPTDIR/mcp-pins-latest.sh" "${1:-}" || true
 # without the login extras; its own script decides whether this host gets it
 # and is silent when it is already installed. Not a `uv tool` (so the upgrade
 # step above never moves it past the pin).
-bash "$_SCRIPTDIR/google-photos-mcp-install.sh" || fail=1
+bash "$_SCRIPTDIR/google-photos-mcp-install.sh" || tu_fail "google-photos-mcp"
 
 # ── HashiCorp Vault CLI (official release binary, latest) ────────────────────
 # Until 2026-10-07 `vault` came from nixpkgs (hosts/common/home.nix), and it
@@ -1245,7 +1262,7 @@ if [ -z "$_vault_new" ]; then
   if [ -n "$_vault_cur" ]; then
     echo "  could not read the latest release from releases.hashicorp.com — keeping vault $_vault_cur"
   else
-    echo "  WARNING: could not read the latest vault release, and none is installed"; fail=1
+    echo "  WARNING: could not read the latest vault release, and none is installed"; tu_fail "vault"
   fi
 elif [ "$_vault_new" = "$_vault_cur" ]; then
   echo "  vault $_vault_cur current"
@@ -1255,18 +1272,18 @@ else
   _vault_url="https://releases.hashicorp.com/vault/$_vault_new"
   if ! curl_retry 900 "$_vault_url/$_vault_zip" -o "$_vault_tmp/$_vault_zip" \
      || ! curl_retry 60 "$_vault_url/vault_${_vault_new}_SHA256SUMS" -o "$_vault_tmp/SHA256SUMS"; then
-    echo "  WARNING: vault $_vault_new download failed"; fail=1
+    echo "  WARNING: vault $_vault_new download failed"; tu_fail "vault"
   elif ! (cd "$_vault_tmp" && grep " $_vault_zip\$" SHA256SUMS | shasum -a 256 -c - >/dev/null 2>&1); then
-    echo "  WARNING: vault $_vault_new failed its SHA256SUMS check — not installed"; fail=1
+    echo "  WARNING: vault $_vault_new failed its SHA256SUMS check — not installed"; tu_fail "vault"
   elif ! unzip -o -q "$_vault_tmp/$_vault_zip" vault -d "$_vault_tmp/x"; then
-    echo "  WARNING: vault $_vault_new did not unpack — not installed"; fail=1
+    echo "  WARNING: vault $_vault_new did not unpack — not installed"; tu_fail "vault"
   else
     if ! /usr/bin/codesign --verify --strict \
          -R='anchor apple generic and certificate leaf[subject.OU] = "D38WU7D763"' \
          "$_vault_tmp/x/vault" 2>/dev/null; then
-      echo "  WARNING: vault $_vault_new is not signed by an Apple-issued HashiCorp (D38WU7D763) certificate — not installed"; fail=1
+      echo "  WARNING: vault $_vault_new is not signed by an Apple-issued HashiCorp (D38WU7D763) certificate — not installed"; tu_fail "vault"
     elif ! "$_vault_tmp/x/vault" version 2>/dev/null | grep -q "^Vault v$_vault_new "; then
-      echo "  WARNING: the downloaded vault does not report v$_vault_new — not installed"; fail=1
+      echo "  WARNING: the downloaded vault does not report v$_vault_new — not installed"; tu_fail "vault"
     else
       # Same-directory rename, so `vault` is never absent or half-written
       # for a consumer that starts mid-update.
@@ -1276,7 +1293,7 @@ else
         echo "  installed vault $_vault_new${_vault_cur:+ (was $_vault_cur)}"
       else
         rm -f "$_vault_bin.new.$$"
-        echo "  WARNING: could not install vault $_vault_new into ~/.local/bin"; fail=1
+        echo "  WARNING: could not install vault $_vault_new into ~/.local/bin"; tu_fail "vault"
       fi
     fi
   fi
@@ -1374,12 +1391,12 @@ echo "==> GitHub release binaries"
 # The exporter's only caller is the Messages backup (personal role).
 if [ "${SC_MESSAGES_BACKUP:-0}" = 1 ]; then
   gh_release_bin imessage-exporter ReagentX/imessage-exporter \
-    imessage-exporter-aarch64-apple-darwin --version || fail=1
+    imessage-exporter-aarch64-apple-darwin --version || tu_fail "imessage-exporter"
 fi
 gh_release_bin kubectl-argo-rollouts argoproj/argo-rollouts \
-  kubectl-argo-rollouts-darwin-arm64 version || fail=1
+  kubectl-argo-rollouts-darwin-arm64 version || tu_fail "kubectl-argo-rollouts"
 # ZU6GR6B2FY: the Developer ID team that signs the 2.1.0 release (read off it).
-gh_release_bin xcodes XcodesOrg/xcodes xcodes.zip version ZU6GR6B2FY || fail=1
+gh_release_bin xcodes XcodesOrg/xcodes xcodes.zip version ZU6GR6B2FY || tu_fail "xcodes"
 
 # ── The two menubar apps, built from their own PUBLIC repos ──────────────────
 # usage-meter and stay-awake left this repo on 2026-09-12 and come back as
@@ -1413,7 +1430,7 @@ build_menubar_app() {
   # rebuild after a bump, which is the whole point. See scripts/lib/src.sh.
   if ! sc_src_workdir "$name" "$src"; then
     echo "  could not materialise a writable copy of $src — skipping"
-    fail=1
+    tu_fail "$name"
     return 1
   fi
   if [ "${SC_SRC_FRESH:-0}" = 1 ]; then
@@ -1466,4 +1483,5 @@ fi
 # Propagate partial failures so activation.nix only stamps a clean run (the
 # offline/rate-limited toolbox case above is deliberately NOT a failure — see
 # the comment there; treating it as one would defeat the 24h stamp entirely).
+tu_failed_line
 exit "$fail"

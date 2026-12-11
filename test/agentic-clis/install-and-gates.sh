@@ -37,6 +37,9 @@ if [ ! -s "$T/download-parallel.sh" ]; then
 fi
 ok "lifted download_parallel out of the real lib/installers.sh"
 
+# The blocks name a failure through tu_fail (2026-12-11); lift the real one.
+sed -n '/^fail_steps=""/,/^# Track a side-project app/p' "$W/scripts/tools-update.sh" > "$T/tufail.sh"
+
 # A harness that supplies exactly what the block needs from its parent script.
 # curl_retry, jq, shasum, tar, file and install are all real except curl_retry,
 # which serves a local manifest and a local tarball.
@@ -58,7 +61,8 @@ run_block() {  # run_block <declared> <manifest-json> [existing agy version]
   printf '%s' "$manifest" > "$T/manifest.json"
   cat > "$T/harness.sh" <<HARNESS
 set -u
-fail=0
+fail=0 fail_steps=""
+. "$T/tufail.sh"
 HOME="$h"
 export PATH="$T/bin:\$PATH"
 aria2c() { return 1; }
@@ -517,7 +521,8 @@ cxrun() {
   printf '%s' "$sums" > "$T/cxsums.txt"
   cat > "$T/cxharness.sh" <<HARNESS
 set -u
-fail=0
+fail=0 fail_steps=""
+. "$T/tufail.sh"
 HOME="$h"
 SC_CODEX_CLI=1
 aria2c() { return 1; }

@@ -1416,8 +1416,31 @@ human_kb() {
 # way to run the replace-and-verify logic at all is a stub expander against a
 # scratch root. Nothing sets them in production.
 XIP_BIN="${XIP_BIN:-/usr/bin/xip}"
+# The expander for an Apple Encrypted Archive (macOS 27.3 has it; see
+# archive_is_aea). Chosen by the file's first bytes below. It takes no output
+# argument; that it writes into the cwd, as xip does, is NOT yet measured on
+# a real archive, and if it writes anywhere else the complete-bundle check
+# after it fails and nothing is installed.
+AEA_BIN="${AEA_BIN:-/usr/bin/archiveutil}"
+# xip(1) refuses an archive Apple did not sign before it writes a byte.
+# Whether `archiveutil extractXcodeAEA` does is not measured, and this runs as
+# root on a file from a cache the user can write. So an .aea is treated as
+# untrusted until proved otherwise, in three steps. It is expanded in a
+# directory of root's own under /private/var/tmp, never under $APPS_ROOT:
+# /Applications is writable by the admin group, so a staging directory there
+# could be swapped for a link before the expand or for another bundle after
+# the check. The expanded tree is given to root and made unwritable by anyone
+# else, because an archive carries an owner and a mode per file and a code
+# signature seals neither. And the bundle must satisfy Xcode's own designated
+# requirement before it is moved into place. A refused archive is remembered
+# by size and mtime, so it is not expanded again at every switch.
+XCODE_REQUIREMENT='identifier "com.apple.dt.Xcode" and anchor apple'
+XCODE_CODESIGN="${XCODE_CODESIGN:-/usr/bin/codesign}"
+XCODE_VERIFY_SECS="${XCODE_VERIFY_SECS:-600}"   # the installed 27C47 passes in 16 s
+XCODE_AEA_STAGE_ROOT="${XCODE_AEA_STAGE_ROOT:-/private/var/tmp}"
 install_xip() {
-  local xip="$1"
+  local xip="$1" expander=("$XIP_BIN" --expand) from_aea=0
+  if archive_is_aea "$xip"; then expander=("$AEA_BIN" extractXcodeAEA); from_aea=1; fi
   echo "  Expanding XIP: $(basename "$xip" .xip)"
 
   case "$(basename "$xip" | tr '[:upper:]' '[:lower:]')" in
@@ -1447,11 +1470,26 @@ install_xip() {
     fi
   fi
 
-  local tmp="$APPS_ROOT/.xcode-expand.$$"
-  rm -rf "$tmp"
-  if ! mkdir -p "$tmp"; then
-    echo "    ERROR: could not create the staging directory $tmp"
-    return 1
+  local tmp aea_fp="" refused="$STATE_DIR/xcode-aea.refused"
+  if [ "$from_aea" = 1 ]; then
+    # A killed run's directory here is ours by owner; nobody else's is touched.
+    find "$XCODE_AEA_STAGE_ROOT" -maxdepth 1 -type d -name 'xcode-expand.*' -user "$(id -u)" -exec rm -rf {} + 2>/dev/null
+    aea_fp="$(/usr/bin/stat -f '%z|%m' "$xip" 2>/dev/null)"
+    if [ -n "$aea_fp" ] && [ "$(cat "$refused" 2>/dev/null)" = "$aea_fp" ]; then
+      echo "    ERROR: this archive already failed the signature check and is not expanded again — delete $xip to fetch a new one"
+      return 1
+    fi
+    if ! tmp="$(mktemp -d "$XCODE_AEA_STAGE_ROOT/xcode-expand.XXXXXX")"; then
+      echo "    ERROR: could not create a staging directory under $XCODE_AEA_STAGE_ROOT"
+      return 1
+    fi
+  else
+    tmp="$APPS_ROOT/.xcode-expand.$$"
+    rm -rf "$tmp"
+    if ! mkdir -p "$tmp"; then
+      echo "    ERROR: could not create the staging directory $tmp"
+      return 1
+    fi
   fi
 
   # xip(1) prints NOTHING until finished, and a ~2 GB Xcode takes many minutes
@@ -1491,14 +1529,14 @@ install_xip() {
 
   # `exit "${PIPESTATUS[0]}"` so the subshell reports XIP's status, not sed's —
   # without it a failed expansion was masked by the always-successful pager.
-  (cd "$tmp" && "$XIP_BIN" --expand "$xip" 2>&1 | sed 's/^/    /'; exit "${PIPESTATUS[0]}") || rc=1
+  (cd "$tmp" && "${expander[@]}" "$xip" 2>&1 | sed 's/^/    /'; exit "${PIPESTATUS[0]}") || rc=1
 
   kill "$progress_pid" 2>/dev/null
   wait "$progress_pid" 2>/dev/null
 
   if [ "$rc" -ne 0 ]; then
     rm -rf "$tmp"
-    echo "    ERROR: failed to expand $xip ($APPS_ROOT unchanged)"
+    echo "    ERROR: failed to expand $xip with ${expander[*]} ($APPS_ROOT unchanged)"
     return 1
   fi
 
@@ -1518,6 +1556,43 @@ install_xip() {
     echo "    ERROR: the expanded bundle is not a complete Xcode (Contents/Info.plist + version.plist missing) — $APPS_ROOT unchanged"
     rm -rf "$tmp"
     return 1
+  fi
+  if [ "$from_aea" = 1 ]; then
+    local sig_out sig_rc=0
+    # The bundle itself must be a directory. codesign follows a link, so an
+    # archive holding one symlink named Xcode.app, pointing at a genuine Xcode
+    # the user owns, would pass every check below and be moved into place as
+    # a link to something the user can edit (measured: verify returns 0).
+    if [ -L "$tmp/Xcode.app" ] || [ ! -d "$tmp/Xcode.app" ]; then
+      echo "    ERROR: the expanded Xcode.app is not a directory of its own — $APPS_ROOT unchanged"
+      rm -rf "$tmp"
+      return 1
+    fi
+    # Owner first, then modes and ACLs: no write bit for anyone else, no
+    # access-control entry an archive may carry per file, and no setuid or
+    # setgid bit at all, since a genuine Xcode file marked setuid in the
+    # archive would otherwise become a setuid-root one here.
+    if ! { { [ "$(id -u)" -ne 0 ] || chown -hR root:wheel "$tmp/Xcode.app"; } \
+           && chmod -R go-w,a-s "$tmp/Xcode.app" && chmod -R -N "$tmp/Xcode.app"; }; then
+      echo "    ERROR: could not take ownership of the expanded bundle — $APPS_ROOT unchanged"
+      rm -rf "$tmp"
+      return 1
+    fi
+    sig_out="$(mktemp -t xcode-verify.XXXXXX)" || { rm -rf "$tmp"; return 1; }
+    echo "    Verifying the expanded bundle is Apple's Xcode (codesign, several minutes)"
+    bounded_capture "$XCODE_VERIFY_SECS" 2 "$sig_out" "$XCODE_CODESIGN" --verify --deep --strict \
+      -R="$XCODE_REQUIREMENT" "$tmp/Xcode.app" || sig_rc=$?
+    if [ "$sig_rc" -ne 0 ]; then
+      if [ "$sig_rc" -eq 124 ]; then echo "    ERROR: the signature check did not finish in ${XCODE_VERIFY_SECS}s — $APPS_ROOT unchanged"
+      else
+        echo "    ERROR: the expanded bundle is not signed as Apple's Xcode — $APPS_ROOT unchanged"
+        [ -z "$aea_fp" ] || printf '%s\n' "$aea_fp" > "$refused" 2>/dev/null || true
+      fi
+      sed 's/^/      /' "$sig_out" 2>/dev/null | tail -5
+      rm -rf "$tmp" "$sig_out"
+      return 1
+    fi
+    rm -f "$sig_out" "$refused"
   fi
   echo "    Installing Xcode.app (replacing any previous one)"
   if ! swap_into_place "$tmp/Xcode.app" "${APPS_ROOT:?}/Xcode.app"; then

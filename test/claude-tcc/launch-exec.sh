@@ -34,6 +34,12 @@ unset XDG_CACHE_HOME
 CACHE="$T/home/.cache/system-config/claude-tcc"
 export CLAUDE_CONFIG_DIR="$T/home/.claude"
 mkdir -p "$CLAUDE_CONFIG_DIR"
+# The fixture bundle is a shell script, and on a Mac that has switched the
+# launcher would start it through the installed disclaim-exec. This suite is
+# about WHICH executable is reached; disclaim.sh holds the helper, so it is
+# kept out here.
+export SC_DISCLAIM_EXEC=""
+unset CLAUDE_TCC_INHERIT
 
 # Each "version" prints which version it is AND the path it was started from,
 # which is the pair the assertions need: the launcher must reach the newest
@@ -224,7 +230,7 @@ has "and the verdict is cached as no, with the signal's code" "$(cat "$(verdict_
 has "a direct caller is told why" "$(claude-tcc path --refresh 2>&1 >/dev/null)" "the bundle did not start (probe: 137)"
 case "$(claude-tcc path --refresh 2>&1 >/dev/null)" in *Killed*) bad "no 'Killed: 9' noise on stderr" ;;
   *) ok "no 'Killed: 9' noise on stderr" ;; esac
-has "status says so too" "$(CLAUDE_TCC_DB="$T/no-tcc.db" claude-tcc status 2>/dev/null | grep 'headless')" "DID NOT START"
+has "status says so too" "$(CLAUDE_TCC_DB="$T/no-tcc.db" claude-tcc status 2>/dev/null | grep 'Claude Code     :')" "DID NOT START"
 n="$(probes 6.0.0)"
 launch -p hello >/dev/null
 is  "a cached no is not probed again within the hour" "$(probes 6.0.0)" "$n"

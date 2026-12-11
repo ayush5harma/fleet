@@ -74,6 +74,7 @@
     finderDefaults = { group = "macos"; probe = offProbe "finderDefaults"; };
     windowShortcuts = { group = "macos"; probe = offProbe "windowShortcuts"; };
     terminalProfile = { group = "macos"; probe = pref "com.apple.Terminal" "Default Window Settings" "Warp Dark"; };
+    terminalTmux = { group = "macos"; probe = offProbe "terminalTmux"; };
     networkTuning = { group = "macos"; probe = daemon "sysctl-net-tuning"; };
     watchIdSudo = { group = "macos"; probe = "grep -q pam_watchid /etc/pam.d/sudo_local";
       caution = "Adds a PAM module built from this repository to sudo's authentication."; };
@@ -164,6 +165,13 @@ in {
   inherit features apps;
   presets = {
     minimal = lib.filter (n: features.${n}.default) names;
+    # terminalTmux stays out of this preset (measured 2026-12-10): a command
+    # typed by hand in a tmux pane answers to the tmux binary for macOS
+    # privacy, not to Terminal, so once every new window is a pane the
+    # adopter's next hand-typed `nix-switch` runs without Terminal's Full Disk
+    # Access (a switch from a pane produced 21 warnings). The bootstrap's
+    # default must not do that unasked; `everything` and an adopter's own
+    # choice still turn it on.
     recommended = lib.filter (n: lib.elem n safe) [
       "claudeCode" "skillPacks" "fleet" "claudeRouter" "devToolchains" "modernCli"
       "nixGc" "macosDefaults" "macosDock" "macosTrackpad" "macosScreenshots"

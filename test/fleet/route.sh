@@ -175,6 +175,33 @@ PY
 )" "(['github'], [{'server': 'atlassian', 'reason': 'no grant'}]) True
 (['github'], []) False
 ([], []) 2"
+# A resume has no prompt: the transcript it will load is passed on as the task
+# (issue #378), and with nothing else to read it is still worth a profile.
+is "profile_mcp passes a resume's transcript on, and profiles on it alone" "$(PYTHONPATH="$REPO/scripts/lib" python3 - <<'PY'
+from fleetlib import router
+seen = []
+def fake(env, argv, timeout, inproc=None):
+    seen.append(argv)
+    return {"mcp": ["safari"]}
+router._json_from = fake
+print(router.profile_mcp(None, None, transcript="/s.jsonl"), seen[0][-3:])
+print(router.profile_mcp("/r", "/t"), "--transcript" in seen[1])
+PY
+)" "(['safari'], []) ['--transcript', '/s.jsonl', '--json']
+(['safari'], []) False"
+# The profile's `open` (a list that must not be enforced as the whole list)
+# reaches every entry of the answer as `mcp_open`, and is absent otherwise.
+cat > "$W/profile.json" <<'JSON'
+{"mcp": ["github"], "open": "the session called servers this registry does not list: connector"}
+JSON
+export FLEET_FAKE_PROFILE="$W/profile.json"
+rt --role think --interactive --repo /some/repo --transcript "$W/small.txt"
+is "an open profile marks the answer and every fallback" "$(f '[.mcp_open] + [.fallbacks[].mcp_open] | unique | length') $(f '.mcp_open')" "1 the session called servers this registry does not list: connector"
+is "and the list is still carried, for a caller that only adds" "$(f '.mcp | join(",")')" "github"
+printf '{"mcp": ["github"], "open": 7}\n' > "$W/profile.json"
+rt --role think --interactive --repo /some/repo --transcript "$W/small.txt"
+is "an open that is not a reason is not passed on" "$(f 'has("mcp_open")')" "false"
+unset FLEET_FAKE_PROFILE
 cat > "$W/profile.json" <<'JSON'
 {"mcp": ["github"], "withheld": [{"server": "atlassian", "reason": "its sign-in grant file is missing"}], "skills": [], "rules": [], "memory": [], "matched": []}
 JSON
@@ -435,6 +462,28 @@ PY
 is "quota order, quota show and profile answered in process equal the commands' own answers, and no fleet process is started" \
   "$inproc" "True True True 0"
 is "a whole route still answers in process" "$(rt --role think --interactive --prefer-tool claude; f '.tool')" "claude"
+
+# -- no generated catalog: the answer is open (the real profile, in process) ----
+# A Mac the flake generated no Claude MCP catalog for (`sc.features.mcpConfigs`
+# off, or not switched yet) has servers the person added with `claude mcp add`;
+# a strict list, even the empty one a prompt that matches nothing gets, would
+# hide them all. So the router marks every entry `mcp_open` there and leaves the
+# list as the profile made it, and a Mac with a catalog is routed as before.
+printf 'rename a variable in this file\n' > "$W/plain-task.txt"
+export FLEET_MCP_CATALOG_DIR="$W/no-catalogs"
+quota on-pace on-pace
+rt --role think --interactive --prefer-tool claude --repo "$W/inproc-repo" --task-file "$W/plain-task.txt"
+is "no catalog, a prompt that matches no server: open, and the list is empty" "$(f '[.mcp, (.mcp_open | type)] | tojson')" '[[],"string"]'
+is "no catalog: every fallback says so too" "$(f '[.fallbacks[].mcp_open | type] | unique | tojson')" '["string"]'
+rt --role think --interactive --prefer-tool claude --repo "$W/inproc-repo" --task-file "$W/inproc-task.txt"
+is "no catalog, a prompt that matches a server: open, the list as the profile made it" "$(f '[.mcp, (.mcp_open | type)] | tojson')" '[["atlassian"],"string"]'
+mkdir -p "$W/catalog/claude"; printf '{"mcpServers":{}}\n' > "$W/catalog/claude/atlassian.json"
+export FLEET_MCP_CATALOG_DIR="$W/catalog"
+rt --role think --interactive --prefer-tool claude --repo "$W/inproc-repo" --task-file "$W/plain-task.txt"
+is "catalog present, a prompt that matches no server: an empty list that is final" "$(f '[.mcp, has("mcp_open")] | tojson')" '[[],false]'
+rt --role think --interactive --prefer-tool claude --repo "$W/inproc-repo" --task-file "$W/inproc-task.txt"
+is "catalog present, a prompt that matches a server: the list, not open" "$(f '[.mcp, has("mcp_open")] | tojson')" '[["atlassian"],false]'
+unset FLEET_MCP_CATALOG_DIR
 
 # shellcheck disable=SC2154  # pass and fail are counted in fixtures/world.sh
 printf '%d passed, %d failed\n' "$pass" "$fail"

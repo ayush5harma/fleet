@@ -23,7 +23,7 @@ export HOME="$W/home"
 unset XDG_CACHE_HOME XDG_STATE_HOME CLAUDE_CONFIG_DIR CLAUDE_SESSION_MODEL CLAUDE_PERSONAL_CONFIG_DIR
 # claude-tcc with no root answers the binary PATH resolves to: the stub.
 export CLAUDE_TCC_ROOT="$W/no-such-claude-root"
-export FX="$W/fx" SC_FLEET_BOUND=1
+export FX="$W/fx" SC_FLEET_BOUND=1 REAL_FLEET="$REPO/scripts/fleet.py"
 # The pause flag is fleet's own file in its state directory, which the
 # launchers test without starting fleet (2026-12-05); $FX/paused is that file.
 export FLEET_STATE_DIR="$FX"
@@ -56,9 +56,24 @@ case "$cmd" in
     for a in "$@"; do
       [ "$prev" = "--account" ] && acct="$a"
       [ "$prev" = "--task-file" ] && cp "$a" "$FX/task.copy" 2>/dev/null
+      [ "$prev" = "--transcript" ] && printf '%s\n' "$a" > "$FX/transcript.arg"
       prev="$a"
     done
     [ -e "$FX/route.sleep" ] && sleep "$(cat "$FX/route.sleep")"
+    # With route.realprofile the MCP half of the answer is the real `fleet
+    # profile`, as the router asks it, so the reasons that command gives for an
+    # open list reach the launcher through the code that produces them.
+    if [ -e "$FX/route.realprofile" ]; then
+      rrepo=""; rtask=""; prev=""
+      for a in "$@"; do
+        [ "$prev" = "--repo" ] && rrepo="$a"
+        [ "$prev" = "--task-file" ] && rtask="$a"
+        prev="$a"
+      done
+      prof="$(python3 "$REAL_FLEET" profile --repo "$rrepo" ${rtask:+--task-file "$rtask"} --json 2>/dev/null)"
+      jq -c --argjson p "${prof:-null}" '.mcp = ($p.mcp // []) | if ($p.open | type) == "string" then .mcp_open = $p.open else . end' "$FX/route.json"
+      exit 0
+    fi
     if [ -n "$acct" ] && [ -e "$FX/route.$acct.json" ]; then
       cat "$FX/route.$acct.json"; exit "$(cat "$FX/route.$acct.rc" 2>/dev/null || echo 0)"
     fi
@@ -70,13 +85,18 @@ case "$cmd" in
     exit "$(cat "$FX/route.rc" 2>/dev/null || echo 0)" ;;
   mcp-config)
     [ -e "$FX/mcp.fail" ] && exit 1
-    servers=""; out=""; prev=""
+    servers=""; out=""; agents=""; prev=""
     for a in "$@"; do
       [ "$prev" = "--servers" ] && servers="$a"
       [ "$prev" = "--out" ] && out="$a"
+      [ "$prev" = "--agents-out" ] && agents="$a"
       prev="$a"
     done
-    printf '{"mcpServers":{"%s":{}}}\n' "$servers" > "$out"
+    [ -n "$out" ] && printf '{"mcpServers":{"%s":{}}}\n' "$servers" > "$out"
+    # cut short after the session file, before the delegates
+    [ -e "$FX/mcp.partial" ] && exit 137
+    # the delegate subagents: a fixture, or none
+    if [ -n "$agents" ]; then cat "$FX/agents.json" 2>/dev/null > "$agents" || printf '{}\n' > "$agents"; fi
     exit 0 ;;
   quota)
     [ -e "$FX/quota.json" ] && cat "$FX/quota.json" || printf '{"accounts":[]}\n'
@@ -92,7 +112,19 @@ case "$cmd" in
   *) exit 0 ;;
 esac
 STUB
-chmod +x "$W/bin/claude" "$W/bin/agent-worktree-lifecycle" "$W/bin/fleet"
+# claude-resume-compact: `pick` answers the transcript a resume will load from
+# a fixture, and logs what it was asked and where.
+cat > "$W/bin/claude-resume-compact" <<'STUB'
+#!/bin/sh
+[ "$1" = pick ] || exit 1
+printf 'pick %s in %s\n' "${2-}" "$PWD" >> "$FX/pick.log"
+# the real script, for the cases that prove the wiring and its folder rule
+[ -e "$FX/pick.real" ] && exec /bin/bash "$(cat "$FX/pick.real")" "$@"
+[ -e "$FX/pick.sleep" ] && sleep "$(cat "$FX/pick.sleep")"
+[ -e "$FX/transcript.path" ] || exit 1
+cat "$FX/transcript.path"
+STUB
+chmod +x "$W/bin/claude" "$W/bin/agent-worktree-lifecycle" "$W/bin/fleet" "$W/bin/claude-resume-compact"
 # The caller's PATH without any directory that holds a real `fleet`. "No
 # fleet" below means the stub moved away; once the flake had installed fleet
 # (first switch, 2026-11-30) the launcher found the real one further down the
@@ -110,13 +142,16 @@ answer() {   # answer <account> <state> <model> <effort> <mcp json or none>
   [ "$5" != none ] && mcp=", \"mcp\": $5"
   printf '{"tool":"claude","account":"%s","state":"%s","model":"%s","effort":"%s","reason":"on its line"%s,"fallbacks":[]}\n' \
     "$1" "$2" "$3" "$4" "$mcp" > "$FX/route.json"
-  rm -f "$FX/route.rc" "$FX/route.sleep" "$FX/paused" "$FX"/route.*.json "$FX/mcp.fail"
+  rm -f "$FX/route.rc" "$FX/route.sleep" "$FX/paused" "$FX"/route.*.json "$FX/mcp.fail" "$FX/mcp.partial"
 }
 reset() { rm -f "$FX"/* 2>/dev/null; rm -rf "$W/home/.cache" "$W/home/.local"; }
+# the transcript the stub picker answers with: a file, because the launcher
+# passes on only a transcript that exists
+transcript_at() { : > "$W/fx/t.jsonl"; printf '%s\n' "$W/fx/t.jsonl" > "$FX/transcript.path"; }
 # run the launcher from the project directory; $LSH picks the bash it runs under.
 LSH=bash
 launch() {
-  rm -f "$FX/claude.rec" "$FX/fleet.log" "$FX/task.copy"
+  rm -f "$FX/claude.rec" "$FX/fleet.log" "$FX/task.copy" "$FX/transcript.arg" "$FX/pick.log"
   ( cd "$W/proj" && "$LSH" "$LAUNCH" "$@" </dev/null >"$W/out" 2>"$W/err" ); RC=$?
 }
 rec() { cat "$FX/claude.rec" 2>/dev/null; }
@@ -214,7 +249,10 @@ launch --login auto -p hello
 has "an empty list means no servers" "$(field ARGV)" "--strict-mcp-config"
 f="$(field ARGV | sed -n 's/.*--mcp-config \([^ ]*\) .*/\1/p')"
 is "the empty session file has no servers" "$(tr -d ' \n' < "$f" 2>/dev/null)" '{"mcpServers":{}}'
-hasnt "and fleet mcp-config is not asked for nothing" "$(flog)" "mcp-config"
+hasnt "and the empty file does not wait on fleet mcp-config" "$(flog)" "--out"
+: > "$FX/mcp.fail"; launch --login auto -p hello
+has "so an empty list is strict even when fleet mcp-config fails" "$(field ARGV)" "--strict-mcp-config -p hello"
+rm -f "$FX/mcp.fail"
 reset; answer personal on-pace sonnet medium none
 launch --login auto -p hello
 hasnt "no mcp key: no --mcp-config" "$(field ARGV)" "--mcp-config"
@@ -233,6 +271,169 @@ answer personal on-pace sonnet medium '[]'
 mkdir -p "$W/home/.cache/system-config/claude-launch-mcp"; : > "$W/home/.cache/system-config/claude-launch-mcp/999999.json"
 launch --login auto -p hello
 [ ! -e "$W/home/.cache/system-config/claude-launch-mcp/999999.json" ] && ok "a dead pid's session file is swept" || bad "a dead pid's session file is swept"
+
+# ---- nothing read is not nothing needed (issue #378) ------------------------
+# The router's list is the answer to a task. A launch with no prompt and no
+# transcript gave it none, so its list, empty or not, is not applied and the
+# session starts with the declared defaults.
+reset; answer personal on-pace sonnet medium '[]'
+launch --login auto
+is "no prompt: the session still starts" "$RC" "0"
+hasnt "no prompt: an empty list is not applied" "$(field ARGV)" "--strict-mcp-config"
+hasnt "no prompt: no session file is built" "$(field ARGV)" "--mcp-config"
+reset; answer personal on-pace sonnet medium '["atlassian"]'
+launch --login auto
+hasnt "no prompt: a list from the repo alone is not applied either" "$(field ARGV)" "--strict-mcp-config"
+hasnt "no prompt: fleet mcp-config is not asked" "$(flog)" "mcp-config"
+
+# ---- a resume: the transcript is the task ----------------------------------
+reset; answer personal on-pace sonnet medium '["safari"]'; transcript_at
+launch --login auto -c
+has "resume -c: the router is given the transcript the resume will load" "$(flog)" "--transcript $W/fx/t.jsonl"
+has "resume -c: it is --continue's pick, looked up in the session's directory" "$(cat "$FX/pick.log")" "pick  in $W/proj"
+has "resume -c: and the list it answers is applied" "$(field ARGV)" "--strict-mcp-config -c"
+has "resume -c: with the servers the transcript calls for" "$(flog)" "--servers safari --out"
+reset; answer personal on-pace sonnet medium '[]'; transcript_at
+launch --login auto -r 0a1b2c3d-0000-4000-8000-000000000001
+has "resume -r <id>: that session's transcript is looked up" "$(cat "$FX/pick.log")" "pick 0a1b2c3d-0000-4000-8000-000000000001 in"
+has "resume -r <id>: a transcript that calls for nothing is a real answer" "$(field ARGV)" "--strict-mcp-config -r"
+mkdir -p "$W/elsewhere"
+launch --login auto -C "$W/elsewhere" -c
+has "resume with -C: the transcript is looked up in that directory" "$(cat "$FX/pick.log")" "in $W/elsewhere"
+launch --login auto --resume
+hasnt "resume, the picker: the session is not known yet, so nothing is looked up" "$(cat "$FX/pick.log" 2>/dev/null)" "pick"
+hasnt "resume, the picker: and no list is applied" "$(field ARGV)" "--strict-mcp-config"
+reset; answer personal on-pace sonnet medium '[]'
+launch --login auto -c
+hasnt "resume with no transcript to be found: no list is applied" "$(field ARGV)" "--strict-mcp-config"
+hasnt "resume with no transcript to be found: the router is not told of one" "$(flog)" "--transcript"
+# A transcript the router could not read, or a session that called a server
+# the registry does not list, comes back marked: enforcing that list would
+# take away what the session had, so it is not enforced.
+reset; answer personal on-pace sonnet medium '["atlassian"]'; transcript_at
+jq -c '.mcp_open = "the session called servers this registry does not list: connector"' "$FX/route.json" > "$FX/route.tmp" && mv "$FX/route.tmp" "$FX/route.json"
+launch --login auto -c
+has "resume the router marks open: it was asked with the transcript" "$(flog)" "--transcript $W/fx/t.jsonl"
+hasnt "resume the router marks open: no list is enforced" "$(field ARGV)" "--strict-mcp-config"
+hasnt "resume the router marks open: and no session file is built" "$(flog)" "mcp-config"
+# A Mac the flake generated no Claude MCP catalog for: the router says open
+# (cmd_profile.open_reason), whatever the prompt, and the launch is a plain one.
+# The servers there are the person's own (`claude mcp add`); a strict list, even
+# the empty one, would hide them, and a delegate cannot carry a server from a
+# catalog that is not there.
+nocat="no generated MCP catalog on this Mac: the servers here are the person's own, which a strict list would hide"
+for list in '[]' '["atlassian"]'; do
+  reset; answer personal on-pace sonnet medium "$list"; printf '%s\n' '{"browser":{"description":"d"}}' > "$FX/agents.json"
+  jq -c --arg r "$nocat" '.mcp_open = $r' "$FX/route.json" > "$FX/route.tmp" && mv "$FX/route.tmp" "$FX/route.json"
+  launch --login auto -p hello
+  hasnt "no catalog, list $list, a prompt: no --mcp-config" "$(field ARGV)" "--mcp-config"
+  hasnt "no catalog, list $list, a prompt: no --strict-mcp-config" "$(field ARGV)" "--strict-mcp-config"
+  hasnt "no catalog, list $list, a prompt: no --agents" "$(field ARGV)" "--agents"
+  hasnt "no catalog, list $list, a prompt: fleet mcp-config is not asked, for the file or the delegates" "$(flog)" "mcp-config"
+  is "no catalog, list $list: no session file" "$(ls "$W/home/.cache/system-config/claude-launch-mcp/"*.json 2>/dev/null | wc -l | tr -d ' ')" "0"
+  is "no catalog, list $list: a plain launch, the router's login and model kept" "$(field ARGV)" "--model sonnet --effort medium -p hello"
+done
+# The same through the real `fleet profile`: the reason is produced by the code
+# that decides it (a fixture catalog folder decides whether this Mac has one).
+export FLEET_CONFIG_DIR="$W/pconf" FLEET_CACHE_DIR="$W/pcache" FLEET_PATHS_ENV="$W/paths.env" FLEET_HIVE_DIR="" FLEET_FAKE_MEMORY_INDEX="$W/none.json" FLEET_HOST=testhost
+mkdir -p "$W/pconf" "$W/pcache" "$W/pcat/claude"
+cat > "$W/pconf/mcp-registry.json" <<'JSON'
+{"policy": {"approval": "approve"}, "servers": [
+ {"id": "docs", "kind": "stdio", "command": "x", "purpose": "docs",
+  "signals": {"keywords": ["wiki"], "patterns": [], "repos": []}}]}
+JSON
+printf '{"mcpServers":{}}\n' > "$W/pcat/claude/docs.json"
+for prompt in "rename a variable" "read the wiki"; do
+  reset; answer personal on-pace sonnet medium none; : > "$FX/route.realprofile"
+  printf '%s\n' '{"browser":{"description":"d"}}' > "$FX/agents.json"
+  FLEET_MCP_CATALOG_DIR="$W/no-catalogs" launch --login auto "$prompt"
+  hasnt "real profile, no catalog, '$prompt': no --mcp-config" "$(field ARGV)" "--mcp-config"
+  hasnt "real profile, no catalog, '$prompt': no --strict-mcp-config" "$(field ARGV)" "--strict-mcp-config"
+  hasnt "real profile, no catalog, '$prompt': no --agents" "$(field ARGV)" "--agents"
+  hasnt "real profile, no catalog, '$prompt': fleet mcp-config is not asked" "$(flog)" "mcp-config"
+done
+reset; answer personal on-pace sonnet medium none; : > "$FX/route.realprofile"; printf '%s\n' '{"browser":{"description":"d"}}' > "$FX/agents.json"
+FLEET_MCP_CATALOG_DIR="$W/pcat" launch --login auto "rename a variable"
+has "real profile, a catalog: an empty list is still the strict empty file" "$(field ARGV)" "--mcp-config $W/home/.cache/system-config/claude-launch-mcp/"
+has "real profile, a catalog: with the strict flag" "$(field ARGV)" "--strict-mcp-config"
+has "real profile, a catalog: and the delegates" "$(field ARGV)" "--agents"
+reset; answer personal on-pace sonnet medium none; : > "$FX/route.realprofile"
+FLEET_MCP_CATALOG_DIR="$W/pcat" launch --login auto "read the wiki"
+has "real profile, a catalog, a prompt that matches: the list is built" "$(flog)" "mcp-config --client claude --servers docs --out"
+unset FLEET_CONFIG_DIR FLEET_CACHE_DIR FLEET_PATHS_ENV FLEET_HIVE_DIR FLEET_FAKE_MEMORY_INDEX FLEET_HOST
+# The other spellings of a resume.
+reset; answer personal on-pace sonnet medium '["safari"]'; transcript_at
+launch --login auto --resume=0a1b2c3d-0000-4000-8000-000000000002
+has "resume --resume=<id>: that session is looked up" "$(cat "$FX/pick.log")" "pick 0a1b2c3d-0000-4000-8000-000000000002 in"
+has "resume --resume=<id>: and its list applied" "$(field ARGV)" "--strict-mcp-config --resume=0a1b2c3d"
+launch --login auto -r my-session
+has "resume -r <name>: the name is what is looked up" "$(cat "$FX/pick.log")" "pick my-session in"
+# The lookup is bounded like every fleet call: by name it greps every
+# transcript of the directory. Cut short, the router is given no transcript.
+reset; answer personal on-pace sonnet medium '[]'; transcript_at; printf '3\n' > "$FX/pick.sleep"
+launch --login auto -r my-session
+is "a lookup past its bound: the session still starts" "$RC" "0"
+hasnt "a lookup past its bound: the router is told of no transcript" "$(flog)" "--transcript"
+hasnt "a lookup past its bound: so no list is enforced" "$(field ARGV)" "--strict-mcp-config"
+# The real picker, in a directory whose name has an underscore, a dot and a
+# space: Claude Code keeps its transcripts under the name with each turned
+# into a hyphen.
+reset; answer personal on-pace sonnet medium '["safari"]'; printf '%s\n' "$REPO/scripts/claude-resume-compact.sh" > "$FX/pick.real"
+odd="$W/odd_dir v1.2"; mkdir -p "$odd"
+okey="$W/home/.claude/projects/$(printf '%s' "$odd" | sed 's#[^A-Za-z0-9]#-#g')"; mkdir -p "$okey"
+printf '{}\n' > "$okey/0a1b2c3d-0000-4000-8000-000000000003.jsonl"
+# both logins keep their transcripts in one folder (the personal one's is a
+# link), which is what lets a resume that keeps the personal login find it
+mkdir -p "$W/home/.claude-personal"; ln -sfn "$W/home/.claude/projects" "$W/home/.claude-personal/projects"
+launch --login auto -C "$odd" -c
+has "the real picker: -c finds the transcript of a directory with _ . and a space" "$(flog)" "--transcript $okey/0a1b2c3d-0000-4000-8000-000000000003.jsonl"
+launch --login auto -C "$odd" -r 0a1b2c3d-0000-4000-8000-000000000003
+has "the real picker: -r <id> finds it too, on the login the directory kept" "$(flog)" "/projects/${okey##*/}/0a1b2c3d-0000-4000-8000-000000000003.jsonl"
+launch --login auto -C "$odd" -r 0a1b2c3d-0000-4000-8000-00000000dead
+hasnt "the real picker: a session that does not exist is no transcript" "$(flog)" "--transcript"
+rm -f "$FX/pick.real"
+reset; answer personal on-pace sonnet medium '[]'; transcript_at
+launch --login auto -c "and now the tickets"
+has "resume with a prompt: the router reads both" "$(flog)" "--task-file"
+has "resume with a prompt: the transcript too" "$(flog)" "--transcript $W/fx/t.jsonl"
+
+# ---- the delegates: a server left out is still one subagent away -----------
+reset; answer personal on-pace sonnet medium '["atlassian"]'; printf '%s\n' '{"browser":{"description":"d"}}' > "$FX/agents.json"
+launch --login auto -p hello
+has "the delegates are asked for with the session file, in one call" "$(flog)" "--servers atlassian --out $W/home/.cache/system-config/claude-launch-mcp/"
+has "and for the servers left out" "$(flog)" "--agents-out"
+has "they reach claude as --agents, ahead of the strict file" "$(field ARGV)" '--agents {"browser":{"description":"d"}} --mcp-config'
+has "and the strict flag still precedes the prompt" "$(field ARGV)" "--strict-mcp-config -p hello"
+reset; answer personal on-pace sonnet medium '[]'; printf '%s\n' '{"browser":{"description":"d"}}' > "$FX/agents.json"
+launch --login auto -p hello
+has "an empty list: the delegates are all there is" "$(field ARGV)" '--agents {"browser":{"description":"d"}} --mcp-config'
+has "an empty list: asked for nothing but them" "$(flog)" "mcp-config --client claude --servers  --agents-out"
+reset; answer personal on-pace sonnet medium '["atlassian"]'
+launch --login auto -p hello
+hasnt "no server declares an agent: no --agents" "$(field ARGV)" "--agents"
+reset; answer personal on-pace sonnet medium '["atlassian"]'; printf 'not json\n' > "$FX/agents.json"
+launch --login auto -p hello
+hasnt "a delegates file that is not an object is not passed on" "$(field ARGV)" "--agents"
+has "and the session still starts strict" "$(field ARGV)" "--strict-mcp-config -p hello"
+reset; answer personal on-pace sonnet medium '["atlassian"]'; printf '%s\n' '{"browser":{"description":"d"}}' > "$FX/agents.json"
+launch --login auto --agents '{"mine":{"description":"m","prompt":"p"}}' -p hello
+is "the caller's own --agents: only theirs" "$(field ARGV | grep -o -- '--agents' | wc -l | tr -d ' ')" "1"
+hasnt "and the delegates are not asked for" "$(flog)" "--agents-out"
+has "while the session file is still built" "$(field ARGV)" "--strict-mcp-config --agents"
+reset; answer personal on-pace sonnet medium '["atlassian"]'; printf '%s\n' '{"browser":{"description":"d"}}' > "$FX/agents.json"
+launch --login auto --agents='{"mine":{"description":"m","prompt":"p"}}' -p hello
+hasnt "the caller's own --agents=VALUE: the delegates are not asked for either" "$(flog)" "--agents-out"
+has "and theirs is passed through as written" "$(field ARGV)" '--agents={"mine":{"description":"m","prompt":"p"}} -p hello'
+reset; answer personal on-pace sonnet medium none; printf '%s\n' '{"browser":{"description":"d"}}' > "$FX/agents.json"
+launch --login auto -p hello
+hasnt "no list applied: no delegates either, the session has every server" "$(field ARGV)" "--agents"
+# The session file is written before the delegates are worked out, so a call
+# cut short between the two costs the delegates and nothing else.
+reset; answer personal on-pace sonnet medium '["atlassian"]'; printf '%s\n' '{"browser":{"description":"d"}}' > "$FX/agents.json"; : > "$FX/mcp.partial"
+launch --login auto -p hello
+has "a call cut short after the session file: the list is still enforced" "$(field ARGV)" "--strict-mcp-config -p hello"
+hasnt "a call cut short after the session file: without delegates" "$(field ARGV)" "--agents"
+rm -f "$FX/mcp.partial"
 
 # ---- fail open, four ways --------------------------------------------------
 reset; answer personal on-pace sonnet medium '["atlassian"]'
@@ -438,12 +639,15 @@ launch --login auto --dry-run -p hello
 has "dry run says the variable is unset for extended" "$(cat "$W/out")" "extended login (CLAUDE_CONFIG_DIR unset)"
 
 # The naming path needs a tty. The router's flags must sit between the name and
-# the /color message, and the strict flag must still precede the last word.
+# the /color message. A launch that is named has no prompt, so it carries no
+# strict file (issue #378); where one is carried, the strict flag follows it
+# (the strict MCP file group above).
 reset; answer extended on-pace sonnet medium '["atlassian"]'
 rm -f "$FX/claude.rec" "$FX/fleet.log"
 ( cd "$W/proj" && /usr/bin/python3 "$REPO/test/claude-tcc/ptyrun.py" "$LSH" "$LAUNCH" --login auto >/dev/null 2>&1 )
 is "on a tty: the session is named, then the router's flags" "$(field ARGV | cut -d' ' -f1-4)" "-n proj --model sonnet"
-has "on a tty: the strict file precedes the /color message" "$(field ARGV)" "--strict-mcp-config /color "
+has "on a tty: the /color message follows the router's flags" "$(field ARGV)" "--effort medium /color "
+hasnt "on a tty with no prompt: the router read nothing, so its list is not applied" "$(field ARGV)" "--strict-mcp-config"
 is "on a tty: extended still unsets the variable" "$(field CFG)" "UNSET"
 done
 

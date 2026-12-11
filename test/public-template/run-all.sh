@@ -160,5 +160,101 @@ is "hosts/my-mac/app-sources.json is the host's manifest" "$(mf hosts/my-mac/app
 apps="$("${NIX[@]}" eval --json --override-input fleet "path:$X" "path:$S6#apps.aarch64-darwin" --apply builtins.attrNames 2>"$T/err")" || lasterr "$T/err"
 case "$apps" in *'"darwin-rebuild"'*'"init"'*) ok "the starter re-exports fleet's darwin-rebuild and init" ;; *) bad "the starter's apps: $apps" ;; esac
 
+echo "================ 7. adopting single toggles: the terminal and tmux combinations (2026-12-11)"
+# What a stranger meets who turns on one piece alone. Each variant is the
+# starter's host with only the listed toggles set (a role of their own turns
+# nothing on), evaluated once for everything this section reads: failed
+# assertions, the warnings, the files home-manager writes and the zsh init.
+# Every eval is bounded; with no perl to bound it the section is skipped.
+combo() {  # combo NAME 'sc.features.x = true; ...': prints the result JSON
+  local d="$T/combo-$1"
+  cp -R "$W/template/starter" "$d"; chmod -R u+w "$d"
+  cat > "$d/hosts/my-mac/default.nix" <<NIX
+{ inputs, ... }: {
+  imports = [ inputs.self.darwinModules.default ];
+  sc.features = { $2 };
+}
+NIX
+  perl -e 'alarm shift; exec @ARGV' 600 "${NIX[@]}" eval --json --override-input fleet "path:$X" \
+    "path:$d#darwinConfigurations.my-mac" --apply 'sys: let
+      c = sys.config;
+      files = c.home-manager.users.you.home.file;
+    in {
+      failed = builtins.length (builtins.filter (a: !a.assertion) c.assertions);
+      warnings = c.warnings;
+      tmuxConf = files ? ".config/tmux/tmux.conf";
+      tmuxText = if files ? ".config/tmux/tmux.conf" then files.".config/tmux/tmux.conf".text else "";
+      zsh = c.home-manager.users.you.programs.zsh.initContent;
+    }' 2>"$T/err" || lasterr "$T/err"
+}
+j() { printf '%s' "$1" | jq -r "$2" 2>/dev/null; }
+if ! command -v perl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
+  printf '  SKIP  perl or jq is not available: the toggle combinations were not evaluated\n'
+else
+  # a. the hook without the flake's Terminal profile
+  a="$(combo a 'terminalTmux = true; terminalProfile = false; remoteShell = false; claudeCode = false;')"
+  is "tmux hook, no profile: 0 failed assertions" "$(j "$a" .failed)" "0"
+  is "tmux hook, no profile: one warning" "$(j "$a" '.warnings | length')" "1"
+  case "$(j "$a" '.warnings[0]')" in
+    *terminalProfile*"Use Option as Meta key"*) ok "... it names both ways out (terminalProfile, the profile's own setting)" ;;
+    *) bad "... it names both ways out: $(j "$a" '.warnings[0]')" ;;
+  esac
+  is "tmux hook, no profile: tmux.conf is deployed" "$(j "$a" .tmuxConf)" "true"
+  case "$(j "$a" .tmuxText)" in *"split-window -h"*) ok "... with the Option-key bindings in it" ;; *) bad "... with the Option-key bindings in it" ;; esac
+  is "tmux hook, no profile: the hook is the last line of the zsh init" \
+    "$(j "$a" .zsh | grep -v '^[[:space:]]*$' | tail -1)" "unfunction _sc_terminal_tmux 2>/dev/null"
+
+  # b. neither tmux user: the adopter's own tmux.conf is left alone
+  b="$(combo b 'terminalTmux = false; remoteShell = false;')"
+  is "no tmux toggle: 0 failed assertions" "$(j "$b" .failed)" "0"
+  is "no tmux toggle: no tmux.conf is deployed" "$(j "$b" .tmuxConf)" "false"
+  case "$(j "$b" .zsh)" in *_sc_terminal_tmux*) bad "no tmux toggle: the zsh init has the hook" ;; *) ok "no tmux toggle: the zsh init has no hook" ;; esac
+  is "no tmux toggle: no warning" "$(j "$b" '.warnings | length')" "0"
+
+  # c. the hook alone, with the profile: the quiet, complete pairing
+  c="$(combo c 'terminalTmux = true; terminalProfile = true; remoteShell = false; claudeCode = false;')"
+  is "tmux hook + profile, no remote shell, no Claude Code: 0 failed assertions" "$(j "$c" .failed)" "0"
+  is "... no warning" "$(j "$c" '.warnings | length')" "0"
+  is "... tmux.conf is deployed" "$(j "$c" .tmuxConf)" "true"
+
+  # d. the phone route alone still gets the config its login agent relies on
+  d="$(combo d 'terminalTmux = false; remoteShell = true;')"
+  is "remote shell alone: 0 failed assertions" "$(j "$d" .failed)" "0"
+  is "remote shell alone: tmux.conf is deployed (exit-empty off keeps the server up)" "$(j "$d" .tmuxConf)" "true"
+  case "$(j "$d" .tmuxText)" in *"exit-empty off"*) ok "... with exit-empty off in it" ;; *) bad "... with exit-empty off in it" ;; esac
+fi
+
+echo "================ 8. the packages slice without this flake's overlay (2026-12-11)"
+# `packages` names keychain-put and disclaim-exec, which only the overlay
+# provides; a flake that takes the slice into its own pkgs must still evaluate,
+# and with the overlay both helpers are in the list.
+pk='{ root, overlay }: let
+  system = "aarch64-darwin";
+  stock = (builtins.getFlake ("path:" + toString root)).inputs.nixpkgs.legacyPackages.${system};
+  withOverlay = stock.extend overlay;
+  ev = pkgs: (stock.lib.evalModules { modules = [
+    (root + "/hosts/common/sc.nix") (root + "/hosts/common/packages.nix")
+    ({ lib, ... }: {
+      options.assertions = lib.mkOption { type = lib.types.listOf lib.types.raw; default = [ ]; };
+      options.warnings = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
+      options.environment.systemPackages = lib.mkOption { type = lib.types.listOf lib.types.package; default = [ ]; };
+      config._module.args.pkgs = pkgs;
+    }) ]; }).config.environment.systemPackages;
+  names = ps: map (p: p.pname or "") ps;
+in {
+  stock = builtins.elem "tmux" (names (ev stock));
+  stockHasHelpers = builtins.any (n: n == "disclaim-exec" || n == "keychain-put") (names (ev stock));
+  overlaid = builtins.filter (n: n == "disclaim-exec" || n == "keychain-put") (names (ev withOverlay));
+}'
+if ! command -v perl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
+  printf '  SKIP  perl or jq is not available: the packages slice was not evaluated\n'
+else
+  r="$(perl -e 'alarm shift; exec @ARGV' 300 "${NIX[@]}" eval --impure --json --expr \
+    "($pk) { root = $X; overlay = import $X/overlays/default.nix { labelPrefix = \"example\"; }; }" 2>"$T/err")" || lasterr "$T/err"
+  is "the packages slice evaluates on a pkgs without the overlay" "$(j "$r" .stock)" "true"
+  is "... and then lists neither helper" "$(j "$r" .stockHasHelpers)" "false"
+  is "with the overlay both helpers are installed" "$(j "$r" '.overlaid | sort | join(",")')" "disclaim-exec,keychain-put"
+fi
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

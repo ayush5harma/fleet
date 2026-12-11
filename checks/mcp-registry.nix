@@ -28,6 +28,13 @@
 #   - `headless` (a boolean, false when absent) says the server may be attached
 #     to a delegated run with nobody present; a task's own words never decide
 #     that, so it must be a boolean and not a string that merely looks true;
+#   - `links` (a boolean) marks the server that reads web pages as the owner:
+#     any link in a task that no server's own pattern claims attaches it
+#     (issue #378). A string that merely looks true would never fire;
+#   - `agent` (`name`, `description`, `prompt`, optionally `tools` and `model`)
+#     is the subagent that carries the server into a session started without
+#     it, as `fleet mcp-config --agents-out` writes it for `claude --agents`.
+#     The name is the subagent's, so it is a label and unique on each host;
 #   - `single_sign_in` (a boolean) is only meaningful on a remote server whose
 #     `url` the generator turns into the shared mcp-remote stdio entry;
 #   - `deny_tools` (a list of non-empty tool names) is the tools the Claude
@@ -102,6 +109,24 @@ let
         ++ lib.optional (sig.keywords ++ sig.patterns ++ sig.repos == [ ])
           "`signals` is empty, so `fleet profile` could never choose this server");
 
+  agentKeys = [ "name" "description" "prompt" "tools" "model" ];
+  agentProblems = s: let
+    a = s.agent;
+    stray = lib.filter (k: !(lib.elem k agentKeys)) (lib.attrNames a);
+  in
+    if !(s ? agent) then [ ]
+    else if !(builtins.isAttrs a) then [ "`agent` must be an object with `name`, `description` and `prompt`" ]
+    else
+      lib.optional (!(isLabel (a.name or null)))
+        "`agent.name` must be a label (lowercase letters, digits and hyphens, starting with a letter): it names the subagent"
+      ++ lib.optional (!(isNonEmptyString (a.description or null) && isNonEmptyString (a.prompt or null)))
+        "`agent.description` and `agent.prompt` must be non-empty strings"
+      ++ lib.optional (a ? tools && !(isStringList a.tools && lib.all isNonEmptyString a.tools))
+        "`agent.tools` must be a list of non-empty strings (built-in tool names; the server's own tools are always added)"
+      ++ lib.optional (a ? model && !(isNonEmptyString a.model))
+        "`agent.model` must be a non-empty string"
+      ++ lib.optional (stray != [ ]) "`agent` has unknown keys: ${lib.concatStringsSep ", " stray}";
+
   launchProblems = s: let kind = s.kind or null; in
     lib.optional (s ? token)
       "`token` must not be in the registry: name a `secret_profile`, which scripts/mcp-secret-launcher.sh resolves when the server starts"
@@ -111,6 +136,9 @@ let
       "kind \"bearer\" needs a `proxy` with a string `command` and a list `args` (the launcher entry every client gets)"
     ++ lib.optional (s ? headless && !(builtins.isBool s.headless))
       "`headless` must be a boolean"
+    ++ lib.optional (s ? links && !(builtins.isBool s.links))
+      "`links` must be a boolean"
+    ++ agentProblems s
     ++ lib.optional (s ? deny_tools && !(isStringList s.deny_tools && lib.all isNonEmptyString s.deny_tools))
       "`deny_tools` must be a list of non-empty strings (tool names, without the mcp__server__ prefix)"
     ++ lib.optional (s ? allow_tools && !(isStringList s.allow_tools && lib.all isNonEmptyString s.allow_tools))
@@ -164,6 +192,7 @@ let
       "on ${host}, duplicate ${label}: ${lib.concatStringsSep ", " (dupes xs)}";
   in
     report "ids" (map (s: s.id) visible)
+    ++ report "agent names" (lib.concatMap (s: lib.optional (builtins.isString (s.agent.name or null)) s.agent.name) visible)
     ++ lib.concatMap (c: report "${c} names" (map (nameIn c) visible)) clients;
 in
   if !(builtins.isAttrs registry) then topProblems

@@ -82,6 +82,15 @@ for p in ("minimal", "recommended"):
     risky = sorted(m for m in P[p] if "caution" in F.get(m, {}))
     check(f"preset {p} carries no caution feature", not risky, risky)
 
+# terminalTmux is not in the default preset (2026-12-11): once every Terminal
+# window is a tmux pane, a hand-typed `nix-switch` answers to tmux and runs
+# without Terminal's Full Disk Access (21 warnings measured on 2026-12-10).
+check("everything carries terminalTmux", "terminalTmux" in P["everything"])
+check("recommended does not carry terminalTmux", "terminalTmux" not in P["recommended"])
+check("recommended still carries terminalProfile", "terminalProfile" in P["recommended"])
+check("terminalTmux does not require terminalProfile (an adopter may use their own profile)",
+      "terminalProfile" not in F.get("terminalTmux", {}).get("requires", []))
+
 stems = {k.split("/")[-1].split(".")[0] for k in keys if k.startswith("common/")}
 check("every shared app is in the catalogue", stems <= set(A), sorted(stems - set(A)))
 for n, a in sorted(A.items()):

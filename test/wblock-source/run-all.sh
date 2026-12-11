@@ -19,6 +19,13 @@
 #   4. (review round 1 of #218) the next run reports a background install
 #      once, `pending` names a failed build until one works, and a build
 #      killed mid-install leaves no staging copy (a moved-aside app goes back).
+#   5. (2026-12-11) wBlock 4.0.0 needs upstream's Rust engine built first
+#      (Packages/wblock-engine/scripts/build-xcframework.sh, which needs
+#      rustup) or xcodebuild stops at "local binary target 'WBE' ... does not
+#      contain a binary artifact"; a source tree without that script is built
+#      as before, a missing rustup is one WARNING line and no doomed build, and
+#      the failure memo's own line starts with WARNING: so the switch's summary
+#      keeps it.
 # The last section runs the suite against a MUTANT whose detached build writes
 # to the caller's stdout; the suite must fail it (WBLOCK_NO_MUTANTS=1 skips
 # that section, and the mutant run sets it).
@@ -31,6 +38,8 @@ ok()  { PASS=$((PASS+1)); printf '  PASS  %s\n' "$1"; }
 bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$2')"; fi; }
 has() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 (no '$3' in: $2)" ;; esac; }
+# starts <label> <output> <prefix>: some LINE begins with the prefix (column 0).
+starts() { if printf '%s\n' "$2" | grep -q "^$3"; then ok "$1"; else bad "$1 (no line starting '$3' in: $2)"; fi; }
 
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 BIN="$T/bin"; mkdir -p "$BIN"
@@ -127,6 +136,8 @@ out="$(run)"; rc=$?
 is   "still exits 1 (the failure is still reported)" "$rc" "1"
 is   "after two in a row, no third compile"   "$(builds)" "2"
 has  "and says why"                           "$out" "not rebuilding until one of them changes"
+starts "the memo line starts with WARNING: (the summary keeps it)" "$out" "WARNING: wBlock 3.2.0 failed to build twice"
+has  "and says how to retry now"              "$out" "to retry now: rm"
 
 echo "== 3. a new Xcode retries it =="
 echo 27.1 >"$T/xcode"
@@ -247,6 +258,98 @@ rm -f "$T/build.fail" "$T/build.slow" "$T/state/failed"
 run >/dev/null
 out="$(pend)"
 case "$out" in *"wBlock 3.2.0 source build failed"*) bad "a working build still leaves the pending item" ;; *) ok "a working build clears the pending item" ;; esac
+
+echo "== 10. upstream's Rust engine is built first, with rustup, when the tree has one =="
+# A second source archive whose tree carries the engine script. The stub
+# engine records its slice selection and PATH, fails while engine.fail exists,
+# and writes the xcframework's Info.plist; the engine tree's build-dmg.sh
+# records whether the xcframework was there when it started.
+ENG="$T/srcroot-engine"; mkdir -p "$ENG"; cp -R "$T/srcroot/wBlock-$COMMIT" "$ENG/"
+mkdir -p "$ENG/wBlock-$COMMIT/Packages/wblock-engine/scripts"
+cat >"$ENG/wBlock-$COMMIT/Packages/wblock-engine/scripts/build-xcframework.sh" <<STUB
+#!/usr/bin/env bash
+echo "slices=\${WBE_SLICES:-} path=\${PATH%%:*}" >>"$T/engine.calls"
+[ -e "$T/engine.fail" ] && exit 1
+root="\$(cd "\$(dirname "\$0")/.." && pwd)"
+mkdir -p "\$root/build/WBE.xcframework" && touch "\$root/build/WBE.xcframework/Info.plist"
+STUB
+chmod +x "$ENG/wBlock-$COMMIT/Packages/wblock-engine/scripts/build-xcframework.sh"
+dmg="$ENG/wBlock-$COMMIT/scripts/build-dmg.sh"
+{ sed -n 1,2p "$dmg"
+  cat <<STUB
+if [ -f "\$(dirname "\$0")/../Packages/wblock-engine/build/WBE.xcframework/Info.plist" ]; then echo present; else echo absent; fi >>"$T/engine.seen"
+STUB
+  sed -n '3,$p' "$dmg"; } >"$dmg.new" && mv "$dmg.new" "$dmg" && chmod +x "$dmg"
+tar -czf "$T/source-engine.tar.gz" -C "$ENG" "wBlock-$COMMIT"
+cp "$T/source.tar.gz" "$T/source-plain.tar.gz"
+cat >"$BIN/rustup" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+chmod +x "$BIN/rustup"
+engines() { [ -f "$T/engine.calls" ] && wc -l <"$T/engine.calls" | tr -d ' ' || echo 0; }
+fresh() { rm -rf "${T:?}/state" "$T/apps/wBlock.app"; rm -f "$T/build.fail" "$T/build.slow" "$T/build.hang" "$T/engine.fail"; }
+
+fresh; cp "$T/source-engine.tar.gz" "$T/source.tar.gz"; : >"$T/engine.seen"
+n0="$(builds)"; e0="$(engines)"
+out="$(WBLOCK_RUSTUP="$BIN/rustup" run)"; rc=$?
+is   "with rustup the build succeeds"           "$rc" "0"
+is   "the engine was built once"                "$(engines)" "$((e0 + 1))"
+has  "for the macOS slice only"                 "$(tail -1 "$T/engine.calls")" "slices=macos"
+has  "with rustup's own directory first on PATH" "$(tail -1 "$T/engine.calls")" "path=$BIN"
+is   "then the app was built"                   "$(builds)" "$((n0 + 1))"
+is   "after the engine, not before"             "$(cat "$T/engine.seen")" "present"
+has  "the app is installed"                     "$out" "installed wBlock 3.2.0"
+
+fresh; : >"$T/engine.seen"; n0="$(builds)"; e0="$(engines)"
+out="$(WBLOCK_RUSTUP="" run)"; rc=$?
+is   "no rustup: exit 1"                        "$rc" "1"
+starts "one WARNING line names rustup"          "$out" "WARNING: wBlock 3.2.0 needs rustup"
+has  "and the toggle that fixes it"             "$out" "sc.features.wblock"
+case "$out" in *"| sh"*|*"sh.rustup.rs"*) bad "the WARNING tells the owner to pipe an installer into a shell";; *) ok "and no pipe-to-shell remedy";; esac
+is   "no engine build was started"              "$(engines)" "$e0"
+is   "and no app build either"                  "$(builds)" "$n0"
+if [ ! -e "$T/state/failed" ]; then ok "a missing rustup is not memoised (installing it is the fix)"; else bad "a missing rustup was memoised"; fi
+
+# The flake's own rustup (SC_RUSTUP in paths.env) is the last place looked, so
+# this case needs a PATH and a HOME with no rustup of their own; a Mac whose
+# owner installed one skips it.
+mkdir -p "$T/flake-rustup" "$T/emptyhome"; mv "$BIN/rustup" "$T/flake-rustup/rustup"
+printf "SC_RUSTUP='%s'\n" "$T/flake-rustup/rustup" >"$T/paths.env"
+if PATH="$BIN:$PATH" command -v rustup >/dev/null 2>&1; then
+  echo "  SKIP  a rustup is on this Mac's PATH: the paths.env fallback cannot be reached here"
+else
+  fresh; : >"$T/engine.seen"; e0="$(engines)"
+  out="$(HOME="$T/emptyhome" SC_PATHS_ENV="$T/paths.env" run)"; rc=$?
+  is   "the flake's rustup (paths.env) is used when the owner has none" "$rc" "0"
+  is   "the engine was built with it"             "$(engines)" "$((e0 + 1))"
+  has  "its directory first on PATH"              "$(tail -1 "$T/engine.calls")" "path=$T/flake-rustup"
+  fresh; e0="$(engines)"
+  out="$(HOME="$T/emptyhome" SC_PATHS_ENV="$T/no-such-paths.env" run)"; rc=$?
+  is   "no paths.env and no rustup: exit 1"       "$rc" "1"
+  starts "with the WARNING"                       "$out" "WARNING: wBlock 3.2.0 needs rustup"
+  is   "and no engine build"                      "$(engines)" "$e0"
+fi
+mv "$T/flake-rustup/rustup" "$BIN/rustup"
+
+fresh; touch "$T/engine.fail"; n0="$(builds)"; e0="$(engines)"
+out="$(WBLOCK_RUSTUP="$BIN/rustup" run)"; rc=$?
+is   "a failing engine build exits 1"           "$rc" "1"
+is   "it ran"                                   "$(engines)" "$((e0 + 1))"
+is   "the app build never started"              "$(builds)" "$n0"
+has  "the engine failure is named"              "$out" "the Rust engine build failed"
+is   "and memoised as a failure (count 1)"      "$(sed -n 3p "$T/state/failed" 2>/dev/null)" "1"
+rm -f "$T/engine.fail"
+
+fresh; cp "$T/source-plain.tar.gz" "$T/source.tar.gz"; n0="$(builds)"; e0="$(engines)"
+out="$(WBLOCK_RUSTUP="" run)"; rc=$?
+is   "a tree without the engine script builds as before, rustup or not" "$rc" "0"
+is   "no engine build"                          "$(engines)" "$e0"
+is   "the app built"                            "$(builds)" "$((n0 + 1))"
+saysnt() { case "$2" in *"$3"*) bad "$1 ('$3' in: $2)" ;; *) ok "$1" ;; esac; }
+saysnt "and it says nothing of rustup"          "$out" "rustup"
+cp "$T/source-plain.tar.gz" "$T/source.tar.gz"
+fresh; run >/dev/null
 
 # --- mutant: the suite must catch a build that keeps the caller's pipe -------
 if [ -z "${WBLOCK_NO_MUTANTS:-}" ]; then

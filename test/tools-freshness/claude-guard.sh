@@ -29,6 +29,9 @@ sed -n '/^# ── Claude Code ──/,/^unset claude_channel/p' "$W/scripts/too
 # after the TCC step below the lifted range: close it, and the stubs below
 # say the feature is on.
 grep -q '^if sc_feature_off claudeCode' "$T/block.sh" && echo 'fi' >>"$T/block.sh"
+# The failure marker the block calls (tu_fail, which names the step), lifted
+# from the same script.
+sed -n '/^fail_steps=""/,/^# Track a side-project app/p' "$W/scripts/tools-update.sh" >"$T/tufail.sh"
 if grep -q 'claude_install_verified "\$claude_want"' "$T/block.sh"; then
   ok "lifted the Claude Code block out of the real tools-update.sh ($(wc -l <"$T/block.sh" | tr -d ' ') lines)"
 else
@@ -69,7 +72,9 @@ drive() {
   echo "${4:-0}" >"$T/codesign.rc"; : >"$T/codesign.calls"; : >"$T/urls"; : >"$T/ran"
   (
     export HOME="$T/home" CLAUDE_CODESIGN="$T/codesign"
-    fail=0
+    fail=0 fail_steps=""
+    # shellcheck disable=SC1091
+    . "$T/tufail.sh"
     curl() { for a in "$@"; do case "$a" in https://*) echo "URL=$a" >>"$T/urls" ;; esac; done
              [ "$answer" = FAIL ] && return 7; printf '%s\n' "$answer"; }
     curl_retry() {   # curl_retry <secs> <url> -o <file>: served from $REL
@@ -81,7 +86,7 @@ drive() {
     sc_feature_off() { return 1; }
     # shellcheck disable=SC1091
     . "$T/block.sh"
-    echo "FAIL=$fail"
+    echo "FAIL=$fail STEPS=$fail_steps"
     cat "$T/urls" "$T/ran" "$T/codesign.calls"
   ) 2>&1
 }
@@ -117,6 +122,7 @@ out="$(drive 2.1.305 FAIL)"
 saysnt "nothing ran"                  "$out" "BINARY"
 says   "it warns"                     "$out" "gave no version — nothing to verify, so nothing installed (2.1.305 kept)"
 says   "and counts a failure"         "$out" "FAIL=1"
+says   "and names the step"           "$out" "STEPS=Claude Code"
 
 echo "================ 5. an answer that is not a version ======================"
 out="$(drive 2.1.305 '<html>502 Bad Gateway</html>')"

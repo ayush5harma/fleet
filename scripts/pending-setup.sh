@@ -22,6 +22,9 @@ _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BAS
 # shellcheck disable=SC1091
 . "$_LIBDIR/paths.sh"
 . "$_LIBDIR/proc.sh"
+# sc_override_pane: the pane name Accessibility grants sit under on this macOS.
+# shellcheck disable=SC1091
+. "$_LIBDIR/privacy-pane.sh"
 # counts_read: the filing counts file is `key<TAB>value` DATA and is never
 # sourced -- see scripts/lib/filing.sh for what sourcing it cost.
 # shellcheck disable=SC1091
@@ -1281,10 +1284,11 @@ fi
 # the next successful run.
 mqa_denied="$HOME/.cache/system-config/mail-quick-actions.accessibility-denied"
 if [ -f "$mqa_denied" ]; then
-  # macOS 27 folds Accessibility into "Device Control and Data Access"; the
-  # new row may not show even though the grant is live (measured 2026-09-04).
+  # macOS 27 moved the Accessibility grant to another pane (name per version:
+  # lib/privacy-pane.sh); the new row may not show even though the grant is
+  # live (measured 2026-09-04).
   item "Mail filing keys (Control-Shift-F/W/R) are blocked: Automator Workflow Runner has no Accessibility grant (refused $(head -1 "$mqa_denied"))" \
-       "System Settings > Privacy & Security > Device Control and Data Access (Accessibility before macOS 27) > + > Shift-Cmd-G > /System/Library/Frameworks/AppKit.framework/Versions/C/XPCServices/WorkflowServiceRunner.xpc > Open"
+       "System Settings > Privacy & Security > $(sc_override_pane) > + > Shift-Cmd-G > /System/Library/Frameworks/AppKit.framework/Versions/C/XPCServices/WorkflowServiceRunner.xpc > Open"
 fi
 
 # ── Apple Mail: the three folders on Exchange accounts ───────────────────────

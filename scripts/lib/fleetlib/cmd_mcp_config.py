@@ -17,6 +17,21 @@ servers it does not need as well as on the ones it does.
 
 An id the client has no entry for is an error that names it (status 2), and
 nothing is written.
+
+    fleet mcp-config --client claude --servers atlassian --agents-out FILE
+
+`--agents-out` (claude only, with or without `--out`) writes what `claude
+--agents` takes: one subagent for each registry server that declares an
+`agent` and is NOT among `--servers`, carrying that server inline. Claude Code
+cannot connect a server to a running session, and under --strict-mcp-config a
+subagent definition on disk cannot bring one either (measured on 2.1.341, and
+the documented behaviour since 2.1.153); a definition passed on the command
+line can. So a session that started without the browser can still hand a page
+to the `browser` agent, which is the only way a need found after launch is
+met (issue #378). `{}` when no server qualifies. Only `claude-launch` asks
+for it, and its routes are a person's own launches; `agent-arm`, whose runs
+are unattended, never does, so a server the registry keeps from an unattended
+run does not reach one this way.
 """
 import argparse
 import json
@@ -33,6 +48,22 @@ BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
 
 def catalog_dir():
     return os.environ.get("FLEET_MCP_CATALOG_DIR") or common.expand("~/.config/system-config/mcp")
+
+
+def has_catalog(client):
+    """Whether this Mac has a generated catalog for `client`: one per-server file.
+
+    `all.json` alone is the generator's file for a registry with no server for
+    the client, so it does not count: there is then nothing the flake generated
+    to narrow. This is the single definition of where a catalog is read from;
+    `fleet profile` asks it (see `cmd_profile.open_reason`) so a session is
+    never held to a list of servers this Mac has no generated copy of."""
+    root = os.path.join(catalog_dir(), client)
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return False
+    return any(name.endswith(".json") and name != "all.json" for name in names)
 
 
 def split_ids(value):
@@ -58,6 +89,35 @@ def merged_catalog(client, ids):
     return merged, unknown
 
 
+def delegate_agents(ids):
+    """{agent name: definition} for the servers that declare an `agent` and are not in `ids`."""
+    servers, why = mcp_registry.load_servers()
+    if servers is None:
+        common.die("mcp-config: %s" % why, 1)
+    agents = {}
+    for server in servers:
+        agent = server.get("agent")
+        if server["id"] in ids or not isinstance(agent, dict):
+            continue
+        if not all(isinstance(agent.get(key), str) and agent[key] for key in ("name", "description", "prompt")):
+            continue
+        entries, unknown = merged_catalog("claude", [server["id"]])
+        if unknown or not entries:
+            continue  # this host has no entry for it, so there is nothing to carry
+        definition = {
+            "description": agent["description"],
+            "prompt": agent["prompt"],
+            # The server's own tools, then the few built-in ones the registry names.
+            "tools": ["mcp__%s__*" % name for name in entries]
+                     + [tool for tool in agent.get("tools") or [] if isinstance(tool, str) and tool],
+            "mcpServers": [{name: entry} for name, entry in entries.items()],
+        }
+        if isinstance(agent.get("model"), str) and agent["model"]:
+            definition["model"] = agent["model"]
+        agents[agent["name"]] = definition
+    return agents
+
+
 def toml_key(name):
     return name if BARE_KEY.match(name) else json.dumps(name)
 
@@ -79,8 +139,12 @@ def main(argv):
     parser.add_argument("--client", required=True, choices=("claude", "codex", "agy"))
     parser.add_argument("--servers", required=True, help="comma-separated registry ids; empty for none")
     parser.add_argument("--out", default=None, help="the file to write (required for claude and agy)")
+    parser.add_argument("--agents-out", default=None,
+                        help="claude only: write the delegate subagents for the servers left out, as `claude --agents` takes them")
     args = parser.parse_args(argv)
     ids = split_ids(args.servers)
+    if args.agents_out and args.client != "claude":
+        parser.error("--agents-out is for --client claude")
 
     if args.client == "codex":
         text = "\n".join(codex_lines(ids)) + "\n"
@@ -89,11 +153,16 @@ def main(argv):
             common.atomic_write_text(args.out, text)
         return 0
 
-    if not args.out:
+    if not args.out and not args.agents_out:
         parser.error("--out is required for --client %s" % args.client)
     merged, unknown = merged_catalog(args.client, ids)
     if unknown:
         common.die("unknown server for %s: %s (no entry on this host)" % (args.client, ", ".join(unknown)))
-    # Compact, so an empty list is exactly {"mcpServers":{}}.
-    common.atomic_write_text(args.out, json.dumps({"mcpServers": merged}, sort_keys=True, separators=(",", ":")) + "\n")
+    # Compact, so an empty list is exactly {"mcpServers":{}}. The session file
+    # is written before the delegates are worked out: a caller that is stopped
+    # at its bound while they are has the file it cannot start without.
+    if args.out:
+        common.atomic_write_text(args.out, json.dumps({"mcpServers": merged}, sort_keys=True, separators=(",", ":")) + "\n")
+    if args.agents_out:
+        common.atomic_write_text(args.agents_out, json.dumps(delegate_agents(ids), sort_keys=True, separators=(",", ":")) + "\n")
     return 0

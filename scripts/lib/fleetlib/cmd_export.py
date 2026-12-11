@@ -31,14 +31,26 @@ Bounds: --max records per kind per run (default 5000; the rest wait for the next
 run, oldest first), 30 s for each call to another fleet command, 600 s for the
 whole run, and at most 16 MiB of a month file is read back for its hashes.
 
+A month file that is online-only in Drive and will not hydrate answers a read
+with EDEADLK (errno 11 on macOS, "Resource deadlock avoided", no path in the
+message; seen 2026-12-10 on every switch of the work Mac). The read-backs ask
+for the bytes with a bounded one-byte read in a subprocess and retry; a file
+that stays unreadable skips the kind with the path in the message, so the
+cursor stays put and the next run repeats it.
+
 Seams for tests: FLEET_FAKE_FINDING_LIST, FLEET_FAKE_RUN_LIST and
 FLEET_FAKE_SPARE_LIST name JSON files used instead of `fleet finding list`,
-`fleet run list` and `fleet spare list`.
+`fleet run list` and `fleet spare list`; FLEET_FAKE_READ_FAULT (a count, or
+`always`) makes that many reads of an existing month file raise EDEADLK, and
+FLEET_FAKE_READ_FAULT_ONLY (`tail` or `hashes`) limits it to one of the two
+reads; FLEET_EXPORT_RETRY_DELAY (seconds) replaces the backoff and
+FLEET_EXPORT_HEAD the program of the one-byte probe.
 
 Exit status: 0 done (nothing new is done too), 1 a kind failed, 2 bad usage,
 3 refused (no hive declared, not mounted, or not listable from here).
 """
 import datetime
+import errno
 import hashlib
 import json
 import os
@@ -66,6 +78,14 @@ DEFAULT_MAX = 5000
 CALL_TIMEOUT = 30
 RUN_TIMEOUT = 600
 READ_BACK_CAP = 16 * 1024 * 1024
+# An online-only month file: probe it with a bounded one-byte read, and read it
+# for real only after a probe came back; at most this many tries, with this
+# backoff between them.
+HYDRATE_RETRIES = 3
+HYDRATE_ASK_TIMEOUT = 15
+HYDRATE_HEAD_DEFAULT = "/usr/bin/head"
+HYDRATE_BACKOFF = (1.0, 3.0, 6.0)
+UNREADABLE = (errno.EDEADLK, errno.ETIMEDOUT)
 UNTIMED_KEEP = 2000
 FLEET_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "fleet.py")
 LIB_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -269,17 +289,83 @@ def read_quota(offset, limit):
 
 # ---- the month files ---------------------------------------------------------
 
+_fault_reads = [0]
+
+
+def injected_fault(which):
+    """Tests only: raise EDEADLK for the first N guarded reads (FLEET_FAKE_READ_FAULT)."""
+    spec = os.environ.get("FLEET_FAKE_READ_FAULT", "")
+    only = os.environ.get("FLEET_FAKE_READ_FAULT_ONLY", "")
+    if not spec or (only and only != which):
+        return
+    _fault_reads[0] += 1
+    if spec == "always" or (spec.isdigit() and _fault_reads[0] <= int(spec)):
+        raise OSError(errno.EDEADLK, os.strerror(errno.EDEADLK))
+
+
+def retry_delay(attempt):
+    raw = os.environ.get("FLEET_EXPORT_RETRY_DELAY")
+    if raw is not None:
+        try:
+            return max(0.0, float(raw))
+        except ValueError:
+            pass
+    return HYDRATE_BACKOFF[min(attempt, len(HYDRATE_BACKOFF) - 1)]
+
+
+def probe(path):
+    """One byte of path through a bounded subprocess; True when it came back."""
+    head = os.environ.get("FLEET_EXPORT_HEAD") or HYDRATE_HEAD_DEFAULT
+    return common.run([head, "-c", "1", path], timeout=HYDRATE_ASK_TIMEOUT)[0] == 0
+
+
+def read_hydrating(path, which, reader):
+    """reader() reading an existing month file; an online-only file is asked for, then read again.
+
+    EDEADLK or ETIMEDOUT means Drive has not served the bytes. A one-byte read in
+    a subprocess (bounded, so a wedged provider cannot hang the run) is the
+    probe: it makes the same read(2) as reader(), so its only worth is the
+    bound. reader() runs again only right after a probe came back; a probe that
+    fails or times out is a failed try (back off, next try), so the unbounded
+    read never meets a file the bounded one just failed on. A file that is
+    still unreadable after HYDRATE_RETRIES retries raises Unavailable WITH the
+    path (the errno's own text has none): the kind is skipped, its cursor stays,
+    the next run repeats it.
+    Any other OSError is the caller's, as before.
+    """
+    last = None
+    probe_ok = True
+    for attempt in range(HYDRATE_RETRIES + 1):
+        if probe_ok:
+            try:
+                injected_fault(which)
+                return reader()
+            except OSError as error:
+                if error.errno not in UNREADABLE:
+                    raise
+                last = error
+        if attempt < HYDRATE_RETRIES:
+            probe_ok = probe(path)
+            time.sleep(retry_delay(attempt))
+    raise Unavailable("%s is online-only and Drive did not serve it after %d tries (%s); the next run repeats it" % (
+        path, HYDRATE_RETRIES + 1, os.strerror(last.errno)))
+
+
 def month_hashes(path):
     """Hashes of the lines already in a month file, reading back at most READ_BACK_CAP bytes."""
     try:
         size = os.stat(path).st_size
     except FileNotFoundError:
         return set(), 0
-    with open(path, "rb") as handle:
-        if size > READ_BACK_CAP:
-            handle.seek(size - READ_BACK_CAP)
-            handle.readline()  # drop the partial line the cut landed in
-        text = handle.read().decode("utf-8", "replace")
+
+    def read_back():
+        with open(path, "rb") as handle:
+            if size > READ_BACK_CAP:
+                handle.seek(size - READ_BACK_CAP)
+                handle.readline()  # drop the partial line the cut landed in
+            return handle.read().decode("utf-8", "replace")
+
+    text = read_hydrating(path, "hashes", read_back)
     return {digest(line) for line in text.split("\n") if line}, size
 
 
@@ -297,10 +383,13 @@ def append_lines(path, lines):
     except FileNotFoundError:
         before = 0
     if before:
-        with open(path, "rb") as handle:
-            handle.seek(before - 1)
-            if handle.read(1) != b"\n":
-                payload = b"\n" + payload
+        def last_byte():
+            with open(path, "rb") as handle:
+                handle.seek(before - 1)
+                return handle.read(1)
+
+        if read_hydrating(path, "tail", last_byte) != b"\n":
+            payload = b"\n" + payload
     with open(path, "ab") as handle:
         handle.write(payload)
         handle.flush()

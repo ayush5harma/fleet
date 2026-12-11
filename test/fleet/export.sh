@@ -154,6 +154,71 @@ export_run
 is "after the cause is gone the records are written" "$(lines "$F/findings-2026-10.jsonl")" "5"
 is "exactly once" "$(grep -o '"id":"n[0-9]"' "$F/findings-2026-10.jsonl" | sort | uniq -d | wc -l | tr -d ' ')" "0"
 
+echo "---- an online-only month file the cloud will not serve (2026-12-10: EDEADLK, no path) ----"
+# A Drive-backed month file that is online-only and will not hydrate answers a
+# read with EDEADLK (errno 11 on macOS) and a message with no path in it. The
+# module asks for the bytes with a one-byte read in a subprocess and retries; if
+# the file stays unreadable the kind is SKIPPED (cursor untouched, the next run
+# repeats it), never FAILED. FLEET_FAKE_READ_FAULT=<n>|always makes the first n
+# (or every) read of an existing month file raise EDEADLK, because a scratch
+# file cannot be made online-only (FLEET_FAKE_READ_FAULT_ONLY=tail|hashes limits
+# it to one of the two reads); FLEET_EXPORT_RETRY_DELAY=0 drops the backoff.
+export FLEET_EXPORT_RETRY_DELAY=0
+rm -rf "$F" "$W/state/export-cursor.json"; : > "$W/state/quota-history.jsonl"
+export FLEET_FAKE_FINDING_LIST="$W/findings.json" FLEET_FAKE_RUN_LIST="$W/absent.json"
+echo '{"findings": [{"id": "d1", "at": 1792065600}]}' > "$W/findings.json"
+export_run
+is "the month file is there to be read back" "$(lines "$F/findings-2026-10.jsonl")" "1"
+echo '{"findings": [{"id": "d1", "at": 1792065600}, {"id": "d2", "at": 1792065700}]}' > "$W/findings.json"
+FLEET_FAKE_READ_FAULT=1 export_run
+is "EDEADLK once, then readable: exit 0" "$RC" "0"
+is "and the new record was exported" "$(lines "$F/findings-2026-10.jsonl")" "2"
+grep -q "FAILED" "$W/err" && bad "and no FAILED line" || ok "and no FAILED line"
+echo '{"findings": [{"id": "d1", "at": 1792065600}, {"id": "d2", "at": 1792065700}, {"id": "d3", "at": 1792065800}]}' > "$W/findings.json"
+FLEET_FAKE_READ_FAULT=3 export_run
+is "EDEADLK on three reads, the fourth works (three retries): exported" "$(lines "$F/findings-2026-10.jsonl")" "3"
+echo '{"findings": [{"id": "d1", "at": 1792065600}, {"id": "d2", "at": 1792065700}, {"id": "d3", "at": 1792065800}, {"id": "d4", "at": 1792065900}]}' > "$W/findings.json"
+cursor_before="$(cat "$W/state/export-cursor.json")"; lines_before="$(lines "$F/findings-2026-10.jsonl")"
+FLEET_FAKE_READ_FAULT=always export_run
+is "EDEADLK for ever: exit 0, as for any skipped kind" "$RC" "0"
+grep -q "skipped findings: .*findings-2026-10.jsonl" "$W/out" && ok "the message names the path" || bad "the message names the path (got: $(cat "$W/out"))"
+grep -q "FAILED" "$W/err" && bad "it is not FAILED" || ok "it is not FAILED"
+is "the cursor is unchanged" "$(cat "$W/state/export-cursor.json")" "$cursor_before"
+is "nothing was written to the month file" "$(lines "$F/findings-2026-10.jsonl")" "$lines_before"
+export_run
+is "the next run, once the file is readable, writes the record" "$(grep -c '"id":"d4"' "$F/findings-2026-10.jsonl")" "1"
+is "exactly once" "$(lines "$F/findings-2026-10.jsonl")" "4"
+# The tail-byte read (append_lines) is guarded too: a run whose hash read-back
+# works but whose tail read fails first.
+echo '{"findings": [{"id": "d1", "at": 1792065600}, {"id": "d2", "at": 1792065700}, {"id": "d3", "at": 1792065800}, {"id": "d4", "at": 1792065900}, {"id": "d5", "at": 1792066000}]}' > "$W/findings.json"
+FLEET_FAKE_READ_FAULT=always FLEET_FAKE_READ_FAULT_ONLY=tail export_run
+is "a tail-byte read that never works skips the kind too" "$(grep -c '"id":"d5"' "$F/findings-2026-10.jsonl")" "0"
+grep -q "skipped findings" "$W/out" && ok "and says so" || bad "and says so"
+FLEET_FAKE_READ_FAULT=1 FLEET_FAKE_READ_FAULT_ONLY=tail export_run
+is "a tail-byte read that works on the retry exports" "$(grep -c '"id":"d5"' "$F/findings-2026-10.jsonl")" "1"
+# The one-byte probe is what bounds the read: the unbounded read runs again only
+# right after a probe came back. A probe that keeps failing (FLEET_EXPORT_HEAD is
+# the seam) means the reader is not called again: one EDEADLK is injected and
+# would be followed by a good read if the reader were retried, yet nothing is
+# written and the cursor stays.
+echo '{"findings": [{"id": "d1", "at": 1792065600}, {"id": "d7", "at": 1792066200}]}' > "$W/findings.json"
+cursor_before="$(cat "$W/state/export-cursor.json")"; lines_before="$(lines "$F/findings-2026-10.jsonl")"
+FLEET_FAKE_READ_FAULT=1 FLEET_FAKE_READ_FAULT_ONLY=hashes FLEET_EXPORT_HEAD=/usr/bin/false export_run
+is "a probe that keeps failing: exit 0, the kind skipped" "$RC" "0"
+grep -q "skipped findings: .*findings-2026-10.jsonl" "$W/out" && ok "and the message names the path" || bad "and the message names the path (got: $(cat "$W/out"))"
+is "the reader was not called again (the record is not written)" "$(grep -c '"id":"d7"' "$F/findings-2026-10.jsonl")" "0"
+is "the cursor is unchanged" "$(cat "$W/state/export-cursor.json")" "$cursor_before"
+is "and the month file too" "$(lines "$F/findings-2026-10.jsonl")" "$lines_before"
+FLEET_FAKE_READ_FAULT=1 FLEET_FAKE_READ_FAULT_ONLY=hashes export_run
+is "with a probe that works, the same single fault is retried and exported" "$(grep -c '"id":"d7"' "$F/findings-2026-10.jsonl")" "1"
+# Any other OSError keeps today's behaviour: the kind FAILED.
+echo '{"findings": [{"id": "d1", "at": 1792065600}, {"id": "d6", "at": 1792066300}]}' > "$W/findings.json"
+rm -rf "$F/findings-2026-10.jsonl"; mkdir "$F/findings-2026-10.jsonl"
+export_run
+is "an OSError that is not EDEADLK still fails the kind" "$RC" "1"
+rmdir "$F/findings-2026-10.jsonl"
+unset FLEET_EXPORT_RETRY_DELAY
+
 echo "---- JSON output ----"
 printf '{"at": 1796040000, "tool": "agy"}\n' >> "$W/state/quota-history.jsonl"
 python3 "$FLEET" export --json > "$W/out" 2>/dev/null

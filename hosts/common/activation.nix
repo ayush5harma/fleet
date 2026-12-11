@@ -293,12 +293,20 @@ in {
     # to establish the session, and until one exists the Xcode entry stays broken
     # forever while every other app quietly installs. The gates are the script's
     # — silent unless the fetch above hit Apple's gate for want of a session, or
-    # Apple asked it for a two-factor code it could not type (xcode-session.2fa); a
-    # controlling terminal only, so the boot-time org.nixos.activate-system
-    # daemon and any headless path skip; a 60 s wait recording only an EXPLICIT
-    # answer (a timeout asks again next rebuild); 7 days before a declined prompt
-    # returns; always exit 0, because a rebuild must never block on a human or on
-    # Apple (the Apple sign-in for Xcode cannot be automated). AS THE USER: xcodes writes to the login keychain,
+    # Apple asked it for a two-factor code it could not type (xcode-session.2fa);
+    # asked at the controlling terminal when there is one (a 60 s wait), and
+    # otherwise in a dialog that opens a Terminal window for the sign-in, but
+    # only when this user owns the console, so the boot-time
+    # org.nixos.activate-system daemon stays silent; every wait bounded and
+    # only an EXPLICIT answer recorded (a timeout asks again next rebuild); 7
+    # days before a declined prompt returns; always exit 0, because a rebuild
+    # must never block on a human or on Apple (the Apple sign-in for Xcode
+    # cannot be automated). Not under `launchctl asuser`: a switch's root block
+    # is started from the user's own login session, and wrapping this step
+    # would change which terminal its tty prompt sees; if the dialog cannot be
+    # shown the step says so and moves on (measured 2026-12-11 on the work Mac:
+    # the dialog came up from a switch that had no terminal, and the sign-in
+    # it led to fetched Xcode for the same switch). AS THE USER: xcodes writes to the login keychain,
     # which root cannot reach. A STORE bash, for the same reason install-apps
     # below takes one: the activation PATH resolves a bare `bash` to /bin/bash
     # 3.2, and this script's own re-exec into a 4+ bash probes

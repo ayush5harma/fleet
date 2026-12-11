@@ -81,7 +81,7 @@ rm -f "$VERDICT"
 st 1
 check "every grant allowed: [done] rows and no todo" '! grep -qF "[    ]" <<<"$OUT"'
 check "... one per Claude Code client" \
-  'grep -qF "[done] Claude Code grants, Terminal (interactive): Full Disk Access, Accessibility, Screen & System Audio Recording" <<<"$OUT" && grep -qF "[done] Claude Code grants, Claude Code (headless):" <<<"$OUT"'
+  'grep -qF "[done] Claude Code grants, Terminal: Full Disk Access, Accessibility, Screen & System Audio Recording" <<<"$OUT" && grep -qF "[done] Claude Code grants, Claude Code:" <<<"$OUT"'
 check "... AgenticScreens read, both grants" \
   'grep -qF "[done] AgenticScreens: Screen Recording and Accessibility" <<<"$OUT"'
 check "... a never-asked Sending keystrokes is not a todo (prompt-only)" '! grep -q "Sending keystrokes" <<<"$OUT"'
@@ -94,10 +94,10 @@ db 'kTCCServiceSystemPolicyAllFiles|com.apple.Terminal|2' 'kTCCServiceAccessibil
    'kTCCServiceSystemPolicyAllFiles|com.anthropic.claude-code|2' 'kTCCServiceAccessibility|com.anthropic.claude-code|2'
 st 1
 check "Terminal's Screen Recording denied: a todo naming it, with claude-tcc grant" \
-  'grep -F "[    ] Claude Code grants, Terminal (interactive):" <<<"$OUT" | grep -q "Screen & System Audio Recording (denied).*claude-tcc grant"'
-check "... and a denied Sending keystrokes is one" 'grep -F "[    ] Claude Code grants, Terminal (interactive):" <<<"$OUT" | grep -q "Sending keystrokes and clicks (denied)"'
+  'grep -F "[    ] Claude Code grants, Terminal:" <<<"$OUT" | grep -q "Screen & System Audio Recording (denied).*claude-tcc grant"'
+check "... and a denied Sending keystrokes is one" 'grep -F "[    ] Claude Code grants, Terminal:" <<<"$OUT" | grep -q "Sending keystrokes and clicks (denied)"'
 check "the headless bundle's never-asked Screen Recording: a todo" \
-  'grep -F "[    ] Claude Code grants, Claude Code (headless):" <<<"$OUT" | grep -q "Screen & System Audio Recording (never asked)"'
+  'grep -F "[    ] Claude Code grants, Claude Code:" <<<"$OUT" | grep -q "Screen & System Audio Recording (never asked)"'
 check "AgenticScreens never asked (the fixture has no row for it): a todo naming both" \
   'grep -F "[    ] AgenticScreens: Screen Recording and Accessibility" <<<"$OUT" | grep -q "Screen Recording (never asked), Accessibility (never asked)"'
 db "kTCCServiceScreenCapture|${AS_ID}|2" "kTCCServiceAccessibility|${AS_ID}|0"

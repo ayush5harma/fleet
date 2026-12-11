@@ -84,6 +84,32 @@ final: prev: {
     };
   };
 
+  # Starts a program as its own responsible process for macOS privacy checks
+  # (helpers/disclaim-exec.c says why and what was measured). claude-launch
+  # runs Claude Code through it, so a session in a tmux pane answers to
+  # ClaudeCode.app's own signature instead of to the tmux binary in the store.
+  # The helper's own signature does not matter: it replaces itself with the
+  # program it starts.
+  disclaim-exec = prev.stdenv.mkDerivation {
+    pname = "disclaim-exec";
+    version = "1.0.0";
+    src = ../helpers/disclaim-exec.c;
+    dontUnpack = true;
+    buildPhase = ''
+      $CC -O2 -Wall -Wextra -Werror "$src" -o disclaim-exec
+    '';
+    installPhase = ''
+      install -Dm755 disclaim-exec "$out/bin/disclaim-exec"
+    '';
+    meta = with prev.lib; {
+      description = "Exec a program as its own responsible process for macOS privacy checks";
+      license = licenses.mit;
+      platforms = platforms.darwin;
+      mainProgram = "disclaim-exec";
+      maintainers = [ ];
+    };
+  };
+
   # Adds one generic-password Keychain item from STDIN (helpers/keychain-put.m)
   # for claude-auth --restore: `security -i` cuts a command line past about
   # 4 KB (measured 2026-10-26) and `security add-generic-password -X` would

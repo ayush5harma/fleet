@@ -71,7 +71,12 @@ setting_env() {  # setting_env NAME DEFAULT: the shell, else the settings floor'
   printf '%s' "${v:-$2}"
 }
 
-project_dir() { printf '%s/projects/%s' "$cfg" "$(printf '%s' "$PWD" | sed 's#[/.]#-#g')"; }
+# Claude Code names a project's folder after its directory with every character
+# that is not a letter or a digit turned into a hyphen (read off the folders:
+# `ios_app_patcher` is kept under `...-ios-app-patcher`). Until 2026-12-10 only
+# `/` and `.` were mapped here, so in a directory with an underscore or a space
+# `pick` found nothing and the resume was neither compacted nor routed.
+project_dir() { printf '%s/projects/%s' "$cfg" "$(printf '%s' "$PWD" | sed 's#[^A-Za-z0-9]#-#g')"; }
 
 newest() {  # newest of the files given on stdin, one path per line
   while IFS= read -r p; do

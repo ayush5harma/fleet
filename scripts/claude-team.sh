@@ -40,10 +40,16 @@ fi
 CLAUDE_BIN="claude"
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
 [ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+# Set here, not only by the library: without it a value left in the
+# environment by a parent would be run in front of Claude Code below.
+SC_CLAUDE_DISCLAIM=""
 if [ -r "$_LIBDIR/claude-bin.sh" ]; then
   # shellcheck source=lib/claude-bin.sh
   . "$_LIBDIR/claude-bin.sh"
   CLAUDE_BIN="$(sc_claude_bin)"
+  # A teammate session in a tmux pane answers to "Claude Code", not to the
+  # tmux binary in the store (sc_claude_disclaim says why).
+  sc_claude_disclaim "$CLAUDE_BIN"
 fi
 unset _LIBDIR
 # Gated on the RESOLVED binary rather than on a bare `claude`: with the bundle
@@ -72,4 +78,4 @@ for a in "$@"; do
   case "$a" in -m|--model) _expect=1 ;; --model=*) team_model="${a#--model=}" ;; esac
 done
 export CLAUDE_SESSION_MODEL="$team_model"
-CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 exec "$CLAUDE_BIN" --teammate-mode "$mode" "$@"
+CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 exec ${SC_CLAUDE_DISCLAIM:+"$SC_CLAUDE_DISCLAIM"} "$CLAUDE_BIN" --teammate-mode "$mode" "$@"

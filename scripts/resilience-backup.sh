@@ -676,8 +676,16 @@ if [ "$HIVE_ONLY" -eq 1 ]; then logskip() { logq "$@"; }; else logskip() { log "
 #  1. List the hive from metadata (one find, one batched stat), minus the
 #     regenerable trees above, split into local files and cloud-only files.
 #  2. Ask Drive for the cloud-only ones: a one-byte read of each, 8 at a time,
-#     under ONE total bound (RESILIENCE_PREFETCH_SECS, 150). Drive keeps what it
-#     fetched when the bound kills the readers, so each run gets further.
+#     under ONE total bound (RESILIENCE_PREFETCH_SECS, 150) and a bound of its
+#     own for each read (RESILIENCE_PREFETCH_READ_SECS, 20). Drive keeps what it
+#     fetched when the bound kills the readers, so each run gets further. The
+#     files already in the deferred ledger go first, oldest first, and the ones
+#     whose read failed are asked for again (up to RESILIENCE_PREFETCH_PASSES,
+#     3, passes) while time remains. Measured 2026-12-11 from the work Mac's
+#     log: four runs in a week left 1218, 1484, 1480 and 262 files cloud-only
+#     after one pass, one run took 5 s (every read failed at once), and Drive
+#     served a file in 1 s when it was read alone: one pass is a throughput
+#     gamble, so a file's failure has to follow several real tries.
 #  3. Archive what is local, and CARRY OVER each file that is still cloud-only
 #     from the newest earlier archive of this host that is not thin (below), so
 #     a new archive never loses a file only because Drive has not served it yet.
@@ -697,10 +705,17 @@ if [ "$HIVE_ONLY" -eq 1 ]; then logskip() { logq "$@"; }; else logskip() { log "
 #       as thin in hive-archives.tsv, so it is never what "the previous archive"
 #       means to a later run;
 #     - a file with no copy in any earlier archive that stays deferred for
-#       RESILIENCE_DEFER_DAYS (3) is a FAILED run, so a Drive that never serves
-#       a file does not go on being "deferred". The first-seen day of each is
-#       kept in hive-deferred.tsv beside the stamp (`epoch<TAB>member`). Files
-#       that were carried over are not counted: they are in the archive.
+#       RESILIENCE_DEFER_DAYS (3) days AND has had RESILIENCE_DEFER_ATTEMPTS (6)
+#       runs of prefetch aimed at it is a FAILED run, so a Drive that never
+#       serves a file does not go on being "deferred". Days alone fired after
+#       about four tries (2026-12-11), before the files had a fair number of
+#       them. The first-seen day and the attempts of each are kept in
+#       hive-deferred.tsv beside the stamp (`epoch<TAB>attempts<TAB>member`; an
+#       older row, `epoch<TAB>member`, reads as no attempts). Files that were
+#       carried over are not counted: they are in the archive. The FAILED line
+#       says how many files and how large they are (from metadata), how many
+#       reads failed and which bound fired (the step's or a read's own alarm), and the
+#       owner's one action.
 #  5. A name holding a newline cannot be carried by the line-based file list
 #     (stat's output and tar's -T file are line-based). It is left out
 #     explicitly, named in the log and the manifest, and the run stays green.
@@ -708,7 +723,7 @@ if [ "$HIVE_ONLY" -eq 1 ]; then logskip() { logq "$@"; }; else logskip() { log "
 # makes first; a zero-byte file has its bytes. RESILIENCE_CLOUD_FLAG exists for
 # the suite (a scratch file cannot be made dataless, but it can carry `hidden`),
 # with RESILIENCE_PROBE_HEAD, RESILIENCE_PREFETCH_SECS, RESILIENCE_CARRY_SECS and
-# the two thresholds.
+# the three thresholds.
 HIVE_DEFER_LEDGER="$HOME/.local/state/system-config/resilience-backup/hive-deferred.tsv"
 HIVE_ARCHIVES="$HOME/.local/state/system-config/resilience-backup/hive-archives.tsv"
 HIVE_NFILES=0
@@ -738,14 +753,91 @@ hive_scan() {
         END { print files + 0 }')"
   HIVE_NFILES="${HIVE_NFILES:-0}"
 }
-# hive_prefetch <dir>: ask Drive for the files in <dir>/deferred.list.
+# The one parser of a ledger row (`epoch<TAB>attempts<TAB>member`, or the older
+# `epoch<TAB>member`), as awk text both readers of the ledger take. ledrow()
+# leaves lt (first-seen epoch), la (attempts, 0 for an old row) and lm (the
+# member, which may itself hold tabs) for the current line. A member starts with
+# the hive's folder name, so a numeric second field is never part of one.
+HIVE_LEDGER_ROW_AWK='function ledrow() {
+  lt = $1
+  if (NF >= 3 && $2 ~ /^[0-9]+$/) { lm = substr($0, length($1) + length($2) + 3); la = $2 + 0 }
+  else { lm = substr($0, length($1) + 2); la = 0 }
+}'
+# hive_order_deferred <dir>: <dir>/deferred.list with the files already in the
+# ledger first (oldest first-seen first), then the rest in scan order. A file
+# that has waited longest gets the most of the time budget. One awk ranks every
+# line (rank<TAB>line number<TAB>member; the rest rank after any epoch) and one
+# sort orders them.
+hive_order_deferred() {
+  local led="$HIVE_DEFER_LEDGER"
+  [ -s "$led" ] || led=/dev/null
+  /usr/bin/awk -F'\t' -v led="$led" "$HIVE_LEDGER_ROW_AWK"'
+    FILENAME == led { ledrow(); t[lm] = lt; next }
+    { print (($0 in t) ? t[$0] : 99999999999) "\t" FNR "\t" $0 }' "$led" "$1/deferred.list" \
+    | /usr/bin/sort -t "$(printf '\t')" -k1,1n -k2,2n | /usr/bin/cut -f3-
+}
+# hive_prefetch <dir>: ask Drive for the files in <dir>/deferred.list, ledger
+# files first, under one bound for the whole step and one for each read. A read
+# that failed is asked again in a later pass while time remains. Writes
+# <dir>/tried.list (the members a read was started for, one attempt each) and
+# sets HIVE_PREFETCH_MODE: ok (every read succeeded), fast (some read failed and
+# the step's own bound did not fire) or timeout (the step's bound fired, or its
+# budget ran out before a pass could start). A read that hit its own alarm is
+# one failed read like any other, retried in the next pass; counting it as the
+# step running out of time ended passes 2 and 3 for every file that had failed
+# fast, the files those passes exist for. HIVE_PREFETCH_NREAD, _NFAIL and
+# _NALARM are the reads started, failed and killed by their alarm, over all passes.
+HIVE_PREFETCH_MODE=ok
+HIVE_PREFETCH_NREAD=0
+HIVE_PREFETCH_NFAIL=0
+HIVE_PREFETCH_NALARM=0
 hive_prefetch() {
   local secs="${RESILIENCE_PREFETCH_SECS:-150}" par="${RESILIENCE_PREFETCH_PARALLEL:-8}"
-  local head_cmd="${RESILIENCE_PROBE_HEAD:-/usr/bin/head}" parent list0="$1/prefetch.0"
+  local rsecs="${RESILIENCE_PREFETCH_READ_SECS:-20}" passes="${RESILIENCE_PREFETCH_PASSES:-3}" gap="${RESILIENCE_PREFETCH_GAP:-2}"
+  local head_cmd="${RESILIENCE_PROBE_HEAD:-/usr/bin/head}" d="$1" parent list t0 left pass=0 rc timed=0 nfail=0 nask nr nf na
   parent="$(dirname "$HIVE")"
-  /usr/bin/awk -v p="$parent" '{ print p "/" $0 }' "$1/deferred.list" | /usr/bin/tr '\n' '\0' >"$list0"
-  run_bounded "$secs" /bin/sh -c '/usr/bin/xargs -0 -P "$1" -n 1 "$2" -c 1 <"$3"' sh "$par" "$head_cmd" "$list0"
-  [ "$?" -ne 124 ] || logq "  claude-hive: asking Drive for the cloud-only files used its whole ${secs} s bound; the rest are asked for on the next run"
+  list="$d/prefetch.list"
+  : >"$d/tried.list"; : >"$d/prefetch.started"
+  HIVE_PREFETCH_NREAD=0; HIVE_PREFETCH_NFAIL=0; HIVE_PREFETCH_NALARM=0
+  hive_order_deferred "$d" | /usr/bin/awk -v p="$parent" '{ print p "/" $0 }' | /usr/bin/tr '\n' '\0' >"$list"
+  t0="$(date +%s)"
+  while :; do
+    pass=$((pass + 1))
+    left=$((secs - ($(date +%s) - t0)))
+    [ "$left" -ge 1 ] || { timed=1; break; }
+    : >"$d/prefetch.done"
+    # Each read has its own alarm: a read of a file Drive does not serve may
+    # fail at once (EDEADLK) or hang, and the step's bound must not be the only
+    # thing that ends the second kind.
+    run_bounded "$left" /bin/sh -c '/usr/bin/xargs -0 -P "$1" -n 1 /bin/sh -c "$2" sh "$3" "$4" "$5" "$6" <"$7"' \
+      sh "$par" 'printf "%s\n" "$5" >>"$3"; /usr/bin/perl -e "alarm shift; exec @ARGV" "$2" "$1" -c 1 "$5" >/dev/null 2>&1; printf "%s\t%s\n" "$?" "$5" >>"$4"' \
+      "$head_cmd" "$rsecs" "$d/prefetch.started" "$d/prefetch.done" "$list"
+    rc=$?
+    [ "$rc" -ne 124 ] || timed=1
+    # 142 is a read that hit its own alarm (128 + SIGALRM): a failed read, not
+    # the end of the step.
+    nr="$(/usr/bin/grep -c . "$d/prefetch.done")"
+    nf="$(/usr/bin/awk -F'\t' '$1 != 0 { n++ } END { print n + 0 }' "$d/prefetch.done")"
+    na="$(/usr/bin/awk -F'\t' '$1 == 142 { n++ } END { print n + 0 }' "$d/prefetch.done")"
+    HIVE_PREFETCH_NREAD=$((HIVE_PREFETCH_NREAD + nr)); HIVE_PREFETCH_NFAIL=$((HIVE_PREFETCH_NFAIL + nf)); HIVE_PREFETCH_NALARM=$((HIVE_PREFETCH_NALARM + na))
+    /usr/bin/awk -F'\t' '$1 != 0 { print substr($0, index($0, "\t") + 1) }' "$d/prefetch.done" >"$d/prefetch.failed"
+    nfail="$(/usr/bin/grep -c . "$d/prefetch.failed")"
+    [ "$timed" -eq 0 ] && [ "$nfail" -gt 0 ] && [ "$pass" -lt "$passes" ] || break
+    left=$((secs - ($(date +%s) - t0)))
+    if [ "$left" -le $((gap * pass)) ]; then timed=1; break; fi
+    sleep $((gap * pass))
+    /usr/bin/tr '\n' '\0' <"$d/prefetch.failed" >"$list"
+  done
+  /usr/bin/sort -u "$d/prefetch.started" | /usr/bin/awk -v p="$parent/" 'index($0, p) == 1 { print substr($0, length(p) + 1) }' >"$d/tried.list"
+  nask="$(/usr/bin/grep -c . "$d/tried.list")"
+  if [ "$timed" -eq 1 ]; then HIVE_PREFETCH_MODE=timeout
+  elif [ "$nfail" -gt 0 ]; then HIVE_PREFETCH_MODE=fast
+  else HIVE_PREFETCH_MODE=ok; fi
+  case "$HIVE_PREFETCH_MODE" in
+    timeout) logq "  claude-hive: asking Drive for the cloud-only files used its whole ${secs} s bound after $pass pass(es), $nask file(s) asked for ($HIVE_PREFETCH_NFAIL of $HIVE_PREFETCH_NREAD reads failed, $HIVE_PREFETCH_NALARM hit the ${rsecs} s per-read alarm); the rest are asked for on the next run" ;;
+    fast)    logq "  claude-hive: Drive failed $HIVE_PREFETCH_NFAIL of $HIVE_PREFETCH_NREAD reads in $pass pass(es) ($HIVE_PREFETCH_NALARM hit the ${rsecs} s per-read alarm; $nask file(s) asked for); the $nfail still failing are asked for again on the next run" ;;
+    *)       logq "  claude-hive: asked Drive for $nask cloud-only file(s) in $pass pass(es)" ;;
+  esac
   return 0
 }
 # hive_archive_usable <tgz>: a real archive (the stubs of 2026-09-20 were 118 to
@@ -818,19 +910,34 @@ hive_carry() {
   [ ! -s "$scan/carried.list" ] || tar cf "$scan/carry.tar" -C "$scan/carry" -n -T "$scan/carried.list" 2>/dev/null || : >"$scan/carried.list"
   return 0
 }
-# hive_defer_ledger <list>: rewrite the ledger to exactly these files, each
-# keeping the day it was first seen; prints the age in whole days of the oldest
-# (0 when there are none).
+# hive_defer_ledger <list> <scan dir>: rewrite the ledger to exactly these
+# files, each keeping the day it was first seen and its attempts (one more for
+# each the prefetch of this run read, <scan dir>/tried.list); prints the age in
+# whole days of the oldest (0 when there are none). The files that are overdue,
+# deferred for RESILIENCE_DEFER_DAYS days AND tried RESILIENCE_DEFER_ATTEMPTS
+# times, go to <scan dir>/overdue.list as `days<TAB>attempts<TAB>member`. A row is
+# `epoch<TAB>attempts<TAB>member`; an older `epoch<TAB>member` row has no
+# attempts. (A member always starts with the hive's folder name and a slash, so
+# a numeric second field is never the start of a member.)
 hive_defer_ledger() {
-  local list="$1" now
+  local list="$1" scan="$2" now
   now="$(date +%s)"
+  : >"$scan/overdue.list"
   mkdir -p "$(dirname "$HIVE_DEFER_LEDGER")" 2>/dev/null || { echo 0; return 0; }
   if [ ! -s "$list" ]; then : >"$HIVE_DEFER_LEDGER" 2>/dev/null; echo 0; return 0; fi
   [ -f "$HIVE_DEFER_LEDGER" ] || : >"$HIVE_DEFER_LEDGER"
-  /usr/bin/awk -F'\t' -v now="$now" -v out="$HIVE_DEFER_LEDGER.new" -v led="$HIVE_DEFER_LEDGER" '
-    FILENAME == led { first[substr($0, index($0, "\t") + 1)] = $1; next }
-    { t = ($0 in first) ? first[$0] : now; print t "\t" $0 > out; if (min == "" || t + 0 < min + 0) min = t }
-    END { close(out); print int((now - min) / 86400) }' "$HIVE_DEFER_LEDGER" "$list" \
+  [ -f "$scan/tried.list" ] || : >"$scan/tried.list"
+  /usr/bin/awk -F'\t' -v now="$now" -v out="$HIVE_DEFER_LEDGER.new" -v led="$HIVE_DEFER_LEDGER" -v tried="$scan/tried.list" \
+      -v dl="${RESILIENCE_DEFER_DAYS:-3}" -v al="${RESILIENCE_DEFER_ATTEMPTS:-6}" -v ov="$scan/overdue.list" "$HIVE_LEDGER_ROW_AWK"'
+    FILENAME == led { ledrow(); first[lm] = lt; att[lm] = la; next }
+    FILENAME == tried { was[$0] = 1; next }
+    { t = ($0 in first) ? first[$0] : now
+      a = (($0 in att) ? att[$0] : 0) + (($0 in was) ? 1 : 0)
+      print t "\t" a "\t" $0 > out
+      age = int((now - t) / 86400)
+      if (age >= dl + 0 && a >= al + 0) print age "\t" a "\t" $0 > ov
+      if (min == "" || t + 0 < min + 0) min = t }
+    END { close(out); close(ov); print int((now - min) / 86400) }' "$HIVE_DEFER_LEDGER" "$scan/tried.list" "$list" \
     && mv -f "$HIVE_DEFER_LEDGER.new" "$HIVE_DEFER_LEDGER" 2>/dev/null
 }
 # hive_manifest <scan dir> <previous tgz or empty>: what this archive does not
@@ -886,6 +993,7 @@ pack_hive() {
   local scan="$STAGE/hive-scan" ndef nmiss ncar days max pct prev="" rc nunl
   mkdir -p "$scan"
   hive_scan "$scan"
+  : >"$scan/tried.list"
   if [ -s "$scan/deferred.list" ]; then
     hive_prefetch "$scan"
     hive_scan "$scan"
@@ -903,11 +1011,11 @@ pack_hive() {
     if [ "$pct" -gt "$max" ] && [ -n "$prev" ]; then
       # Nothing is published, so every cloud-only file is without a copy in a NEW
       # archive: they all count toward the failure.
-      days="$(hive_defer_ledger "$scan/deferred.list")"
+      days="$(hive_defer_ledger "$scan/deferred.list" "$scan")"
       HIVE_KEPT=1
       HIVE_NOTE="kept the previous claude-hive.tgz ($(basename "$(dirname "$prev")")): $ndef of $HIVE_NFILES file(s) (${pct}%) are cloud-only and deferred to the next run"
       log "  claude-hive: $HIVE_NOTE"
-      [ "$days" -lt "${RESILIENCE_DEFER_DAYS:-3}" ] || { hive_defer_overdue "$days" "$ndef" "whose archive could not be refreshed"; return 1; }
+      [ ! -s "$scan/overdue.list" ] || { hive_defer_overdue "$scan" "whose archive could not be refreshed"; return 1; }
       # A hive-only pass that started a new snapshot for nothing removes it, so
       # no empty snapshot becomes the newest one. A full run's snapshot is
       # missing its hive archive, which is a failure of that run.
@@ -919,7 +1027,7 @@ pack_hive() {
     hive_not_in "$scan/deferred.list" "$scan/carried.list" >"$scan/nocopy.list"
   fi
   nmiss="$(/usr/bin/grep -c . "$scan/nocopy.list")"; ncar="$(/usr/bin/grep -c . "$scan/carried.list")"
-  days="$(hive_defer_ledger "$scan/nocopy.list")"
+  days="$(hive_defer_ledger "$scan/nocopy.list" "$scan")"
   if [ "$ncar" -gt 0 ]; then TAR_CARRY_TAR="$scan/carry.tar"; fi
   TAR_LIST="$scan/local.list"
   # The member keeps the folder's own name ("[06] Claude Hive" since
@@ -932,15 +1040,32 @@ pack_hive() {
   if [ "$ndef" -gt 0 ]; then
     HIVE_NOTE="$ndef of $HIVE_NFILES file(s) were cloud-only and are deferred to the next run ($ncar carried over from the previous archive, $nmiss with no copy in any earlier archive; oldest of those first seen ${days} day(s) ago)"
     log "  claude-hive: $HIVE_NOTE"
-    [ "$days" -lt "${RESILIENCE_DEFER_DAYS:-3}" ] || { hive_defer_overdue "$days" "$nmiss" "with no copy in any earlier archive"; return 1; }
+    [ ! -s "$scan/overdue.list" ] || { hive_defer_overdue "$scan" "with no copy in any earlier archive"; return 1; }
     return 0
   fi
   hive_stamp_write "$DEST/claude-hive.tgz"
   return 0
 }
+# hive_defer_overdue <scan dir> <which files>: the FAILED verdict for the files in
+# <scan dir>/overdue.list. How many and how large (stat only: a cloud-only file's
+# size is metadata), how long and how often they were tried, whether Drive
+# failed at once or the step ran out of time, and the one thing the owner does.
 hive_defer_overdue() {
-  log "  FAILED: claude-hive -- $2 cloud-only file(s) $3 have stayed deferred for $1 day(s) (limit ${RESILIENCE_DEFER_DAYS:-3}): Google Drive is not serving them."
-  log "    Remedy: make sure Google Drive is running and online, and mark the hive folder 'Available offline' in Finder, then run 'resilience-backup --hive-only'."
+  local scan="$1" n days att bytes size why
+  n="$(/usr/bin/grep -c . "$scan/overdue.list")"
+  days="$(/usr/bin/awk -F'\t' '$1 + 0 > m { m = $1 + 0 } END { print m + 0 }' "$scan/overdue.list")"
+  att="$(/usr/bin/awk -F'\t' '$2 + 0 > m { m = $2 + 0 } END { print m + 0 }' "$scan/overdue.list")"
+  bytes="$(/usr/bin/awk -F'\t' '{ print substr($0, length($1) + length($2) + 3) }' "$scan/overdue.list" | /usr/bin/tr '\n' '\0' \
+    | ( cd "$(dirname "$HIVE")" 2>/dev/null && /usr/bin/xargs -0 /usr/bin/stat -f %z 2>/dev/null ) \
+    | /usr/bin/awk '{ b += $1 } END { print b + 0 }')"
+  size="$(/usr/bin/awk -v b="$bytes" 'BEGIN { if (b >= 1048576) printf "%.1f MB", b / 1048576; else printf "%d KB", (b + 1023) / 1024 }')"
+  case "$HIVE_PREFETCH_MODE" in
+    timeout) why="the step's own ${RESILIENCE_PREFETCH_SECS:-150} s bound ran out ($HIVE_PREFETCH_NFAIL of $HIVE_PREFETCH_NREAD reads failed, $HIVE_PREFETCH_NALARM of them on the ${RESILIENCE_PREFETCH_READ_SECS:-20} s per-read alarm)" ;;
+    fast)    why="Drive failed $HIVE_PREFETCH_NFAIL of $HIVE_PREFETCH_NREAD reads within the step's ${RESILIENCE_PREFETCH_SECS:-150} s bound ($HIVE_PREFETCH_NALARM of them hit the ${RESILIENCE_PREFETCH_READ_SECS:-20} s per-read alarm, the rest errored at once)" ;;
+    *)       why="its reads succeeded but the files are still cloud-only" ;;
+  esac
+  log "  FAILED: claude-hive -- $n cloud-only file(s) ($size in total) $2 have stayed deferred for $days day(s) and $att prefetch attempt(s) (limits ${RESILIENCE_DEFER_DAYS:-3} days and ${RESILIENCE_DEFER_ATTEMPTS:-6} attempts): $why."
+  log "    Remedy: mark the hive folder 'Available offline' in Google Drive (Finder: right-click it > Offline access > Available offline), then run 'resilience-backup --hive-only'."
   note_fail claude-hive
 }
 pack_hive; _hive_rc=$?

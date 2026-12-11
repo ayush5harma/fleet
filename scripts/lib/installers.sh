@@ -27,6 +27,21 @@ rec_read_path() {
   fi
 }
 
+# archive_is_aea <file>: the file is an Apple Encrypted Archive, by its first
+# four bytes ("AEA1"), not by its name. The cache keeps one name per Xcode
+# entry (common/Xcode_27_beta.xip) whichever archive xcodes delivered, so the
+# extension cannot say. Watch item 2026-12-11: macOS 27.3 ships
+# `archiveutil extractXcodeAEA` and xcodes 2.2.1 accepts "--path *.aea", but no
+# Xcode download has been seen as .aea yet (the 27 beta fetched as a signed
+# .xip the same day); whether Apple moves Xcode to .aea is unconfirmed, and so
+# is whether the expander checks Apple's signature, which is why install_xip
+# checks the expanded bundle itself.
+archive_is_aea() {
+  # A regular file only: root asks this of a name in a cache the user can
+  # write, and a pipe planted there would hold the read open.
+  [ -f "$1" ] && [ "$(LC_ALL=C head -c 4 "$1" 2>/dev/null)" = "AEA1" ]
+}
+
 stage_vendor_payload() {
   local app_path="$1" stage="$2"
   "${INSTALLER_PREFIX[@]}" /usr/bin/ditto "$app_path" "$stage/$(basename "$app_path")"

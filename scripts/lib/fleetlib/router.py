@@ -633,20 +633,30 @@ def quota_show_rows():
     return [r for r in data if isinstance(r, dict)] if isinstance(data, list) else []
 
 
-def profile_mcp(repo, task_file, delegated=False):
-    """(servers, withheld) for a task, from `fleet profile`.
+def profile_mcp(repo, task_file, delegated=False, transcript=None):
+    """(servers, withheld) for a task, from `fleet profile`."""
+    return profile_answer(repo, task_file, delegated, transcript)[:2]
+
+
+def profile_answer(repo, task_file, delegated=False, transcript=None):
+    """(servers, withheld, open) for a task, from `fleet profile`.
 
     `delegated` is every route that is not interactive: nobody is there to sign
     in or to answer a prompt, so `fleet profile --delegated` returns only the
     servers that work unattended and lists the rest under `withheld`, each
-    `{"server", "reason"}`, which the answer carries so a caller can say so."""
-    if not repo and not task_file:
-        return [], []
+    `{"server", "reason"}`, which the answer carries so a caller can say so.
+    `transcript` is the session a resume will load, read as the task it is;
+    `open` is then the profile's reason why the list must not be enforced as
+    the whole list (see `cmd_profile.open_reason`), else None."""
+    if not repo and not task_file and not transcript:
+        return [], [], None
     argv = _fleet_argv("profile")
     if repo:
         argv += ["--repo", repo]
     if task_file:
         argv += ["--task-file", task_file]
+    if transcript:
+        argv += ["--transcript", transcript]
     if delegated:
         argv += ["--delegated"]
 
@@ -659,15 +669,23 @@ def profile_mcp(repo, task_file, delegated=False):
         if servers is None:
             raise RuntimeError("the MCP registry cannot be read")
         where = os.path.realpath(common.expand(repo) if repo else os.getcwd())
-        chosen, _matched, held = cmd_profile.choose(servers, cmd_profile.read_task(task_file),
-                                                    cmd_profile.repo_strings(where), delegated)
-        return {"mcp": chosen, "withheld": held} if delegated else {"mcp": chosen}
+        task = cmd_profile.read_task(task_file)
+        said, used = cmd_profile.session_evidence(transcript)
+        chosen, _matched, held = cmd_profile.choose(servers, cmd_profile.task_with(task, said),
+                                                    cmd_profile.repo_strings(where), delegated, used)
+        answer = {"mcp": chosen, "withheld": held} if delegated else {"mcp": chosen}
+        why_open = cmd_profile.open_reason(servers, task, said, used, bool(transcript))
+        if why_open:
+            answer["open"] = why_open
+        return answer
     data = _json_from("FLEET_FAKE_PROFILE", argv + ["--json"], 15, inproc)
     mcp = data.get("mcp") if isinstance(data, dict) else None
     held = data.get("withheld") if isinstance(data, dict) and delegated else None
     withheld = [{"server": h["server"], "reason": h.get("reason") if isinstance(h.get("reason"), str) else ""}
                 for h in held or [] if isinstance(h, dict) and isinstance(h.get("server"), str)]
-    return ([m for m in mcp if isinstance(m, str)] if isinstance(mcp, list) else []), withheld
+    why_open = data.get("open") if isinstance(data, dict) else None
+    return (([m for m in mcp if isinstance(m, str)] if isinstance(mcp, list) else []), withheld,
+            why_open if isinstance(why_open, str) and why_open else None)
 
 
 # -- routing -------------------------------------------------------------------
@@ -844,7 +862,8 @@ def route(request):
     if rc.get("different_family") and request.get("implementer_family"):
         implementer = vendor_from_name(request["implementer_family"], claude_aliases)
 
-    mcp, withheld = profile_mcp(request.get("repo"), request.get("task_file"), delegated=not interactive)
+    mcp, withheld, mcp_open = profile_answer(request.get("repo"), request.get("task_file"), delegated=not interactive,
+                                             transcript=request.get("transcript"))
 
     def build(accounts):
         """(entries, excluded) for these accounts: the routed answers best first, and who was turned away."""
@@ -936,6 +955,9 @@ def route(request):
                     "reason": why + _suffix(candidate, notes, quota_known, over and account["state"] == "hold",
                                             _blind_note(account)),
                     "fallbacks": []}
+            if mcp_open:
+                # A caller that enforces `mcp` as the whole list must not here.
+                base["mcp_open"] = mcp_open
             if account["tool"] == "agy":
                 base["home"] = common.expand(account.get("home")) if account.get("home") else None
             return base
