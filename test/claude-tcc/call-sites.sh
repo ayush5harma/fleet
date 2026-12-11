@@ -64,6 +64,12 @@ chmod 755 "$T/bin/claude-tcc"
 export PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export CLAUDE_CONFIG_DIR="$HOME/.claude"
 mkdir -p "$CLAUDE_CONFIG_DIR/sessions"
+# The fixture bundle is a shell script, and on a Mac that has switched the
+# launcher would start it through the installed disclaim-exec. This suite is
+# about WHICH executable is reached; disclaim.sh holds the helper, so it is
+# kept out here.
+export SC_DISCLAIM_EXEC=""
+unset CLAUDE_TCC_INHERIT
 
 # run_site <label> <command...>: clears the call log, runs, prints what the
 # stub recorded. Bounded, because some of these scripts are pollers that never

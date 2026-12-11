@@ -87,7 +87,9 @@
 # `fleet route --role think --interactive`
 # answers with the login, a model and effort (applied only when the caller
 # named none) and an MCP server list (applied as --mcp-config with
-# --strict-mcp-config unless the caller passed their own). A resume keeps the
+# --strict-mcp-config unless the caller passed their own, and only when the
+# router had a prompt or a resume's transcript to read; with the list go the
+# delegate subagents of the servers left out, as --agents). A resume keeps the
 # login the directory last ran on (recorded below) unless the router says it
 # is out, or on hold (2026-12-01): then it moves to the other Claude login when
 # that one can take work, in one line on stderr naming both and the reason, and
@@ -142,6 +144,8 @@ unset SC_FLEET_OVER
 own_at=" "       # the argv indexes of --login/--over words, stripped with -C's
 effort_given=0   # the caller chose an effort, so the router's is not applied
 has_mcp_config=0 # the caller chose the MCP servers, so the router's list is not
+has_agents=0     # the caller passed --agents, so the delegates are not added
+resume_transcript=""   # the transcript a -c / -r <session> will load, once the route looked it up
 
 i=-1
 for a in "$@"; do
@@ -189,7 +193,11 @@ for a in "$@"; do
     # Options that take a value as the next argument (the 2.1.263 --help):
     # their value must not be read as the prompt.
     --settings) skip_value=1 ;;
-    --permission-mode|--add-dir|--agent|--agents|--session-id|-w|--worktree| \
+    # Claude Code reads one --agents: the caller's own stands, and the delegate
+    # subagents of the servers left out are then not added.
+    --agents) has_agents=1; skip_value=1 ;;
+    --agents=*) has_agents=1 ;;
+    --permission-mode|--add-dir|--agent|--session-id|-w|--worktree| \
     --fallback-model|--system-prompt|--append-system-prompt|--system-prompt-file|--append-system-prompt-file| \
     --allowedTools|--allowed-tools|--disallowedTools|--disallowed-tools|--tools|--max-turns| \
     --max-budget-usd|--output-format|--input-format|--json-schema|--plugin-dir|--betas|--file|--autocompact| \
@@ -299,9 +307,10 @@ read_answer() {   # read_answer <file> <account or empty>
     | [(.account // ""), (.model // ""), (.effort // ""),
        (if (.mcp | type) == "array" then "1" else "0" end),
        (if (.mcp | type) == "array" then (.mcp | map(tostring) | join(",")) else "" end),
+       (if (.mcp_open | type) == "string" then "1" else "0" end),
        (.state // ""), ((.reason // "") | gsub("[\n|]"; " "))] | join("|")' "$1" 2>/dev/null)" || return 1
   [ -n "$line" ] || return 1
-  IFS='|' read -r a_account a_model a_effort a_mcp_present a_mcp a_state a_reason <<EOF_ANSWER
+  IFS='|' read -r a_account a_model a_effort a_mcp_present a_mcp a_mcp_open a_state a_reason <<EOF_ANSWER
 $line
 EOF_ANSWER
 }
@@ -318,9 +327,10 @@ EOF_HOLD
   esac
 }
 
-route_ask() {   # route_ask <outfile> <account or empty> [noover]; sees route_task from route_session
+route_ask() {   # route_ask <outfile> <account or empty> [noover]; sees route_task and route_transcript from route_session
   local a=(route --role think --interactive --prefer-tool claude --repo "$login_dir")
   [ -n "${route_task:-}" ] && a+=(--task-file "$route_task")
+  [ -n "${route_transcript:-}" ] && a+=(--transcript "$route_transcript")
   [ "$over" -eq 1 ] && [ "${3:-}" != noover ] && a+=(--over)
   [ -n "$2" ] && a+=(--account "$2")
   sc_fleet_json "$1" "${a[@]}"
@@ -330,11 +340,36 @@ route_ask() {   # route_ask <outfile> <account or empty> [noover]; sees route_ta
 # 0, or returns 1 with nothing decided (the fail-open default then applies).
 # A hold that stops the launch exits 3 from here.
 route_session() {
-  local tmp ans acct="" kept="" rc st other="" f pid mcp_dir mcp_file route_task="" hold_why move_note=""
+  local tmp ans acct="" kept="" rc st other="" f pid mcp_dir mcp_file route_task="" route_transcript="" agents="" hold_why move_note=""
+  local -a pick=()
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/claude-launch-fleet.XXXXXX")" || return 1
   ans="$tmp/answer"
   if [ -n "$prompt" ] && ( umask 077; printf '%s\n' "$prompt" > "$tmp/task" ) 2>/dev/null; then
     route_task="$tmp/task"
+  fi
+  # A resume has no prompt of its own, so the transcript it will load is the
+  # task: the router reads the prompts typed in it and the servers it used
+  # (issue #378: a session that had driven the browser for days was resumed
+  # with no server at all). The picker's choice is not known yet. The lookup
+  # runs in the session's directory because a transcript is keyed by it, and
+  # under the bound every fleet call has: by id or for -c it is a listing, but
+  # by NAME it greps every transcript of the directory (measured 2026-12-10:
+  # 7 s over 1 GB of them), and a lookup that is cut short only means the
+  # router is given no transcript. The resume pass below reuses the answer,
+  # and on a tty looks again by itself when there is none, as it always did.
+  # The bound stops the script, not the grep it started: that one finishes by
+  # itself a few seconds later, into a file already removed.
+  if [ -n "$resume" ] && [ "$resume" != picker ] && command -v claude-resume-compact >/dev/null 2>&1; then
+    pick=(claude-resume-compact pick)
+    [ "$resume" = continue ] || pick+=("$resume")
+    if sc_fleet_bounded "${SC_FLEET_BOUND:-2}" "$tmp/transcript" \
+         /bin/sh -c 'CDPATH="" cd -- "$1" && shift && exec "$@"' sh "$login_dir" "${pick[@]}"; then
+      IFS= read -r route_transcript < "$tmp/transcript" || true
+      # -r <relative path> is answered as given, relative to that directory
+      case "$route_transcript" in /*|'') ;; *) route_transcript="$login_dir/$route_transcript" ;; esac
+      [ -f "$route_transcript" ] || route_transcript=""
+    fi
+    resume_transcript="$route_transcript"
   fi
 
   case "$login_arg" in
@@ -439,7 +474,20 @@ route_session() {
   # empty means no servers. A list that was not produced (no key), or a
   # `fleet mcp-config` that failed, leaves the launcher's own off-list reset
   # below to do what it always did.
-  if [ "$a_mcp_present" = 1 ] && [ "$has_mcp_config" -eq 0 ]; then
+  #
+  # So does a launch that gave the router nothing to read: no prompt and no
+  # transcript. "Nothing was read" is not "nothing is needed", and a strict
+  # empty file cannot be widened once the session runs (/mcp then lists no
+  # server), so that session starts with the declared defaults (issue #378).
+  # The router says the same of a resume itself (`mcp_open`): a transcript in
+  # which no typed prompt and no server call could be read, or a session that
+  # called a server the registry does not list (a claude.ai connector), which
+  # a strict list would take away. Its list is not added without the strict
+  # flag either: measured on 2.1.341, a server such a file names is added, but
+  # one the project has switched off stays `disabled`, and a default-off
+  # server is exactly what the list would be adding. /mcp switches it on.
+  if [ "$a_mcp_present" = 1 ] && [ "$has_mcp_config" -eq 0 ] && [ "$a_mcp_open" != 1 ] \
+     && { [ -n "$route_task" ] || [ -n "$route_transcript" ]; }; then
     mcp_dir="${XDG_CACHE_HOME:-$HOME/.cache}/system-config/claude-launch-mcp"
     if [ -d "$mcp_dir" ] || mkdir -p "$mcp_dir" 2>/dev/null; then
       for f in "$mcp_dir"/*.json; do   # the file is named by pid, exec keeps it
@@ -449,13 +497,28 @@ route_session() {
       done
       mcp_file="$mcp_dir/$$.json"
       rm -f "$mcp_file"
+      # With the file, the delegates: one subagent per server left out that
+      # the registry gives an `agent`, carrying the server inline. A strict
+      # session cannot connect a server later and ignores one named by a
+      # subagent definition on disk; one passed with --agents it accepts
+      # (measured on 2.1.341), which is what lets a need found after launch
+      # go to a subagent. Never required: without them the session starts.
       if [ -z "$a_mcp" ]; then
         printf '{"mcpServers":{}}\n' > "$mcp_file"
+        [ "$has_agents" -eq 0 ] && sc_fleet_bounded "${SC_FLEET_BOUND:-2}" /dev/null \
+          fleet mcp-config --client claude --servers "" --agents-out "$tmp/agents"
+      elif [ "$has_agents" -eq 0 ]; then
+        # No `|| rm`: the session file is written first and whole (a rename),
+        # so a call cut short while working out the delegates still left it.
+        sc_fleet_bounded "${SC_FLEET_BOUND:-2}" /dev/null \
+          fleet mcp-config --client claude --servers "$a_mcp" --out "$mcp_file" --agents-out "$tmp/agents"
       else
         sc_fleet_bounded "${SC_FLEET_BOUND:-2}" /dev/null \
           fleet mcp-config --client claude --servers "$a_mcp" --out "$mcp_file" || rm -f "$mcp_file"
       fi
       if [ -s "$mcp_file" ]; then
+        agents="$(cat "$tmp/agents" 2>/dev/null)"
+        case "$agents" in '{'*'}') [ "$agents" = '{}' ] || extra_args+=(--agents "$agents") ;; esac
         # --mcp-config takes a list: a flag has to follow it or it swallows
         # the prompt.
         extra_args+=(--mcp-config "$mcp_file" --strict-mcp-config)
@@ -596,6 +659,20 @@ elif [ -r "$_LIBDIR/claude-bin.sh" ]; then
   . "$_LIBDIR/claude-bin.sh"
   CLAUDE_BIN="$(sc_claude_bin)"
 fi
+# Whose privacy grants the session uses (sc_claude_disclaim says why and what
+# was measured): through the helper the bundle is its own responsible process,
+# so a session in a tmux pane answers to "Claude Code" and not to the tmux
+# binary in the store. Empty outside tmux, and whenever the answer above is
+# not the verified bundle, the helper is not installed or CLAUDE_TCC_INHERIT=1
+# asks for the old behaviour; every exec below is then the one it always was.
+SC_CLAUDE_DISCLAIM=""
+if declare -F sc_claude_disclaim >/dev/null; then
+  sc_claude_disclaim "$CLAUDE_BIN"
+fi
+# --dry-run names the helper on every path, remote control included.
+disclaim_note() {
+  [ -z "$SC_CLAUDE_DISCLAIM" ] || printf 'claude-launch: as its own responsible process for privacy grants (%s)\n' "$SC_CLAUDE_DISCLAIM"
+}
 # Same guard, same reason: a missing library skips the MCP reset below and
 # never the launch.
 if [ -r "$_LIBDIR/claude-mcp-off.sh" ]; then
@@ -856,6 +933,7 @@ if [ "$remote" -eq 1 ]; then
   [ -n "$name" ] && name="$(unique_name "$name")"
   if worked_here_recently; then
     if [ "$dry_run" -eq 1 ]; then
+      disclaim_note
       printf '%s remote-control -c%s\n' "$CLAUDE_BIN" "${*:+ $*}"
       printf '# and, only if that exits non-zero (nothing was recorded here after all):\n'
       printf '%s remote-control --name %s%s\n' "$CLAUDE_BIN" "$name" "${*:+ $*}"
@@ -875,7 +953,7 @@ if [ "$remote" -eq 1 ]; then
     # stderr for its whole life, and hiding or delaying a live session's output
     # is a worse bug than the one it would catch.
     rc_started=$(date +%s)
-    "$CLAUDE_BIN" remote-control -c "$@" && exit 0
+    ${SC_CLAUDE_DISCLAIM:+"$SC_CLAUDE_DISCLAIM"} "$CLAUDE_BIN" remote-control -c "$@" && exit 0
     rc=$?
     rc_elapsed=$(( $(date +%s) - rc_started ))
     if [ "$rc_elapsed" -ge 5 ] || [ "$rc" -eq 130 ] || [ "$rc" -eq 143 ]; then
@@ -885,6 +963,7 @@ if [ "$remote" -eq 1 ]; then
     fi
     printf 'claude-launch: nothing was recorded for this directory after all; starting "%s"\n' "$name" >&2
   elif [ "$dry_run" -eq 1 ]; then
+    disclaim_note
     printf '%s remote-control --name %s%s\n' "$CLAUDE_BIN" "$name" "${*:+ $*}"
     exit 0
   fi
@@ -893,7 +972,7 @@ if [ "$remote" -eq 1 ]; then
   # `--name My` plus a stray `Project` argument.
   remote_argv=(remote-control)
   [ -n "$name" ] && remote_argv+=(--name "$name")
-  exec "$CLAUDE_BIN" "${remote_argv[@]}" "$@"
+  exec ${SC_CLAUDE_DISCLAIM:+"$SC_CLAUDE_DISCLAIM"} "$CLAUDE_BIN" "${remote_argv[@]}" "$@"
 fi
 
 # run: exec the session, or with --dry-run say that the official Claude Code
@@ -909,17 +988,18 @@ run() {
       fi
     fi
     [ -n "$run_dir" ] && printf 'claude-launch: in %s (-C)\n' "$run_dir"
+    disclaim_note
     printf '%q ' "$@"; printf '\n'
     exit 0
   fi
-  exec "$@"
+  exec ${SC_CLAUDE_DISCLAIM:+"$SC_CLAUDE_DISCLAIM"} "$@"
 }
 
 precompact_resume() {   # the resume-from-summary pass
   if [ -n "$resume" ] && [ "$resume" != "picker" ] && [ "$fork" -eq 0 ] && [ "$headless" -eq 0 ] && [ -t 0 ] \
      && command -v claude-resume-compact >/dev/null 2>&1; then
     pick_arg=""; [ "$resume" != "continue" ] && pick_arg="$resume"
-    if transcript=$(claude-resume-compact pick ${pick_arg:+"$pick_arg"}) \
+    if { transcript="$resume_transcript"; [ -n "$transcript" ] || transcript=$(claude-resume-compact pick ${pick_arg:+"$pick_arg"}); } \
        && measure=$(claude-resume-compact measure "$transcript"); then
       tokens="${measure#tokens=}"; tokens="${tokens%% *}"
       idle="${measure#*idle_min=}"; idle="${idle%% *}"

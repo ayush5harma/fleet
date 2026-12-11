@@ -178,28 +178,28 @@ SQL
 por="$(env CLAUDE_TCC_ROOT="$T/root" CLAUDE_TCC_DB="$GRANTS" CLAUDE_TCC_NO_OPEN=1 bash "$TCC" status --porcelain)"
 row() { printf '%s\n' "$por" | /usr/bin/awk -F'\t' -v l="$1" -v w="$2" '$2==l && $3==w { print $1 }'; }
 is "never asked for the headless bundle: 'unasked', not 'missing'" \
-   "$(row 'Sending keystrokes and clicks' 'Claude Code (headless)')" "unasked"
+   "$(row 'Sending keystrokes and clicks' 'Claude Code')" "unasked"
 is "denied for Terminal: still 'denied'" \
-   "$(row 'Sending keystrokes and clicks' 'Terminal (interactive)')" "denied"
+   "$(row 'Sending keystrokes and clicks' 'Terminal')" "denied"
 has "the human status still lists the unasked one" \
     "$(env CLAUDE_TCC_ROOT="$T/root" CLAUDE_TCC_DB="$GRANTS" bash "$TCC" status)" \
-    "never asked Sending keystrokes and clicks — Claude Code (headless) (prompt-only"
+    "never asked Sending keystrokes and clicks — Claude Code (prompt-only"
 
-P_UNASKED="$(printf 'unasked\tSending keystrokes and clicks\tClaude Code (headless)\tPrivacy_Accessibility\tpane')"
-P_DENIED_G="$(printf 'denied\tSending keystrokes and clicks\tTerminal (interactive)\tPrivacy_Accessibility\tpane')"
-P_SR_G="$(printf 'missing\tScreen & System Audio Recording\tTerminal (interactive)\tPrivacy_ScreenCapture\tpane')"
-P_SR_H="$(printf 'missing\tScreen & System Audio Recording\tClaude Code (headless)\tPrivacy_ScreenCapture\tpane')"
+P_UNASKED="$(printf 'unasked\tSending keystrokes and clicks\tClaude Code\tPrivacy_Accessibility\tpane')"
+P_DENIED_G="$(printf 'denied\tSending keystrokes and clicks\tTerminal\tPrivacy_Accessibility\tpane')"
+P_SR_G="$(printf 'missing\tScreen & System Audio Recording\tTerminal\tPrivacy_ScreenCapture\tpane')"
+P_SR_H="$(printf 'missing\tScreen & System Audio Recording\tClaude Code\tPrivacy_ScreenCapture\tpane')"
 mkstub "$P_UNASKED"
 out="$(pend)"
 is  "an unasked Sending keystrokes row makes no item" \
     "$(printf '%s\n' "$out" | grep -c 'lacks a privacy grant')" "0"
 mkstub "$P_DENIED_G"
 out="$(pend)"
-has   "a denied one does, naming the client it belongs to" "$out" "Terminal (interactive) lacks a privacy grant: Sending keystrokes and clicks (denied"
+has   "a denied one does, naming the client it belongs to" "$out" "Terminal lacks a privacy grant: Sending keystrokes and clicks (denied"
 hasnt "... and not the headless identity" "$out" "headless identity"
 mkstub "$(printf '%s\n%s' "$P_SR_G" "$P_SR_H")"
 out="$(pend)"
-has "two clients missing grants are both named" "$out" "Terminal (interactive) and Claude Code (headless) lack a privacy grant"
+has "two clients missing grants are both named" "$out" "Terminal and Claude Code lack a privacy grant"
 
 out="$(env CLAUDE_TCC_ROOT="$T/root" CLAUDE_TCC_DB="$GRANTS" CLAUDE_TCC_NO_OPEN=1 bash "$TCC" grant </dev/null)"
 has "grant says Sending keystrokes is prompt-only too" "$out" "Screen & System Audio Recording and Sending keystrokes and clicks — PROMPT ONLY"

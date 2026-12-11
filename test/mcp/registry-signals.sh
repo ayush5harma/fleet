@@ -90,4 +90,28 @@ expect "an empty tool name would deny nothing and is refused" "$out" '`deny_tool
 out=$(problems "$(fixture denyok "$(ONE ',"deny_tools":["photos_delete"]')")")
 if [ -z "$out" ]; then pass "a list of tool names is accepted"; else fail "deny_tools list: $out"; fi
 
+echo "== links"
+out=$(problems "$(fixture linksstr "$(ONE ',"links":"true"')")")
+expect "links must be a boolean, so the string \"true\" is refused" "$out" '`links` must be a boolean'
+out=$(problems "$(fixture linksok "$(ONE ',"links":true')")")
+if [ -z "$out" ]; then pass "links true is accepted"; else fail "links true: $out"; fi
+
+echo "== agent"
+AGENT='"name":"reader","description":"d","prompt":"p"'
+out=$(problems "$(fixture agentok "$(ONE ",\"agent\":{$AGENT,\"tools\":[\"Read\"],\"model\":\"sonnet\"}")")")
+if [ -z "$out" ]; then pass "an agent with a name, a description and a prompt is accepted"; else fail "agent: $out"; fi
+out=$(problems "$(fixture agentstr "$(ONE ',"agent":"reader"')")")
+expect "an agent must be an object" "$out" '`agent` must be an object with `name`, `description` and `prompt`'
+out=$(problems "$(fixture agentname "$(ONE ',"agent":{"name":"Page Reader","description":"d","prompt":"p"}')")")
+expect "its name is the subagent's, so it must be a label" "$out" '`agent.name` must be a label'
+out=$(problems "$(fixture agentempty "$(ONE ',"agent":{"name":"reader","description":"d","prompt":""}')")")
+expect "an empty prompt is named" "$out" '`agent.description` and `agent.prompt` must be non-empty strings'
+out=$(problems "$(fixture agenttools "$(ONE ",\"agent\":{$AGENT,\"tools\":\"Read\"}")")")
+expect "tools must be a list of names" "$out" '`agent.tools` must be a list of non-empty strings'
+out=$(problems "$(fixture agentstray "$(ONE ",\"agent\":{$AGENT,\"mcpServers\":[]}")")")
+expect "an unknown agent key is named: the server is carried by the command, not written here" "$out" '`agent` has unknown keys: mcpServers'
+TWO='{"policy":{"approval":"approve"},"servers":[{"id":"a","kind":"stdio","command":"x","purpose":"p",'"$SIG"',"agent":{'"$AGENT"'}},{"id":"b","kind":"stdio","command":"x","purpose":"p",'"$SIG"',"agent":{'"$AGENT"'}}]}'
+out=$(problems "$(fixture agentdupe "$TWO")")
+expect "two servers cannot name the same subagent" "$out" 'duplicate agent names: reader'
+
 finish

@@ -1,6 +1,6 @@
 """fleet profile: what a task needs loaded, so a session starts with only that.
 
-    fleet profile --repo P [--task-file F] [--delegated] --json
+    fleet profile --repo P [--task-file F] [--transcript F] [--delegated] --json
 
 Answers `{"mcp": [ids], "skills": [...], "rules": [...], "memory": [...],
 "matched": [{"signal": ..., "server": ...}]}`. `mcp` is chosen by matching the
@@ -11,6 +11,19 @@ task text and the repo against each registry server's `signals`:
               a pattern that wants either case says so with (?i))
     repos     regular expressions searched, case-insensitively, in the repo's
               git remote URLs and its path
+
+Two more things attach a server, neither of them a list of words:
+
+    links     a server marked `"links": true` reads web pages as the owner, so
+              it takes any http(s) link in the task that no server's own
+              pattern claims. A link to a ticket still goes to the ticket
+              server alone; a link to a site nothing here knows goes to the
+              browser (issue #378: a link was the whole task and attached
+              nothing)
+    used      with --transcript, a server the session already called a tool
+              of. A resume has no prompt of its own, so the transcript it
+              will load is the task: the prompts a person typed in it are
+              matched like task text, and what the session used it keeps
 
 With --delegated nobody is at the keyboard, so the task's own words must not
 attach a credentialed server: only a server the registry marks `headless` is
@@ -28,7 +41,7 @@ import os
 import re
 import sys
 
-from fleetlib import common, mcp_registry
+from fleetlib import cmd_mcp_config, common, mcp_registry, transcript
 
 SUMMARY = "choose MCP servers, skills and memory for a task: --repo P [--task-file F] --json"
 
@@ -58,6 +71,45 @@ def read_task(path):
     except OSError as error:
         mcp_registry.warn("profile: cannot read the task file (%s); choosing from the repo alone" % error.strerror)
         return ""
+
+
+def session_evidence(path):
+    """(typed prompts, servers used) of the transcript at `path`; nothing without one."""
+    return transcript.evidence(path, TASK_LIMIT) if path else ("", [])
+
+
+def task_with(task, said):
+    return "\n".join(part for part in (task, said) if part)
+
+
+def open_reason(servers, task, said, used, had_transcript):
+    """Why this profile must not be enforced as the whole list, or None.
+
+    A list is enforced by starting the session with it and nothing else, and a
+    session started that way cannot be given a server afterwards. Two answers
+    of a resume are therefore not safe to enforce: one made from a transcript
+    in which nothing could be read (no typed prompt, no server call: the list
+    is empty because nothing was read, not because nothing is needed), and one
+    for a session that called a server this registry does not list (a claude.ai
+    connector, a browser extension's own), which a strict list would drop.
+
+    A third is not about the session at all: a Mac the flake generated no
+    Claude MCP catalog for (`sc.features.mcpConfigs` off, or not switched yet)
+    has its servers added by the person with `claude mcp add`. A strict list
+    there, even the empty one a prompt that matches nothing gets, would hide
+    every one of them, and a list that does match could not be built without a
+    catalog. The routing only narrows servers the flake itself generated."""
+    if not cmd_mcp_config.has_catalog("claude"):
+        return "no generated MCP catalog on this Mac: the servers here are the person's own, which a strict list would hide"
+    if not had_transcript:
+        return None
+    listed = {claude_name(server) for server in servers}
+    unlisted = [name for name in used if name not in listed]
+    if unlisted:
+        return "the session called servers this registry does not list: %s" % ", ".join(unlisted)
+    if not (task or "").strip() and not said and not used:
+        return "nothing in the transcript could be read as a prompt a person typed or a server call"
+    return None
 
 
 def repo_strings(repo):
@@ -109,10 +161,41 @@ def hits(server, task, strings):
     return found
 
 
-def choose(servers, task, strings, delegated=False):
+# A link as a person writes one in a prompt: up to the first space, quote or
+# closing bracket, without the full stop or comma that ends the sentence.
+LINK = re.compile(r"""(?i)https?://[^\s<>"'`)\]]+""")
+
+
+def unclaimed_links(servers, task):
+    """How many links in the task no server's own pattern matches."""
+    links = {link.rstrip(".,;:!?") for link in LINK.findall(task or "")}
+    for server in servers:
+        for pattern in signals_of(server).get("patterns") or []:
+            if not (links and isinstance(pattern, str) and pattern):
+                continue
+            try:
+                links = {link for link in links if not re.search(pattern, link)}
+            except re.error:
+                pass  # `hits` reports a pattern that does not compile
+    return len(links)
+
+
+def claude_name(server):
+    names = server.get("names")
+    return (names.get("claude") if isinstance(names, dict) else None) or server["id"]
+
+
+def choose(servers, task, strings, delegated=False, used=()):
     chosen, matched, withheld = [], [], []
+    loose = unclaimed_links(servers, task)
     for server in servers:
         fired = hits(server, task, strings)
+        # The signal says that a link matched, never the link: a signed link
+        # is a credential, and `matched` is printed.
+        if loose and server.get("links") is True:
+            fired.append("links:unclaimed")
+        if claude_name(server) in used:
+            fired.append("used:" + claude_name(server))
         if not fired:
             continue
         refusal = mcp_registry.headless_refusal(server) if delegated else None
@@ -228,6 +311,8 @@ def main(argv):
     parser = argparse.ArgumentParser(prog="fleet profile", description=__doc__.split("\n")[0])
     parser.add_argument("--repo", default=None, help="the repo or folder the session starts in (default: the current one)")
     parser.add_argument("--task-file", default=None, help="a file holding the task text, or - for stdin")
+    parser.add_argument("--transcript", default=None,
+                        help="the Claude Code transcript a resume will load: its typed prompts and used servers count")
     parser.add_argument("--delegated", action="store_true",
                         help="nobody is present: return only servers that work unattended, and say what was withheld")
     parser.add_argument("--json", action="store_true", help="one JSON object on stdout")
@@ -240,7 +325,8 @@ def main(argv):
     repo = os.path.realpath(common.expand(args.repo) if args.repo else os.getcwd())
     task = read_task(args.task_file)
     strings = repo_strings(repo)
-    mcp, matched, withheld = choose(servers, task, strings, args.delegated)
+    said, used = session_evidence(args.transcript)
+    mcp, matched, withheld = choose(servers, task_with(task, said), strings, args.delegated, used)
     answer = {
         "mcp": mcp,
         "skills": skills_used(),
@@ -250,6 +336,9 @@ def main(argv):
     }
     if args.delegated:
         answer["withheld"] = withheld
+    why_open = open_reason(servers, task, said, used, bool(args.transcript))
+    if why_open:
+        answer["open"] = why_open
     if args.json:
         common.emit(answer)
     else:
@@ -259,4 +348,6 @@ def main(argv):
             print("matched %s <- %s" % (item["server"], item["signal"]))
         for item in withheld if args.delegated else []:
             print("withheld %s: %s" % (item["server"], item["reason"]))
+        if why_open:
+            print("open    %s" % why_open)
     return 0

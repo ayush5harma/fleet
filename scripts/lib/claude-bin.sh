@@ -117,3 +117,65 @@ sc_claude_bin() {
   printf '%s\n' "$SC_CLAUDE_BIN"
   return 0
 }
+
+# sc_claude_disclaim BIN -- sets SC_CLAUDE_DISCLAIM to the helper BIN should be
+# started through, or to nothing. A caller then runs
+#   exec ${SC_CLAUDE_DISCLAIM:+"$SC_CLAUDE_DISCLAIM"} "$BIN" ...
+# so an empty answer is exactly the exec it ran before.
+#
+# WHY (2026-12-10). The bundle path gives a privacy row its stable NAME; it does
+# not decide WHOSE grants a session uses. A session answers to its responsible
+# process, and inside tmux that is the tmux server, whoever started it: read
+# from the privacy daemon's log on macOS 27.3 with tmux 3.8, a listing from a
+# pane was attributed to `/nix/store/<hash>-tmux-3.8/bin/tmux` (ad hoc signed,
+# a path the next rebuild replaces), for a server started by launchd, by an
+# app that had exited and by an app still running alike. So in a pane neither
+# the terminal's grants nor Claude Code's applied, and a grant made there was
+# keyed to a store path. `disclaim-exec` (helpers/disclaim-exec.c) starts the
+# bundle executable as its own responsible process: the same listing, from the
+# same pane, was then attributed to `com.anthropic.claude-code` and allowed.
+# One entry in System Settings, "Claude Code", for every session in a pane,
+# whichever terminal, phone or agent opened it.
+#
+# ONLY INSIDE TMUX ($TMUX is set). That is the case that was measured broken.
+# In a plain terminal window a session inherits the terminal's grants, which
+# work and which the owner has already made: disclaiming there would trade
+# them for a first prompt per service on the bundle, raised wherever the
+# session happens to run, a phone included. Nothing was measured for a session
+# over ssh or mosh outside tmux, so nothing is changed for it.
+#
+# ONLY FOR THE BUNDLE. sc_claude_bin answers a path ending this way only
+# after claude-tcc verified the bundle's signature and that it starts; every
+# other answer of it (a bare `claude`, a `versions/<x.y.z>` fallback, a Nix or
+# npm install) has no stable identity of its own, and disclaiming for it would
+# trade inherited grants for rows keyed to a path the next update deletes.
+# The test is on the path's shape, so a caller that hands in another bundle's
+# path gets the helper too; what identity that program then has is decided by
+# macOS from its code signature, not by this test.
+#
+# CLAUDE_TCC_INHERIT=1 keeps the old behaviour for one launch or one shell
+# (the session answers to whatever started it). SC_DISCLAIM_EXEC names the
+# helper outright and, when set, is the only candidate: empty or not
+# executable means none, which is how a test keeps the installed helper out.
+# Without it: PATH, then the system profile, because launchd and activation
+# run with a PATH that has neither (see the header above).
+sc_claude_disclaim() {
+  local h
+  SC_CLAUDE_DISCLAIM=""
+  [ "${CLAUDE_TCC_INHERIT:-}" = 1 ] && return 0
+  [ -n "${TMUX:-}" ] || return 0
+  case "${1:-}" in
+    */ClaudeCode.app/Contents/MacOS/claude) ;;
+    *) return 0 ;;
+  esac
+  if [ -n "${SC_DISCLAIM_EXEC+x}" ]; then
+    h="$SC_DISCLAIM_EXEC"
+  else
+    h="$(command -v disclaim-exec 2>/dev/null)" || h=""
+    [ -n "$h" ] || h="/run/current-system/sw/bin/disclaim-exec"
+  fi
+  case "$h" in /*) ;; *) return 0 ;; esac
+  # shellcheck disable=SC2034  # read by the caller, which sources this file
+  [ -x "$h" ] && SC_CLAUDE_DISCLAIM="$h"
+  return 0
+}

@@ -1225,8 +1225,9 @@ act_consents() {
 act_mcp_consents() {
   say "  The apple and apple-events MCP servers need Reminders, Calendars, Contacts and"
   say "  Automation for Mail, Notes and Messages. macOS asks on first use, once per"
-  say "  client: Terminal for interactive sessions, the Claude Code bundle for headless"
-  say "  ones. Raise them by asking a session to touch each, then Allow every prompt:"
+  say "  client: Terminal for a session in a plain Terminal window, the Claude Code"
+  say "  bundle for a session inside tmux and for headless ones. Raise them by asking"
+  say "  a session to touch each where you run them, then Allow every prompt:"
   say "    in Terminal: claude \"count my reminder lists, calendars and contacts, and count my Mail mailboxes, Notes folders and Messages chats. Counts only, open no item\""
   say "    headless:    claude-task \"count my reminder lists, calendars and contacts, and count my Mail mailboxes, Notes folders and Messages chats. Counts only, open no item\""
   pause_enter
@@ -1587,7 +1588,7 @@ perm_row() {
 # so not a step.
 claude_grant_rows() {
   local out kind who what
-  if ! have_fda; then say "  [ ?  ] Claude Code grants (Terminal and the headless bundle): needs Full Disk Access to read"; return 0; fi
+  if ! have_fda; then say "  [ ?  ] Claude Code grants (Terminal and the Claude Code bundle): needs Full Disk Access to read"; return 0; fi
   out=$(tcc_q status --porcelain) || { say "  [ ?  ] Claude Code grants: claude-tcc did not answer"; return 0; }
   printf '%s\n' "$out" | awk -F'\t' '
     $1 == "granted" || $1 == "missing" || $1 == "denied" { if (!($3 in seen)) { seen[$3] = 1; order[++n] = $3 } }

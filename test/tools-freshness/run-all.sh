@@ -39,6 +39,9 @@
 #                  when GitHub's sha256 digest matches, the file is a Mach-O
 #                  reporting the tag's version and a named team signed it;
 #                  every refusal keeps the installed copy (2026-10-26)
+#   failed-steps.sh  tools-update names every step that failed (tu_fail) and
+#                  ends with one `WARNING: tools-update: failed step(s): ...`
+#                  line, so nix-switch's summary says which one (2026-12-11)
 #
 # The codex CHANNEL assertions are deliberately not here. They lived in a
 # `codex-channel.sh` beside this file for one day, while codex was a nixpkgs
@@ -58,7 +61,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 # profile and /usr/bin, the way a login shell here does.
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-ASSERTING="freshness.sh claude-guard.sh gcloud-tarball.sh parallel-group.sh gh-release-bin.sh uv-reclaim.sh uv-reclaim-root.sh"
+ASSERTING="freshness.sh claude-guard.sh gcloud-tarball.sh parallel-group.sh gh-release-bin.sh uv-reclaim.sh uv-reclaim-root.sh failed-steps.sh"
 LOGDIR="$(mktemp -d)"
 rc=0
 

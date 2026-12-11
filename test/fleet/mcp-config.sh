@@ -65,6 +65,47 @@ mcfg --client claude --servers ../agy/atlassian --out "$W/c8.json"; is "claude: 
 mcfg --client claude --servers context7 >/dev/null 2>&1; is "claude: --out is required" "$?" "2"
 mcfg --client nosuch --servers context7 --out "$W/x.json" >/dev/null 2>&1; is "an unknown client is a usage error" "$?" "2"
 
+# ── claude: the delegate subagents (issue #378) ──────────────────────────────
+# A server the session was started without is one subagent away: --agents-out
+# writes, for `claude --agents`, each server that declares an `agent` and is
+# not among --servers, with the catalog's own entry inline.
+mcfg --client claude --servers atlassian --out "$W/d1.json" --agents-out "$W/d1.agents.json"; is "delegates: exits 0 beside the session file" "$?" "0"
+is "delegates: the session file is what it was" "$(jq -c '.mcpServers | keys' "$W/d1.json")" '["atlassian-mcp-server"]'
+is "delegates: the browser is offered when the session does not load it" "$(jq -c 'keys' "$W/d1.agents.json")" '["browser"]'
+is "delegates: it carries the catalog's own entry inline, under Claude's name" \
+  "$(jq -cS '.browser.mcpServers' "$W/d1.agents.json")" "$(jq -cS '[.mcpServers]' "$CC/claude-safari.json")"
+is "delegates: its tools are the server's own and no others (it reads untrusted pages, so no file tool)" "$(jq -c '.browser.tools' "$W/d1.agents.json")" '["mcp__claude-safari__*"]'
+mkdir -p "$W/toolagent"; jq '(.servers[] | select(.id == "claude-safari")).agent.tools = ["Read", "", 7]' "$W/config/mcp-registry.json" > "$W/toolagent/mcp-registry.json"
+FLEET_CONFIG_DIR="$W/toolagent" mcfg --client claude --servers "" --agents-out "$W/d1b.agents.json"
+is "delegates: tools a registry entry names follow the server's own" "$(jq -c '.browser.tools' "$W/d1b.agents.json")" '["mcp__claude-safari__*","Read"]'
+is "delegates: description, prompt and model are the registry's" \
+  "$(jq -c '[.browser.description, .browser.prompt, .browser.model]' "$W/d1.agents.json")" "$(jq -c '.servers[] | select(.id == "claude-safari") | .agent | [.description, .prompt, .model]' "$W/config/mcp-registry.json")"
+is "delegates: the file is private" "$(mode_of "$W/d1.agents.json")" "600"
+mcfg --client claude --servers atlassian,claude-safari --agents-out "$W/d2.agents.json"; is "delegates: --out is not needed with --agents-out" "$?" "0"
+is "delegates: a server the session loads needs no delegate" "$(tr -d '\n' < "$W/d2.agents.json")" '{}'
+mcfg --client claude --servers "" --agents-out "$W/d3.agents.json"; is "delegates: an empty list offers every delegate" "$(jq -c 'keys' "$W/d3.agents.json")" '["browser"]'
+FLEET_MCP_CATALOG_DIR="$W/no-catalogs" mcfg --client claude --servers "" --agents-out "$W/d4.agents.json"
+is "delegates: a host with no entry for the server offers none" "$(tr -d '\n' < "$W/d4.agents.json")" '{}'
+rm -f "$W/d5.agents.json"; mcfg --client claude --servers nosuch --agents-out "$W/d5.agents.json"; is "delegates: an unknown id is still status 2" "$?" "2"
+[ ! -e "$W/d5.agents.json" ] && ok "delegates: and nothing is written" || bad "delegates: a file was written on an error"
+mcfg --client agy --servers context7 --out "$W/ws/a.json" --agents-out "$W/d6.agents.json" >/dev/null 2>&1; is "delegates: only Claude Code takes them" "$?" "2"
+mkdir -p "$W/badagent"; jq '(.servers[] | select(.id == "claude-safari")).agent = {"name": "browser", "description": ""}' "$W/config/mcp-registry.json" > "$W/badagent/mcp-registry.json"
+FLEET_CONFIG_DIR="$W/badagent" mcfg --client claude --servers "" --agents-out "$W/d7.agents.json"
+is "delegates: an agent without a description and a prompt is not offered" "$(tr -d '\n' < "$W/d7.agents.json")" '{}'
+
+# The one definition of where a catalog is read from also answers whether there
+# is one (`fleet profile` reports no catalog as open, which keeps a strict list
+# from hiding servers the person added by hand).
+has_cat() { FLEET_MCP_CATALOG_DIR="$1" PYTHONPATH="$REPO/scripts/lib" python3 -c 'import sys; from fleetlib import cmd_mcp_config as m; print(m.has_catalog(sys.argv[1]))' "$2"; }
+is "catalog: the generator's claude catalog is one" "$(has_cat "$FLEET_MCP_CATALOG_DIR" claude)" "True"
+is "catalog: and its agy one" "$(has_cat "$FLEET_MCP_CATALOG_DIR" agy)" "True"
+is "catalog: a folder that does not exist is none" "$(has_cat "$W/no-catalogs" claude)" "False"
+mkdir -p "$W/only-all/claude"; printf '{"mcpServers":{}}\n' > "$W/only-all/claude/all.json"
+is "catalog: all.json alone is none (no server was generated)" "$(has_cat "$W/only-all" claude)" "False"
+is "catalog: another client's is not this client's" "$(has_cat "$W/only-all" agy)" "False"
+FLEET_MCP_CATALOG_DIR="$W/only-all" mcfg --client claude --servers "" --agents-out "$W/d8.agents.json"
+is "delegates: with no catalog there is nothing to carry, so none are offered" "$(tr -d '\n' < "$W/d8.agents.json")" '{}'
+
 # ── agy ───────────────────────────────────────────────────────────────────────
 mcfg --client agy --servers prometheus,GitHub --out "$W/ws/.agents/mcp_config.json"; is "agy: exits 0 and makes the workspace folder" "$?" "0"
 is "agy: the file holds the chosen servers in agy's shape" "$(jq -c '.mcpServers | keys' "$W/ws/.agents/mcp_config.json")" '["GitHub","prometheus"]'

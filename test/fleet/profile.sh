@@ -18,6 +18,12 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 # command would run the real `fleet memory index` of whichever package is built.
 export FLEET_FAKE_MEMORY_INDEX="$W/none.json"
 mkdir -p "$W/config" "$W/cache"
+# A Mac the flake generated Claude's MCP catalogs for: one per-server file.
+# Without one `fleet profile` reports the list as open (the last group), so
+# every other case runs against this fixture.
+export FLEET_MCP_CATALOG_DIR="$W/catalog"
+mkdir -p "$W/catalog/claude"
+printf '{"mcpServers":{}}\n' > "$W/catalog/claude/docs.json"
 pass=0; fail=0
 ok()  { pass=$((pass + 1)); printf 'PASS  %s\n' "$1"; }
 bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
@@ -188,6 +194,26 @@ out="$(prof --repo "$W/observability-x")"; is "an observability repo selects the
 task "Add a retry to the upload helper"
 out="$(prof --repo "$W/plain" --task-file "$W/task.txt")"; is "an ordinary coding task selects no server at all" "$(jqv "$out" .mcp)" '[]'
 
+# A page to read as the owner (issue #378): a link nothing else claims, and the
+# plain words of browser work, attach the browser. A link another server's own
+# pattern claims stays that server's alone, as the dashboard address above did.
+task "review https://chat.example.com/archives/D1/p2 and the linked specs"
+out="$(prof --repo "$W/plain" --task-file "$W/task.txt")"; is "a link no server claims selects the browser" "$(jqv "$out" .mcp)" '["claude-safari"]'
+is "and the signal names no address (a signed link is a credential)" "$(jqv "$out" '[.matched[].signal]')" '["links:unclaimed"]'
+task "log in to the build site, trigger the job, then press block on the device page"
+out="$(prof --repo "$W/plain" --task-file "$W/task.txt")"; is "the words of browser work select the browser" "$(jqv "$out" .mcp)" '["claude-safari"]'
+task "fix the sign in bug in LoginForm and refactor the web app router"
+out="$(prof --repo "$W/plain" --task-file "$W/task.txt")"; is "code that is about signing in, or about a web app, does not" "$(jqv "$out" .mcp)" '[]'
+task "see HTTPS://Chat.Example.com/archives/D1/p2"
+out="$(prof --repo "$W/plain" --task-file "$W/task.txt")"; is "a link is a link in capitals too" "$(jqv "$out" .mcp)" '["claude-safari"]'
+task "Review https://github.com/acme/widgets/pull/12 (see https://dash.example.com/d/abc)."
+out="$(prof --repo "$W/plain" --task-file "$W/task.txt")"; is "links other servers claim do not select the browser as well" "$(jqv "$out" .mcp)" '["GitHub","dashboards"]'
+task "the server answers on http://localhost:3000/health and https://unknown.example/x."
+out="$(prof --repo "$W/plain" --task-file "$W/task.txt")"; is "the browser's own pattern and an unclaimed link select it once" "$(jqv "$out" .mcp)" '["claude-safari"]'
+task "review https://chat.example.com/archives/D1/p2 and the linked specs"
+out="$(prof --repo "$W/plain" --task-file "$W/task.txt" --delegated)"
+is "delegated: a link attaches no browser, and says it was withheld" "$(jqv "$out" '[.mcp, [.withheld[].server]]')" '[[],["claude-safari"]]'
+
 # Every id in the committed registry has what the Nix check also demands, and
 # every pattern compiles under Python's re, which the Nix check cannot see.
 is "every committed pattern compiles" "$(python3 - "$REPO/mcp-registry.json" <<'PY'
@@ -281,6 +307,128 @@ is "delegated: a grant in a per-version folder does not count for a version past
 mkdir -p "$HOME/.mcp-auth/mcp-remote-v1"; printf '{}' > "$HOME/.mcp-auth/mcp-remote-v1/${lhash}_tokens.json"
 out="$(profd --repo "$W/plain" --task-file "$W/task.txt")"
 is "delegated: and attached once the grant exists in the shared sign-in folder" "$(jqv "$out" .mcp)" '["literal"]'
+
+# ── a resume: the transcript is the task (issue #378) ─────────────────────────
+# What a person typed in the session is matched like a prompt, and a server the
+# session called a tool of is kept. Everything else in a transcript can quote a
+# page or a file, so none of it may attach a server.
+cat > "$W/config/mcp-registry.json" <<'JSON'
+{"policy": {"approval": "approve"}, "servers": [
+  {"id": "pages", "kind": "stdio", "command": "x", "purpose": "p", "links": true, "signals": {"keywords": ["webpage"], "patterns": [], "repos": []}},
+  {"id": "tickets", "kind": "stdio", "command": "x", "purpose": "p", "headless": true, "names": {"claude": "tickets-server"},
+   "signals": {"keywords": ["ticket"], "patterns": ["https?://tickets\\.example/\\S*"], "repos": []}},
+  {"id": "charts", "kind": "stdio", "command": "x", "purpose": "p", "links": "true", "signals": {"keywords": ["chart"], "patterns": [], "repos": []}}
+]}
+JSON
+python3 - "$W/session.jsonl" <<'PY'
+import json, sys
+def user(content, **extra):
+    return dict({"type": "user", "isSidechain": False, "message": {"role": "user", "content": content}}, **extra)
+def call(name):
+    return {"type": "assistant", "isSidechain": False,
+            "message": {"role": "assistant", "content": [{"type": "text", "text": "ok"}, {"type": "tool_use", "id": "t1", "name": name, "input": {}}]}}
+lines = [
+    user("tidy the upload helper", origin={"kind": "human"}),
+    call("Bash"),
+    user([{"type": "tool_result", "tool_use_id": "t1", "content": "a webpage about a ticket and a chart"}]),
+    user("<task-notification>the ticket chart is done</task-notification>", origin={"kind": "task-notification"}),
+    user("This session is being continued: the owner asked about a ticket", isCompactSummary=True),
+    user("<local-command-stdout>chart</local-command-stdout>", isMeta=True),
+    user("<command-name>/chart</command-name>"),
+    user("a subagent was told about a ticket", origin={"kind": "human"}, isSidechain=True),
+    "not json at all, with a ticket in it",
+]
+with open(sys.argv[1], "w") as handle:
+    for line in lines:
+        handle.write((line if isinstance(line, str) else json.dumps(line)) + "\n")
+PY
+out="$(prof --repo "$W/plain" --transcript "$W/session.jsonl")"
+is "transcript: only what a person typed is read, and here it calls for nothing" "$(jqv "$out" .mcp)" '[]'
+is "transcript: a prompt was read, so that empty list is an answer" "$(jqv "$out" 'has("open")')" "false"
+python3 - "$W/session.jsonl" <<'PY'
+import json, sys
+with open(sys.argv[1], "a") as handle:
+    handle.write(json.dumps({"type": "user", "isSidechain": False, "origin": {"kind": "human"},
+                             "message": {"role": "user", "content": [{"type": "text", "text": "now check the ticket"}]}}) + "\n")
+PY
+out="$(prof --repo "$W/plain" --transcript "$W/session.jsonl")"
+is "transcript: a typed prompt is matched like task text" "$(jqv "$out" '[.mcp, [.matched[].signal]]')" '[["tickets"],["keyword:ticket"]]'
+python3 - "$W/used.jsonl" <<'PY'
+import json, sys
+with open(sys.argv[1], "w") as handle:
+    handle.write(json.dumps({"type": "user", "isSidechain": False, "message": {"role": "user", "content": "carry on"}}) + "\n")
+    handle.write(json.dumps({"type": "assistant", "isSidechain": False, "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": "t1", "name": "mcp__tickets-server__get_issue", "input": {}},
+        {"type": "tool_use", "id": "t2", "name": "mcp__elsewhere__thing", "input": {}}]}}) + "\n")
+PY
+out="$(prof --repo "$W/plain" --transcript "$W/used.jsonl")"
+is "transcript: a server the session called is kept, by the name Claude Code gives it" "$(jqv "$out" '[.mcp, [.matched[].signal]]')" '[["tickets"],["used:tickets-server"]]'
+is "transcript: a called server the registry does not list makes the list open, and names it" "$(jqv "$out" .open)" '"the session called servers this registry does not list: elsewhere"'
+task "open the webpage"
+out="$(prof --repo "$W/plain" --task-file "$W/task.txt" --transcript "$W/used.jsonl")"
+is "transcript: a prompt given with the resume is read as well" "$(jqv "$out" .mcp)" '["pages","tickets"]'
+out="$(prof --repo "$W/plain" --transcript "$W/absent.jsonl")"; is "transcript: one that cannot be read calls for nothing, not an error" "$(jqv "$out" .mcp) $?" '[] 0'
+is "transcript: and nothing read is said to be open, not nothing needed" "$(jqv "$out" '.open | type')" '"string"'
+task "open the webpage"
+out="$(prof --repo "$W/plain" --task-file "$W/task.txt" --transcript "$W/absent.jsonl")"
+is "transcript: a prompt given with it was read, so the list stands" "$(jqv "$out" '[.mcp, (.open // "none")]')" '[["pages"],"none"]'
+out="$(prof --repo "$W/plain" --task-file "$W/task.txt")"; is "no transcript: the answer never carries open" "$(jqv "$out" 'has("open")')" "false"
+# A prompt with no origin mark: typed, in a session a person started (the
+# versions before the mark); a brief another agent wrote, in one an SDK did.
+python3 - "$W" <<'PY'
+import json, sys
+for name, entrypoint in (("old-cli.jsonl", "cli"), ("sdk.jsonl", "sdk-cli")):
+    with open(sys.argv[1] + "/" + name, "w") as handle:
+        handle.write(json.dumps({"type": "user", "entrypoint": entrypoint, "isSidechain": False,
+                                 "message": {"role": "user", "content": "look at the ticket and the webpage"}}) + "\n")
+PY
+out="$(prof --repo "$W/plain" --transcript "$W/old-cli.jsonl")"
+is "transcript: an unmarked prompt of a session a person started is read" "$(jqv "$out" '[.mcp, (.open // "none")]')" '[["pages","tickets"],"none"]'
+out="$(prof --repo "$W/plain" --transcript "$W/sdk.jsonl")"
+is "transcript: the brief of a session an SDK started is not, and the list is open" "$(jqv "$out" '[.mcp, (.open | type)]')" '[[],"string"]'
+out="$(prof --repo "$W/plain" --transcript "$W/used.jsonl" --delegated)"
+is "transcript: delegated, a used server is still held to the headless rule" "$(jqv "$out" .mcp)" '["tickets"]'
+python3 - "$W/long.jsonl" <<'PY'
+import json, sys
+with open(sys.argv[1], "w") as handle:
+    for text in ["an old prompt about a ticket"] + ["x" * 30000] * 3:
+        handle.write(json.dumps({"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": text}}) + "\n")
+PY
+out="$(prof --repo "$W/plain" --transcript "$W/long.jsonl")"
+is "transcript: the newest prompts are read first, up to the task limit" "$(jqv "$out" .mcp)" '[]'
+
+# links: true takes a link no pattern claims; a string that looks true does not.
+task "read https://tickets.example/T-1 first"
+out="$(prof --repo "$W/plain" --task-file "$W/task.txt")"; is "links: a claimed link goes to its own server alone" "$(jqv "$out" .mcp)" '["tickets"]'
+task "read https://tickets.example/T-1 and (https://news.example/today)."
+out="$(prof --repo "$W/plain" --task-file "$W/task.txt")"; is "links: an unclaimed one beside it adds the page reader, and only a real true counts" "$(jqv "$out" .mcp)" '["pages","tickets"]'
+# no generated catalog: the servers on this Mac are the person's own, so the
+# list is never enforced. The prompt matching nothing (an empty list, which a
+# launcher would otherwise turn into a strict empty file that hides every
+# server the person added with `claude mcp add`) and the prompt that matches a
+# server (which `fleet mcp-config` could not build without a catalog) both say
+# open; so does a transcript that was read.
+cat > "$W/config/mcp-registry.json" <<'JSON'
+{"policy": {"approval": "approve"}, "servers": [
+ {"id": "docs", "kind": "stdio", "command": "x", "purpose": "docs",
+  "signals": {"keywords": ["wiki"], "patterns": [], "repos": []}}]}
+JSON
+task "nothing in here matches"
+want_open='"no generated MCP catalog on this Mac: the servers here are the person'"'"'s own, which a strict list would hide"'
+out="$(FLEET_MCP_CATALOG_DIR="$W/no-catalogs" prof --repo "$W/plain" --task-file "$W/task.txt")"
+is "no catalog: a prompt that matches nothing is open, not an empty list that is final" "$(jqv "$out" '[.mcp, .open]')" "[[],$want_open]"
+out="$(prof --repo "$W/plain" --task-file "$W/task.txt")"
+is "catalog present: the same prompt is an empty list and not open" "$(jqv "$out" '[.mcp, has("open")]')" '[[],false]'
+task "read the wiki"
+out="$(prof --repo "$W/plain" --task-file "$W/task.txt")"; is "catalog present: a matching prompt is not open" "$(jqv "$out" '[.mcp, has("open")]')" '[["docs"],false]'
+mkdir -p "$W/bare/claude"; printf '{"mcpServers":{}}\n' > "$W/bare/claude/all.json"
+out="$(FLEET_MCP_CATALOG_DIR="$W/bare" prof --repo "$W/plain" --task-file "$W/task.txt")"
+is "no catalog: all.json alone is the generator's file for no server, so still open" "$(jqv "$out" '[.mcp, .open]')" "[[\"docs\"],$want_open]"
+mkdir -p "$W/other/agy"; printf '{"mcpServers":{}}\n' > "$W/other/agy/docs.json"
+out="$(FLEET_MCP_CATALOG_DIR="$W/other" prof --repo "$W/plain" --task-file "$W/task.txt")"
+is "no catalog: another client's catalog is not Claude's" "$(jqv "$out" .open)" "$want_open"
+out="$(FLEET_MCP_CATALOG_DIR="$W/no-catalogs" prof --repo "$W/plain" --task-file "$W/task.txt" --delegated)"
+is "no catalog: a delegated answer carries it too, the list unchanged" "$(jqv "$out" '[.mcp, (.open | type)]')" '[[],"string"]'
 rm -f "$W/config/mcp-registry.json"
 
 printf '%d passed, %d failed\n' "$pass" "$fail"

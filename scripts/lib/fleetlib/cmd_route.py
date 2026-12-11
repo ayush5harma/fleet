@@ -18,6 +18,7 @@ def _parser():
     p.add_argument("--role", required=True)
     p.add_argument("--repo")
     p.add_argument("--task-file")
+    p.add_argument("--transcript")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--interactive", action="store_true")
     mode.add_argument("--delegated", action="store_true")
@@ -42,7 +43,7 @@ def main(argv):
     if args.role not in router.roles_config()["roles"]:
         sys.stderr.write("fleet route: unknown role %s (%s)\n" % (args.role, ", ".join(router.roles_config()["roles"])))
         return 2
-    request = {"role": args.role, "repo": args.repo, "task_file": args.task_file,
+    request = {"role": args.role, "repo": args.repo, "task_file": args.task_file, "transcript": args.transcript,
                "interactive": args.interactive, "prefer_tool": args.prefer_tool,
                "account": args.account, "over": args.over, "implementer_family": args.implementer_family}
     try:

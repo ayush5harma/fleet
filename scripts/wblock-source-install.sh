@@ -204,7 +204,10 @@ if [ -f "$FAILED" ] && [ "$(sed -n 2p "$FAILED" 2>/dev/null)" = "$fail_key" ]; t
   fail_epoch="$(sed -n 4p "$FAILED" 2>/dev/null)"
   case "$fail_epoch" in ''|*[!0-9]*) fail_epoch=0 ;; esac
   if [ "$fail_count" -ge 2 ] && [ $(( $(date +%s) - fail_epoch )) -lt "$MEMO_TTL" ]; then
-    echo "  wBlock $tag failed to build twice in a row (last $(sed -n 1p "$FAILED")) with this same Xcode, signing identity and script -- not rebuilding until one of them changes or a week passes (rm $FAILED to force)" >&2
+    # Starts with WARNING: because nix-switch's closing "Warnings" list keeps
+    # only lines carrying that word; on 2026-12-11 this line began with
+    # spaces and "wBlock", so the run that hit the memo named nothing.
+    echo "WARNING: wBlock $tag failed to build twice in a row (last $(sed -n 1p "$FAILED")) with this same Xcode, signing identity and script -- not rebuilding until one of them changes or a week passes; to retry now: rm \"$FAILED\" && tools-update (the last build's log is $STATE_DIR/last-build.log)" >&2
     exit 1
   fi
   [ "$fail_count" -ge 2 ] && fail_count=0   # an expired memo starts counting again
@@ -265,6 +268,68 @@ done
   echo "wBlock source build: upstream build script is missing" >&2
   exit 1
 }
+
+# -- Upstream's Rust engine, built first (2026-12-11) ---------------------------
+# wBlock 4.0.0 links a local binary Swift package, Packages/wblock-engine's
+# build/WBE.xcframework, which is NOT in the source archive: upstream CI runs
+# the wbe-xcframework composite action (Packages/wblock-engine/scripts/
+# build-xcframework.sh) before scripts/build-dmg.sh, and build-dmg.sh does not
+# call it. Without it xcodebuild stopped at "Could not resolve package
+# dependencies: local binary target 'WBE' ... does not contain a binary
+# artifact" after about a minute, twice, and the failure memo then held the
+# build off for a week (the work Mac, 2026-12-10 and 11). A tree without that
+# script (wBlock 3.x) skips all of this, exactly as before.
+#
+# build-dmg.sh builds only the macOS scheme, so the macOS slice is enough
+# (WBE_SLICES, read from upstream's script on 2026-12-11; the default is all
+# three slices, two of them iOS-only). WBLOCK_ENGINE_SLICES overrides it.
+#
+# The script reaches rustup, and if rustup is missing it pipes
+# https://sh.rustup.rs into a shell. This repo never runs downloaded code
+# unchecked (tools-update.sh, Claude Code block), so rustup is found first:
+# the owner's own, else the one the flake declares (SC_RUSTUP, a nixpkgs
+# build). With neither, one WARNING line names it and no xcodebuild is
+# started on a tree that cannot build; the line points at the toggle and at
+# rustup's own site, never at a command that pipes an installer into a shell.
+# Not memoised: installing rustup is the fix, and the next run must try
+# again. WBLOCK_RUSTUP, when set (even empty = none), is the only rustup
+# considered: a test seam. Measured 2026-12-11 with the nixpkgs rustup 1.29.3
+# and WBE_SLICES=macos: wBlock 4.0.0 built and installed, and rustup fetched
+# toolchain 1.98 into ~/.rustup on that first run.
+engine_dir="$src/Packages/wblock-engine"
+engine_script="$engine_dir/scripts/build-xcframework.sh"
+if [ -f "$engine_script" ] && [ ! -f "$engine_dir/build/WBE.xcframework/Info.plist" ]; then
+  if [ -n "${WBLOCK_RUSTUP+set}" ]; then
+    rustup_bin="$WBLOCK_RUSTUP"
+  else
+    rustup_bin="$(command -v rustup 2>/dev/null || true)"
+    [ -n "$rustup_bin" ] || { [ -x "$HOME/.cargo/bin/rustup" ] && rustup_bin="$HOME/.cargo/bin/rustup"; }
+    # Last, the one the flake renders for this build (SC_RUSTUP, paths.env,
+    # when sc.features.wblock is on). Read in a subshell: nothing else here
+    # wants paths.env's other names.
+    # shellcheck disable=SC1090
+    [ -n "$rustup_bin" ] || rustup_bin="$( . "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null; printf '%s' "${SC_RUSTUP:-}")"
+  fi
+  if [ -z "$rustup_bin" ] || [ ! -x "$rustup_bin" ]; then
+    echo "WARNING: wBlock $tag needs rustup to build its Rust engine and none is on PATH, in ~/.cargo/bin or declared by the flake -- turn on sc.features.wblock and switch (the switch renders SC_RUSTUP, a nixpkgs rustup, into paths.env), or install rustup yourself (https://rustup.rs), then run tools-update again" >&2
+    exit 1
+  fi
+  engine_log="$STATE_DIR/last-engine-build.log"
+  echo "  building wBlock's Rust engine with $rustup_bin (macOS slice; the first run downloads a Rust toolchain into ~/.rustup, later runs reuse it; log: $engine_log)"
+  engine_rc=0
+  bounded_capture "${WBLOCK_ENGINE_TIMEOUT:-1800}" 2 "$engine_log" \
+    env PATH="$(dirname "$rustup_bin"):$PATH" WBE_SLICES="${WBLOCK_ENGINE_SLICES:-macos}" \
+    bash "$engine_script" || engine_rc=$?
+  if [ "$engine_rc" -eq 124 ]; then
+    echo "WARNING: wBlock's Rust engine build ran past ${WBLOCK_ENGINE_TIMEOUT:-1800} s (a slow download?) -- stopped; the next run tries again (log: $engine_log)" >&2
+    exit 1
+  elif [ "$engine_rc" -ne 0 ] || [ ! -f "$engine_dir/build/WBE.xcframework/Info.plist" ]; then
+    tail -n 40 "$engine_log" >&2
+    echo "wBlock source build: the Rust engine build failed (exit $engine_rc; full log: $engine_log)" >&2
+    record_failure
+    exit 1
+  fi
+fi
 
 # ANNOUNCED AND BOUNDED (2026-10-07). The build signs with a login-keychain
 # identity, which can raise macOS's "codesign wants to sign using key ... in

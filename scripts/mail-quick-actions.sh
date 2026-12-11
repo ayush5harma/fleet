@@ -31,6 +31,9 @@ _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BAS
 [ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
 # shellcheck disable=SC1091
 . "$_LIBDIR/paths.sh"
+# sc_override_pane_path: the Privacy & Security section name for this macOS.
+# shellcheck disable=SC1091
+. "$_LIBDIR/privacy-pane.sh"
 unset _LIBDIR
 sc_seed_path
 
@@ -117,7 +120,7 @@ on run {input, parameters}
 	on error errText number errNum
 		if errNum is -1719 then
 			do shell script "mkdir -p " & quoted form of "${DENIED_MARKER%/*}" & " && date '+%Y-%m-%d %H:%M:%S' > " & quoted form of "${DENIED_MARKER}"
-			display notification "Grant Accessibility to Automator Workflow Runner once (System Settings > Privacy & Security > Accessibility; run 'pending' for the path)" with title "File to " & folderName
+			display notification "Grant Accessibility to Automator Workflow Runner once (System Settings > Privacy & Security; run 'pending' for the pane and the path)" with title "File to " & folderName
 		else
 			display notification errText with title "File to " & folderName & " failed"
 		end if
@@ -410,7 +413,7 @@ if [ "$DRY_RUN" = 0 ]; then
   fi
   if [ -f "$DENIED_MARKER" ]; then
     log "keys are blocked until Automator Workflow Runner is granted Accessibility (last refusal $(cat "$DENIED_MARKER")):"
-    log "  System Settings > Privacy & Security > Device Control and Data Access > + > Shift-Cmd-G > $RUNNER_XPC > Open"
+    log "  System Settings > $(sc_override_pane_path) > + > Shift-Cmd-G > $RUNNER_XPC > Open"
   fi
 fi
 exit 0

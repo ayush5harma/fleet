@@ -42,4 +42,22 @@ else
   fail "a declared host's bundle is not named under the declared prefix"
 fi
 
+echo "== every declared host installs the overlay's helpers"
+# hosts/common/packages.nix guards keychain-put and disclaim-exec with
+# `pkgs ? name` so a slice used without this flake's overlay still evaluates;
+# the cost is that a renamed or broken overlay attribute would silently drop
+# the helper. Pinned here by package name, per host.
+for h in $REG_HOSTS; do
+  names="$(nix eval --json "git+file://$W#darwinConfigurations.\"$h\".config.environment.systemPackages" \
+    --apply 'ps: map (p: p.pname or p.name or "") ps' 2>"$T/nix.err")" \
+    || { fail "a declared host's package list does not evaluate: $(tail -1 "$T/nix.err" | cut -c1-80)"; continue; }
+  for p in disclaim-exec keychain-put; do
+    if jq -e --arg p "$p" 'index($p) != null' <<<"$names" >/dev/null; then
+      pass "a declared host installs $p"
+    else
+      fail "a declared host does not install $p (a guard in packages.nix dropped it?)"
+    fi
+  done
+done
+
 finish

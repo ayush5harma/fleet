@@ -89,6 +89,9 @@ the full path for a fleet of your own Macs with iCloud-carried secrets.
    Security > Full Disk Access, turn your terminal app on. The first switch
    writes defaults that macOS protects. macOS quits the terminal when you
    grant it; reopen it.
+   With Terminal opening into tmux, Claude Code sessions use the "Claude Code"
+   entry instead (a first prompt per service, answered once), and a command
+   you type by hand in a pane is not covered by Terminal's grant.
 5. **Command Line Tools** (git, and the Swift compiler a few small apps are
    built with):
 
@@ -292,7 +295,7 @@ Calendars, Contacts, Bluetooth, Notifications, the Safari extension) stay
 
 | Consent | What it gains |
 |---|---|
-| Full Disk Access for the terminal you switch from | The first switch's writes to protected preferences and any backup that reads protected folders; a launchd agent cannot hold this grant itself |
+| Full Disk Access for the terminal you switch from | The first switch's writes to protected preferences and any backup that reads protected folders; a launchd agent cannot hold this grant itself. Inside tmux a pane answers to the tmux binary, so a command typed by hand there is not covered by it |
 | `claude-tcc grant`: Full Disk Access, Accessibility and Screen Recording for Claude Code and for the terminal | Agent sessions that read protected folders and drive the screen, under one identity that survives Claude Code updates |
 | Accessibility for `WorkflowServiceRunner.xpc` | Keyboard shortcuts that run Shortcuts actions (the Mail filing keys) |
 | Screen Recording for the terminal | Tools built on `screencapture` |

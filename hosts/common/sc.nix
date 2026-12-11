@@ -395,6 +395,24 @@ in {
         A dark Terminal.app profile ("Warp Dark") set as the default, with
         the JetBrains Mono Nerd Font it renders in.
       '';
+      terminalTmux = toggle false ''
+        A new Terminal.app window opens into tmux: the first one makes the
+        session `main` (the one `tm` and a phone attach to), every other one
+        gets a session of its own that ends with its window. Splits and pane
+        keys are hosts/common/home/tmux-keys.conf and want Option sent as
+        Meta, which `terminalProfile` sets; without it, turn on "Use Option
+        as Meta key" in your own Terminal profile or every Option binding does
+        nothing (the build warns). A shell hook, not a profile
+        command, so a tmux that fails leaves a prompt
+        (hosts/common/home/terminal-tmux.zsh); `touch
+        ~/.config/system-config/no-terminal-tmux` turns it off on one Mac
+        without a switch. For macOS privacy a command typed in a pane answers
+        to the tmux binary, not to Terminal; Claude Code sessions there use
+        the Claude Code entry. Inside a pane, hand-typed commands do not carry
+        Terminal's privacy grants (a `nix-switch` there runs without its Full
+        Disk Access); detaching (the tmux prefix, then d) leaves a plain
+        shell that does.
+      '';
       windowShortcuts = toggle false ''
         Keyboard shortcuts for macOS's own window tiling (Window > Move &
         Resize): control-option with the arrows and u/i/j/k for halves and

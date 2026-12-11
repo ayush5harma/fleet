@@ -15,6 +15,11 @@
 #   4. hosts/common/home/tmux-keys.conf loads in an isolated tmux server and
 #      binds the keys, new panes and windows keep the current directory, and
 #      no key collides with the zsh and Claude Code Option bindings in use.
+#   5-7. hosts/common/home/terminal-tmux.zsh, in terminal-tmux.py (it needs
+#      ptys): the first window makes `main`, every other one gets its own
+#      session and never attaches one that exists (typed-ahead text stays in
+#      the new window), and every way tmux can end leaves a prompt or a closed
+#      window; then that the flake puts the hook last in ~/.zshrc.
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 T="$(mktemp -d)"; trap 'tmux -L "terminal-test-$$" kill-server 2>/dev/null; rm -rf "$T"' EXIT
@@ -156,7 +161,7 @@ if command -v tmux >/dev/null 2>&1; then
   L="terminal-test-$$"
   listing="$(tmux -L "$L" -f "$KEYS" start-server \; list-keys -T root 2>&1)"
   tmux -L "$L" kill-server 2>/dev/null
-  for k in 'M-\\' M-- M-h M-j M-k M-l M-H M-J M-K M-L M-z M-w M-c 'M-}' 'M-{' M-1 M-9; do
+  for k in 'M-\\' 'M-|' M-- M-h M-j M-k M-l M-H M-J M-K M-L M-z M-w M-c 'M-}' 'M-{' M-1 M-9; do
     case "$listing" in *"root"*"$k"*) ok "root key $k is bound" ;; *) bad "root key $k is not bound" ;; esac
   done
   says "right split keeps the pane's directory" "$listing" 'split-window -h -c "#{pane_current_path}"'
@@ -189,6 +194,36 @@ if command -v tmux >/dev/null 2>&1; then
   fi
 else
   echo "  SKIP  tmux is not installed"
+fi
+
+if [ -x /bin/zsh ]; then
+  /bin/zsh -n "$ROOT/hosts/common/home/terminal-tmux.zsh" && ok "terminal-tmux.zsh parses" || bad "terminal-tmux.zsh does not parse"
+  tt="$(python3 -I "$ROOT/test/terminal/terminal-tmux.py" 2>&1)"; tt_rc=$?
+  printf '%s\n' "$tt" | grep -v '^$' | grep -v ' failed$'
+  pass=$((pass + $(printf '%s\n' "$tt" | grep -c '^  PASS  ')))
+  fail=$((fail + $(printf '%s\n' "$tt" | grep -c '^  FAIL  ')))
+  # A run that died without printing a FAIL line (the alarm, a traceback).
+  if [ "$tt_rc" -ne 0 ] && ! printf '%s\n' "$tt" | grep -q '^  FAIL  '; then bad "terminal-tmux.py exited $tt_rc"; fi
+  # The wiring: with the toggle on the hook is the LAST thing ~/.zshrc does
+  # (it runs tmux in the foreground, so anything after it would wait for the
+  # detach); with it off, it is not there at all.
+  if command -v nix >/dev/null 2>&1 && [ "${TERMINAL_TEST_NIX:-1}" = 1 ] && . "$ROOT/test/lib/hosts.sh"; then
+    cfg="$ROOT#darwinConfigurations.\"$REG_ANY\".config"
+    on="$(nix eval "$cfg.sc.features.terminalTmux" 2>/dev/null)"
+    init="$(nix eval --raw "$cfg.home-manager.users.\"$REG_USER\".programs.zsh.initContent" 2>/dev/null)"
+    last="$(printf '%s\n' "$init" | grep -v '^[[:space:]]*$' | tail -1)"
+    if [ -z "$init" ]; then
+      bad "could not evaluate the generated zsh init"
+    elif [ "$on" = true ]; then
+      is "toggle on: the hook is the last line of the generated zsh init" "$last" "unfunction _sc_terminal_tmux 2>/dev/null"
+    else
+      saysnt "toggle off: the generated zsh init has no hook" "$init" "_sc_terminal_tmux"
+    fi
+  else
+    echo "  SKIP  nix or the host registry is not available: the generated zsh init was not evaluated"
+  fi
+else
+  echo "  SKIP  /bin/zsh is not here: the Terminal-into-tmux hook was not run"
 fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

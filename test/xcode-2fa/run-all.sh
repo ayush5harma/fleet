@@ -100,11 +100,53 @@ fetch() {   # fetch <out-file> [ENV=VAL...]
 }
 fetch_dry() { FETCH_FLAGS=--dry-run fetch "$@"; }
 
-signin() {   # signin <out-file> <mode flag>
+# XCODE_SIGNIN_CONSOLE_USER is empty unless a case sets it: without a terminal
+# --activation asks in a dialog when this user owns the console, and a test
+# must never raise one on the screen of whoever runs it.
+signin() {   # signin <out-file> <mode flag> [ENV=VAL...]
+  local out="$1" flag="$2"; shift 2
   env HOME="$SCR/home" PATH="$SCR/bin:$PATH" XCODES_BIN="$SCR/bin/xcodes" \
-    "$BASH4" "$REPO/scripts/xcode-signin.sh" "$2" "$SCR/manifest/app-sources.json" "$SCR/cache" \
-    > "$1" 2>&1 < /dev/null
+    XCODE_SIGNIN_CONSOLE_USER="" XCODE_SIGNIN_ASK="$SCR/bin/ask" XCODE_SIGNIN_OPEN="$SCR/bin/opener" "$@" \
+    "$BASH4" "$REPO/scripts/xcode-signin.sh" "$flag" "$SCR/manifest/app-sources.json" "$SCR/cache" \
+    > "$out" 2>&1 < /dev/null
 }
+# The same with no controlling terminal, whoever runs the suite: a new session
+# has none (a fork first when this process leads its group).
+notty() {
+  /usr/bin/perl -MPOSIX -e 'if (POSIX::setsid() < 0) { my $p = fork; if ($p) { waitpid($p, 0); exit($? >> 8) } POSIX::setsid() } exec @ARGV or exit 127' "$@"
+}
+signin_notty() {   # signin_notty <out-file> [ENV=VAL...]
+  local out="$1"; shift
+  notty env -u TMUX -u TMUX_PANE HOME="$SCR/home" PATH="$SCR/bin:$PATH" XCODES_BIN="$SCR/bin/xcodes" \
+    XCODE_SIGNIN_CONSOLE_USER="$(id -un)" XCODE_SIGNIN_ASK="$SCR/bin/ask" XCODE_SIGNIN_OPEN="$SCR/bin/opener" \
+    XCODE_SIGNIN_WAIT_SECS=20 "$@" \
+    "$BASH4" "$REPO/scripts/xcode-signin.sh" --activation "$SCR/manifest/app-sources.json" "$SCR/cache" \
+    > "$out" 2>&1 < /dev/null
+}
+# The stub asker answers what $SCR/answer holds (no file: it could show no
+# dialog); the stub opener does what $SCR/open-mode says with the window file.
+cat > "$SCR/bin/ask" <<EOF
+#!/bin/sh
+echo "\$1|\$2" >> "$SCR/ask.calls"
+[ -f "$SCR/answer" ] || exit 1
+cat "$SCR/answer"
+EOF
+cat > "$SCR/bin/opener" <<EOF
+#!/bin/sh
+echo "\$1" >> "$SCR/open.calls"
+case "\$(cat "$SCR/open-mode" 2>/dev/null)" in
+  ok)    echo 0 > "\${1%.command}.done" ;;
+  run)   "\$1" > "$SCR/window.out" 2>&1 < /dev/null || : ;;   # open(1) does not wait for the window either
+  never) echo "\$PPID" > "\${1%.command}.pid" ;;   # a window that is open and stays open
+  dead)  echo 999999 > "\${1%.command}.pid" ;;      # a window whose process is gone, no status
+  away)  echo "\$PPID" > "\${1%.command}.pid"; echo away > "\${1%.command}.done" ;;   # open, in a tmux session nobody is attached to
+  nostart) : ;;
+  *)     exit 1 ;;
+esac
+EOF
+chmod +x "$SCR/bin/ask" "$SCR/bin/opener"
+STAMP_ASK="$SCR/home/.cache/system-config/xcode-signin.stamp"
+lines() { [ -f "$1" ] && wc -l < "$1" | tr -d ' ' || echo 0; }
 
 echo "1. stored credential, Apple asks for a code"
 reset; : > "$SCR/stored"; echo 2fa > "$SCR/mode"
@@ -118,7 +160,10 @@ grep -q "enter the code Apple shows" "$SCR/o1" && ok "the closing hint is the tw
 
 echo "2. the next unattended run leaves Apple alone"
 fetch "$SCR/o2"; rc=$?
-[ "$rc" -ne 0 ] && ok "the fetch still fails" || fail "the fetch exited 0" "$SCR/o2"
+[ "$rc" -eq 0 ] && ok "waiting on the owner is not a second failure" || fail "the fetch exited $rc" "$SCR/o2"
+grep -q "1 skipped, 0 failed" "$SCR/o2" && ok "the entry counts as skipped" || fail "not counted as skipped" "$SCR/o2"
+grep -q "NOTE: Xcode is waiting on your Apple sign-in" "$SCR/o2" && ok "a NOTE names the sign-in" || fail "no NOTE" "$SCR/o2"
+grep -q "enter the code Apple shows" "$SCR/o2" && ok "the closing hint is still printed" || fail "the closing hint is gone" "$SCR/o2"
 [ "$(calls)" = 1 ] && ok "xcodes was NOT run again (no new code sent)" || fail "xcodes ran again: $(calls) calls" "$SCR/o2"
 grep -q "not trying until then" "$SCR/o2" && ok "it says why it skipped" || fail "no reason printed" "$SCR/o2"
 
@@ -187,6 +232,136 @@ age=$(( $(date +%s) - $(/usr/bin/stat -f %m "$MARK_2FA" 2>/dev/null || echo 0) )
 [ "$age" -lt 60 ] && ok "Apple asked again, so the marker is fresh" || fail "the marker was not renewed (age ${age}s)" "$SCR/o9"
 fetch "$SCR/o9b"
 [ "$(calls)" = 1 ] && ok "and the next run holds back again" || fail "xcodes calls: $(calls)" "$SCR/o9b"
+
+echo "10. no terminal: a dialog asks, a Terminal window takes the sign-in"
+ten() { reset; : > "$SCR/stored"; mkdir -p "$SCR/home/.cache/system-config"; : > "$MARK_2FA"
+        rm -f "$SCR/ask.calls" "$SCR/open.calls" "$SCR/answer" "$SCR/open-mode" "$STAMP_ASK" "$SCR/window.out"
+        rm -rf "$SCR/home/.cache/system-config/xcode-signin"; }
+WINDIR="$SCR/home/.cache/system-config/xcode-signin"
+win() { ls "$WINDIR"/sign-in.*.command 2>/dev/null | head -1; }
+
+ten; signin_notty "$SCR/t0" XCODE_SIGNIN_CONSOLE_USER=""; rc=$?
+[ "$rc" -eq 0 ] && grep -q "nobody at this Mac's screen" "$SCR/t0" && ok "nobody at the console: skipped, exit 0" || fail "nobody case: rc $rc" "$SCR/t0"
+[ "$(lines "$SCR/ask.calls")" = 0 ] && [ ! -f "$STAMP_ASK" ] && ok "  no dialog, and no 7-day stamp" || fail "  it asked or stamped with nobody there" "$SCR/t0"
+
+ten; echo "Sign in" > "$SCR/answer"; echo ok > "$SCR/open-mode"
+signin_notty "$SCR/t1"; rc=$?
+[ "$rc" -eq 0 ] && grep -q "Signed in and fetched" "$SCR/t1" && ok "Sign in: the switch waits for the window and reports it" || fail "accept case: rc $rc" "$SCR/t1"
+[ "$(lines "$SCR/ask.calls")" = 1 ] && [ "$(lines "$SCR/open.calls")" = 1 ] && ok "  asked once, one window" || fail "  ask/open counts: $(lines "$SCR/ask.calls")/$(lines "$SCR/open.calls")"
+grep -q "two-factor code" "$SCR/ask.calls" && ok "  the dialog names the two-factor code" || fail "  the dialog text does not" "$SCR/ask.calls"
+[ ! -f "$STAMP_ASK" ] && ok "  no 7-day stamp after a sign-in" || fail "  a sign-in wrote the decline stamp"
+[ "$(calls)" = 0 ] && ok "  the activation step itself never runs xcodes" || fail "  xcodes ran $(calls) times from the step"
+
+ten; echo "Not now" > "$SCR/answer"
+signin_notty "$SCR/t2"; rc=$?
+[ "$rc" -eq 0 ] && [ -f "$STAMP_ASK" ] && [ "$(lines "$SCR/open.calls")" = 0 ] && ok "Not now: stamped for 7 days, no window" || fail "decline case: rc $rc" "$SCR/t2"
+signin_notty "$SCR/t2b"
+[ "$(lines "$SCR/ask.calls")" = 1 ] && grep -q "asked <7d ago" "$SCR/t2b" && ok "  and the next switch does not ask again" || fail "  it asked again" "$SCR/t2b"
+
+ten; echo "gave-up" > "$SCR/answer"
+signin_notty "$SCR/t3"; rc=$?
+[ "$rc" -eq 0 ] && [ ! -f "$STAMP_ASK" ] && [ "$(lines "$SCR/open.calls")" = 0 ] && grep -q "will ask again next rebuild" "$SCR/t3" \
+  && ok "no answer: not a decision, asked again next time" || fail "timeout case: rc $rc" "$SCR/t3"
+
+ten
+signin_notty "$SCR/t4"; rc=$?
+[ "$rc" -eq 0 ] && [ ! -f "$STAMP_ASK" ] && grep -q "Could not show the sign-in dialog" "$SCR/t4" && ok "no dialog possible: said so, no stamp" || fail "no-dialog case: rc $rc" "$SCR/t4"
+
+ten; echo "Sign in" > "$SCR/answer"; echo run > "$SCR/open-mode"
+signin_notty "$SCR/t5"; rc=$?
+[ "$rc" -eq 0 ] && grep -q "ended without a download (status 2)" "$SCR/t5" && ok "the window file really runs xcode-signin (here it has no terminal: status 2)" || fail "window-run case: rc $rc" "$SCR/t5"
+grep -q "needs a terminal" "$SCR/window.out" 2>/dev/null && ok "  and it was the interactive sign-in that ran" || fail "  the window ran something else" "$SCR/window.out"
+
+ten; echo "Sign in" > "$SCR/answer"; echo never > "$SCR/open-mode"
+mkdir -p "$WINDIR"; echo 0 > "$WINDIR/sign-in.999998.done"   # what a window from an earlier, dead switch left
+echo 0 > "$WINDIR/sign-in.$$.done"                       # and the set of a switch that is still alive (this suite)
+start=$(date +%s); signin_notty "$SCR/t6" XCODE_SIGNIN_WAIT_SECS=2; rc=$?; took=$(( $(date +%s) - start ))
+[ "$rc" -eq 0 ] && grep -q "Still waiting on the sign-in window" "$SCR/t6" && [ "$took" -lt 15 ] && ok "a window nobody finishes: the switch moves on at its bound (${took}s)" || fail "wait-bound case: rc $rc after ${took}s" "$SCR/t6"
+grep -q "Signed in" "$SCR/t6" && fail "  an earlier switch's window reported into this one" "$SCR/t6" || ok "  an earlier switch's done-file is not this switch's answer"
+[ ! -e "$WINDIR/sign-in.999998.done" ] && ok "  and it was swept" || fail "  the stale done-file is still there"
+[ -e "$WINDIR/sign-in.$$.done" ] && ok "  a live switch's files are left alone" || fail "  a live switch's done-file was swept"
+rm -f "$WINDIR/sign-in.$$.done"
+WIN="$(win)"
+[ -n "$WIN" ] && [ "$(/usr/bin/stat -f %Lp "$WIN")" = 700 ] && ok "  the window file is private to the user (0700)" || fail "  window file missing or wrong mode"
+grep -Eqi 'password|XCODES_(USERNAME|PASSWORD)' "$WIN" && fail "  the window file carries a credential variable" "$WIN" || ok "  the window file holds a command line and nothing else"
+
+# A closed window is a hangup. The window file as written, with only its
+# sign-in line swapped for a sleep, must still leave its status behind.
+if [ -n "$WIN" ]; then
+  sed 's|^XCODE_SIGNIN_FROM_SWITCH=1 .*|sleep 30|' "$WIN" > "$SCR/hup.command"; chmod 700 "$SCR/hup.command"
+  grep -q '^sleep 30$' "$SCR/hup.command" || fail "  the sign-in line was not found in the window file" "$WIN"
+  d="${WIN%.command}.done"; rm -f "$d" "${WIN%.command}.pid"
+  env -u TMUX -u TMUX_PANE /bin/bash "$SCR/hup.command" > /dev/null 2>&1 & hp=$!
+  i=0; while [ ! -f "${WIN%.command}.pid" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+  wp="$(cat "${WIN%.command}.pid" 2>/dev/null)"
+  [ "$wp" = "$hp" ] && ok "  the window records its own pid" || fail "  pid file: '${wp}' for $hp"
+  # Terminal hangs up the whole foreground group, and bash runs a trap only
+  # once its foreground child is gone: wait for the child, then signal both.
+  i=0; while ! pgrep -P "$hp" > /dev/null 2>&1 && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+  pkill -HUP -P "$hp" 2>/dev/null; kill -HUP "$hp" 2>/dev/null; wait "$hp" 2>/dev/null
+  [ "$(cat "$d" 2>/dev/null)" = 129 ] && [ ! -e "${WIN%.command}.pid" ] && ok "  a closed window (HUP) still writes its status and drops its pid" || fail "  after HUP: done='$(cat "$d" 2>/dev/null)'"
+fi
+
+# Inside tmux a closed window is not a hangup: the session stays and so does
+# the sign-in. The window file as written (sign-in line swapped for a sleep)
+# runs in a pane of a private tmux server: silent while a client is on the
+# session; once nobody is, it reports `away` and itself keeps running.
+if [ -n "$WIN" ] && command -v tmux > /dev/null 2>&1 && command -v python3 > /dev/null 2>&1; then
+  ten; echo "Sign in" > "$SCR/answer"; echo never > "$SCR/open-mode"
+  signin_notty "$SCR/t6t" XCODE_SIGNIN_WAIT_SECS=1 XCODE_SIGNIN_AWAY_SECS=2
+  TW="$(win)"
+  grep -q '^away_secs=2$' "$TW" 2>/dev/null && ok "  the window file carries the away bound" || fail "  no away bound in the window file" "$TW"
+  sed 's|^XCODE_SIGNIN_FROM_SWITCH=1 .*|sleep 60|' "$TW" > "$SCR/tm.command"; chmod 700 "$SCR/tm.command"
+  td="${TW%.command}.done"; tp="${TW%.command}.pid"; rm -f "$td" "$tp"
+  TMSOCK="xcode-2fa-$$"
+  tm() { env -u TMUX -u TMUX_PANE tmux -L "$TMSOCK" -f /dev/null "$@"; }
+  tm new-session -d -s w -x 80 -y 24 'sleep 120' 2>/dev/null
+  env -u TMUX -u TMUX_PANE python3 -I -c 'import pty, sys; pty.spawn(sys.argv[1:])' \
+    tmux -L "$TMSOCK" attach-session -t w > /dev/null 2>&1 < /dev/null & cp=$!
+  i=0; while [ "$(tm display-message -p -t w '#{session_attached}' 2>/dev/null)" != 1 ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+  if [ "$(tm display-message -p -t w '#{session_attached}' 2>/dev/null)" = 1 ]; then
+    tm respawn-pane -k -t w "/bin/bash '$SCR/tm.command'"
+    i=0; while [ ! -f "$tp" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+    sleep 5
+    [ -f "$tp" ] && [ ! -f "$td" ] && kill -0 "$(cat "$tp")" 2>/dev/null \
+      && ok "  inside tmux with a client attached: the window is left alone (5s, bound 2s)" || fail "  the window ended under an attached client: done='$(cat "$td" 2>/dev/null)'"
+    kill "$cp" 2>/dev/null; wait "$cp" 2>/dev/null
+    wpid="$(cat "$tp" 2>/dev/null)"; kid="$(pgrep -P "$wpid" -x sleep 2>/dev/null | head -1)"
+    start=$(date +%s); i=0; while [ ! -f "$td" ] && [ "$i" -lt 150 ]; do sleep 0.1; i=$((i + 1)); done; took=$(( $(date +%s) - start ))
+    [ "$(cat "$td" 2>/dev/null)" = away ] && ok "  its window closed (nobody attached): it reports away (${took}s)" \
+      || fail "  after the client left: done='$(cat "$td" 2>/dev/null)' after ${took}s (tmux session: $(tm display-message -p -t w 'attached=#{session_attached}' 2>&1 | head -1); window pid ${wpid:-gone}, its children: $(pgrep -P "${wpid:-0}" 2>/dev/null | tr '\n' ' '))"
+    [ -n "$wpid" ] && kill -0 "$wpid" 2>/dev/null && [ -n "$kid" ] && kill -0 "$kid" 2>/dev/null && [ -f "$tp" ] \
+      && ok "  and the sign-in itself is left running for whoever comes back" || fail "  the window or its sign-in was ended (window ${wpid:-?}, child ${kid:-?})"
+    sleep 2
+    [ "$(pgrep -P "${wpid:-0}" 2>/dev/null | wc -l | tr -d ' ')" = 1 ] && ok "  and the watch has ended (one report, not one a second)" || fail "  the watcher is still running: $(pgrep -P "${wpid:-0}" | tr '\n' ' ')"
+  else
+    kill "$cp" 2>/dev/null
+    echo "  skip  the tmux window case (no client could attach here)"
+  fi
+  tm kill-server 2>/dev/null
+  rm -f "$td" "$tp"
+else
+  echo "  skip  the tmux window case (needs tmux and python3)"
+fi
+
+ten; echo "Sign in" > "$SCR/answer"; echo dead > "$SCR/open-mode"
+start=$(date +%s); signin_notty "$SCR/t6b"; rc=$?; took=$(( $(date +%s) - start ))
+[ "$rc" -eq 0 ] && grep -q "closed without a result" "$SCR/t6b" && [ "$took" -lt 10 ] && ok "a window that died without a status: the switch moves on at once (${took}s, bound 20s)" || fail "dead-window case: rc $rc after ${took}s" "$SCR/t6b"
+
+ten; echo "Sign in" > "$SCR/answer"; echo away > "$SCR/open-mode"
+start=$(date +%s); signin_notty "$SCR/t6d"; rc=$?; took=$(( $(date +%s) - start ))
+AW="$(win)"
+[ "$rc" -eq 0 ] && grep -q "Nobody is at the sign-in window" "$SCR/t6d" && [ "$took" -lt 10 ] && ok "a window that reports away: the switch moves on at once (${took}s, bound 20s)" || fail "away case: rc $rc after ${took}s" "$SCR/t6d"
+[ -n "$AW" ] && [ -f "$AW" ] && [ -f "${AW%.command}.pid" ] && [ ! -e "${AW%.command}.done" ] && ok "  and leaves the window its files, taking only the status" || fail "  away case: the window's files were removed"
+if [ -f "$STAMP_ASK" ]; then fail "  away case wrote the 7-day stamp"; else ok "  and writes no 7-day stamp"; fi
+
+ten; echo "Sign in" > "$SCR/answer"; echo nostart > "$SCR/open-mode"
+start=$(date +%s); signin_notty "$SCR/t6c" XCODE_SIGNIN_START_SECS=2; rc=$?; took=$(( $(date +%s) - start ))
+[ "$rc" -eq 0 ] && grep -q "did not start within 2s" "$SCR/t6c" && [ "$took" -lt 10 ] && ok "a window that never starts: the switch moves on (${took}s, bound 20s)" || fail "no-start case: rc $rc after ${took}s" "$SCR/t6c"
+
+ten; echo "Sign in" > "$SCR/answer"
+signin_notty "$SCR/t7"; rc=$?
+[ "$rc" -eq 0 ] && grep -q "Could not open a Terminal window" "$SCR/t7" && ok "an opener that fails: said so, exit 0" || fail "opener-fails case: rc $rc" "$SCR/t7"
 
 echo
 echo "$passes passed, $fails failed"

@@ -20,6 +20,11 @@
   routerOn = osConfig.sc.features.claudeCode && osConfig.sc.features.claudeRouter;
   routerAliases = [ "claude" "claude-personal" "claude-extended" "claude-remote" "claude-headless" ];
 
+  # ~/.config/tmux/tmux.conf is written only when a toggle here makes tmux the
+  # owner's session layer: the Terminal hook, or the phone route's login agent
+  # (home/remote-shell.nix), whose server relies on `exit-empty off`.
+  tmuxConf = osConfig.sc.features.terminalTmux || osConfig.sc.features.remoteShell;
+
   # ── Shell aliases ───────────────────────────────────────────────────────────
   shellAliases = lib.filterAttrs (name: _: routerOn || !(lib.elem name routerAliases)) ({
     # Nix lifecycle. `nix-switch` is a deployed script (scripts/nix-switch.sh,
@@ -101,12 +106,15 @@
     # Every alias goes through claude-launch (2026-09-07), which adds `-n <name>`
     # from the prompt or repo@branch when the caller named nothing.
     #
-    # An interactive session inherits the TERMINAL's TCC grants, which are already
-    # permanent (measured 2026-09-07: this session read ~/Library/Mail while
-    # the claude binary's own FDA row was DENIED). A launch with no terminal
-    # ancestor is its own responsible process and would be recorded by
-    # versioned path, which the next update replaces — hence claude-headless,
-    # which runs Anthropic's ClaudeCode.app so TCC sees the bundle id.
+    # Whose privacy grants a session uses. In a plain window an interactive
+    # session inherits the TERMINAL's grants (measured 2026-09-07). Inside
+    # tmux it answered to the tmux binary in the store (measured 2026-12-10),
+    # so there claude-launch starts the bundle as its own responsible process
+    # (sc_claude_disclaim in scripts/lib/claude-bin.sh). claude-headless is
+    # the bundle path for a caller that execs it directly: a launch with no
+    # terminal ancestor is its own responsible process already, and by this
+    # path TCC sees the bundle id rather than a versioned path. Typed in a
+    # pane it is NOT disclaimed; `claude` is the way to start a session there.
     # `--refresh` since 2026-09-20 (PR review): a bare `path` answers with the
     # bundle as it stands, and a bundle still hardlinked to the build the
     # updater replaced would run an OLDER Claude Code, silently. One process
@@ -122,8 +130,13 @@
     # Attach-or-create the shared "main" tmux session. This is the session-
     # sharing story: Terminal.app runs `tm` locally, the iPhone (an SSH client over NetBird,
     # ssh or mosh) runs the same command, and both ends drive one live session.
-    # See ~/.config/tmux/tmux.conf (deployed below).
-    tm = "{ command -v tmux-gui-server >/dev/null && tmux-gui-server; }; tmux new -A -s main";
+    # See ~/.config/tmux/tmux.conf (deployed below when terminalTmux or
+    # remoteShell is on).
+    # Inside tmux (a Terminal window that opened into a session of its own,
+    # sc.features.terminalTmux) `new -A` would nest, so there it makes `main`
+    # if it is missing and switches this client to it. The target is quoted:
+    # unquoted, zsh reads `=main` as a command to look up and drops the line.
+    tm = "{ command -v tmux-gui-server >/dev/null && tmux-gui-server; }; if [ -n \"$TMUX\" ]; then tmux has-session -t \"=main\" 2>/dev/null || tmux new-session -d -s main; tmux switch-client -t \"=main\"; else tmux new -A -s main; fi";
 
     # ── From the phone (2026-09-20) ────────────────────────────────────────
     # Claude Code needs no terminal at all: Remote Control keeps the session
@@ -199,6 +212,15 @@
   toTSV = set: lib.concatStringsSep "\n" (lib.mapAttrsToList
     (n: v: "${n}\t${lib.replaceStrings [ "\n" "\t" ] [ " " " " ] v}") set) + "\n";
 in {
+  # A warning, not an assertion: an owner of their own Terminal profile may
+  # have Option as Meta already, and the hook works without it. What goes
+  # silently inert are the Option-key splits and pane keys (tmux-keys.conf)
+  # when Terminal sends Option as a composing key, its default. Here, beside
+  # the hook that consumes the toggle; home-manager passes it up to the
+  # system build's warnings.
+  warnings = lib.optional (osConfig.sc.features.terminalTmux && !osConfig.sc.features.terminalProfile)
+    "sc.features.terminalTmux is on but sc.features.terminalProfile is off: every Option-key tmux binding (splits, panes, windows) will do nothing unless Terminal sends Option as Meta. Either turn on sc.features.terminalProfile (the flake's Terminal profile sets it), or enable \"Use Option as Meta key\" in your own profile (Terminal > Settings > Profiles > Keyboard).";
+
   home = {
     sessionVariables = {
       CLICOLOR = "1";
@@ -261,8 +283,13 @@ in {
     file = {
       ".local/share/system-config/aliases.tsv".text   = toTSV config.programs.zsh.shellAliases;
       ".local/share/system-config/functions.tsv".text = toTSV helperFns;
-
+    } // lib.optionalAttrs tmuxConf {
       # ── tmux config (the session layer under the `tm` alias) ────────────────
+      # Deployed only where something here starts tmux for the owner
+      # (sc.features.terminalTmux, remoteShell): on any other Mac a user's own
+      # ~/.config/tmux/tmux.conf would collide with this file, and
+      # `exit-empty off` below would be imposed on someone who asked for none
+      # of it. `tm` and the tmux package stay unconditional.
       # Deliberately small, and every line is for the phone-sharing case: mouse
       # for scroll/pane-resize from the phone, truecolor so the Warp palette
       # survives inside tmux, zero escape delay (Esc in vim/zsh-vi-mode), OSC
@@ -286,10 +313,37 @@ in {
         # A Claude Code session inside tmux (claude-team -t, the phone `tm`
         # sessions) reaches the outer terminal only through passthrough: its
         # desktop notification (OSC 777), the progress bar (OSC 9;4) and the
-        # claude-attention BEL are otherwise swallowed, and extended keys are
-        # what let Shift+Enter (newline in the prompt) arrive (2026-09-07).
+        # claude-attention BEL are otherwise swallowed (2026-09-07). Extended
+        # keys let a modified key such as Shift+Enter reach the program where
+        # the outer terminal sends one; tmux forwards them only for a terminal
+        # it has been told supports them, hence the feature line (Claude
+        # Code's terminal guide lists all four lines for tmux; read
+        # 2026-12-11, accepted by tmux 3.8). The two extended-key lines are for
+        # an adopter's other terminal (the guide names the ones that send
+        # Shift+Enter). Terminal.app gives tmux nothing to turn on: asked
+        # directly on macOS 27.3 (Terminal 489.11, 2026-12-11), it answered
+        # the device attributes query and stayed silent on the kitty keyboard
+        # query, on the modifyOtherKeys query (also after being asked to turn
+        # it on) and on the version query. Shift+Return is still not plain
+        # Return there. Read on the same build with this flake's profile
+        # (Option as Meta on, no key mappings): outside tmux the key read
+        # as 1b 0d, Escape then Return, the bytes Option+Return sends; a
+        # program in a pane that had asked for extended keys got
+        # ESC[27;3;13~ for Shift+Return and for Option+Return alike, and
+        # 0d for Return alone. Not read with Option as Meta off. Ctrl+J,
+        # or a backslash then Enter, is the newline that needs none of it.
         set -g allow-passthrough on
         set -s extended-keys on
+        set -as terminal-features 'xterm*:extkeys'
+        # Focus events reach the program in a pane, so Claude Code knows when
+        # its pane is the one being looked at (its terminal guide asks for
+        # this under tmux; read 2026-12-11).
+        set -g focus-events on
+        # A selection made in copy mode (a mouse drag included, with `mouse
+        # on`) lands on the macOS clipboard whether or not the terminal
+        # honours OSC 52: sources disagree on Terminal.app, and this does
+        # not depend on it. From a phone it sets the Mac's clipboard as well.
+        set -s copy-command pbcopy
         # Renumber on close so window indexes never gap; start at 1 (0 is far
         # from the modifier on a phone keyboard too).
         set -g base-index 1
@@ -334,7 +388,7 @@ in {
       # top-of-file `let` so the `aliases` helper can list it verbatim.
       inherit shellAliases;
 
-      initContent = ''
+      initContent = lib.mkMerge [ ''
         # ── Utility functions ────────────────────────────────────────────────
         mkcd() { mkdir -p "$1" && cd "$1"; }
 
@@ -372,7 +426,14 @@ in {
         # Guarded like gcloud above, so a host without pmg is unaffected.
         if [ -d "$HOME/.pmg/bin" ]; then PATH="$HOME/.pmg/bin:$PATH"; fi
         if [ -f "$HOME/.pmg.rc" ]; then source "$HOME/.pmg.rc"; fi
-      '';
+      ''
+      # sc.features.terminalTmux: a new Terminal.app window opens into tmux.
+      # After everything else in ~/.zshrc, because it runs tmux in the
+      # foreground and whatever followed would wait for the detach. The file
+      # says why it is a shell hook and how every failure ends at a prompt.
+      (lib.mkIf osConfig.sc.features.terminalTmux
+        (lib.mkAfter (builtins.readFile ./terminal-tmux.zsh)))
+      ];
     };
 
     fzf.enable = true;

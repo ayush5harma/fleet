@@ -70,9 +70,11 @@ printf '1.0.0\n' >"$H/google-cloud-sdk/VERSION"
 printf '#!/bin/sh\nsleep "${STEP_SLEEP:-0}"\necho 2.0.0 >"$(dirname "$0")/../VERSION"\n' >"$H/google-cloud-sdk/bin/gcloud"
 printf '#!/bin/sh\necho "aws-cli/2.0.0 Python/3.13"\n' >"$H/.local/share/aws-cli/aws"
 chmod +x "$H/.local/bin/toolbox" "$H/google-cloud-sdk/bin/gcloud" "$H/.local/share/aws-cli/aws"
+sed -n '/^fail_steps=""/,/^# Track a side-project app/p' "$W/scripts/tools-update.sh" >"$T/tufail.sh"
 cat >"$T/harness.sh" <<EOF
 export HOME="$H"
 fail=0
+. "$T/tufail.sh"
 echo 1.0.0 >"$H/google-cloud-sdk/VERSION"
 . "$W/scripts/lib/parallel.sh"
 curl_retry() {
@@ -89,7 +91,7 @@ download_parallel() { return 1; }
 curl() { echo '{"version":"2.0.0"}'; }
 uv() { case "\$1 \$2" in "python install") [ -n "\${GC_FAIL:-}" ] && return 1; return 0 ;; "python find") [ -n "\${GC_FAIL:-}" ] || echo /usr/bin/true ;; esac; }
 . "$T/group.sh"
-echo "fail=\$fail"
+echo "fail=\$fail steps=\$fail_steps"
 EOF
 t0=$(date +%s)
 out="$(STEP_SLEEP=2 bash "$T/harness.sh" 2>&1)"
@@ -109,6 +111,7 @@ if [ "$dt" -le 5 ]; then ok "they overlapped: ${dt} s for 3 x 2 s"; else bad "th
 
 out="$(GC_FAIL=1 bash "$T/harness.sh" 2>&1)"
 says "a failed block fails the script" "$out" "fail=1"
+says "and the failed step is named" "$out" "steps=Google Cloud SDK"
 says "and is named"                    "$out" "[parallel] Google Cloud SDK: FAILED (exit 1)"
 says "with its own message"            "$out" "could not resolve a uv Python 3.13 for gcloud"
 saysnt "the others are not failed"     "$out" "Google Cloud Toolbox: FAILED"

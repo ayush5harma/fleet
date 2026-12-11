@@ -572,7 +572,11 @@ verify_download() {
                || { echo "    rejected: not a valid zip archive"; return 1; }
              printf '%s\n' "$listing" | /usr/bin/grep -E 'Payload/[^/]+\.app/Info\.plist$' >/dev/null \
                || { echo "    rejected: no Payload/<App>.app in the .ipa"; return 1; } ;;
-    xip)     /usr/sbin/pkgutil --check-signature "$file" >/dev/null 2>&1 || { echo "    rejected: xip signature check failed"; return 1; } ;;
+    # An Apple Encrypted Archive (see archive_is_aea) is not a xar, so
+    # pkgutil cannot check it; install-apps checks the bundle it expands to
+    # against Xcode's own signing requirement before installing it.
+    xip)     if archive_is_aea "$file"; then echo "    NOTE: Xcode arrived as an Apple Encrypted Archive (.aea); the bundle's signature is checked after it is expanded"
+             else /usr/sbin/pkgutil --check-signature "$file" >/dev/null 2>&1 || { echo "    rejected: xip signature check failed"; return 1; }; fi ;;
   esac
   return 0
 }
@@ -747,9 +751,15 @@ xcodes_fetch() {
   fi
   if xcode_2fa_blocks; then
     if [ "$DRY_RUN" -eq 1 ]; then echo "    [dry-run] would skip: Apple wants a two-factor code (xcode-signin)"; return 3; fi
-    echo "    ERROR: Apple wants a two-factor code for the stored Apple ID; an unattended run cannot type it (xcode-signin)"
+    # Skipped, not failed (2026-12-11): the failure was the run that wrote the
+    # marker. Until the owner signs in this is one known cause, and counting
+    # it failed again made every switch print an ERROR, "fetch-installers
+    # failed" and a second pending item for it (four reports, one cause,
+    # measured on two switches that day). xcode-signin --check still exits 1,
+    # so pending names it once, and the switch's next step asks for it.
+    echo "    NOTE: Xcode is waiting on your Apple sign-in: Apple wants a two-factor code only you can type (xcode-signin)"
     echo "    not trying until then: every attempt sends your devices a code nothing here can enter"
-    XCODE_HINT=1; return 1
+    XCODE_HINT=1; return 3
   fi
   if [ "$DRY_RUN" -eq 1 ]; then echo "    [dry-run] would download via xcodes"; return 3; fi
   # XCODES_BIN: an explicit binary from the caller (xcode-signin.sh captures
@@ -817,9 +827,9 @@ xcodes_fetch() {
     XCODE_HINT=1; rm -rf "$tmpdir" "$tmpdir.log"; return 1
   fi
   rm -f "$XCODE_SESSION_MARKER" "$XCODE_2FA_MARKER" "$tmpdir.log" 2>/dev/null
-  xip=$(find "$tmpdir" -name '*.xip' -print 2>/dev/null | head -1)
+  xip=$(find "$tmpdir" \( -name '*.xip' -o -name '*.aea' \) -print 2>/dev/null | head -1)
   if [ -z "$xip" ]; then
-    echo "    ERROR: xcodes produced no .xip"; rm -rf "$tmpdir"; return 1
+    echo "    ERROR: xcodes produced no .xip or .aea in $tmpdir (found: $(ls "$tmpdir" 2>/dev/null | tr '\n' ' '))"; rm -rf "$tmpdir"; return 1
   fi
   finalize_installer "$xip" "$target" "$kind" "" move; rc=$?
   rm -rf "$tmpdir"
@@ -1402,7 +1412,8 @@ if [ "$XCODE_HINT" -eq 1 ] && [ -f "$XCODE_2FA_MARKER" ]; then
   echo "      xcode-signin"
   echo ""
   echo "  and enter the code Apple shows for THAT sign-in, not an earlier one."
-  echo "  nix-switch offers the same sign-in itself when it runs in a terminal."
+  echo "  nix-switch offers the same sign-in itself: at its terminal, or in a"
+  echo "  dialog that opens a Terminal window when it has none."
 elif [ "$XCODE_HINT" -eq 1 ]; then
   echo ""
   echo "  Xcode was NOT refreshed. One-time setup — run this in a terminal:"

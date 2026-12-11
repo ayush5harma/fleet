@@ -96,6 +96,11 @@ act_fda_check() {
     echo "    Several steps need it; grant it then re-run nix-switch:"
     echo "      System Settings > Privacy & Security > Full Disk Access  (toggle your terminal app)"
     echo "    One-step shortcut from your shell:  grant-fda"
+    # A pane answers to the tmux binary for macOS privacy, never to the
+    # terminal around it, so the terminal's grant does not reach a switch
+    # typed there (21 warnings from this one cause, 2026-12-10). Said every
+    # time: the root block cannot tell whether a pane started it.
+    echo "    Typed in a tmux pane? The terminal's grant does not apply there: detach (prefix, then d) and run nix-switch from the plain shell."
     if [ "${ACT_ROOT_STATE_OK:-1}" -eq 1 ] && [ ! -f "$stamp" ]; then
       if _act_gui_as_user /usr/bin/open \
            "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles" 2>/dev/null; then

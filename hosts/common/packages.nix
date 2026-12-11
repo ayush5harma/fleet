@@ -98,8 +98,15 @@ in {
       cabextract wimlib chntpw cdrkit
     ] ++ lib.optionals on.audioRoute [
       audio-route       # clamshell default-audio routing; `audio-route --status`
-    ] ++ [
+    ] ++ lib.optionals (pkgs ? keychain-put) [
       keychain-put      # claude-auth --restore: a Keychain item from stdin, never argv
+    ] ++ lib.optionals (pkgs ? disclaim-exec) [
+      # Guarded: both helpers come from this flake's overlay, so the `packages`
+      # slice taken into another flake without it must still evaluate. Their
+      # callers cope with a missing helper (claude-launch starts the session
+      # the plain way, claude-auth --restore says it is not installed).
+      disclaim-exec     # claude-launch: a session answers to ClaudeCode.app, not to tmux
+    ] ++ [
       # ffmpeg/ffprobe, on BOTH hosts: the claude-safari bridge extracts keyframes
       # from a dropped video with it and that panel runs on both machines —
       # without it it degrades to "video saved, no frames". personal-Mac-only until

@@ -44,6 +44,18 @@
 #   - A HEADLESS session (launchd, no terminal ancestor) is its own responsible
 #     process and, being a bare executable, gets recorded BY PATH on every
 #     update — that is what `claude-tcc path` fixes.
+#   - A session INSIDE TMUX inherits nothing from the terminal (2026-12-10).
+#     A tmux server is its own responsible process whoever started it, so in
+#     a pane the privacy daemon attributed every access to the tmux binary in
+#     the Nix store: not the terminal's grants, not this bundle's, and a row
+#     keyed to a path the next rebuild replaces. Inside tmux the launchers
+#     therefore start the bundle through `disclaim-exec`
+#     (helpers/disclaim-exec.c; `sc_claude_disclaim` in
+#     scripts/lib/claude-bin.sh has the measurement), which makes it its own
+#     responsible process, so this bundle id is the identity of every session
+#     in a pane as well as of every headless one. A session in a plain window
+#     still inherits the terminal's grants. `status` and `grant` say whether
+#     this Mac's launchers do that.
 #
 # The same disease reaches the MCP servers: /nix/store/…/node and …/bash also
 # carry (denied) path-keyed FDA rows, keyed on a store hash that changes on
@@ -77,7 +89,8 @@ set -uo pipefail
 
 BUNDLE_ID="com.anthropic.claude-code"
 TEAM_ID="Q6L2SF6YDW"
-# The interactive identity: a session inherits its terminal's grants.
+# The terminal: what a session in a plain window inherits, and everything
+# typed by hand there.
 TERMINAL_ID="com.apple.Terminal"
 CLAUDE_ROOT="${CLAUDE_TCC_ROOT:-$HOME/.local/share/claude}"
 APP="$CLAUDE_ROOT/ClaudeCode.app"
@@ -432,6 +445,20 @@ cmd_path() {
   printf '%s\n' "$bin"
 }
 
+# The pane name for the running macOS comes from scripts/lib/privacy-pane.sh,
+# beside this script; without it the hint names both panes rather than guess.
+_pp="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib/privacy-pane.sh"
+if [ -r "$_pp" ]; then
+  # shellcheck source=lib/privacy-pane.sh
+  . "$_pp"
+  override_pane() { sc_override_pane; }
+  override_pane_path() { sc_override_pane_path; }
+else
+  override_pane() { printf 'Accessibility (System & App Protection Override on macOS 27.3 and later)\n'; }
+  override_pane_path() { printf 'Privacy & Security > %s\n' "$(override_pane)"; }
+fi
+unset _pp
+
 # Services that still live in the readable system database, as
 # <tcc service>|<human label>|<System Settings anchor>|<pane title>|<never asked>.
 # The last field is the state a never-asked row reports: `missing`, a step a
@@ -441,11 +468,12 @@ cmd_path() {
 # a `missing` item for it could never be cleared by its own remedy. Denied is
 # reported either way.
 tcc_services() {
-  cat <<'SERVICES'
+  local ap; ap="$(override_pane_path)"
+  cat <<SERVICES
 kTCCServiceSystemPolicyAllFiles|Full Disk Access|Privacy_AllFiles|Privacy & Security > Full Disk Access|missing
-kTCCServiceAccessibility|Accessibility|Privacy_Accessibility|Privacy & Security > Device Control and Data Access > Accessibility|missing
+kTCCServiceAccessibility|Accessibility|Privacy_Accessibility|$ap|missing
 kTCCServiceScreenCapture|Screen & System Audio Recording|Privacy_ScreenCapture|Privacy & Security > Screen & System Audio Recording|missing
-kTCCServicePostEvent|Sending keystrokes and clicks|Privacy_Accessibility|Privacy & Security > Device Control and Data Access > Accessibility|unasked
+kTCCServicePostEvent|Sending keystrokes and clicks|Privacy_Accessibility|$ap|unasked
 SERVICES
 }
 
@@ -513,6 +541,30 @@ tcc_stale_rows() {
 # guessed at.
 UNVERIFIABLE="Automation (System Events, Safari, Mail, Finder, Reminders, Calendar), Input Monitoring, Photos, Contacts, Calendars, Reminders, Camera, Microphone, Files and Folders, Local Network, Bluetooth"
 
+# Whether the launchers start a session inside tmux as the bundle's own
+# responsible process. The decision is sc_claude_disclaim's, asked of the
+# library beside this script, as if from a pane, so the report cannot drift
+# from what claude-launch does; the caller adds what only it knows, that the
+# bundle is there and starts. On a "no" DISCLAIM_WHY says which half is
+# missing.
+DISCLAIM_WHY=""
+sessions_disclaim() {
+  local lib
+  lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib/claude-bin.sh"
+  if [ "${CLAUDE_TCC_INHERIT:-}" = 1 ]; then
+    DISCLAIM_WHY="CLAUDE_TCC_INHERIT=1 is set here"; return 1
+  fi
+  if [ ! -r "$lib" ]; then
+    DISCLAIM_WHY="scripts/lib/claude-bin.sh is not beside this script"; return 1
+  fi
+  # shellcheck source=lib/claude-bin.sh
+  . "$lib"
+  TMUX="${TMUX:-as-if-in-a-pane}" sc_claude_disclaim "$APP_EXE"
+  [ -n "${SC_CLAUDE_DISCLAIM:-}" ] && return 0
+  DISCLAIM_WHY="disclaim-exec is not installed; the next switch installs it"
+  return 1
+}
+
 cmd_status() {
   local porcelain=0
   [ "${1:-}" = "--porcelain" ] && porcelain=1
@@ -522,16 +574,26 @@ cmd_status() {
 
   if [ "$porcelain" -eq 0 ]; then
     say "Claude Code TCC identities"
-    local bundle_state
+    local bundle_state bundle_runs=0
     if ! bundle_is_anthropic; then
       bundle_state="(BUNDLE MISSING — run: claude-tcc refresh)"
     elif bundle_launch_ok; then
       bundle_state="(bundle verified, Team $TEAM_ID)"
+      bundle_runs=1
     else
       bundle_state="(bundle verified, Team $TEAM_ID, but it DID NOT START: probe ${LAUNCH_RC:-unknown}; launches run the raw binary)"
     fi
-    say "  headless / --bg : $BUNDLE_ID $bundle_state"
-    say "  interactive     : $TERMINAL_ID (the terminal is the responsible process)"
+    say "  Claude Code     : $BUNDLE_ID $bundle_state"
+    if [ "$bundle_runs" -ne 1 ]; then
+      say "                    no session answers to it until the bundle is there and starts"
+      say "  interactive     : $TERMINAL_ID in a plain window; inside tmux a session answers to the tmux binary"
+    elif sessions_disclaim; then
+      say "                    headless and --bg sessions, and every session the launchers start inside tmux"
+      say "  interactive     : $TERMINAL_ID for a session in a plain window; a command typed in a tmux pane answers to the tmux binary"
+    else
+      say "                    headless and --bg sessions only ($DISCLAIM_WHY)"
+      say "  interactive     : $TERMINAL_ID in a plain window; inside tmux a session answers to the tmux binary"
+    fi
     say "  running binary  : ${cur:-not found}"
     say ""
   fi
@@ -541,8 +603,8 @@ cmd_status() {
     [ -n "$svc" ] || continue
     for who in "$BUNDLE_ID" "$TERMINAL_ID"; do
       case "$who" in
-        "$BUNDLE_ID") wholabel="Claude Code (headless)" ;;
-        *)            wholabel="Terminal (interactive)" ;;
+        "$BUNDLE_ID") wholabel="Claude Code" ;;
+        *)            wholabel="Terminal" ;;
       esac
       v="$(tcc_auth "$svc" "$who")"
       # A granted row is in the porcelain too, for bootstrap --status's [done]
@@ -656,8 +718,13 @@ EOF
 cmd_grant() {
   cmd_refresh >/dev/null 2>&1 || true
   say "Two identities need grants, and neither can be granted without a click:"
-  say "  Terminal                      — every interactive session inherits its grants"
-  say "  $APP  — every headless session"
+  if bundle_is_launchable && sessions_disclaim; then
+    say "  Terminal                      — a session in a plain Terminal window inherits its grants"
+    say "  $APP  — every headless session, and every session the launchers start inside tmux"
+  else
+    say "  Terminal                      — every interactive session inherits its grants"
+    say "  $APP  — every headless session"
+  fi
   say ""
   say "In each '+' picker use Shift-Cmd-G and paste the bundle path above."
   say ""
@@ -665,8 +732,8 @@ cmd_grant() {
   say "1. Full Disk Access — add Terminal and Claude Code"
   open_pane Privacy_AllFiles; pause_enter
 
-  say "2. Device Control and Data Access > Accessibility — add both"
-  say "   (macOS 27 folded the old Accessibility pane in here)"
+  say "2. $(override_pane) — add both"
+  say "   (the pane Accessibility grants live in on this macOS; macOS 27 renamed it)"
   open_pane Privacy_Accessibility; pause_enter
 
   say "3. Input Monitoring — only if a tool needs raw key events"

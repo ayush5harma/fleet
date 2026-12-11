@@ -17,7 +17,7 @@
 # CLAUDE_HIVE_DIR / ARCHIVE_DRIVE_DIR still wins:
 #     [ -r /etc/system-config/paths.env ] && . /etc/system-config/paths.env
 #     HIVE="${CLAUDE_HIVE_DIR:-${SC_HIVE_DIR:-$fallback}}"
-{ lib, paths, owner, hostname, username, config, sideProjects, ... }:
+{ lib, pkgs, paths, owner, hostname, username, config, sideProjects, ... }:
 let
   # The toggles older than the catalogue, each rendered (or acted on) through
   # a line or a module of its own, and fleet, which is SC_FLEET.
@@ -195,6 +195,16 @@ in
     # together: an input bump bypasses the 24h tools cache, see
     # scripts/src-inputs-stamp.sh.
     SC_SRC_CLAUDE_SAFARI='${sideProjects.claudeSafari}'
+    ${lib.optionalString config.sc.features.wblock ''
+      # rustup for wBlock's Rust engine (wblock-source-install.sh, 2026-12-11):
+      # wBlock 4 links an xcframework its own script builds with rustup, and
+      # without one the build failed on every switch. A store path here and not
+      # a system package: rustup's bin holds cargo and rustc proxies that would
+      # shadow the Nix toolchain (devToolchains) on PATH. Only the build puts
+      # this directory first, for its own run. The toolchain itself is
+      # downloaded by rustup into ~/.rustup on the first build.
+      SC_RUSTUP='${pkgs.rustup}/bin/rustup'
+    ''}
 
     SC_ICLOUD='${paths.icloud}'
     SC_ICLOUD_DOCS='${paths.icloudDocs}'
