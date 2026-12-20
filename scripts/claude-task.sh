@@ -14,7 +14,8 @@
 # PR), then a blank line, then the task text. The sentence comes first so the
 # prompt can never start with a dash. There has been no dev-task skill since
 # 2026-11-30, so the rule file is the whole workflow; a repo carrying the
-# employer's AI harness no longer gets /stack:dev chosen for it here.
+# employer's own AI harness no longer gets that harness's command chosen for
+# it here.
 #
 # Usage: claude-task [--when-spare] [--over] [-r repo] [-n name] [-m model] [-e effort] [-p mode] [--] "<task>"
 #   -r  repo directory (default: the current directory; must be a git checkout)
@@ -68,7 +69,10 @@ model_given=0; effort_given=0; when_spare=0; over=0
 # the comment further down -- and `sc_claude_bin` answers a bare `claude` on
 # any failure, so `-l` can never stop working because of it.
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 sc_claude_bin() { printf 'claude\n'; }   # replaced by the library below
 # shellcheck source=lib/claude-bin.sh
 [ -r "$_LIBDIR/claude-bin.sh" ] && . "$_LIBDIR/claude-bin.sh"
@@ -79,6 +83,9 @@ sc_claude_bin() { printf 'claude\n'; }   # replaced by the library below
 [ -r "$_LIBDIR/claude-mcp-off.sh" ] && . "$_LIBDIR/claude-mcp-off.sh"
 # shellcheck source=lib/fleet-ask.sh
 [ -r "$_LIBDIR/fleet-ask.sh" ] && . "$_LIBDIR/fleet-ask.sh"
+# run_bounded: the wall-clock bound for the best-effort bundle refresh below.
+# shellcheck source=lib/proc.sh
+[ -r "$_LIBDIR/proc.sh" ] && . "$_LIBDIR/proc.sh"
 unset _LIBDIR
 
 # --when-spare and --over are long options, which getopts does not read: take
@@ -227,7 +234,31 @@ cd "$repo"
 # what makes its privacy grants outlive updates. That relink only happens if the
 # bundle can be materialised, so refresh it first: belt and braces for the case
 # where Claude Code auto-updated since the last switch.
-command -v claude-tcc >/dev/null 2>&1 && claude-tcc refresh >/dev/null 2>&1
+#
+# BEST EFFORT AND BOUNDED (2026-12-13, review). Under `set -e` a failing refresh
+# (the hardlink fails, or the bundle's requirement does not name the team: both
+# return 1) used to end this script with no message after routing and before
+# anything started, and `fleet spare run` then marked the item failed for good.
+# The codesign call under it has hung before, so it is bounded too
+# (SC_CLAUDE_TASK_TCC_TIMEOUT seconds, default 10). A failure is one warning
+# line; the dispatch goes on, as `claude --bg` re-execs through the bundle
+# whatever state the link is in.
+_tcc=()
+if declare -F _sc_claude_tcc_cmd >/dev/null 2>&1 && _sc_claude_tcc_cmd 2>/dev/null; then
+  _tcc=("${_SC_TCC_CMD[@]}")
+elif command -v claude-tcc >/dev/null 2>&1; then
+  _tcc=(claude-tcc)
+fi
+if [ "${#_tcc[@]}" -gt 0 ]; then
+  _trc=0
+  if declare -F run_bounded >/dev/null 2>&1; then
+    run_bounded "${SC_CLAUDE_TASK_TCC_TIMEOUT:-10}" "${_tcc[@]}" refresh || _trc=$?
+  else
+    "${_tcc[@]}" refresh >/dev/null 2>&1 || _trc=$?
+  fi
+  [ "$_trc" -eq 0 ] || echo "claude-task: claude-tcc refresh failed (status $_trc); dispatching anyway" >&2
+fi
+unset _tcc _trc
 # missing-only: create the project entry with the off servers disabled if
 # Claude has none for this repo yet, and never undo a choice made in /mcp.
 { command -v sc_claude_mcp_off_reset >/dev/null 2>&1 && sc_claude_mcp_off_reset "$repo" missing-only; } || true
@@ -245,11 +276,26 @@ $task"
 # environment so nothing else here is affected.
 out="$(CLAUDE_SESSION_MODEL="$model" claude "${args[@]}" "$prompt" 2>&1)" || { printf '%s\n' "$out" >&2; exit 1; }
 printf '%s\n' "$out"
-id="$(printf '%s' "$out" | grep -oE '[a-z0-9-]{6,}' | tail -1 || true)"
+# The session id, from the line that carries it (2026-12-13, review). Taking the
+# last 6+ character token of the whole output matched any word ("background",
+# "session") once the id was not the last thing printed. In order: the id a
+# printed `claude logs|attach|stop|respawn|kill <id>` hint names; the token
+# after the word "session"; and, anchored, the last whole token that is 6+
+# id characters and has a digit in it (a plain word has none).
+id="$(printf '%s\n' "$out" | sed -nE 's/.*claude (logs|attach|stop|respawn|kill)[[:space:]]+([A-Za-z0-9-]{6,})([^A-Za-z0-9-].*)?$/\2/p' | tail -1)"
+[ -n "$id" ] || id="$(printf '%s\n' "$out" | sed -nE 's/.*[Ss]ession[: =]+([A-Za-z0-9-]*[0-9][A-Za-z0-9-]{4,})([^A-Za-z0-9-].*)?$/\1/p' | tail -1)"
+# A date or a clock time is 6+ id characters with a digit too, and "started
+# 2026-12-20" was logged as the task's id; digits and dashes alone are no id.
+[ -n "$id" ] || id="$(printf '%s\n' "$out" | tr -s '[:space:]' '\n' | grep -E '^[A-Za-z0-9-]{6,}$' | grep '[0-9]' | grep -vE '^[0-9-]+$' | tail -1 || true)"
 
+# One TSV row per task: a tab or newline in a field would split it, so they are
+# written as \t and \n (a backslash as \\), and the task is capped (2026-12-13).
+_tsv() { local v="${1//\\/\\\\}"; v="${v//$'\t'/\\t}"; v="${v//$'\n'/\\n}"; printf '%s' "${v//$'\r'/\\r}"; }
 log="$HOME/.cache/system-config/claude-tasks.log"
 mkdir -p "$(dirname "$log")"
-printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "${id:-?}" "$name" "$repo" "$task" >> "$log"
+_task_log="$(_tsv "$task")"
+[ "${#_task_log}" -le 500 ] || _task_log="${_task_log:0:500}..."
+printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "${id:-?}" "$(_tsv "$name")" "$(_tsv "$repo")" "$_task_log" >> "$log"
 cat <<EOM
 dispatched "$name" in $repo (mode: $mode, model: $model${effort:+, effort: $effort}${routed_login:+, login: $routed_login})
   watch:   claude agents           (Space peeks, Enter attaches, Ctrl+X stops)

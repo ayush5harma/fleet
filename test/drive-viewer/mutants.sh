@@ -8,7 +8,7 @@ W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 GS="$W/scripts/drive-html-viewer.gs"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 PASS=0; FAIL=0
-command -v node >/dev/null 2>&1 || { printf '  SKIP  node is not on PATH\n'; exit 0; }
+command -v node >/dev/null 2>&1 || { printf '  SKIP  node is not on PATH\n'; exit 77; }
 
 mutant() {   # mutant <what> <perl substitution>
   perl -0pe "$2" "$GS" > "$T/m.gs"

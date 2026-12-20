@@ -25,7 +25,7 @@ exists() { if [ -e "$1" ]; then echo yes; else echo no; fi; }
 mode() { /usr/bin/stat -f %Lp "$1"; }
 
 command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1 || {
-  echo "  SKIP  age / age-keygen not on PATH"; echo; echo "0 passed, 0 failed"; exit 0; }
+  echo "  SKIP  age / age-keygen not on PATH"; echo; echo "0 passed, 0 failed"; exit 77; }
 
 # A host the MCP registry gates a server to, so the generator sees the same
 # host gating the real switch gives that Mac; read, not spelled.

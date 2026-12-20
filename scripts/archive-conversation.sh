@@ -23,7 +23,10 @@ set -uo pipefail
 
 # Resolve scripts/lib/*.sh — same probe order as scripts/lib/secrets.sh.
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$_LIBDIR/paths.sh"
 # shellcheck source=lib/artifacts.sh
@@ -689,8 +692,8 @@ backfill() {
       --dry-run) dry=1 ;;
       --count)   count_only=1 ;;
       --quiet)   quiet=1 ;;
-      --max)     shift; maxn="${1:-0}" ;;
-      --budget)  shift; budget="${1:-0}" ;;
+      --max)     [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { printf 'archive-conversation --backfill: --max needs a value\n' >&2; return 0; }; shift; maxn="$1" ;;
+      --budget)  [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { printf 'archive-conversation --backfill: --budget needs a value\n' >&2; return 0; }; shift; budget="$1" ;;
       *) printf 'archive-conversation --backfill: unknown argument %s\n' "$1" >&2; return 0 ;;
     esac
     shift

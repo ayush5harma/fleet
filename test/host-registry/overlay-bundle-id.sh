@@ -10,7 +10,7 @@
 set -u
 # shellcheck source=test/host-registry/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-command -v nix >/dev/null 2>&1 || { echo "SKIP no nix"; exit 0; }
+command -v nix >/dev/null 2>&1 || { echo "SKIP no nix"; exit 77; }
 
 echo "== the overlay alone, with an invented prefix"
 # Only the one attribute is forced, so a stand-in for nixpkgs that hands

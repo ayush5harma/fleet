@@ -219,7 +219,10 @@ done
 # The library lookup moved up from the block that resolves the executable: the
 # answer decides the login and the model, and both are read from here on.
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 
 # ── What does not depend on the route starts now, beside it (2026-12-05) ────
 # Measured on the personal Mac with a pty harness (time until the input prompt

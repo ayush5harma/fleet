@@ -24,7 +24,7 @@ bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$2')"; fi; }
 has() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 (no '$3' in: $(printf '%s' "$2" | head -3))" ;; esac; }
 
-command -v jq >/dev/null 2>&1 || { echo "  SKIP  no jq on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || { echo "  SKIP  no jq on PATH"; exit 77; }
 
 # tree <name>: a scratch checkout with a root manifest; prints its path.
 tree() {

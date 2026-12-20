@@ -8,11 +8,11 @@ set -u
 
 # run-all.sh narrows PATH to the tools a login shell here has; nix lives in its own profile.
 PATH="$PATH:/nix/var/nix/profiles/default/bin"
-command -v nix >/dev/null 2>&1 || { echo "SKIP  nix is not installed here"; echo "all passed"; exit 0; }
+command -v nix >/dev/null 2>&1 || { echo "SKIP  nix is not installed here"; echo "all passed"; exit 77; }
 LIB="$(nixpkgs_lib)" || exit 1
 # The declared hosts, from the registry: the real mcp-registry.json is held to
 # them, so a name spelled here would drift from hosts/registry.nix.
-. "$W/test/lib/hosts.sh" || { echo "SKIP  the host registry cannot be read here"; echo "all passed"; exit 0; }
+. "$W/test/lib/hosts.sh" || { echo "SKIP  the host registry cannot be read here"; echo "all passed"; exit 77; }
 HOSTS="[ $(printf '"%s" ' $REG_HOSTS)]"
 problems() {
   nix eval --raw --impure --expr "

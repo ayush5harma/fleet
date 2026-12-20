@@ -9,7 +9,7 @@
 # names not starting with "Host "/"Match " are auto-prefixed with "Host ", and
 # the "*" key renders last as the default block. `enableDefaultConfig = false`
 # is REQUIRED here so the module injects no implicit "*" defaults of its own.
-{ lib, osConfig, paths, scriptsDir, ... }: {
+{ lib, osConfig, owner, paths, scriptsDir, ... }: {
   # ── Restore ~/.ssh from iCloud Drive ────────────────────────────────────────
   # See CLAUDE.md, "iCloud Drive syncs SSH keys, and every switch restores
   # `~/.ssh` from it". It writes user-owned files into the user's own home, so
@@ -52,8 +52,13 @@
       # ahead of such a pattern give it an edge:
       # lib.hm.dag.entryBefore [ "<the pattern's key>" ] { ... }.
       # test/ssh-config/run-all.sh holds both hosts to this order.
-      "*" = {
-        IdentityFile = "~/.ssh/id_rsa";
+      # IdentityFile only where hosts/owner.nix names a key (`sshKey`): set,
+      # it replaces the keys ssh tries by itself, so the fixed id_rsa this
+      # carried until 2026-12-12 left a Mac whose key is id_ed25519 offering
+      # nothing. Without it ssh keeps its own defaults.
+      "*" = lib.optionalAttrs (owner ? sshKey) {
+        IdentityFile = owner.sshKey;
+      } // {
         AddKeysToAgent = "yes";
         IgnoreUnknown = "UseKeychain";
         UseKeychain = "yes";

@@ -18,9 +18,13 @@
 #                       and waited for, a miss exits 1 naming the retry
 set -u
 D="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-rc=0
+# Exit 77 = the suite could not run here (a tool it needs is missing): shown as
+# SKIPPED, not a failure, and the runner then exits 77 unless something failed.
+rc=0 skipped=0
 for s in helper.sh fetch-installers.sh secrets.sh github-resolver.sh ios-export.sh; do
   echo "######## $s"
-  bash "$D/$s" || rc=1
+  bash "$D/$s"; st=$?
+  if [ "$st" -eq 77 ]; then skipped=1; echo "SKIPPED  $s"; elif [ "$st" -ne 0 ]; then rc=1; fi
 done
+[ "$rc" -ne 0 ] || [ "$skipped" -eq 0 ] || rc=77
 exit "$rc"

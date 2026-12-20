@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Xcode archive types (2026-12-11): install_xip picks its expander by the
 # file's first bytes (xip vs Apple Encrypted Archive), a bundle that came out
-# of an .aea must pass a signature check before it is installed, and the fetch
-# accepts either archive from xcodes. Stub expanders, a stub codesign and a
+# of either must be staged in a directory of root's own and pass a signature
+# check before it is installed (the .xip branch joined the .aea one on
+# 2026-12-12), and the fetch accepts either archive from xcodes. Stub expanders, a stub codesign and a
 # stub xcodes only: nothing is downloaded, signed in or opened, and no real
 # Xcode is expanded.
 #
@@ -19,6 +20,10 @@ is() { if [ "$2" = "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); pri
 # Pull the functions out of the scripts without running them.
 fn() { awk -v n="$2" '$0 == n "() {" { p = 1 } p { print } p && $0 == "}" { exit }' "$1"; }
 eval "$(fn "$ROOT/scripts/install-apps.sh" install_xip)"
+eval "$(fn "$ROOT/scripts/install-apps.sh" xip_stage)"
+eval "$(fn "$ROOT/scripts/lib/installer-trust.sh" trust_read_as_user)"
+eval "$(grep '^XIP_CP=' "$ROOT/scripts/install-apps.sh")"
+eval "$(fn "$ROOT/scripts/install-apps.sh" xcode_gate_bundle)"
 eval "$(fn "$ROOT/scripts/install-apps.sh" human_kb)"
 eval "$(fn "$ROOT/scripts/install-apps.sh" swap_into_place)"
 eval "$(fn "$ROOT/scripts/install-apps.sh" bounded_capture)"
@@ -29,12 +34,17 @@ for e in xip archiveutil; do
   cat > "$T/$e" <<EOS
 #!/bin/sh
 echo "$e \$*" >> "$T/calls"
+pwd -P >> "$T/cwds"
+# What the expander was handed: its mode and first bytes, read now. A hook
+# (\$T/during) runs first, so a test can change the cache file while it runs.
+[ -f "$T/during" ] && . "$T/during"
+echo "\$(stat -f %Lp "\$2") \$(head -c 4 "\$2")" >> "$T/handed"
 mkdir -p Xcode.app/Contents
 : > Xcode.app/Contents/Info.plist
 : > Xcode.app/Contents/version.plist
 printf '#!/bin/sh\n' > Xcode.app/Contents/tool
-chmod 6777 Xcode.app/Contents/tool
-chmod +a "everyone allow write" Xcode.app/Contents/tool 2>/dev/null && : > "$T/acl-set"
+/bin/chmod 6777 Xcode.app/Contents/tool
+/bin/chmod +a "everyone allow write" Xcode.app/Contents/tool 2>/dev/null && : > "$T/acl-set"
 :
 EOS
   chmod +x "$T/$e"
@@ -74,12 +84,13 @@ ix() {
 }
 
 out=$(run 'xar!')
-is "xip: expander is xip --expand" "$(cat "$T/calls")" "xip --expand $T/Xcode_27_beta.xip"
+# The expander gets the root-owned staged copy, never the cache file (2026-12-13).
+staged() { sed "s#$T/stage/xcode-expand\.[A-Za-z0-9]*/#<staged>/#" "$T/calls"; }
+is "xip: expander is xip --expand, on the staged copy" "$(staged)" "xip --expand <staged>/Xcode_27_beta.xip"
 is "xip: bundle installed" "$(test -f "$T/apps/Xcode.app/Contents/version.plist" && echo yes)" "yes"
-is "xip: no signature check of ours (xip verified the archive)" "$(wc -l < "$T/sig-calls" | tr -d ' ')" "0"
 
 out=$(run 'AEA1')
-is "aea: expander is archiveutil extractXcodeAEA" "$(cat "$T/calls")" "archiveutil extractXcodeAEA $T/Xcode_27_beta.xip"
+is "aea: expander is archiveutil extractXcodeAEA, on the staged copy" "$(staged)" "archiveutil extractXcodeAEA <staged>/Xcode_27_beta.xip"
 is "aea: bundle installed" "$(test -f "$T/apps/Xcode.app/Contents/version.plist" && echo yes)" "yes"
 # An archive carries a mode per file and the signature seals none of them.
 is "aea: a setuid, world-writable file in the archive is installed as neither" "$(stat -f '%Lp' "$T/apps/Xcode.app/Contents/tool")" "755"
@@ -93,6 +104,25 @@ case "$(cat "$T/sig-calls")" in
 esac
 is "aea: the bundle is checked against Xcode's own requirement, in the staging root and not under the apps folder" "$r" "checked"
 is "aea: the staging root is empty afterwards" "$(find "$T/stage" -mindepth 1 | wc -l | tr -d ' ')" "0"
+
+# The switch runs this with the Nix profile first on PATH, where chmod is
+# GNU's and knows no -N: on 2026-12-20 a real switch stopped here with
+# "chmod: invalid option -- 'N'" and installed no Xcode. A chmod that refuses
+# -N the same way, and does everything else, comes first on PATH for one run;
+# the gate must not depend on it.
+mkdir -p "$T/gnu"
+cat > "$T/gnu/chmod" <<'EOS'
+#!/bin/sh
+for a in "$@"; do
+  case "$a" in -N|-*N*) echo "chmod: invalid option -- 'N'" >&2; exit 1 ;; esac
+done
+exec /bin/chmod "$@"
+EOS
+/bin/chmod +x "$T/gnu/chmod"
+out=$(PATH="$T/gnu:$PATH" run 'AEA1')
+is "aea: installs with another chmod first on PATH (the system's own is used)" "$(test -f "$T/apps/Xcode.app/Contents/version.plist" && echo yes; printf '%s' "$out" | grep -c 'invalid option\|could not take ownership')" "yes
+0"
+is "aea: ... and the modes are still narrowed" "$(stat -f '%Lp' "$T/apps/Xcode.app/Contents/tool")" "755"
 
 # A bundle the check refuses never reaches the apps folder.
 echo 1 > "$T/sig-rc"
@@ -140,6 +170,149 @@ out=$(run 'AEA1')
 case "$out" in *"failed to expand $T/Xcode_27_beta.xip with $T/archiveutil extractXcodeAEA"*) r=named ;; *) r="$out" ;; esac
 is "aea failure names file and command" "$r" "named"
 
+# The .xip branch (2026-12-12, audit 13): it expanded under the apps folder,
+# which an administrator can write to while root expands, and it installed
+# what came out with no check of its own. It now stages and gates exactly as
+# the .aea branch does, through the same code.
+rm -f "$T/state/xcode-aea.refused"; echo 0 > "$T/sig-rc"
+: > "$T/cwds"
+out=$(run 'xar!')
+is "xip: expander is still xip --expand, on the staged copy" "$(staged)" "xip --expand <staged>/Xcode_27_beta.xip"
+case "$(cat "$T/cwds")" in
+  "$(cd "$T/stage" && pwd -P)/xcode-expand."??????) r=staged ;;
+  *) r="$(cat "$T/cwds")" ;;
+esac
+is "xip: it expands in a root-owned staging directory, not under the apps folder" "$r" "staged"
+is "xip: bundle installed" "$(test -f "$T/apps/Xcode.app/Contents/version.plist" && echo yes)" "yes"
+is "xip: a setuid, world-writable file in the archive is installed as neither" "$(stat -f '%Lp' "$T/apps/Xcode.app/Contents/tool")" "755"
+acl="$(ls -le "$T/apps/Xcode.app/Contents/tool")"
+case "$acl" in *allow*) r="$acl" ;; *) r=none ;; esac
+[ -e "$T/acl-set" ] || r="the stub could not set an ACL on this volume, so the check proves nothing"
+is "xip: and carries no access-control entry from the archive" "$r" "none"
+case "$(cat "$T/sig-calls")" in
+  "--verify --deep --strict -R=$XCODE_REQUIREMENT $T/stage/xcode-expand."??????"/Xcode.app") r=checked ;;
+  *) r="$(cat "$T/sig-calls")" ;;
+esac
+is "xip: the bundle is checked against Xcode's own requirement before it is moved in" "$r" "checked"
+is "xip: the staging root is empty afterwards" "$(find "$T/stage" -mindepth 1 | wc -l | tr -d ' ')" "0"
+is "xip: nothing was ever staged under the apps folder" "$(grep -c "^$T/apps" "$T/cwds" | tr -d ' ')" "0"
+
+# A bundle the check refuses never reaches the apps folder, and the refusal is
+# remembered exactly as for an .aea.
+echo 1 > "$T/sig-rc"
+out=$(run 'xar!')
+case "$out" in *"not signed as Apple's Xcode"*"stub codesign says so"*"rc=1"*) r=refused ;; *) r="$out" ;; esac
+is "xip: a bundle that fails the signature check is refused, with codesign's words" "$r" "refused"
+is "xip: the installed Xcode is untouched" "$(cat "$T/apps/Xcode.app/Contents/Info.plist")" "old"
+is "xip: no staging directory is left" "$(find "$T/apps" "$T/stage" -mindepth 1 -maxdepth 1 -name '*xcode-expand.*' | wc -l | tr -d ' ')" "0"
+echo 0 > "$T/sig-rc"
+rm -rf "$T/apps"; mkdir -p "$T/apps"; : > "$T/calls"
+out=$(ix)
+case "$out" in *"already failed the signature check"*"rc=1"*) r=held ;; *) r="$out" ;; esac
+is "xip: a refused archive is not expanded again" "$r $(wc -l < "$T/calls" | tr -d ' ')" "held 0"
+printf 'xar! a new download' > "$T/Xcode_27_beta.xip"
+out=$(ix)
+is "xip: a replaced archive is tried, and a pass clears the record" \
+   "$(test -f "$T/apps/Xcode.app/Contents/version.plist" && echo installed) $(test -e "$T/state/xcode-aea.refused" && echo kept || echo cleared)" "installed cleared"
+
+# A killed run's directory in the staging root is swept; the old location's
+# leftover under the apps folder (an earlier version staged there) too.
+mkdir -p "$T/stage/xcode-expand.dead02/Xcode.app" "$T/stage/someone-elses"
+out=$(run 'xar!')
+mkdir -p "$T/apps/.xcode-expand.4242"
+out=$(ix)
+is "xip: a killed run's staging directories are swept, nothing else" "$(ls "$T/stage" | tr '\n' ' ') $(ls -A "$T/apps" | tr '\n' ' ')" "someone-elses  Xcode.app "
+rmdir "$T/stage/someone-elses"
+
+# An archive whose Xcode.app is a link to a bundle elsewhere is refused before
+# any signature check, the same as for an .aea.
+cat > "$T/xip" <<EOS
+#!/bin/sh
+ln -s "$T/elsewhere/Xcode.app" Xcode.app
+EOS
+out=$(run 'xar!')
+case "$out" in *"not a directory of its own"*"rc=1"*) r=refused ;; *) r="$out" ;; esac
+is "xip: a bundle that is a symlink is refused before any signature check" "$r $(wc -l < "$T/sig-calls" | tr -d ' ')" "refused 0"
+is "xip: and the installed Xcode is still the old directory" "$(test ! -L "$T/apps/Xcode.app" && cat "$T/apps/Xcode.app/Contents/Info.plist")" "old"
+
+# A timeout of the check is a refusal that is not remembered (the archive may
+# be genuine and the Mac slow).
+cat > "$T/xip" <<EOS
+#!/bin/sh
+mkdir -p Xcode.app/Contents
+: > Xcode.app/Contents/Info.plist
+: > Xcode.app/Contents/version.plist
+EOS
+printf '#!/bin/sh\nsleep 30\n' > "$T/codesign-slow"; chmod +x "$T/codesign-slow"
+XCODE_CODESIGN="$T/codesign-slow"; XCODE_VERIFY_SECS=1
+out=$(run 'xar!')
+case "$out" in *"did not finish in 1s"*"rc=1"*) r=timeout ;; *) r="$out" ;; esac
+is "xip: a signature check that does not finish refuses the install" "$r" "timeout"
+is "xip: and is not remembered as a bad archive" "$(test -e "$T/state/xcode-aea.refused" && echo kept || echo none)" "none"
+# shellcheck disable=SC2034  # read by the eval-ed xcode_gate_bundle
+XCODE_CODESIGN="$T/codesign"
+# shellcheck disable=SC2034
+XCODE_VERIFY_SECS=20
+
+# A failing xip expander names the file and the command.
+printf '#!/bin/sh\nexit 3\n' > "$T/xip"
+out=$(run 'xar!')
+case "$out" in *"failed to expand $T/Xcode_27_beta.xip with $T/xip --expand"*) r=named ;; *) r="$out" ;; esac
+is "xip failure names file and command" "$r" "named"
+
+# The archive is staged before it is looked at (security review M2,
+# 2026-12-13): the four-byte look and the expander see a root-owned copy only,
+# so bytes the user changes afterwards reach neither. Root-owned itself cannot
+# be shown here (this runs as a user): what is proved is that nothing but the
+# copy is read, that the copy is private, and the three ways staging can fail.
+cat > "$T/xip" <<EOS
+#!/bin/sh
+echo "xip \$*" >> "$T/calls"
+[ -f "$T/during" ] && . "$T/during"
+echo "\$(stat -f %Lp "\$2") \$(head -c 4 "\$2")" >> "$T/handed"
+mkdir -p Xcode.app/Contents; : > Xcode.app/Contents/Info.plist; : > Xcode.app/Contents/version.plist
+EOS
+chmod +x "$T/xip"
+echo 0 > "$T/sig-rc"; rm -f "$T/state/xcode-aea.refused"
+: > "$T/handed"
+# The cache file is replaced while the expander runs, as a user could.
+printf 'printf EVIL > "%s/Xcode_27_beta.xip"\n' "$T" > "$T/during"
+out=$(run 'xar!')
+is "stage: an edit of the cache file during the expansion does not reach the expander" "$(cat "$T/handed")" "600 xar!"
+rm -f "$T/during"
+# A link planted in the cache is refused, not followed, and nothing runs.
+rm -f "$T/Xcode_27_beta.xip"; : > "$T/calls"
+printf 'xar! secret' > "$T/secret"; ln -s "$T/secret" "$T/Xcode_27_beta.xip"
+rm -rf "$T/apps"; mkdir -p "$T/apps/Xcode.app/Contents"
+out=$(ix)
+case "$out" in *"not a regular file; not staged"*"rc=1"*) r=refused ;; *) r="$out" ;; esac
+is "stage: a symlink in the cache is refused" "$r $(wc -l < "$T/calls" | tr -d ' ')" "refused 0"
+is "stage: and no staging directory is left" "$(find "$T/stage" -mindepth 1 | wc -l | tr -d ' ')" "0"
+rm -f "$T/Xcode_27_beta.xip"
+# No clone possible (another volume): the plain copy path stages the same bytes.
+XIP_CP=/usr/bin/false; : > "$T/handed"
+out=$(run 'xar!')
+is "stage: with no clone available a plain copy is staged and used" "$(cat "$T/handed")" "600 xar!"
+# ...and when that copy will not fit, it says so and expands nothing.
+mkdir -p "$T/fakebin"
+# df answers 1 KB free for the staging directory only (0 would mean "unknown").
+cat > "$T/fakebin/df" <<'EOS'
+#!/bin/sh
+case "$*" in
+  *xcode-expand*) printf 'Filesystem 1K-blocks Used Available Capacity Mounted\nx 100 99 1 99%% /\n' ;;
+  *) /bin/df "$@" ;;
+esac
+EOS
+chmod +x "$T/fakebin/df"
+printf 'xar! %s' "$(head -c 4096 /dev/zero | tr '\0' x)" > "$T/Xcode_27_beta.xip"
+rm -rf "$T/apps"; mkdir -p "$T/apps/Xcode.app/Contents"; : > "$T/calls"
+PATH="$T/fakebin:$PATH" ix > "$T/run2.out"; out=$(cat "$T/run2.out")
+case "$out" in *"not enough free space to stage the archive"*"rc=1"*) r=refused ;; *) r="$out" ;; esac
+is "stage: an archive that will not fit is refused with a clear line" "$r $(wc -l < "$T/calls" | tr -d ' ')" "refused 0"
+is "stage: and no staging directory is left after the refusal" "$(find "$T/stage" -mindepth 1 | wc -l | tr -d ' ')" "0"
+# shellcheck disable=SC2034  # read by the eval-ed xip_stage
+XIP_CP=/bin/cp
+
 # Fetch side: verify_download takes an AEA as the xip kind and still refuses
 # anything else that is not a signed xip.
 big() { /usr/bin/python3 -c 'import sys; f = open(sys.argv[1], "r+b"); f.truncate(1000000001); f.close()' "$1"; }
@@ -180,8 +353,10 @@ EOS
   case "$out" in *"Apple Encrypted Archive"*) r=said ;; *) r="$out" ;; esac
   is "fetch: and the run says which archive it was" "$r" "said"
 else
-  echo "SKIP: the fetch run (no bash 4+ or no jq)"
+  echo "SKIP: the fetch run (no bash 4+ or no jq)"; skipped=1
 fi
 
 printf '%s passed, %s failed\n' "$pass" "$fail"
-[ "$fail" -eq 0 ]
+[ "$fail" -eq 0 ] || exit 1
+# A skipped section is not a pass.
+[ "${skipped:-0}" -eq 0 ] || exit 77

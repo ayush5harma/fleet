@@ -29,7 +29,8 @@
 # (2) clones the public repository; (3) replaces its tree with the export,
 # every file whatever the export's .gitignore says; (4) if nothing changed,
 # says so and stops; (5) one commit by the public handle's noreply address,
-# dated in UTC, with the caller's git configuration ignored; (6) pushes a new
+# dated in UTC, built with no global git configuration (the clone and push
+# do use the caller's, for credentials); (6) pushes a new
 # branch and, unless --no-pr, opens a pull request against main with gh.
 #
 # Exit status: 0 done (or already current); 1 the export or a git step
@@ -45,7 +46,7 @@ REV=origin/main BRANCH="" REMOTE="" DRY=0 PR=1 MERGE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --rev|--branch|--remote)
-      [ $# -ge 2 ] || die "$1 needs a value"
+      [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || die "$1 needs a value"
       case "$1" in --rev) REV="$2" ;; --branch) BRANCH="$2" ;; --remote) REMOTE="$2" ;; esac
       shift 2 ;;
     --dry-run) DRY=1; shift ;;
@@ -58,17 +59,24 @@ done
 [ -n "$BRANCH" ] || BRANCH="sync/$(date -u +%Y-%m-%d-%H%M)"
 case "$BRANCH" in main|master|''|-*|*' '*) die "not a branch to push: '$BRANCH'" ;; esac
 
-# The same identity public-export.sh --commit uses: the public handle's plain
-# noreply address (the <id>+<login> form would publish the account number).
-COMMIT_NAME="ayush5harma"
-COMMIT_EMAIL="$COMMIT_NAME@users.noreply.github.com"
-
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 
 if [ -z "$REMOTE" ]; then
   REMOTE="$(nix eval --raw --file "$REPO/template/owner.nix" repoUrl 2>/dev/null)" \
     || die "no --remote, and template/owner.nix has no readable repoUrl"
 fi
+
+# The same identity public-export.sh --commit uses: the public handle's plain
+# noreply address (the <id>+<login> form would publish the account number).
+# The handle is PUBLIC_COMMIT_NAME when set, else the owner part of the public
+# repository's address (<owner>/<repository>, the last two parts of REMOTE): no
+# account is written into this script (2026-12-13).
+COMMIT_NAME="${PUBLIC_COMMIT_NAME:-}"
+if [ -z "$COMMIT_NAME" ]; then
+  COMMIT_NAME="$(printf '%s' "$REMOTE" | sed -E 's#/+$##; s#\.git$##' | awk -F'[:/]+' 'NF >= 3 { print $(NF - 1) }')"
+fi
+[ -n "$COMMIT_NAME" ] || die "cannot tell the public handle to commit as from '$REMOTE' (set PUBLIC_COMMIT_NAME)"
+COMMIT_EMAIL="$COMMIT_NAME@users.noreply.github.com"
 
 # (1) The export, proved clean by the export itself.
 if [ -n "${PUBLIC_SYNC_EXPORT_DIR:-}" ]; then
@@ -80,8 +88,11 @@ else
   bash "$REPO/scripts/public-export.sh" --rev "$REV" "$EX" >&2 || fail "the export did not verify (above); nothing was pushed"
 fi
 
-# Git with no configuration but ours: the caller's holds a private address
-# and may sign commits or run hooks.
+# Git without the caller's identity, signing and hooks: the caller's holds a
+# private address and may sign commits or run hooks. The caller's global
+# configuration is still read here, on purpose: the clone and the push reach
+# the public repository through the caller's credential helper and URL
+# rewrites, which isolating it would break.
 g() {
   env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL \
       -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
@@ -89,6 +100,12 @@ g() {
     git -c user.name="$COMMIT_NAME" -c user.email="$COMMIT_EMAIL" \
         -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"
 }
+# Everything that decides what the commit holds (add, diff, commit) uses no
+# global or system configuration at all: a global core.autocrlf or attributes
+# file would rewrite the exported bytes, and the commit must be the export.
+# The attributes file is named away too: git reads $XDG_CONFIG_HOME/git/attributes
+# by default, with no configuration entry pointing at it.
+gi() { GIT_CONFIG_GLOBAL=/dev/null g -c core.attributesFile=/dev/null "$@"; }
 
 # (2) The public repository, as it is now.
 P="$T/public"
@@ -102,19 +119,21 @@ g -C "$P" checkout -q -b "$BRANCH" origin/main
 g -C "$P" ls-files -z | (cd "$P" && xargs -0 rm -f --)
 find "$P" -mindepth 1 -depth -type d -not -path "$P/.git" -not -path "$P/.git/*" -empty -delete
 ( cd "$EX" && tar --exclude=./.git -cf - . ) | ( cd "$P" && tar -xf - )
-g -C "$P" add -A -f
+gi -C "$P" add -A -f
 
-# (4) What changed, counted.
-read -r added changed removed < <(g -C "$P" diff --cached --name-status \
+# (4) What changed, counted. --no-renames: a move is one D and one A (git
+# would report R100, which no counter below knows). Whether anything changed
+# is the diff itself, not the counters.
+read -r added changed removed < <(gi -C "$P" diff --cached --no-renames --name-status \
   | awk '$1 == "A" { a++ } $1 == "M" || $1 ~ /^T/ { m++ } $1 == "D" { d++ } END { print a+0, m+0, d+0 }')
 summary="$added added, $changed changed, $removed removed"
-if [ "$added$changed$removed" = "000" ]; then
+if gi -C "$P" diff --cached --no-renames --quiet; then
   echo "public-sync: the public repository is already current ($REMOTE main)"
   exit 0
 fi
 echo "public-sync: $summary"
 if [ "$DRY" = 1 ]; then
-  g -C "$P" diff --cached --stat | tail -15
+  gi -C "$P" diff --cached --no-renames --stat | tail -15
   echo "public-sync: --dry-run, nothing pushed"
   exit 0
 fi
@@ -126,8 +145,8 @@ A fresh export of the upstream repository (scripts/public-export.sh),
 proved to name no one before it was committed.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
-TZ=UTC g -C "$P" commit -q --no-verify -m "$msg"
-n_tree="$(g -C "$P" ls-files | wc -l | tr -d ' ')"
+TZ=UTC gi -C "$P" commit -q --no-verify -m "$msg"
+n_tree="$(gi -C "$P" ls-files | wc -l | tr -d ' ')"
 n_export="$(cd "$EX" && find . -name .git -prune -o \( -type f -o -type l \) -print | wc -l | tr -d ' ')"
 [ "$n_tree" = "$n_export" ] || fail "committed $n_tree files of the export's $n_export; nothing was pushed"
 g -C "$P" push -q origin "$BRANCH" || fail "push of $BRANCH failed"

@@ -19,6 +19,9 @@
 #               record, the completion stamp saying "warnings=N" or clean and
 #               withheld after an essential failure, root stamps under the
 #               root state dir (never ~/.cache), legacy stamps migrated once
+#   remote-login.sh  remoteShell turned off turns Remote Login off on a Mac a
+#               switch with it on has marked, once, and warns while it cannot;
+#               the evaluated activation script carries the wiring both ways
 #   pending.sh  `pending` lists a recorded warning with its time, stays silent
 #               without one, and words the last secrets read
 #   pending-fleet.sh  `pending`'s fleet items (agy sign-ins, fleet doctor's
@@ -36,14 +39,21 @@
 #               steps; required steps run only in preActivation
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
-SUITES="steps.sh root.sh pending.sh pending-fleet.sh pending-google-photos.sh pending-mdm.sh pending-extra.sh secrets.sh table.sh"
-LOGDIR="$(mktemp -d)"; rc=0
+SUITES="steps.sh root.sh remote-login.sh pending.sh pending-fleet.sh pending-google-photos.sh pending-mdm.sh pending-extra.sh secrets.sh table.sh"
+LOGDIR="$(mktemp -d)"
+# Exit 77 = the suite could not run here (a tool it needs is missing): shown as
+# SKIPPED, not a failure, and the runner then exits 77 unless something failed.
+rc=0 skipped=0
 for s in $SUITES; do
-  if bash "$s" >"$LOGDIR/$s.out" 2>&1; then
+  bash "$s" >"$LOGDIR/$s.out" 2>&1; st=$?
+  if [ "$st" -eq 0 ]; then
     printf 'PASS  %s  (%s)\n' "$s" "$(tail -n 1 "$LOGDIR/$s.out")"
+  elif [ "$st" -eq 77 ]; then
+    skipped=1; printf 'SKIP  %s  (%s)\n' "$s" "$(grep -m1 SKIP "$LOGDIR/$s.out" | sed 's/^[[:space:]]*//')"
   else
     rc=1; printf 'FAIL  %s\n' "$s"; sed 's/^/      /' "$LOGDIR/$s.out"
   fi
 done
 rm -rf "$LOGDIR"
+[ "$rc" -ne 0 ] || [ "$skipped" -eq 0 ] || rc=77
 exit "$rc"

@@ -12,9 +12,10 @@ git init && git add -A
 
 ## Fill it in
 
-1. `owner.nix`: your launchd label prefix (reverse DNS, kept for good), your
-   work Google account, time zone, where you will clone this repository and
-   its remote, and your git identity.
+1. `owner.nix`: your launchd label prefix (reverse DNS, kept for good), time
+   zone, where you will clone this repository and its remote, your git
+   identity, and optionally your employer's Google account (`workAccount`;
+   leave it out when there is none).
 2. `registry.nix`: one entry per Mac. The key is the Mac's hostname
    (`scutil --get LocalHostName`); `user` is your short name (`id -un`).
 3. `hosts/<hostname>/`: rename `hosts/my-mac/` to match. `default.nix` and
@@ -44,11 +45,17 @@ With Nix installed (fleet expects Determinate Nix's daemon):
 nix eval .#darwinConfigurations.<hostname>.system.drvPath   # evaluates
 nix flake lock && git add flake.lock                         # as you, not root
 # applies, with the nix-darwin revision YOUR flake.lock pins (this flake
-# re-exports fleet's darwin-rebuild)
+# re-exports fleet's darwin-rebuild, naming only the binary caches YOUR hosts
+# declare: none until you set sc.cache.substituters)
 sudo nix run .#darwin-rebuild -- switch --flake .#<hostname>
 ```
 
+To build without switching, run
+`nix build --no-link .#darwinConfigurations.<hostname>.system`.
 `nix flake update fleet` moves fleet and everything it pins.
+
+Your `sc.features.*` choices live in the host's own file,
+`hosts/<hostname>/default.nix` (`nix run .#init` writes them there).
 
 ## What stays fleet's
 
@@ -58,7 +65,8 @@ your `flake.lock` pins. To change those, fork fleet instead and point the
 `fleet` input at your fork.
 
 The commands fleet installs for day-to-day upkeep -- `nix-switch`,
-`tools-update`, `clone-repos`, and its `scripts/bootstrap.sh` -- expect the clone they run
-from to BE fleet (its `scripts/`, its `repos.json`). From a starter flake,
+`nix-check`, `tools-update`, `clone-repos`, and its `scripts/bootstrap.sh` --
+belong to a fork of the whole repository, not to a starter: they expect the
+clone they run from to BE fleet (its `scripts/`, its `repos.json`). From a starter flake,
 switch with the `darwin-rebuild` line above; to use those commands, work
 from a fork of fleet instead of this starter.

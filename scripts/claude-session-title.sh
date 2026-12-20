@@ -49,6 +49,14 @@
 # Environment:
 #   CLAUDE_SESSION_TITLE=off            disable everything
 #   CLAUDE_SESSION_TITLE_INNER=1        set for the inner titling call: exit 0
+#   CLAUDE_SESSION_TITLE_HEADLESS=1     also title print-mode (`claude -p`)
+#                                       runs. By default they are skipped:
+#                                       hooks see CLAUDE_CODE_ENTRYPOINT=sdk-cli
+#                                       there (measured 2026-11-16 on 2.1.325;
+#                                       the interactive TUI is `cli`, claude-rs
+#                                       sessions `sdk-ts`), and scripts that
+#                                       run `claude -p` are not conversations
+#                                       worth a title or a Haiku call.
 #   CLAUDE_SESSION_TITLE_MODEL          model for the inner call (default haiku)
 #   CLAUDE_SESSION_TITLE_EVERY          substantive prompts between refreshes (8)
 #   CLAUDE_SESSION_TITLE_STATE          state dir (default
@@ -59,6 +67,13 @@
 #                                       before end-worker writes (2)
 #   CLAUDE_SESSION_TITLE_SETTLE_MAX     give up waiting for quiet after this (30)
 #   CLAUDE_SESSION_LAUNCH_NAME          placeholder name a launcher assigned
+#   CLAUDE_SESSION_TITLE_PLACEHOLDER_RE an ERE: a current title matching it
+#                                       counts as automatic. For sessions that
+#                                       predate the hooks or were resumed
+#                                       without CLAUDE_SESSION_LAUNCH_NAME,
+#                                       whose launcher-assigned name is on no
+#                                       applied list. Keep it narrow: a name
+#                                       the owner might type must not match.
 #   CLAUDE_SESSION_JIRA=1               Jira mode (no host sets it since
 #                                       2026-11-30; set by hand to use it)
 #   CLAUDE_SESSION_JIRA_PROJECTS        comma list of project keys; when set,
@@ -99,6 +114,7 @@ CLAUDE_BIN="${CLAUDE_SESSION_TITLE_CLAUDE_BIN:-claude}"
 INNER_TIMEOUT="${CLAUDE_SESSION_TITLE_TIMEOUT:-60}"
 SETTLE_SECS="${CLAUDE_SESSION_TITLE_SETTLE:-2}"
 SETTLE_MAX_SECS="${CLAUDE_SESSION_TITLE_SETTLE_MAX:-30}"
+PLACEHOLDER_RE="${CLAUDE_SESSION_TITLE_PLACEHOLDER_RE:-}"
 JIRA="${CLAUDE_SESSION_JIRA:-0}"
 JIRA_PROJECTS="${CLAUDE_SESSION_JIRA_PROJECTS:-}"
 JIRA_DEFAULT_PROJECT="${CLAUDE_SESSION_JIRA_DEFAULT_PROJECT:-}"
@@ -322,16 +338,33 @@ latest_title() {
     | jq -r '.customTitle // empty' 2>/dev/null || true
 }
 
+# A title is automatic when there is none yet, or it equals the launcher's
+# placeholder (CLAUDE_SESSION_LAUNCH_NAME), matches
+# CLAUDE_SESSION_TITLE_PLACEHOLDER_RE (the placeholder shape of a session that
+# predates the hooks or was resumed without the launcher's variable), or is one
+# this script applied (this session's list or the host-wide one). Anything else
+# is the owner's.
+title_is_automatic() {
+  [ -z "$1" ] && return 0
+  [ "$1" = "$launch" ] && return 0
+  if [ -n "$PLACEHOLDER_RE" ] && [[ "$1" =~ $PLACEHOLDER_RE ]]; then return 0; fi
+  applied_has "$1" && return 0
+  return 1
+}
+
 # Sets cur (the latest title) and auto (1 when still automatic), and records a
-# rename by the owner. Needs sid, tp and the loaded state.
+# rename by the owner. Needs sid, tp and the loaded state. user_named is
+# re-derived from the CURRENT title every time, never trusted from the state
+# file: before the placeholder RE existed a launcher name was recorded as the
+# owner's for good, and that stale true must clear once the title is automatic.
 assess_title() {
   cur="$(latest_title "$tp")"
-  auto=1
-  if [ "$user_named" = true ]; then
+  if title_is_automatic "$cur"; then
+    auto=1; user_named=false
+  else
     auto=0
-  elif [ -n "$cur" ] && [ "$cur" != "$launch" ] && ! applied_has "$cur"; then
-    auto=0; user_named=true
-    log "owner title detected ($sid): never retitling"
+    [ "$user_named" = true ] || log "owner title detected ($sid): never retitling"
+    user_named=true
   fi
   return 0
 }
@@ -565,7 +598,7 @@ read_input() {
 
 # ── subcommands ─────────────────────────────────────────────────────────────
 cmd_prompt() {
-  local substantive=0 title="" ctx="" due=0 clean_prompt
+  local substantive=0 title="" ctx="" due=0 spawn=0 clean_prompt
   read_input || return 0
   lock_state; load_state
   [ -n "${CLAUDE_SESSION_LAUNCH_NAME:-}" ] && [ -z "$launch" ] && launch="$CLAUDE_SESSION_LAUNCH_NAME"
@@ -597,12 +630,15 @@ cmd_prompt() {
   fi
   if [ "$due" -eq 1 ] && ! gen_running; then
     last_at="$count"
-    [ -f "$tp" ] || [ -n "$last_prompt" ] || due=0
-    if [ "$due" -eq 1 ]; then
-      ( nohup "${BASH:-bash}" "$SELF" generate "$sid" "$tp" </dev/null >/dev/null 2>&1 & )
-    fi
+    { [ -f "$tp" ] || [ -n "$last_prompt" ]; } && spawn=1
   fi
   save_state; unlock_state
+  # Started only AFTER the state is saved: the job reads lastPrompt and the
+  # counts straight away, and one started inside the locked section could read
+  # the previous state and find nothing to title ("empty seed").
+  if [ "$spawn" -eq 1 ]; then
+    ( nohup "${BASH:-bash}" "$SELF" generate "$sid" "$tp" </dev/null >/dev/null 2>&1 & )
+  fi
   build_out UserPromptSubmit "$title" "$ctx"
 }
 
@@ -744,6 +780,7 @@ main() {
   local sub="${1:-}"
   [ "${CLAUDE_SESSION_TITLE:-}" = off ] && return 0
   [ "${CLAUDE_SESSION_TITLE_INNER:-}" = 1 ] && return 0
+  [ "${CLAUDE_CODE_ENTRYPOINT:-}" = sdk-cli ] && [ "${CLAUDE_SESSION_TITLE_HEADLESS:-}" != 1 ] && return 0
   command -v jq >/dev/null 2>&1 || return 0
   mkdir -p "$STATE_DIR" 2>/dev/null || return 0
   rotate_log

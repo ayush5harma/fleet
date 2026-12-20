@@ -243,7 +243,11 @@ in {
       # guard is `[[ ! -o login ]]`) -- so home.sessionVariables is the
       # placement that reaches mosh-server, and sshd's AcceptEnv is the belt
       # for a client that forwards its own.
-      LANG = "en_IN.UTF-8";
+      # sc.locale.lang, not a literal: this was the maintainer's own locale on
+      # every Mac (2026-12-13 review). Null sets nothing and the system's
+      # default stands; remote-shell.nix defaults it to en_US.UTF-8 where
+      # remoteShell is on, for exactly the reason above.
+      LANG = lib.mkIf (osConfig.sc.locale.lang != null) osConfig.sc.locale.lang;
 
       # gcloud is installed outside Nix (tools-update.sh) because the nixpkgs
       # build is broken on macOS 27 (Apple libffi; NixOS/nixpkgs#541367). It

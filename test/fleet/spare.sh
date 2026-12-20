@@ -232,6 +232,7 @@ cat > "$W/config/upkeep.json" <<'JSON'
   {"id": "broken", "enabled": true, "cadence": "sometimes", "prompt": "bad cadence"}
 ]}
 JSON
+printf "SC_SYSTEM_REPO='%s'\n" "$W/repo" > "$W/paths.env"   # an entry with no repo runs in the declared checkout
 fleet spare run --dry-run >/dev/null
 is "a dry run queues nothing" "$(count queued)" "0"
 fleet spare run >/dev/null
@@ -250,6 +251,16 @@ rm -f "$W/tasks.log"
 FLEET_NOW=$((1000000 + 7 * 3600)) fleet spare run >/dev/null   # both leases ended; hourly (6h) is due again, weekly is not
 has "after its cadence an entry runs again" "$(tasks)" "check the thing"
 hasnt "and one still inside its cadence does not" "$(tasks)" "refresh the map"
+# no checkout is guessed for an entry that names no repo: with none declared it waits
+fresh
+printf '{"entries": [{"id": "norepo", "enabled": true, "cadence": "6h", "prompt": "no repo named"}]}\n' > "$W/config/upkeep.json"
+rm -f "$W/paths.env"
+fleet spare run >/dev/null
+is "an upkeep entry with no repo and no declared checkout is not queued" "$(count queued)$(count running)" "00"
+printf "SC_SYSTEM_REPO='%s'\n" "$W/repo" > "$W/paths.env"
+fleet spare run >/dev/null
+has "an upkeep entry with no repo runs in the declared checkout" "$(tasks)" "-r $W/repo -n upkeep-norepo"
+rm -f "$W/paths.env"
 # a person's task goes before standing work
 fresh; cp "$W/config/upkeep.json" "$W/config/upkeep.json.keep" 2>/dev/null
 cat > "$W/config/upkeep.json" <<'JSON'

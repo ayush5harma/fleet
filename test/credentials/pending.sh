@@ -27,7 +27,7 @@ says(){ case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 (no '$3' in: $2)" ;; esac; }
 lacks(){ case "$2" in *"$3"*) bad "$1 (found '$3')" ;; *) ok "$1" ;; esac; }
 
 command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1 || {
-  echo "  SKIP  age / age-keygen not on PATH"; echo; echo "pending.sh: 0 passed, 0 failed"; exit 0; }
+  echo "  SKIP  age / age-keygen not on PATH"; echo; echo "pending.sh: 0 passed, 0 failed"; exit 77; }
 
 K="$T/age-key.txt"; age-keygen -o "$K" 2>/dev/null
 ENC="$T/repo/secrets.env.age"; mkdir -p "$T/repo"
@@ -41,8 +41,8 @@ publish() { git -C "$T/repo" add secrets.env.age && git -C "$T/repo" commit -qm 
 publish
 
 H="$T/home"; SRC="$T/icloud/Credentials"; HS="$T/source"
-mkdir -p "$H" "$SRC" "$HS/.bssh"
-for d in .bssh/id .bssh/id.pub .bssh/vault-token .bssh/vault-token.addr .boto .npmrc .vault-token; do
+mkdir -p "$H" "$SRC" "$HS/.workssh"
+for d in .workssh/id .workssh/id.pub .workssh/vault-token .workssh/vault-token.addr .boto .npmrc .vault-token; do
   printf 'x-%s\n' "$d" > "$HS/$d"
 done
 mkdir -p "$HS/Library/Application Support/TablePro"
@@ -64,7 +64,7 @@ out="$(pend)"
 says "a credential only iCloud holds is restorable"  "$out" "Credentials not restored on this Mac yet: boto"
 says "and the command is sync-credentials"           "$out" "sync-credentials    #"
 says "and mentions vault login"                      "$out" "vault login"
-says "the rest are held by nothing"                  "$out" "in neither secrets.env.age nor the iCloud backup: bssh-id"
+says "the rest are held by nothing"                  "$out" "in neither secrets.env.age nor the iCloud backup: workssh-id"
 says "and says how to capture them"                  "$out" "sync-credentials --capture"
 case "$(printf '%s\n' "$out" | grep 'in neither')" in *boto*) bad "the lost item does not name the restorable one" ;; *) ok "the lost item does not name the restorable one" ;; esac
 is   "exit 0"                                        "$(rc)" "0"
@@ -72,7 +72,7 @@ is   "exit 0"                                        "$(rc)" "0"
 echo "== a live file the secrets do not hold is drift =="
 H="$HS"
 out="$(pend)"
-says "uncaptured files are named"  "$out" "Credentials on this Mac that secrets.env.age does not hold yet, or holds an older copy of: bssh-id"
+says "uncaptured files are named"  "$out" "Credentials on this Mac that secrets.env.age does not hold yet, or holds an older copy of: workssh-id"
 says "TablePro too"                "$out" "tablepro"
 says "with --capture and the commit" "$out" "sync-credentials --capture    # then commit and push secrets.env.age"
 
@@ -103,7 +103,7 @@ HOME="$HS" bash "$SYNC" --capture "$SRC" >/dev/null 2>&1; publish
 echo "== a fresh Mac restores from the secrets; then silent =="
 H="$T/home2"; mkdir -p "$H"
 out="$(pend)"
-says "the restorable ones are one item" "$out" "Credentials not restored on this Mac yet: bssh-id"
+says "the restorable ones are one item" "$out" "Credentials not restored on this Mac yet: workssh-id"
 lacks "nothing is lost"                 "$out" "in neither"
 HOME="$H" bash "$SYNC" "$SRC" >/dev/null 2>&1
 is "silent after the restore" "$(pend)" ""
@@ -115,7 +115,7 @@ is "silent" "$(pend)" ""
 echo "== secrets.env.age unreadable: named as restorable, never as lost =="
 H="$T/home3"; mkdir -p "$H"
 out="$(AGE_KEY_FILE="$T/absent.txt" pend)"
-says "restorable"   "$out" "Credentials not restored on this Mac yet: bssh-id"
+says "restorable"   "$out" "Credentials not restored on this Mac yet: workssh-id"
 lacks "never lost"  "$out" "in neither"
 
 echo "== a Mac that holds none of the rows has no credentials item at all =="

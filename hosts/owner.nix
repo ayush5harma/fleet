@@ -7,16 +7,16 @@
 # malformed field) and hands it to every module as the `owner` argument, so a
 # shared module takes a value from here and never spells one.
 #
-# Fields (all required):
+# Fields (all required, except workAccount and sshKey):
 #   labelPrefix   reverse-DNS prefix of every launchd job the flake declares
 #                 ("<prefix>.tmux-server"). Scripts read the same value as
 #                 SC_LABEL_PREFIX from /etc/system-config/paths.env. Changing
 #                 it later renames every job: the old ones stay loaded until
 #                 booted out by hand, so pick one you will keep.
-#   workAccount   the Google account that owns your employer's material, the
-#                 same on whichever Mac touches it. It must be an email
-#                 address; with no employer, any address of yours that no
-#                 host uses as its personalAccount will do.
+#   workAccount   optional: the Google account that owns your employer's
+#                 material, the same on whichever Mac touches it. An email
+#                 address. Left out (or null, or ""), there is no work
+#                 account: nothing is mounted or filed for one.
 #   timeZone      a tz identifier; macOS wants the legacy spelling where one
 #                 exists.
 #   repoDir       where your clone of this repository lives, relative to the
@@ -25,14 +25,25 @@
 #                 (scripts/bootstrap.sh; BOOTSTRAP_REPO_URL overrides it):
 #                 your fork's URL. No password in it.
 #   git           the commit identity, `name` and `email`, nothing else.
+#   sshKey        optional: your SSH private key's path, written with a
+#                 leading "~/" ("~/.ssh/id_ed25519"). Named, it is the key
+#                 every SSH connection offers (IdentityFile) and commits are
+#                 signed with its public half beside it (".pub"). Left out,
+#                 ssh keeps its own default keys and commits are not signed.
 {
   labelPrefix = "com.example.fleet";
-  workAccount = "work@example.com";
   timeZone    = "Europe/London";
+  # What the bootstrap clones into, under the home directory, and from where.
+  # In the published tree this file is the tree's own owner file, so repoUrl is
+  # the published repository itself: scripts/public-sync.sh and
+  # scripts/public-export.sh take the public address and the release commit's
+  # name from it. A fork changes both lines to its own.
   repoDir     = "Github/fleet";
   repoUrl     = "https://github.com/ayush5harma/fleet.git";
   git = {
     name  = "You";
     email = "you@example.com";
   };
+  # workAccount = "you@employer.example";
+  # sshKey = "~/.ssh/id_ed25519";
 }

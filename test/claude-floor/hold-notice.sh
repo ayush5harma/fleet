@@ -89,7 +89,12 @@ is "no quota.json: silent" "$(run s9)" "rc=0"
 printf 'not json' > "$FLEET_CACHE_DIR/quota.json"
 is "a broken quota.json: silent, exit 0" "$(run s10)" "rc=0"
 quota 81 48
-is "garbage on stdin: still exit 0" "$(printf 'x' | env CLAUDE_CODE_ENTRYPOINT=cli bash "$HN"; echo "rc=$?")" "$(printf 'x' >/dev/null; echo 'rc=0')"
+# The exit status alone, with the login named like every other case: this
+# line used to inherit CLAUDE_CONFIG_DIR and compare the whole output, so it
+# passed from a session of the personal login (48%, silent) and failed from
+# the extended one (81%, the block is printed) (2026-12-20).
+is "garbage on stdin: still exit 0" "$(printf 'x' | env -u CLAUDE_CONFIG_DIR CLAUDE_CODE_ENTRYPOINT=cli bash "$HN" >/dev/null; echo "rc=$?")" "rc=0"
+is "garbage on stdin, a login not on hold: silent" "$(printf 'x' | env CLAUDE_CODE_ENTRYPOINT=cli $PERSONAL bash "$HN"; echo "rc=$?")" "rc=0"
 
 echo
 echo "================ the state is worked out from the newest reading and the policy ================"

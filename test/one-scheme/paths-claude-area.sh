@@ -17,7 +17,7 @@ bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 if ! command -v nix >/dev/null 2>&1; then
   printf '  SKIP  no nix on PATH (add /nix/var/nix/profiles/default/bin)\n'
   printf '%s passed, %s failed\n' "$PASS" "$FAIL"
-  exit 0
+  exit 77
 fi
 
 # The rendered file for one host, once; every assertion below reads this copy.
@@ -42,7 +42,7 @@ cd "$W" || exit 1
 if ! . "$W/test/lib/hosts.sh"; then
   printf '  SKIP  the host registry could not be read\n'
   printf '%s passed, %s failed\n' "$PASS" "$FAIL"
-  exit 0
+  exit 77
 fi
 
 echo "================ the personal Mac (personal role, $REG_PERSONAL_ACCOUNT) ================"

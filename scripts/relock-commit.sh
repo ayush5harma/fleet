@@ -2,7 +2,7 @@
 # relock-commit: commit the flake.lock a successful switch just proved.
 #
 #   relock-commit [--repo DIR] [--closure-diff FILE] [--inputs FILE]
-#                 [--dry-run] [--no-push]
+#                 [--dry-run] [--push | --no-push]
 #
 # WHY THIS EXISTS (2026-09-20). `nix-switch` starts with `nix flake update`,
 # so every switch can move the pinned inputs -- and it left the relocked
@@ -33,7 +33,12 @@
 # build log) say nothing about whether the lock is safe to record, and both
 # Macs always have some.
 #
-# Pushing is narrower still: only from `main`, only when the remote answers,
+# Pushing is off unless asked for (2026-12-13): a fork's first switch must not
+# publish a commit its owner never chose to publish. It is on when paths.env
+# says SC_RELOCK_PUSH=1 (the host's own declaration; an SC_RELOCK_PUSH in the
+# environment wins over the file) or the caller passes `--push`; `--no-push`
+# always wins over both. When it is on it is narrower still: only from `main`,
+# only when the remote answers,
 # never with --force, and never a branch a PR is open on -- a task
 # worktree's branch belongs to its PR, so the commit lands there and the PR
 # carries it. `--no-push` (and nix-switch's --no-commit-lock, which skips this
@@ -66,43 +71,57 @@
 set -uo pipefail
 
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$_LIBDIR/paths.sh"
 # shellcheck disable=SC1091
 . "$_LIBDIR/log.sh"
 # shellcheck disable=SC1091
 . "$_LIBDIR/proc.sh"
+# shellcheck disable=SC1091
+. "$_LIBDIR/git-stored.sh"
 unset _LIBDIR
 
-sc_load_paths
+# First thing, before any git call: a caller's GIT_DIR, GIT_INDEX_FILE and the
+# like would redirect every `git -C "$REPO"` below (2026-12-20, issue #220).
+git_clear_repo_env
 
-# Every check below reads commits as stored. A local `git replace` ref would
-# let is_relock and sole_unpushed read a stand-in while the push sends the
-# real commit and its real parents (PR #213 review round 3, L-r3a). The
-# variable leaves .git/info/grafts alone, and a graft fooled both checks the
-# same way, so grafts are pointed at a path that cannot exist: git reads that
-# (ENOTDIR) as none, silently, where /dev/null prints a deprecation hint.
-export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/grafts
+# An SC_RELOCK_PUSH in the environment wins over paths.env's (the convention
+# every SC_* value follows), and sc_load_paths would overwrite it.
+_rp_env="${SC_RELOCK_PUSH:-}"
+sc_load_paths
+[ -z "$_rp_env" ] || SC_RELOCK_PUSH="$_rp_env"
+unset _rp_env
+
+# Every check below reads commits as stored (git_clear_repo_env, above, sets
+# it: scripts/lib/git-stored.sh says why). A local `git replace` ref would let
+# is_relock and sole_unpushed read a stand-in while the push sends the real
+# commit and its real parents (PR #213 review round 3, L-r3a).
 
 LOG="$HOME/.cache/system-config/relock-commit.log"
 log_init "$LOG"
 
-REPO="" DIFF_FILE="" INPUTS_FILE="" DRY=0 PUSH=1
+REPO="" DIFF_FILE="" INPUTS_FILE="" DRY=0 PUSH=0 NO_PUSH=0
+[ "${SC_RELOCK_PUSH:-0}" = 1 ] && PUSH=1
 while [ $# -gt 0 ]; do
   case "$1" in
-    --repo)         REPO="${2:-}"; shift 2 ;;
-    --closure-diff) DIFF_FILE="${2:-}"; shift 2 ;;
-    --inputs)       INPUTS_FILE="${2:-}"; shift 2 ;;
+    --repo)         [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "relock-commit: --repo needs a value" >&2; exit 64; }; REPO="${2:-}"; shift 2 ;;
+    --closure-diff) [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "relock-commit: --closure-diff needs a value" >&2; exit 64; }; DIFF_FILE="${2:-}"; shift 2 ;;
+    --inputs)       [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "relock-commit: --inputs needs a value" >&2; exit 64; }; INPUTS_FILE="${2:-}"; shift 2 ;;
     --dry-run)      DRY=1; shift ;;
-    --no-push)      PUSH=0; shift ;;
+    --push)         PUSH=1; shift ;;
+    --no-push)      NO_PUSH=1; shift ;;
     -h|--help)      awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
     *) echo "relock-commit: unknown flag $1" >&2; exit 64 ;;
   esac
 done
 
+[ "$NO_PUSH" -eq 0 ] || PUSH=0   # --no-push wins over --push and over paths.env
 [ -n "$REPO" ] || REPO="$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null || true)"
-[ -n "$REPO" ] || REPO="${SC_SYSTEM_REPO:-$HOME/Github/system-config}"
+[ -n "$REPO" ] || REPO="${SC_SYSTEM_REPO:-}"
 # -e, not -d: a git worktree's .git is a FILE naming its gitdir.
 if [ ! -e "$REPO/.git" ] || [ ! -f "$REPO/flake.lock" ]; then
   echo "lock: no flake checkout at $REPO — nothing committed"
@@ -136,7 +155,7 @@ origin_main() { git_repo rev-parse -q --verify 'refs/remotes/origin/main^{commit
 sole_unpushed() {
   local base
   base="$(origin_main)" || return 1
-  [ "$(git_repo rev-list "$base..HEAD" 2>/dev/null)" = "$(git_repo rev-parse "$1" 2>/dev/null)" ]
+  [ "$(git_repo rev-list "$base..$1" 2>/dev/null)" = "$(git_repo rev-parse "$1" 2>/dev/null)" ]
 }
 
 
@@ -225,6 +244,8 @@ if [ "$DRY" -eq 1 ]; then
   [ "$fold" -eq 0 ] || echo "lock:   folding in the unpushed relock $(git_repo rev-parse --short HEAD)"
   if [ "$PUSH" -eq 1 ] && [ "$branch" = "main" ]; then
     echo "lock:   and would push it to origin/main"
+  elif [ "$PUSH" -eq 0 ]; then
+    echo "lock:   and would NOT push (pushing is off; SC_RELOCK_PUSH=1 in paths.env or --push turns it on)"
   else
     echo "lock:   and would NOT push (branch is $branch, not main)"
   fi
@@ -263,7 +284,11 @@ fi
 
 # ── 4. Push, from main only, and only the relock ─────────────────────────────
 if [ "$PUSH" -eq 0 ]; then
-  echo "lock:   not pushed (--no-push)"
+  if [ "$NO_PUSH" -eq 1 ]; then
+    echo "lock:   not pushed (--no-push)"
+  else
+    echo "lock:   not pushed (pushing is off; SC_RELOCK_PUSH=1 in paths.env or --push turns it on)"
+  fi
   exit 0
 fi
 if [ "$branch" != "main" ]; then
@@ -379,31 +404,44 @@ both_relocked() {
 ours="$(git_repo rev-parse HEAD)"
 fetch_main || not_pushed "origin is unreachable" "git -C $REPO push origin main"
 attempt=1
+integrated=0
 while :; do
+  # HEAD is read once, here, and every check below and the push are given
+  # this sha: read again after the checks (as it was until 2026-12-20), a
+  # commit a human made in the gap became the thing pushed (issue #220).
+  checked="$(git_repo rev-parse HEAD)"
   # The push carries exactly one commit, the one made above: anything else
   # unpushed on main is a human's (self-sync lets a switch run with local
   # commits), and publishing it here is the one thing this step must never do.
   # Two refusals, named apart: a commit hook can stage a second file into the
   # relock commit itself, and "0 other commits" would hide why (round 3, L-r3b).
-  touched="$(git_repo diff-tree --no-commit-id --name-only -r HEAD 2>/dev/null)"
+  touched="$(git_repo diff-tree --no-commit-id --name-only -r "$checked" 2>/dev/null)"
   if [ "$touched" != flake.lock ]; then
     not_pushed "the relock commit touches more than flake.lock ($(printf '%s' "$touched" | tr '\n' ' ' | cut -c1-80); a commit hook staged it)" \
       "git -C $REPO show --stat HEAD    # take the other file(s) out of the commit by hand, then: git -C $REPO push origin main"
   fi
-  if ! sole_unpushed HEAD; then
-    n="$(git_repo rev-list --count "$om..HEAD" 2>/dev/null || echo '?')"
+  if ! sole_unpushed "$checked"; then
+    n="$(git_repo rev-list --count "$om..$checked" 2>/dev/null || echo '?')"
     not_pushed "main holds $((n - 1)) other unpushed commit(s) besides the relock" \
       "git -C $REPO log --oneline refs/remotes/origin/main..refs/heads/main    # push or drop them by hand, then: git -C $REPO push origin main"
   fi
-  git_repo merge-base --is-ancestor "$om" HEAD || integrate
-  sha="$(git_repo rev-parse --short HEAD)"
+  if ! git_repo merge-base --is-ancestor "$om" "$checked"; then
+    # The rebase makes a new commit: once per fetch, then every check again
+    # on what it made.
+    [ "$integrated" -eq 0 ] || not_pushed "origin/main is still not under the relock after a rebase" \
+      "git -C $REPO pull --rebase origin main && git -C $REPO push origin main"
+    integrated=1
+    integrate
+    continue
+  fi
+  sha="$(git_repo rev-parse --short "$checked")"
   # No --force, ever. The branch alone: --no-follow-tags because a
   # push.followTags=true would publish local annotated tags with it, and a
   # full refspec because a tag named `main` makes a bare `main` ambiguous
   # (review round 2, L-a).
-  if out="$(git_repo push --quiet --no-follow-tags --recurse-submodules=no origin refs/heads/main:refs/heads/main 2>&1)"; then
+  if out="$(git_repo push --quiet --no-follow-tags --recurse-submodules=no origin "$checked:refs/heads/main" 2>&1)"; then
     rm -f "$PENDING_MARK"
-    if [ "$(git_repo rev-parse HEAD)" = "$ours" ]; then
+    if [ "$checked" = "$ours" ]; then
       echo "lock:   pushed to origin/main"
     else
       echo "lock:   pushed to origin/main ($sha, rebased onto the origin/main another push had moved)"
@@ -415,6 +453,7 @@ while :; do
   [ "$attempt" -lt 2 ] || not_pushed "the push was rejected twice" \
     "git -C $REPO pull --rebase origin main && git -C $REPO push origin main"
   attempt=2
+  integrated=0
   fetch_main || not_pushed "the push was rejected and origin/main could not be fetched" \
     "git -C $REPO pull --rebase origin main && git -C $REPO push origin main"
 done

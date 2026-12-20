@@ -80,7 +80,7 @@ reports fresh-Mac readiness. Never erase a Mac as part of an agent task.
   (`template/starter/`) are the flake's public interface; change them with
   care, and keep `test/public-template/run-all.sh` green.
 
-`README.md` explains the setup; `docs/quickstart.md`, `docs/secrets.md`,
-`docs/agent-productivity.md` and `docs/storage-and-switch.md` go deeper.
+`README.md` explains the setup; `docs/quickstart.md` and `docs/secrets.md` go
+deeper.
 Issue and pull request numbers in comments refer to the private repository
 fleet is developed in.

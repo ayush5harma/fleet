@@ -119,11 +119,11 @@ out="$(DRIVE_VIEWER_URL='https://script.google.com/a/macros/example.com/s/AKfyc_
 is "the Workspace /a/macros/<domain>/ form is accepted" "$(cat "$R/[01] Personal/[07] Customisations/fourth.txt" 2>/dev/null)" 'https://script.google.com/a/macros/example.com/s/AKfyc_Z-9/exec?id=1ddddddddddddddddddddddddddddddddd'
 
 echo "================ the other account, and the override ================"
-page '[01] Work/[05] App Accessibility/report.html' 1eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+page '[01] Work/[05] Project X/report.html' 1eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 rm -f "$DRIVE_VIEWER_STAMP_DIR/work.access"
 out="$(SC_WORK_ACCOUNT='someone@corp.example' HTML_SIDECARS_ACCOUNT='someone@corp.example' bash "$S" --apply --root "$R" 2>&1)"
 case "$out" in *"work account"*"neither recorded owner-only"*) ok "the declared work account is judged by the WORK stamp" ;; *) bad "work gate: $out" ;; esac
-[ ! -e "$R/[01] Work/[05] App Accessibility/report.txt" ] && ok "... and writes nothing without it" || bad "work wrote without its stamp"
+[ ! -e "$R/[01] Work/[05] Project X/report.txt" ] && ok "... and writes nothing without it" || bad "work wrote without its stamp"
 # The kind is the declaration's, not a domain's: another address at the same
 # company is not the work account.
 out="$(SC_WORK_ACCOUNT='someone@corp.example' HTML_SIDECARS_ACCOUNT='other@corp.example' bash "$S" --apply --root "$R" 2>&1)"
@@ -132,9 +132,9 @@ case "$out" in
   *"personal account other@corp.example"*) ok "an address that is not the declared one is judged as a personal account" ;;
   *) bad "the run did not say which account it judged: $out" ;;
 esac
-rm -f "$R/[01] Work/[05] App Accessibility/report.txt"
+rm -f "$R/[01] Work/[05] Project X/report.txt"
 SC_WORK_ACCOUNT='someone@corp.example' HTML_SIDECARS_ACCOUNT='someone@corp.example' HTML_SIDECARS_ALLOW_SHARED_VIEWER=1 bash "$S" --apply --quiet --root "$R" >/dev/null 2>&1
-[ -e "$R/[01] Work/[05] App Accessibility/report.txt" ] && ok "HTML_SIDECARS_ALLOW_SHARED_VIEWER=1 opens the gate for one run" || bad "the override did not open the gate"
+[ -e "$R/[01] Work/[05] Project X/report.txt" ] && ok "HTML_SIDECARS_ALLOW_SHARED_VIEWER=1 opens the gate for one run" || bad "the override did not open the gate"
 
 echo "================ --undo ================"
 printf 'my own edit\n' > "$R/[01] Personal/[07] Customisations/new page.txt"

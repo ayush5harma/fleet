@@ -13,8 +13,8 @@
 #
 #   par_abort                     stop the running steps, wait for them and
 #                                 print the same report, an unfinished step
-#                                 as "interrupted" (for a caller's INT, TERM
-#                                 or HUP trap)
+#                                 as "interrupted" (for a caller's INT, QUIT,
+#                                 TERM or HUP trap)
 #
 # After par_end: PAR_FAILED lists the failed steps' names (", "-joined),
 # PAR_WALL is the group's wall-clock seconds and PAR_SERIAL the sum of the
@@ -101,6 +101,11 @@ _par_report() {
     case "$start" in ''|*[!0-9]*) start=$SECONDS ;; esac
     case "$secs" in ''|*[!0-9]*) secs=$((SECONDS - start)) ;; esac
     PAR_SERIAL=$((PAR_SERIAL + secs))
+    # Under par_abort a status of 143 is the abort's own TERM: the step's
+    # wrapper can outlive its command by a moment and still write the status
+    # (measured 2026-12-14, an abort right after the step started: 1 run in 6
+    # said "FAILED (exit 143)" instead of the unfinished word).
+    if [ -n "${1:-}" ] && [ "$rc" = 143 ]; then rc=""; fi
     printf '==> %s\n' "$name"
     cat "$PAR_DIR/$i.out" 2>/dev/null
     case "$rc" in

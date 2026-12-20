@@ -150,5 +150,27 @@ for SH in /bin/bash bash; do
   is "$SH: the steps' scratch directory is gone" "$(ls "$T/tmp-$$" | wc -l | tr -d ' ')" "0"
 done
 
+echo "================ 5. a Ctrl-backslash (QUIT) mid-group leaves no installer running"
+# #207: QUIT was the one terminal signal the group did not trap, and the script
+# died of it at once with the four steps still running as orphans (each sits
+# in a process group of its own, so the terminal's QUIT never reaches them).
+for SH in /bin/bash bash; do
+  mkdir -p "$T/tmp-$$"; rm -rf "$T/tmp-$$"/*
+  STEP_SLEEP=30 TMPDIR="$T/tmp-$$" /usr/bin/perl -e '$SIG{QUIT} = "DEFAULT"; setpgrp; exec { $ARGV[0] } @ARGV or exit 127' \
+    "$SH" "$T/harness.sh" >"$T/quit.out" 2>&1 &
+  hp=$!
+  n=0; while [ "$n" -lt 50 ] && ! pgrep -f "$H/google-cloud-sdk/bin/gcloud" >/dev/null; do sleep 0.1; n=$((n + 1)); done
+  kids="$(descendants "$hp" | tr '\n' ' ')"
+  if [ "$(printf '%s\n' $kids | grep -c .)" -ge 8 ]; then ok "$SH: the four steps are running"; else bad "$SH: the four steps are running (pids: $kids)"; fi
+  kill -QUIT -- "-$hp"; wait "$hp"; rc=$?
+  is "$SH: the script ends on the QUIT with 131" "$rc" "131"
+  sleep 0.3
+  left=""; for k in $kids; do kill -0 "$k" 2>/dev/null && left="$left $k"; done
+  is "$SH: no step or installer outlived it" "$left" ""
+  [ -z "$left" ] || kill $left 2>/dev/null
+  says "$SH: an unfinished step is reported as interrupted" "$(cat "$T/quit.out")" "[parallel] Google Cloud SDK: interrupted after"
+  is "$SH: the steps' scratch directory is gone" "$(ls "$T/tmp-$$" | wc -l | tr -d ' ')" "0"
+done
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

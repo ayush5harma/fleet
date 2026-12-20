@@ -101,7 +101,7 @@ extra_policy_gap() {
 # sessions had started with --user-data-dir under /private/tmp
 # (claude-chrome-a11y, claude-bench-chrome, claude-chrome-strict, chrome-v2.*),
 # their data directories long gone. The rename below had picked one of those
-# as the Looker tile, so the tile started a second Chrome on an empty scratch
+# as the dashboard tile, so the tile started a second Chrome on an empty scratch
 # profile: a second Dock icon and a login page every time.
 shim_data_dir() {
   local udd
@@ -121,8 +121,8 @@ running() { [[ $PS_SNAPSHOT == *"$1/Contents/MacOS/"* ]]; }
 
 # A start URL on a sign-in page. Chrome records the page an install LANDS on
 # as the app's start URL and reinstalls a policy app only for a new url, so an
-# app installed signed out re-runs its sign-in at every launch: Amplitude's
-# opened the employer's login path and went through Google SAML each time, its
+# app installed signed out re-runs its sign-in at every launch: an analytics
+# app's opened its login path and went through single sign-on each time, its
 # 30-day token cookie valid all along (2026-11-04). Judged on the path, any
 # case, never the query (`?ref=/login` is not a sign-in page), plus a
 # hash route (`#/login`), which is the path of a hash-routed app. A whole
@@ -236,9 +236,9 @@ prune_orphans() {
 }
 
 # Chrome names a shim after the page title at install (measured 2026-10-26:
-# Looker's login redirect gave "Log in.app", OneLens' untitled page
-# "app-in.onelens.cloud.app"; on 2026-11-04 the dashboard app was still
-# "<employer>.looker.com:dashboards:2642.app"), while the Dock tiles and the
+# a dashboard's login redirect gave "Log in.app", an untitled page
+# "<host name>.app"; on 2026-11-04 the dashboard app was still
+# "<host>:dashboards:<id>.app"), while the Dock tiles and the
 # icon step address the declared name. So THIS profile's shim on a declared
 # app's host is renamed to it, an exact start-URL match first. Chrome looks a
 # shim up by bundle id inside this folder (web_app_shortcut_mac.mm,

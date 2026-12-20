@@ -3,15 +3,32 @@
 # and activation invokes us as `bash install-apps.sh` (shebang ignored), so
 # the parent shell can be the old one. Re-exec under the Nix-provided bash
 # (or any 4+ available) before anything else evaluates.
+#
+# A root run (activation) never execs an interpreter or sources a library from
+# a place the user can write: not Homebrew's prefix, not a profile named by the
+# $USER the caller exported, not $HOME (security audit 15, 2026-12-12). Activation
+# hands root the Nix bash, so the re-exec is only a safety net there, and a root
+# run that cannot find a root-owned bash stops with one line. Two test seams,
+# neither of which a root run honours beyond tightening: INSTALL_APPS_STRICT_PATHS
+# applies the root rules to a non-root run, and INSTALL_APPS_FS_ROOT prefixes the
+# absolute candidate paths (ignored when root).
+_strict=0
+{ [ "$(id -u)" = 0 ] || [ -n "${INSTALL_APPS_STRICT_PATHS:-}" ]; } && _strict=1
+_fsroot=""
+[ "$(id -u)" = 0 ] || _fsroot="${INSTALL_APPS_FS_ROOT:-}"
 if [ -z "${INSTALL_APPS_BASH_REEXEC:-}" ] && [ "${BASH_VERSINFO[0]:-0}" -lt 4 ]; then
   export INSTALL_APPS_BASH_REEXEC=1
-  for _b in /run/current-system/sw/bin/bash \
-            /etc/profiles/per-user/"$USER"/bin/bash \
-            /nix/var/nix/profiles/default/bin/bash \
-            /opt/homebrew/bin/bash; do
+  _cands=("$_fsroot/run/current-system/sw/bin/bash" "$_fsroot/nix/var/nix/profiles/default/bin/bash")
+  if [ "$_strict" = 0 ]; then
+    _cands=("$_fsroot/run/current-system/sw/bin/bash" \
+            "$_fsroot/etc/profiles/per-user/${USER:-nobody}/bin/bash" \
+            "$_fsroot/nix/var/nix/profiles/default/bin/bash" \
+            "$_fsroot/opt/homebrew/bin/bash")
+  fi
+  for _b in "${_cands[@]}"; do
     [ -x "$_b" ] && exec "$_b" "$0" "$@"
   done
-  echo "ERROR: install-apps.sh requires bash 4+ (current: ${BASH_VERSION:-unknown})" >&2
+  echo "ERROR: install-apps.sh requires bash 4+ (current: ${BASH_VERSION:-unknown})$([ "$_strict" = 1 ] && echo '; as root it uses only the Nix bash')" >&2
   exit 1
 fi
 
@@ -103,6 +120,10 @@ fi
 # ancillary state are MOVED to ~/.Trash rather than deleted, so a mistaken
 # sweep is 30 days of Finder "Put Back" away. uninstall_app and
 # cleanup_bundle_state below carry what that covers and why.
+# Since 2026-12-13 a root run does that as the user (trash_move), cleans system-
+# wide state (/Library, launchctl system/...) only for an app a record
+# installed, and moves nothing keyed by a bundle id another installed app also
+# carries; it writes under the user's home only through user_run.
 #
 # The cache is local disk, but the dataless/unreadable guards from the iCloud
 # era stay: a file with no local bytes is BROKEN, skipped, never read (a
@@ -130,7 +151,18 @@ set -uo pipefail
 
 # Resolve scripts/lib/*.sh — same probe order as scripts/lib/secrets.sh.
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+if [ ! -d "$_LIBDIR" ]; then
+  # The user's clone is theirs to rewrite, so a root run never sources from it.
+  if [ "${_strict:-0}" = 1 ]; then
+    echo "install-apps: $_LIBDIR is missing; a root run does not fall back to a library under \$HOME" >&2
+    exit 1
+  fi
+  _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"
+fi
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
+unset _strict _fsroot _cands _b
 # shellcheck disable=SC1091
 . "$_LIBDIR/paths.sh"
 # shellcheck disable=SC1091
@@ -163,9 +195,9 @@ while [ "$#" -gt 0 ]; do
     --no-uninstall) NO_UNINSTALL=1; shift ;;
     --keep)         KEEP=1; shift ;;
     --adopt)        ADOPT=1; shift ;;
-    --manifest)     MANIFEST="${2:-}"; shift 2 ;;
-    --host)         HOST="${2:-}"; shift 2 ;;
-    --help|-h)      awk 'NR > 17 && !/^#/ { exit } NR > 17 { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
+    --manifest)     [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "install-apps: --manifest needs a value" >&2; exit 2; }; MANIFEST="${2:-}"; shift 2 ;;
+    --host)         [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "install-apps: --host needs a value" >&2; exit 2; }; HOST="${2:-}"; shift 2 ;;
+    --help|-h)      awk '/^# Installs whatever/ { p = 1 } p && !/^#/ { exit } p { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
     --*)            echo "Unknown flag: $1" >&2; exit 2 ;;
     *)              ROOTS+=("$1"); shift ;;
   esac
@@ -243,19 +275,51 @@ mkdir -p "$REGISTRY_DIR" "$INSTALLED_DIR" "$UNMANAGED_SEEN" "$UNMANAGED_REMOVED"
 # ── installed/<dest> records ────────────────────────────────────────────────
 # rec_path (scripts/lib/installers.sh) — shared with fetch-installers.sh,
 # which reads the records this writes.
+# The stamp sits in the user's cache, so a root run reads it like the installer
+# beside it (2026-12-13, second security review): a regular file only, opened
+# with the user's rights, under the read bound, first line only. Root's own
+# `cat` followed a link planted there to a file only root may read, and its
+# first line became fingerprint= in a world-readable record.
 stamp_read() {   # stamp_read <root> <dest>: the fetch's upstream fingerprint, if readable
-  local f="$1/.stamps/${2//\//__}"
-  [ -f "$f" ] && has_local_bytes "$f" && cat "$f" 2>/dev/null || true
+  local f="$1/.stamps/${2//\//__}" out
+  local -a cmd=(/bin/cat -- "$f")
+  { [ -L "$f" ] || [ ! -f "$f" ]; } && return 0
+  has_local_bytes "$f" || return 0
+  if [ "$ROOT_STATE" -eq 1 ]; then
+    [[ "$HOME_OWNER" =~ ^[0-9]+$ ]] && [ "$HOME_OWNER" != 0 ] || return 0
+    cmd=(/usr/bin/sudo -n -u "#$HOME_OWNER" -- "${cmd[@]}")
+  fi
+  out=$(mktemp) || return 0
+  bounded_capture "${INSTALLER_READ_TIMEOUT:-10}" 0.1 "$out" "${cmd[@]}" && head -n 1 "$out"
+  rm -f "$out"
+  return 0
 }
 # manifest_field <dest> <jq expr>: a field of that cache file's manifest
 # entry, raw; empty when the entry or the field is absent.
 manifest_field() {
   jq -r --arg d "$1" "(.apps[\$d] | $2) // empty" "$MANIFEST" 2>/dev/null
 }
+RECORD_APPIDS=0   # never from the environment: only finish_installed raises it, per call
 # record_installed <dest> <sha> <fingerprint> [app ...]
+# RECORD_APPIDS=1 (only the call that follows a real install sets it) also
+# writes "appid=<bundle id><TAB><app>" for each app, read from the bundle this
+# run has just put in place. Phase 2 cleans system-wide state only for that
+# recorded id (2026-12-13, second security review): the Info.plist on disk at
+# removal time is whatever sits under the name by then, and /Applications is
+# admin-writable. Any other call (a re-record, an import, --adopt) keeps the
+# appid lines root's existing record already has and adds none.
 record_installed() {
   local dest="$1" sha="$2" fp="$3"; shift 3
-  local f un; f=$(rec_path "$dest")
+  local f un a aid appids=""; f=$(rec_path "$dest")
+  if [ "${RECORD_APPIDS:-0}" = 1 ]; then
+    for a in "$@"; do
+      aid=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APPS_ROOT/$a/Contents/Info.plist" 2>/dev/null) || continue
+      safe_bundle_id "$aid" && appids+="appid=$aid"$'\t'"$a"$'\n'
+    done
+  elif [ -f "$f" ] && [ ! -L "$f" ]; then
+    appids=$(sed -n '/^appid=/p' "$f" 2>/dev/null)
+    [ -z "$appids" ] || appids+=$'\n'
+  fi
   # The uninstall argv is copied into the record because phase 2 runs when
   # the manifest entry -- and with it the declaration -- is already gone.
   # Always from the manifest (the store), never from another record.
@@ -268,6 +332,7 @@ record_installed() {
     printf 'sha=%s\n' "$sha"
     printf 'fingerprint=%s\n' "$fp"
     if [ "$#" -eq 0 ]; then printf 'apps=NONE\n'; else printf 'app=%s\n' "$@"; fi
+    printf '%s' "$appids"
     # `if`, not `[ -n "$un" ] && printf`: the AND-list's false status is the
     # GROUP's status, so for every entry without an "uninstall" key (all but
     # Adobe's) the `&& mv` below never ran and the record was left behind as
@@ -276,6 +341,9 @@ record_installed() {
     # source of ownership (found 2026-09-08 while testing that phase).
     if [ -n "$un" ]; then printf 'uninstall=%s\n' "$un"; fi
   } > "$f.tmp" && mv -f "$f.tmp" "$f"
+}
+rec_appid() {   # rec_appid <record-file> <app>: the bundle id recorded when it was installed, or nothing
+  awk -F'\t' -v a="$2" 'index($0, "appid=") == 1 && $2 == a { print substr($1, 7); exit }' "$1" 2>/dev/null
 }
 rec_apps() {   # rec_apps <record-file>: the app names it lists (none for NONE)
   local a
@@ -438,6 +506,8 @@ forget_orphaned_receipts() {
   local id
   while IFS= read -r id; do
     [ -z "$id" ] && continue
+    # The ids are the pkg author's text and reach pkgutil as root.
+    safe_bundle_id "$id" || { printf '    WARNING: package id %q in %s is not a plain id; skipped\n' "$id" "$(basename "$pkg")"; continue; }
     local info
     info=$(/usr/sbin/pkgutil --pkg-info "$id" 2>/dev/null) || continue   # no receipt → nothing to clear
 
@@ -521,10 +591,37 @@ fi
 # is wasteful when nothing changed. Cache keyed by (path, mtime, size) — any
 # content change advances mtime, so stale entries can't be served.
 # Format: pipe-separated rows; `|` is rare-to-impossible in macOS .dmg names.
+# hash_file <file>: the sha256 of a regular file in the user's cache, read with
+# the USER's rights and under a bound (2026-12-13, security review L1). The
+# cache is the user's: a root `shasum` on a name in it followed a symlink to a
+# file only root may read and put its hash in the world-readable sha-cache, and
+# a FIFO planted there held the activation open for ever. Now a symlink or
+# anything that is not a regular file is refused, a root run drops to the
+# cache's owner for the read (so a link reaches only what that user can read),
+# and the read is bounded (INSTALLER_HASH_TIMEOUT, default 1800 s: 2 GB takes
+# about 7 s). Prints the hex digest; any failure prints nothing and returns 1.
+hash_file() {
+  local f="$1" out rc sha
+  local -a cmd=(/usr/bin/shasum -a 256 -- "$f")
+  { [ -L "$f" ] || [ ! -f "$f" ]; } && return 1
+  if [ "$ROOT_STATE" -eq 1 ]; then
+    [[ "$HOME_OWNER" =~ ^[0-9]+$ ]] && [ "$HOME_OWNER" != 0 ] || return 1
+    cmd=(/usr/bin/sudo -n -u "#$HOME_OWNER" -- "${cmd[@]}")
+  fi
+  out=$(mktemp) || return 1
+  bounded_capture "${INSTALLER_HASH_TIMEOUT:-1800}" 0.5 "$out" "${cmd[@]}"; rc=$?
+  sha=$(/usr/bin/awk 'NR == 1 { print $1; exit }' "$out" 2>/dev/null)
+  rm -f "$out"
+  [ "$rc" -eq 0 ] && [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf '%s\n' "$sha"
+}
 cached_sha() {
   local file="$1"
   local mtime size
-  mtime=$(/usr/bin/stat -f %m "$file" 2>/dev/null) || { shasum -a 256 "$file" | awk '{print $1}'; return; }
+  # Before any cache row is served too: the row is keyed by what stat says of
+  # the link's target.
+  { [ -L "$file" ] || [ ! -f "$file" ]; } && return 1
+  mtime=$(/usr/bin/stat -f %m "$file" 2>/dev/null) || { hash_file "$file"; return; }
   size=$(/usr/bin/stat -f %z "$file" 2>/dev/null)
 
   if [ -f "$SHA_CACHE" ]; then
@@ -538,7 +635,7 @@ cached_sha() {
   fi
 
   local sha
-  sha=$(shasum -a 256 "$file" | awk '{print $1}')
+  sha=$(hash_file "$file") || return 1
   # Rewritten through a temp + mv: a torn cache row would serve a wrong sha.
   local tmp; tmp=$(mktemp "${SHA_CACHE}.XXXXXX")
   if [ -f "$SHA_CACHE" ]; then
@@ -959,8 +1056,18 @@ run_vendor_app() {
 
 # The Parallels cask's supported unattended flow copies the product bundle,
 # then runs its own inittool as root. Keep a previous bundle until init succeeds.
+#
+# The rename must be rename(2) itself: BSD mv would move the source INTO a
+# directory an administrator created at the destination, and `mv -n` and
+# `mv -f` do the same, so no mv form is equal. It was a /usr/bin/python3 call
+# until 2026-12-12 (audit 15): on a Mac without the Command Line Tools that is
+# a stub that opens an install dialog, and it loads the invoking user's site
+# configuration as root. perl's rename is the same syscall; /usr/bin/perl is a
+# real, SIP-protected binary with no stub, and `env -i` leaves it no
+# PERL5OPT/PERL5LIB, so with no `use` in the program it reads no file but the
+# program text. (The Nix profile carries no python3 to pin instead.)
 exact_rename_app() {
-  "${INSTALLER_PREFIX[@]}" /usr/bin/python3 -c 'import os,sys; os.rename(sys.argv[1],sys.argv[2])' "$1" "$2"
+  "${INSTALLER_PREFIX[@]}" /usr/bin/env -i /usr/bin/perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' "$1" "$2"
 }
 
 rollback_signed_product_app() {
@@ -1398,17 +1505,21 @@ human_kb() {
 # anything, and a generic "move whatever it expanded to into /Applications"
 # branch would give this script a power no manifest entry asks for.
 #
-# The cwd is a staging directory INSIDE $APPS_ROOT (2026-09-12), not the root
+# The cwd is a staging directory (see below for where), not the apps folder
 # itself, because an expand straight into the destination is not atomic and
 # both halves of that were measured. xip will not overwrite: with an Xcode.app
 # already present on 2026-09-10 it wrote "Xcode 1.app" beside it (the registry
 # record from that run lists both bundles). And an expand that stops half way
 # -- a killed switch, a full disk -- leaves a PARTIAL bundle under the FINAL
 # name, which fetch-installers' ProductBuildVersion check can then read as a
-# current Xcode and never re-download. Staging inside the same directory keeps
-# the final `mv` a same-volume rename, so the root only ever holds the old
-# bundle or the whole new one, and a failure leaves the old one exactly as it
-# was. The ~30 GB is still moved, not copied.
+# current Xcode and never re-download. Staging apart and moving the finished
+# bundle in keeps the apps folder holding only the old bundle or the whole new
+# one, and a failure leaves the old one exactly as it was. Until 2026-12-12 the
+# staging directory was $APPS_ROOT/.xcode-expand.<pid> so that the final `mv`
+# was a same-volume rename; it moved to root's own directory under
+# /private/var/tmp (same volume on both Macs, so still a rename) because an
+# administrator can write to /Applications while root expands. The ~30 GB is
+# still moved, not copied.
 #
 # APPS_ROOT (defined with copy_apps) and XIP_BIN are parameters with
 # production defaults purely so this body can be exercised: a synthetic xip
@@ -1424,23 +1535,119 @@ XIP_BIN="${XIP_BIN:-/usr/bin/xip}"
 AEA_BIN="${AEA_BIN:-/usr/bin/archiveutil}"
 # xip(1) refuses an archive Apple did not sign before it writes a byte.
 # Whether `archiveutil extractXcodeAEA` does is not measured, and this runs as
-# root on a file from a cache the user can write. So an .aea is treated as
-# untrusted until proved otherwise, in three steps. It is expanded in a
+# root on a file from a cache the user can write. So an .aea is untrusted until
+# proved otherwise, and since 2026-12-12 an .xip is treated the same way
+# (security audit 13: it was expanded under $APPS_ROOT and installed on xip's
+# word alone). Both go through three steps. The archive is expanded in a
 # directory of root's own under /private/var/tmp, never under $APPS_ROOT:
 # /Applications is writable by the admin group, so a staging directory there
 # could be swapped for a link before the expand or for another bundle after
 # the check. The expanded tree is given to root and made unwritable by anyone
 # else, because an archive carries an owner and a mode per file and a code
 # signature seals neither. And the bundle must satisfy Xcode's own designated
-# requirement before it is moved into place. A refused archive is remembered
-# by size and mtime, so it is not expanded again at every switch.
+# requirement before it is moved into place (xcode_gate_bundle). A refused
+# archive is remembered by size and mtime, so it is not expanded again at every
+# switch. No version floor is applied: the manifest's Xcode entry carries no
+# minimum version to compare against.
 XCODE_REQUIREMENT='identifier "com.apple.dt.Xcode" and anchor apple'
 XCODE_CODESIGN="${XCODE_CODESIGN:-/usr/bin/codesign}"
 XCODE_VERIFY_SECS="${XCODE_VERIFY_SECS:-600}"   # the installed 27C47 passes in 16 s
+# The name says AEA for the commit that added it; it stages every Xcode archive.
 XCODE_AEA_STAGE_ROOT="${XCODE_AEA_STAGE_ROOT:-/private/var/tmp}"
+
+# xcode_gate_bundle <staging dir> <archive fingerprint> <refused-record file>:
+# the checks an expanded Xcode.app passes before it replaces the installed one,
+# for an .xip and an .aea alike. Returns 1 with an ERROR line when it is not
+# acceptable; the caller removes the staging directory.
+xcode_gate_bundle() {
+  local tmp="$1" fp="$2" refused="$3" sig_out sig_rc=0
+  # The bundle itself must be a directory. codesign follows a link, so an
+  # archive holding one symlink named Xcode.app, pointing at a genuine Xcode
+  # the user owns, would pass every check below and be moved into place as
+  # a link to something the user can edit (measured: verify returns 0).
+  if [ -L "$tmp/Xcode.app" ] || [ ! -d "$tmp/Xcode.app" ]; then
+    echo "    ERROR: the expanded Xcode.app is not a directory of its own — $APPS_ROOT unchanged"
+    return 1
+  fi
+  # Owner first, then modes and ACLs: no write bit for anyone else, no
+  # access-control entry an archive may carry per file, and no setuid or
+  # setgid bit at all, since a genuine Xcode file marked setuid in the
+  # archive would otherwise become a setuid-root one here.
+  # The system's own chown and chmod, by path (2026-12-20): activation's PATH
+  # has the Nix profile first, where chmod is GNU's and has no -N, so a real
+  # switch failed here and installed no Xcode. The test ran with /bin first.
+  if ! { { [ "$(id -u)" -ne 0 ] || /usr/sbin/chown -hR root:wheel "$tmp/Xcode.app"; } \
+         && /bin/chmod -R go-w,a-s "$tmp/Xcode.app" && /bin/chmod -R -N "$tmp/Xcode.app"; }; then
+    echo "    ERROR: could not take ownership of the expanded bundle — $APPS_ROOT unchanged"
+    return 1
+  fi
+  sig_out="$(mktemp -t xcode-verify.XXXXXX)" || return 1
+  echo "    Verifying the expanded bundle is Apple's Xcode (codesign, several minutes)"
+  bounded_capture "$XCODE_VERIFY_SECS" 2 "$sig_out" "$XCODE_CODESIGN" --verify --deep --strict \
+    -R="$XCODE_REQUIREMENT" "$tmp/Xcode.app" || sig_rc=$?
+  if [ "$sig_rc" -ne 0 ]; then
+    if [ "$sig_rc" -eq 124 ]; then echo "    ERROR: the signature check did not finish in ${XCODE_VERIFY_SECS}s — $APPS_ROOT unchanged"
+    else
+      echo "    ERROR: the expanded bundle is not signed as Apple's Xcode — $APPS_ROOT unchanged"
+      [ -z "$fp" ] || printf '%s\n' "$fp" > "$refused" 2>/dev/null || true
+    fi
+    sed 's/^/      /' "$sig_out" 2>/dev/null | tail -5
+    rm -f "$sig_out"
+    return 1
+  fi
+  rm -f "$sig_out" "$refused"
+  return 0
+}
+
+# xip_stage <archive> <dir>: a root-owned copy of the Xcode archive inside <dir>
+# (a directory only the caller can enter), printed on stdout. The cache the
+# archive sits in is the user's: until 2026-12-13 root looked at four bytes of
+# it to choose the expander and then ran that expander on bytes the user could
+# still change (security review M2), so the .xip was exempt from the staging
+# every other kind gets. A clone (`cp -c`, copy-on-write, no space and no
+# time for 2 GB) is tried first; `-R -P` so a link at the source is copied AS a
+# link and refused below, never followed. Where a clone is not possible (another
+# volume) the bytes are read with the user's rights and written by root
+# (trust_read_as_user, as trust_copy_in does), after a free-space check. The
+# copy is root's, mode 0600, in a directory nobody else can enter.
+XIP_CP="${XIP_CP:-/bin/cp}"
+xip_stage() {
+  local src="$1" d="$2" dst kb free_kb prc
+  dst="$d/$(basename "$src")"
+  if [ -L "$src" ] || [ ! -f "$src" ]; then
+    echo "    ERROR: $(basename "$src") in the cache is not a regular file; not staged" >&2
+    return 1
+  fi
+  if "$XIP_CP" -c -R -P "$src" "$dst" 2>/dev/null && [ -f "$dst" ] && [ ! -L "$dst" ]; then
+    :
+  else
+    rm -rf "$dst"
+    kb=$(( $(/usr/bin/stat -f %z "$src" 2>/dev/null || echo 0) / 1024 + 1 ))
+    free_kb=$(df -k "$d" 2>/dev/null | awk 'NR == 2 { print $4 }')
+    case "$free_kb" in ''|*[!0-9]*) free_kb=0 ;; esac
+    if [ "$free_kb" -gt 0 ] && [ "$free_kb" -lt "$kb" ]; then
+      echo "    ERROR: not enough free space to stage the archive ($(human_kb "$free_kb") free under $d, about $(human_kb "$kb") needed; a copy-on-write clone was not possible) — nothing expanded" >&2
+      return 1
+    fi
+    trust_read_as_user "$src" | { umask 077; /bin/cat > "$dst"; }
+    prc=("${PIPESTATUS[@]}")
+    if [ "${prc[0]}" -ne 0 ] || [ "${prc[1]}" -ne 0 ] || [ ! -f "$dst" ] || [ -L "$dst" ]; then
+      echo "    ERROR: could not stage $(basename "$src") under root" >&2
+      rm -rf "$dst"
+      return 1
+    fi
+  fi
+  # A clone can carry the source's owner: root's and private before anything
+  # else looks at it. The directory is closed to everyone else already.
+  if ! { chmod 0600 "$dst" && { [ "$(id -u)" -ne 0 ] || chown -h root:wheel "$dst"; }; }; then
+    echo "    ERROR: could not secure the staged $(basename "$src")" >&2
+    return 1
+  fi
+  printf '%s\n' "$dst"
+}
+
 install_xip() {
-  local xip="$1" expander=("$XIP_BIN" --expand) from_aea=0
-  if archive_is_aea "$xip"; then expander=("$AEA_BIN" extractXcodeAEA); from_aea=1; fi
+  local xip="$1" expander=("$XIP_BIN" --expand) staged srcd
   echo "  Expanding XIP: $(basename "$xip" .xip)"
 
   case "$(basename "$xip" | tr '[:upper:]' '[:lower:]')" in
@@ -1448,10 +1655,11 @@ install_xip() {
     *) echo "    ERROR: only Xcode xips are supported (nothing else in the manifest is one)"; return 1 ;;
   esac
 
-  # Sweep any staging directory a KILLED run left behind, whatever its pid --
-  # the next run picks a new one, so without this a switch killed mid-expand
-  # leaks up to 30 GB under $APPS_ROOT for good. A literal glob: no-op when
-  # nothing matches, and it can only ever match this script's own prefix.
+  # Sweep what an older version of this function left under $APPS_ROOT: it
+  # staged an .xip there, named after its pid, so a switch killed mid-expand
+  # leaked up to 30 GB for good. Nothing stages there any more. A literal glob:
+  # no-op when nothing matches, and it can only ever match this script's own
+  # prefix.
   rm -rf "$APPS_ROOT"/.xcode-expand.* 2>/dev/null
 
   # Free space, before anything is unpacked: the expanded bundle is roughly
@@ -1470,26 +1678,30 @@ install_xip() {
     fi
   fi
 
-  local tmp aea_fp="" refused="$STATE_DIR/xcode-aea.refused"
-  if [ "$from_aea" = 1 ]; then
-    # A killed run's directory here is ours by owner; nobody else's is touched.
-    find "$XCODE_AEA_STAGE_ROOT" -maxdepth 1 -type d -name 'xcode-expand.*' -user "$(id -u)" -exec rm -rf {} + 2>/dev/null
-    aea_fp="$(/usr/bin/stat -f '%z|%m' "$xip" 2>/dev/null)"
-    if [ -n "$aea_fp" ] && [ "$(cat "$refused" 2>/dev/null)" = "$aea_fp" ]; then
-      echo "    ERROR: this archive already failed the signature check and is not expanded again — delete $xip to fetch a new one"
-      return 1
-    fi
-    if ! tmp="$(mktemp -d "$XCODE_AEA_STAGE_ROOT/xcode-expand.XXXXXX")"; then
-      echo "    ERROR: could not create a staging directory under $XCODE_AEA_STAGE_ROOT"
-      return 1
-    fi
-  else
-    tmp="$APPS_ROOT/.xcode-expand.$$"
-    rm -rf "$tmp"
-    if ! mkdir -p "$tmp"; then
-      echo "    ERROR: could not create the staging directory $tmp"
-      return 1
-    fi
+  local tmp archive_fp="" refused="$STATE_DIR/xcode-aea.refused"
+  # A killed run's directory here is ours by owner; nobody else's is touched.
+  find "$XCODE_AEA_STAGE_ROOT" -maxdepth 1 -type d -name 'xcode-expand.*' -user "$(id -u)" -exec rm -rf {} + 2>/dev/null
+  archive_fp="$(/usr/bin/stat -f '%z|%m' "$xip" 2>/dev/null)"
+  if [ -n "$archive_fp" ] && [ "$(cat "$refused" 2>/dev/null)" = "$archive_fp" ]; then
+    echo "    ERROR: this archive already failed the signature check and is not expanded again — delete $xip to fetch a new one"
+    return 1
+  fi
+  # The archive is copied into a directory of root's own and only that copy
+  # is looked at and expanded (xip_stage); the refusal record above stays
+  # keyed on the cached file's size and mtime.
+  if ! srcd="$(mktemp -d "$XCODE_AEA_STAGE_ROOT/xcode-expand.XXXXXX")"; then
+    echo "    ERROR: could not create a staging directory under $XCODE_AEA_STAGE_ROOT"
+    return 1
+  fi
+  if ! staged="$(xip_stage "$xip" "$srcd")"; then
+    rm -rf "$srcd"
+    return 1
+  fi
+  if archive_is_aea "$staged"; then expander=("$AEA_BIN" extractXcodeAEA); fi
+  if ! tmp="$(mktemp -d "$XCODE_AEA_STAGE_ROOT/xcode-expand.XXXXXX")"; then
+    echo "    ERROR: could not create a staging directory under $XCODE_AEA_STAGE_ROOT"
+    rm -rf "$srcd"
+    return 1
   fi
 
   # xip(1) prints NOTHING until finished, and a ~2 GB Xcode takes many minutes
@@ -1529,13 +1741,13 @@ install_xip() {
 
   # `exit "${PIPESTATUS[0]}"` so the subshell reports XIP's status, not sed's —
   # without it a failed expansion was masked by the always-successful pager.
-  (cd "$tmp" && "${expander[@]}" "$xip" 2>&1 | sed 's/^/    /'; exit "${PIPESTATUS[0]}") || rc=1
+  (cd "$tmp" && "${expander[@]}" "$staged" 2>&1 | sed 's/^/    /'; exit "${PIPESTATUS[0]}") || rc=1
 
   kill "$progress_pid" 2>/dev/null
   wait "$progress_pid" 2>/dev/null
 
   if [ "$rc" -ne 0 ]; then
-    rm -rf "$tmp"
+    rm -rf "$tmp" "$srcd"
     echo "    ERROR: failed to expand $xip with ${expander[*]} ($APPS_ROOT unchanged)"
     return 1
   fi
@@ -1554,53 +1766,20 @@ install_xip() {
   # what keeps a truncated expand from being mistaken for a real Xcode.
   if [ ! -f "$tmp/Xcode.app/Contents/Info.plist" ] || [ ! -f "$tmp/Xcode.app/Contents/version.plist" ]; then
     echo "    ERROR: the expanded bundle is not a complete Xcode (Contents/Info.plist + version.plist missing) — $APPS_ROOT unchanged"
-    rm -rf "$tmp"
+    rm -rf "$tmp" "$srcd"
     return 1
   fi
-  if [ "$from_aea" = 1 ]; then
-    local sig_out sig_rc=0
-    # The bundle itself must be a directory. codesign follows a link, so an
-    # archive holding one symlink named Xcode.app, pointing at a genuine Xcode
-    # the user owns, would pass every check below and be moved into place as
-    # a link to something the user can edit (measured: verify returns 0).
-    if [ -L "$tmp/Xcode.app" ] || [ ! -d "$tmp/Xcode.app" ]; then
-      echo "    ERROR: the expanded Xcode.app is not a directory of its own — $APPS_ROOT unchanged"
-      rm -rf "$tmp"
-      return 1
-    fi
-    # Owner first, then modes and ACLs: no write bit for anyone else, no
-    # access-control entry an archive may carry per file, and no setuid or
-    # setgid bit at all, since a genuine Xcode file marked setuid in the
-    # archive would otherwise become a setuid-root one here.
-    if ! { { [ "$(id -u)" -ne 0 ] || chown -hR root:wheel "$tmp/Xcode.app"; } \
-           && chmod -R go-w,a-s "$tmp/Xcode.app" && chmod -R -N "$tmp/Xcode.app"; }; then
-      echo "    ERROR: could not take ownership of the expanded bundle — $APPS_ROOT unchanged"
-      rm -rf "$tmp"
-      return 1
-    fi
-    sig_out="$(mktemp -t xcode-verify.XXXXXX)" || { rm -rf "$tmp"; return 1; }
-    echo "    Verifying the expanded bundle is Apple's Xcode (codesign, several minutes)"
-    bounded_capture "$XCODE_VERIFY_SECS" 2 "$sig_out" "$XCODE_CODESIGN" --verify --deep --strict \
-      -R="$XCODE_REQUIREMENT" "$tmp/Xcode.app" || sig_rc=$?
-    if [ "$sig_rc" -ne 0 ]; then
-      if [ "$sig_rc" -eq 124 ]; then echo "    ERROR: the signature check did not finish in ${XCODE_VERIFY_SECS}s — $APPS_ROOT unchanged"
-      else
-        echo "    ERROR: the expanded bundle is not signed as Apple's Xcode — $APPS_ROOT unchanged"
-        [ -z "$aea_fp" ] || printf '%s\n' "$aea_fp" > "$refused" 2>/dev/null || true
-      fi
-      sed 's/^/      /' "$sig_out" 2>/dev/null | tail -5
-      rm -rf "$tmp" "$sig_out"
-      return 1
-    fi
-    rm -f "$sig_out" "$refused"
+  if ! xcode_gate_bundle "$tmp" "$archive_fp" "$refused"; then
+    rm -rf "$tmp" "$srcd"
+    return 1
   fi
   echo "    Installing Xcode.app (replacing any previous one)"
   if ! swap_into_place "$tmp/Xcode.app" "${APPS_ROOT:?}/Xcode.app"; then
     echo "    ERROR: could not move the expanded Xcode into $APPS_ROOT; the previous one (if any) is in place"
-    rm -rf "$tmp"
+    rm -rf "$tmp" "$srcd"
     return 1
   fi
-  rm -rf "$tmp"
+  rm -rf "$tmp" "$srcd"
   # The developer directory is NOT set from here: this function runs inside
   # run_with_app_diff's /Applications snapshot window, which for Xcode is tens
   # of minutes, and anything xcodebuild's first launch (or Keystone, or MAU)
@@ -1620,54 +1799,42 @@ install_xip() {
 # name the actual remedy. Called after an Xcode install, and once per run for
 # a Mac that already has Xcode but is still pointed at the CLT.
 #
-# None of the three may fail a switch: each is bounded and warns instead.
-# Root-only (they write /var/db), which activation already is; a user shell is
-# told the command rather than prompted for a password in the middle of an
-# install run.
+# Root never executes anything from the Xcode bundle (2026-12-13, security
+# review H3): /Applications is root:admin 0775, so an admin-user process can
+# rename Xcode.app aside and put its own in its place, and /usr/bin/xcodebuild
+# and `xcode-select -s` run or select whatever sits there -- a check before
+# the call is a race, not a guard. This function therefore never runs
+# xcodebuild or xcode-select -s as root. The status check needs no privileges
+# and runs as the user (a root run drops to the home's owner); when the
+# developer directory or the first-launch gate needs root, it prints the
+# exact `sudo` line for the owner to run once, which is what a user shell
+# always did. It changes nothing and cannot fail a switch.
+XCODE_XCODEBUILD="${XCODE_XCODEBUILD:-/usr/bin/xcodebuild}"
+XCODE_SELECT="${XCODE_SELECT:-/usr/bin/xcode-select}"
+xcode_first_launch_clean() {
+  local -a as_user=()
+  if [ "$(id -u)" = 0 ]; then
+    [[ "$HOME_OWNER" =~ ^[0-9]+$ ]] && [ "$HOME_OWNER" != 0 ] || return 1
+    as_user=(/usr/bin/sudo -n -u "#$HOME_OWNER" --)
+  fi
+  run_bounded 60 ${as_user[@]+"${as_user[@]}"} "$XCODE_XCODEBUILD" -checkFirstLaunchStatus
+}
 xcode_prepare_developer_dir() {
-  local dev="/Applications/Xcode.app/Contents/Developer" cur out stamp
+  local dev="${APPS_ROOT:-/Applications}/Xcode.app/Contents/Developer" cur
   [ -d "$dev" ] || return 0
-  cur=$(/usr/bin/xcode-select -p 2>/dev/null || true)
-  # Already selected AND past both first-run gates: nothing to do. The check
-  # itself needs no privileges (it only reports).
-  if [ "$cur" = "$dev" ] && run_bounded 60 /usr/bin/xcodebuild -checkFirstLaunchStatus; then
+  cur=$("$XCODE_SELECT" -p 2>/dev/null || true)
+  # Already selected AND past both first-run gates: nothing to do.
+  if [ "$cur" = "$dev" ] && xcode_first_launch_clean; then
     return 0
   fi
   if [ "$DRY_RUN" -eq 1 ]; then
-    echo "  [dry-run] would point the developer directory at $dev (now: ${cur:-unset}), accept the licence and run the first-launch tasks"
+    echo "  [dry-run] would tell the owner to point the developer directory at $dev (now: ${cur:-unset}), accept the licence and run the first-launch tasks"
     return 0
   fi
-  if [ "$(id -u)" != 0 ]; then
-    echo "  Xcode: the developer directory is ${cur:-unset}. Run once:"
-    echo "    sudo xcode-select -s $dev && sudo xcodebuild -license accept && sudo xcodebuild -runFirstLaunch"
-    return 0
-  fi
-  if [ "$cur" != "$dev" ]; then
-    echo "  Xcode: selecting $dev as the developer directory (was ${cur:-unset})"
-    /usr/bin/xcode-select -s "$dev" 2>&1 | sed 's/^/    /' || true
-  fi
-  # The two first-launch tasks are 24h-gated like tools-update's installs: a
-  # gate that stays shut (an Xcode beta whose -runFirstLaunch keeps failing)
-  # would otherwise re-run a multi-minute xcodebuild on EVERY switch. The
-  # stamp is written whatever the outcome; success removes the reason to come
-  # back at all, because -checkFirstLaunchStatus then returns clean above.
-  stamp="${HOME}/.cache/system-config/xcode-firstlaunch.stamp"
-  if [ "$(stamp_age "$stamp")" -lt 86400 ]; then
-    echo "  Xcode: first-launch tasks were attempted in the last 24h and the gate is still shut — skipping (run: sudo xcodebuild -runFirstLaunch)"
-    return 0
-  fi
-  mkdir -p "$(dirname "$stamp")" 2>/dev/null
-  : > "$stamp" 2>/dev/null || true
-  # bounded_capture, not run_bounded: run_bounded discards the output, and the
-  # REASON is the whole value of a warning that is going to be repeated at most
-  # once a day ("requires admin privileges", "agreeing to the license...").
-  out=$(mktemp) || return 0
-  echo "  Xcode: accepting the licence and running the first-launch tasks"
-  bounded_capture 300 2 "$out" /usr/bin/xcodebuild -license accept \
-    || { echo "    WARNING: xcodebuild -license accept did not complete:"; sed 's/^/      /' "$out"; }
-  bounded_capture 1800 2 "$out" /usr/bin/xcodebuild -runFirstLaunch \
-    || { echo "    WARNING: xcodebuild -runFirstLaunch did not complete:"; sed 's/^/      /' "$out"; }
-  rm -f "$out"
+  if [ "$cur" = "$dev" ]; then echo "  Xcode: its licence or first-launch tasks are not done. Run once:"
+  else echo "  Xcode: the developer directory is ${cur:-unset}. Run once:"; fi
+  echo "    sudo xcode-select -s $dev && sudo xcodebuild -license accept && sudo xcodebuild -runFirstLaunch"
+  return 0
 }
 
 # A .zip distributing a .app bundle (TablePro was one until it moved to its
@@ -1839,20 +2006,20 @@ install_mas() {
   if [ "$rc" -ne 0 ] && grep -qiE 'not signed in|no apple account|apple account|sign in|no account|not logged in' "$out"; then
     # Record WHICH apps are waiting on the sign-in, for pending-setup.
     bundles=$(manifest_field "$CURRENT_DEST" '.produces[]?')
-    mkdir -p "$(dirname "$APPSTORE_SESSION_MARKER")" 2>/dev/null
-    printf '%s\n' "$bundles" > "$APPSTORE_SESSION_MARKER" 2>/dev/null
-    # Activation runs us as root with HOME=userHome: the cache dir and the
-    # marker in it stay the user's, or `pending` (a user shell) cannot clear
-    # them and the next tool to write there fails.
-    if [ -n "$HOME_OWNER" ] && [ "$HOME_OWNER" != "0" ]; then
-      chown "$HOME_OWNER" "$(dirname "$APPSTORE_SESSION_MARKER")" "$APPSTORE_SESSION_MARKER" 2>/dev/null || true
-    fi
+    # Activation runs us as root with HOME=userHome, and the directory and the
+    # marker are the user's: they are written BY the user (user_run), so root
+    # never creates, writes or chowns a name the user can turn into a symlink
+    # (2026-12-13, security review H1: `chown` without -h followed one and
+    # handed the target to the user). The result is the user's file, which
+    # is what `pending` (a user shell) needs to clear it.
+    user_run /bin/sh -c 'mkdir -p "$(dirname "$2")" && printf "%s\n" "$1" > "$2"' \
+      sh "$bundles" "$APPSTORE_SESSION_MARKER" 2>/dev/null || true
     echo "    App Store sign-in needed: open the App Store, sign in, then nix-switch (pending names this)"
     rm -f "$out"
     return 1
   fi
   rm -f "$out"
-  [ "$rc" -eq 0 ] && rm -f "$APPSTORE_SESSION_MARKER" 2>/dev/null
+  [ "$rc" -eq 0 ] && { user_run /bin/rm -f -- "$APPSTORE_SESSION_MARKER" 2>/dev/null || true; }
   return "$rc"
 }
 
@@ -1917,21 +2084,122 @@ switch_descends_from() {
 
 # The apps a switch declined to remove because it was running inside them, one
 # bundle name per line; pending-setup turns each still-installed one into "run
-# the switch from Terminal.app to finish". Chowned back to the user like the
-# App Store marker, since activation is root.
+# the switch from Terminal.app to finish". The marker is the user's file: a
+# root run writes and rewrites it AS THE USER (user_run), never itself and never
+# with a chown, so a symlink planted at the directory or the marker reaches
+# only what the user could already reach (2026-12-13, security review H1).
 SWITCH_HOST_APP_MARKER="$HOME/.cache/system-config/switch-host-app.pending"
 switch_host_app_note() {   # switch_host_app_note <App.app>
-  mkdir -p "$(dirname "$SWITCH_HOST_APP_MARKER")" 2>/dev/null
-  grep -qxF "$1" "$SWITCH_HOST_APP_MARKER" 2>/dev/null || printf '%s\n' "$1" >> "$SWITCH_HOST_APP_MARKER" 2>/dev/null
-  if [ -n "$HOME_OWNER" ] && [ "$HOME_OWNER" != "0" ]; then
-    chown "$HOME_OWNER" "$(dirname "$SWITCH_HOST_APP_MARKER")" "$SWITCH_HOST_APP_MARKER" 2>/dev/null || true
-  fi
+  user_run /bin/sh -c 'mkdir -p "$(dirname "$2")" && { /usr/bin/grep -qxF "$1" "$2" 2>/dev/null || printf "%s\n" "$1" >> "$2"; }' \
+    sh "$1" "$SWITCH_HOST_APP_MARKER" 2>/dev/null || true
 }
 switch_host_app_clear() {  # switch_host_app_clear <App.app>
-  [ -f "$SWITCH_HOST_APP_MARKER" ] || return 0
-  grep -vxF "$1" "$SWITCH_HOST_APP_MARKER" > "$SWITCH_HOST_APP_MARKER.tmp" 2>/dev/null
-  if [ -s "$SWITCH_HOST_APP_MARKER.tmp" ]; then mv -f "$SWITCH_HOST_APP_MARKER.tmp" "$SWITCH_HOST_APP_MARKER"
-  else rm -f "$SWITCH_HOST_APP_MARKER.tmp" "$SWITCH_HOST_APP_MARKER"; fi
+  user_run /bin/sh -c 'f=$2; [ -f "$f" ] || exit 0
+    /usr/bin/grep -vxF "$1" "$f" > "$f.tmp" 2>/dev/null
+    if [ -s "$f.tmp" ]; then mv -f "$f.tmp" "$f"; else rm -f "$f.tmp" "$f"; fi' \
+    sh "$1" "$SWITCH_HOST_APP_MARKER" 2>/dev/null || true
+}
+
+# safe_bundle_id <id>: a bundle identifier (or package id) is plain text, but
+# it comes from an Info.plist or a PackageInfo inside a download, so it is a
+# path component, a find -name glob, a launchd label and a pkgutil argument for
+# a root run only after this accepts it. A value such as "../../x" or "*" would
+# otherwise make root move the wrong things (security audit 7, 2026-12-12).
+# Letters, digits, dot, hyphen and underscore, starting with a letter or digit,
+# and no ".." anywhere: the starting character also keeps it from reading as an
+# option to pkgutil. LC_ALL=C because a UTF-8 locale lets [A-Za-z] match more.
+safe_bundle_id() {
+  local LC_ALL=C
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && [[ "$1" != *..* ]]
+}
+
+# trash_move <src> <dest>: move one item into the user's Trash, 0 when it moved.
+# A non-root run is the user and just moves it; so is a root run whose home is
+# root's own. Any other root run never creates, writes or chowns a name under
+# ~/.Trash itself (2026-12-13, security review L2: the user can point ~/.Trash,
+# or a name in it, anywhere, and the old `chown -R` followed it): the directory
+# is made and the item is moved AS THE USER (user_run), which covers everything
+# the user owns.
+#
+# The user decides when that move fails (a symlinked parent, an ACL), so what
+# root does next is narrow (second review, same day; the first version let a
+# failed user move steer root's own):
+#   - never for an item under the home: it moves as the user or stays;
+#   - only for a name that is not a link, in a directory whose path holds no
+#     link (~/Library/Logs pointed at /Library/LaunchDaemons sent root's move
+#     to a system file);
+#   - the item goes into a fresh directory of root's own, and is handed to the
+#     user only if everything in it is root's and no file in it has a second
+#     name: `chown -h` stops at a symlink, not at a hard link, and a tree the
+#     user built can hold a hard link to a root file;
+#   - write bits for group and other and every ACL then come off and the
+#     look is made again, so nothing can be added between it and the chown;
+#   - then the item first, the still-closed directory last and without -R, and
+#     the user moves it into the Trash;
+#   - a refused item is put back by rename(2) itself, which replaces a link
+#     placed at the old name and never moves into a directory put there (every
+#     mv form does one or the other). A put-back that fails leaves the item in
+#     root's directory and says where;
+#   - once the hand-over has begun nothing is put back: the directory is the
+#     user's by then, and root would be renaming the user's choice into place.
+#     A user move that fails after it leaves the item there and says where.
+trash_move() {
+  local src="$1" dest="$2" tdir parent phys bad own="${IT_STAGE_UID:-0}"
+  if [ "$(id -u)" != 0 ] || [ "$HOME_OWNER" = 0 ]; then
+    mkdir -p "$(dirname "$dest")" 2>/dev/null && mv "$src" "$dest" 2>/dev/null
+    return
+  fi
+  user_run /bin/mkdir -p -- "$(dirname "$dest")" 2>/dev/null || return 1
+  user_run /bin/mv -- "$src" "$dest" 2>/dev/null && return 0
+  [[ "$HOME_OWNER" =~ ^[0-9]+$ ]] || return 1
+  case "$src" in "$HOME"/*) return 1 ;; esac
+  [ ! -L "$src" ] || return 1
+  parent=$(dirname "$src")
+  phys=$(cd -P -- "$parent" 2>/dev/null && pwd -P) || return 1
+  [ "$phys" = "$parent" ] || [ "$phys" = "/private$parent" ] || return 1
+  tdir=$(mktemp -d "${IT_STAGE_PARENT:-/private/var/tmp}/install-apps-trash.XXXXXX" 2>/dev/null) || return 1
+  if ! mv "$src" "$tdir/item" 2>/dev/null; then
+    rmdir "$tdir" 2>/dev/null
+    return 1
+  fi
+  # Two looks. The first refuses what must never be handed over (not root's, or
+  # a file with a second name: chown -h stops at a symlink, not at a hard
+  # link). Then group and other write and every ACL come off, so that from
+  # here nobody but root can add a name anywhere in the tree (a directory
+  # descriptor opened earlier does not help: the write check is made at the
+  # call), and the second look is the one the chown relies on.
+  stage_bad() { find "$tdir/item" \( ! -user "$own" -o \( -type f -links +1 \) \) -print 2>/dev/null | head -n 1; }
+  bad=$(stage_bad)
+  if [ -z "$bad" ] && [ ! -L "$tdir/item" ]; then
+    if /bin/chmod -R go-w "$tdir/item" 2>/dev/null && /bin/chmod -R -N "$tdir/item" 2>/dev/null; then
+      bad=$(stage_bad)
+    else
+      bad="$tdir/item"
+    fi
+  fi
+  if [ -n "$bad" ] || [ -L "$tdir/item" ]; then
+    # Refused: nothing was chowned and the stage is still root's alone (0700),
+    # so what is renamed back is what was taken. rename(2) itself: every mv
+    # form follows a link, or nests into a directory, planted at the old name.
+    if /usr/bin/env -i /usr/bin/perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' "$tdir/item" "$src" 2>/dev/null; then
+      # rmdir, never rm -rf: nothing here deletes an item.
+      rmdir "$tdir" 2>/dev/null
+    else
+      echo "    WARNING: $(basename "$src") could not be moved to the Trash or put back; it is at $tdir/item" >&2
+    fi
+    return 1
+  fi
+  # From the first chown on, the item and then the stage belong to the user,
+  # and so does whatever sits under those names afterwards: root renames
+  # nothing back out of it (second security review, delta pass: a put-back
+  # after the hand-over let the user choose what root put into /Library).
+  if chown -hR "$HOME_OWNER" "$tdir/item" 2>/dev/null && chown "$HOME_OWNER" "$tdir" 2>/dev/null \
+     && user_run /bin/mv -- "$tdir/item" "$dest" 2>/dev/null; then
+    rmdir "$tdir" 2>/dev/null
+    return 0
+  fi
+  echo "    WARNING: $(basename "$src") was taken out of place but could not be moved to the Trash; it was left at $tdir/item" >&2
+  return 1
 }
 
 # ── Uninstall (Trash + recoverable deep clean) ──────────────────────────────
@@ -1940,8 +2208,10 @@ switch_host_app_clear() {  # switch_host_app_clear <App.app>
 # ancillary state goes to the Trash beside it instead of being deleted. Every
 # path is an EXACT match on the bundle ID or the app name — never broad user
 # folders like "Documents" or "Group Containers/group.*".
+# uninstall_app <app> [<bundle id the install record holds for it>]
+# (the opening line stays bare: test/installer-bundle-id lifts it by that text)
 uninstall_app() {
-  local app="$1"
+  local app="$1" rec_bid="${2:-}"
   local path="$APPS_ROOT/$app"
   # The name came from a record: it must be a bundle path inside $APPS_ROOT
   # with no symlink on the way, or a move, chown or rm -rf below could reach
@@ -1960,9 +2230,28 @@ uninstall_app() {
   if [ -f "$path/Contents/Info.plist" ]; then
     bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$path/Contents/Info.plist" 2>/dev/null || echo "")
   fi
+  # The plist is the vendor's, and for an unmanaged app anyone's. An id that is
+  # not plain is never used as a path, glob, label or argument below: the
+  # bundle still goes to the Trash, its state is left where it is.
+  if [ -n "$bundle_id" ] && ! safe_bundle_id "$bundle_id"; then
+    printf '    WARNING: %s: bundle identifier %q is not a plain reverse-DNS id; its preferences and other state are left alone\n' "$app" "$bundle_id"
+    bundle_id=""
+  fi
   # basename: a vendor installer's bundle can sit in a subfolder (Utilities/
   # Adobe Creative Cloud/ACC/Creative Cloud.app); the Trash gets the bundle.
   local base; base=$(basename "${app%.app}")
+  # System-wide state (/Library daemons, helpers, preferences, launchctl
+  # bootout system/...) is cleaned only for an app this installer installed,
+  # and only under the bundle id its install record holds (phase 2 passes it).
+  # The id in the bundle on disk is the bundle's own claim: the unmanaged
+  # sweep (phase 3) has nothing else, and in phase 2 an administrator's process
+  # can have put another bundle under the recorded name since. Either way a
+  # planted app naming another vendor's daemon would otherwise remove that
+  # daemon (2026-12-13, security review H2 and its second pass). A record from
+  # before appid= was written holds no id, so its app's system-wide state is
+  # left alone too.
+  local sys_ok=0
+  [ "$UNMANAGED_UNINSTALL" -eq 0 ] && [ -n "$rec_bid" ] && [ "$rec_bid" = "$bundle_id" ] && sys_ok=1
 
   # The receipts this bundle belongs to, read BEFORE it moves -- pkgutil
   # answers from the path on disk. Apple's and Jamf's are never ours to forget.
@@ -1971,6 +2260,9 @@ uninstall_app() {
   while IFS= read -r id; do
     [ -z "$id" ] && continue
     case "$id" in com.apple.*|com.jamf*) continue ;; esac
+    # A receipt id is a package author's text and goes to `pkgutil --forget`
+    # as root: only a plain one is.
+    safe_bundle_id "$id" || { printf '    WARNING: %s: package receipt %q is not a plain id; it is not forgotten\n' "$app" "$id"; continue; }
     pkgids+=("$id")
   done < <(bundle_pkgids "$path")
 
@@ -1987,7 +2279,7 @@ uninstall_app() {
   if [ "$DRY_RUN" -eq 1 ]; then
     echo "    [dry-run] would trash: $app  (bundle: ${bundle_id:-unknown})"
     [ "${#pkgids[@]}" -gt 0 ] && echo "    [dry-run] would forget receipt(s): ${pkgids[*]}"
-    [ -n "$bundle_id" ] && cleanup_bundle_state "$bundle_id" "$base"
+    [ -n "$bundle_id" ] && cleanup_bundle_state "$bundle_id" "$base" "$path" "$sys_ok"
     return 0
   fi
 
@@ -2010,14 +2302,10 @@ uninstall_app() {
   local stamp
   stamp=$(date +%Y%m%d_%H%M%S)
   local trash="${HOME}/.Trash/${base}.app.${stamp}"
-  mkdir -p "${HOME}/.Trash"
-  if mv "$path" "$trash" 2>/dev/null; then
+  # trash_move hands a root-owned bundle to the user on the way in, so
+  # Finder's "Put Back" does not prompt for admin.
+  if trash_move "$path" "$trash"; then
     echo "    Trashed $app → ~/.Trash/$(basename "$trash")"
-    # When activation runs us as root, the trashed bundle inherits root
-    # ownership — Finder's "Put Back" then prompts for admin. Hand it back.
-    if [ -n "$HOME_OWNER" ] && [ "$HOME_OWNER" != "0" ]; then
-      chown -R "$HOME_OWNER" "$trash" 2>/dev/null || true
-    fi
   elif [ "$UNMANAGED_UNINSTALL" -eq 1 ]; then
     # Phase 3 removes apps this flake never installed, on a rule rather than
     # on a record: it may never delete one outright. A move that failed
@@ -2032,7 +2320,7 @@ uninstall_app() {
 
   switch_host_app_clear "$app"
   if [ -n "$bundle_id" ]; then
-    cleanup_bundle_state "$bundle_id" "$base"
+    cleanup_bundle_state "$bundle_id" "$base" "$path" "$sys_ok"
   fi
 
   # Forget the receipts last. A receipt whose files are gone makes the next
@@ -2086,11 +2374,14 @@ run_uninstaller() {
 }
 
 # The bundle ids of the apps installed at depth 1 in /Applications, built
-# once and only when something asks. cleanup_bundle_state's finds below are
+# once and only when something asks, each with the bundle paths that carry it
+# (newline-separated). cleanup_bundle_state's finds below are
 # DOT-ANCHORED prefix matches (<bid>.*.plist, <bid>.*), which is right for a
 # product's own children (com.vendor.app.helper) but wrong for a SIBLING
 # product whose identifier merely extends this one -- if a match's stem is
-# itself an installed app's identifier, that file is the other app's.
+# itself an installed app's identifier, that file is the other app's. The
+# paths matter since 2026-12-13: two bundles can carry ONE id (a planted app
+# copying another vendor's), and then the id's state is not this app's to move.
 declare -A OTHER_BUNDLE_IDS=()
 OTHER_BUNDLE_IDS_BUILT=0
 other_bundle_ids() {
@@ -2099,9 +2390,25 @@ other_bundle_ids() {
   local a i
   while IFS= read -r -d '' a; do
     i=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$a/Contents/Info.plist" 2>/dev/null || true)
-    [ -n "$i" ] && OTHER_BUNDLE_IDS["$i"]=1
-  done < <(/usr/bin/find /Applications -maxdepth 1 -type d -name '*.app' -print0 2>/dev/null)
+    [ -n "$i" ] && OTHER_BUNDLE_IDS["$i"]="${OTHER_BUNDLE_IDS[$i]:+${OTHER_BUNDLE_IDS[$i]}$'\n'}$a"
+  done < <(/usr/bin/find "$APPS_ROOT" -maxdepth 1 -type d -name '*.app' -print0 2>/dev/null)
   return 0
+}
+# CLEANUP_APP_PATH: the bundle cleanup_bundle_state is running for, so it is
+# not counted as "another" carrier of its own id (in a dry run it is still in
+# /Applications).
+CLEANUP_APP_PATH=""
+# id_carried_elsewhere <id>: another installed bundle, one that is still there
+# and is not the one being removed, carries this exact bundle id. Prints the
+# first such bundle's name.
+id_carried_elsewhere() {
+  local p
+  other_bundle_ids
+  while IFS= read -r p; do
+    [ -n "$p" ] && [ "$p" != "$CLEANUP_APP_PATH" ] && [ -d "$p" ] || continue
+    basename "$p"; return 0
+  done <<< "${OTHER_BUNDLE_IDS[$1]:-}"
+  return 1
 }
 # owned_by_other_app <path> <this bundle id>: the file's stem (its basename
 # without a .plist suffix) is another installed app's identifier, or a child
@@ -2110,10 +2417,11 @@ other_bundle_ids() {
 # is still in /Applications, and its own children must read the same either
 # way. Where two installed ids nest, the SHORTER one wins and a file is left
 # behind -- the safe direction: an orphaned preference file is harmless,
-# taking another app's is not.
+# taking another app's is not. A stem equal to this very id is ours only when
+# no other installed bundle carries the id (it used to read as always ours).
 owned_by_other_app() {
   local stem; stem="$(basename "$1")"; stem="${stem%.plist}"
-  [ "$stem" = "$2" ] && return 1
+  [ "$stem" = "$2" ] && { id_carried_elsewhere "$2" >/dev/null; return; }
   other_bundle_ids
   local id
   for id in "${!OTHER_BUNDLE_IDS[@]}"; do
@@ -2147,14 +2455,13 @@ trash_state_item() {
   # Application Support/<bid> exists under both roots): never let the second
   # mv land INSIDE the first.
   while [ -e "$dest" ]; do dest="$STATE_TRASH_DIR/$rel.$n"; n=$((n + 1)); done
-  mkdir -p "$(dirname "$dest")" 2>/dev/null || return 0
-  # mv or nothing: a failed move leaves the item where it is and counts
-  # nothing. There is deliberately no rm fallback anywhere in this path.
-  mv "$src" "$dest" 2>/dev/null && STATE_MOVED=$((STATE_MOVED + 1))
+  # trash_move or nothing: a failed move leaves the item where it is and
+  # counts nothing. There is deliberately no rm fallback anywhere in this path.
+  trash_move "$src" "$dest" && STATE_MOVED=$((STATE_MOVED + 1))
   return 0
 }
 
-# cleanup_bundle_state <bundle-id> <app name without .app>
+# cleanup_bundle_state <bundle-id> <app name without .app> [<bundle path> [<system ok: 1|0>]]
 # The app's ancillary state, MOVED into ~/.Trash/<Name> state.<stamp>/ rather
 # than deleted (2026-09-08), mirroring where each item came from -- so the deep
 # clean is exactly as recoverable as the bundle trashed beside it, and a user
@@ -2168,9 +2475,25 @@ trash_state_item() {
 # stem that is itself an installed app's identifier -- is skipped. A name under 3 characters is too generic to key files off, so the
 # name-shaped paths are skipped there; the bundle id keys the rest.
 cleanup_bundle_state() {
-  local bid="$1" name="${2:-}"
+  local bid="$1" name="${2:-}" sys_ok="${4:-0}" other
+  CLEANUP_APP_PATH="${3:-}"
   [ -n "$bid" ] || return 0
+  # The one place the id becomes paths and globs: refused here whatever the
+  # caller did, so a later caller cannot reach it with a raw plist value.
+  if ! safe_bundle_id "$bid"; then
+    printf '    WARNING: %s: bundle identifier %q is not a plain reverse-DNS id; its state is left alone\n' "${name:-unnamed app}" "$bid"
+    return 0
+  fi
   [ "${#name}" -ge 3 ] || name=""
+  # Two bundles carrying one id: the state keyed by it serves both, and the
+  # id is a claim an app makes about itself, so it is nobody's to clean
+  # while another bundle still makes it (2026-12-13, security review H2).
+  other_bundle_ids   # in this shell, so the scan is cached: a $( ) would lose it
+  if other=$(id_carried_elsewhere "$bid"); then
+    echo "      left alone: all state keyed by $bid -- $other, still installed, carries the same bundle id"
+    return 0
+  fi
+  [ "$sys_ok" = 1 ] || { [ "$(id -u)" != 0 ] || echo "      left alone: system-wide state for $bid (launchd jobs and helpers under /Library, /Library preferences and support files) -- no install record of this flake holds that bundle id for this app, and the id in the bundle itself does not authorise touching them"; }
 
   local stamp
   stamp=$(date +%Y%m%d_%H%M%S)
@@ -2226,7 +2549,7 @@ cleanup_bundle_state() {
   uid="${HOME_OWNER:-$(id -u)}"
   for d in "$HOME/Library/LaunchAgents" /Library/LaunchAgents /Library/LaunchDaemons; do
     [ -d "$d" ] || continue
-    case "$d" in /Library/*) [ "$(id -u)" = 0 ] || continue ;; esac
+    case "$d" in /Library/*) { [ "$(id -u)" = 0 ] && [ "$sys_ok" = 1 ]; } || continue ;; esac
     while IFS= read -r f; do
       [ -e "$f" ] || continue
       owned_by_other_app "$f" "$bid" && continue
@@ -2243,8 +2566,9 @@ cleanup_bundle_state() {
   done
 
   # System-wide state, root only (a user shell has no business there and
-  # would only collect permission errors).
-  if [ "$(id -u)" = 0 ]; then
+  # would only collect permission errors) and only for an app a record says
+  # this installer installed (sys_ok).
+  if [ "$(id -u)" = 0 ] && [ "$sys_ok" = 1 ]; then
     for p in \
       "/Library/Application Support/$bid" \
       "/Library/Preferences/$bid.plist" \
@@ -2268,11 +2592,8 @@ cleanup_bundle_state() {
     if [ "$DRY_RUN" -eq 1 ]; then
       echo "      [dry-run] would move $STATE_MOVED ancillary item(s) for $bid to ~/.Trash/$(basename "$STATE_TRASH_DIR")"
     else
-      # Same reason as the bundle: root-owned Trash contents make Finder's
-      # "Put Back" prompt for an admin.
-      if [ -n "$HOME_OWNER" ] && [ "$HOME_OWNER" != "0" ]; then
-        chown -R "$HOME_OWNER" "$STATE_TRASH_DIR" 2>/dev/null || true
-      fi
+      # Items root had to move arrive owned by the user (trash_move), so
+      # Finder's "Put Back" does not prompt for an admin.
       echo "      moved $STATE_MOVED ancillary item(s) for $bid to ~/.Trash/$(basename "$STATE_TRASH_DIR")"
     fi
   fi
@@ -2286,10 +2607,10 @@ cleanup_bundle_state() {
 # The test is any pkgid CONTAINING "jamf", case-insensitively: this Mac holds
 # com.jamf.protect.pkg, com.jamf.appinstallers.*, com.jamfsoftware.* AND
 # org.JamfRemoteAssist.1.4.1, and an anchored com\.jamf missed the last two.
-# Measured 2026-09-08: of the MDM apps here only JamfProtect resolves to a
-# Jamf pkgid through --file-info at all (Slack, zoom.us, the employer's Self
-# Service and Cyberhaven return no pkgid), so the leave list -- not this
-# check -- is what protects those.
+# Measured 2026-09-08: of the apps an employer's device-management and
+# endpoint-protection tooling installs here, only one resolves to a Jamf pkgid
+# through --file-info at all (the others, and Slack and zoom.us, return no
+# pkgid), so the leave list -- not this check -- is what protects those.
 # A here-string, never `printf ... | grep -q`: `set -o pipefail` is on, and a
 # pipeline reports the RIGHTMOST non-zero status, so grep exiting 0 on its
 # first match while printf still had bytes to write would report printf's
@@ -2399,7 +2720,13 @@ for dir in "${INSTALLER_DIRS[@]}"; do
       count_broken=$((count_broken + 1))
       continue
     fi
-    sha=$(cached_sha "$file")
+    # A symlink is refused outright (never followed), and the hash is taken
+    # with the cache owner's rights under a bound: see hash_file.
+    if ! sha=$(cached_sha "$file"); then
+      echo "  WARNING: installer is a link, not a regular file, or could not be hashed in time — treating as BROKEN: $file"
+      count_broken=$((count_broken + 1))
+      continue
+    fi
     EXPECTED_SHA["$sha"]="$file"
     DEST_OF["$sha"]="$(basename "$dir")/$(basename "$file")"
     ROOT_OF["$sha"]="$(dirname "$dir")"
@@ -2463,9 +2790,13 @@ finish_installed() {
   local sha="$1" file="$2" dest="${DEST_OF[$1]}" root="${ROOT_OF[$1]}" fp apps=()
   fp=$(stamp_read "$root" "$dest")
   mapfile -t apps < <(registry_apps "$sha")
-  record_installed "$dest" "$sha" "$fp" "${apps[@]}"
+  # $3 = fresh: this run installed the bundles, so their ids are recorded.
+  RECORD_APPIDS=$([ "${3:-}" = fresh ] && echo 1 || echo 0) record_installed "$dest" "$sha" "$fp" "${apps[@]}"
   if [ "$KEEP" -eq 0 ]; then
-    rm -f "$file" "$root/.stamps/${dest//\//__}" 2>/dev/null
+    # The cache is the user's: removed with the user's rights (user_run), so a
+    # link planted at the cache directory reaches only what the user could
+    # already delete (2026-12-13, same sweep as the markers).
+    user_run /bin/rm -f -- "$file" "$root/.stamps/${dest//\//__}" 2>/dev/null
     echo "    recorded $dest; installer removed from the cache"
   fi
 }
@@ -2570,7 +2901,7 @@ for sha in "${!EXPECTED_SHA[@]}"; do
     else
       record_install "$sha"
     fi
-    finish_installed "$sha" "$file"
+    finish_installed "$sha" "$file" fresh
     count_installed=$((count_installed + 1))
   else
     count_failed=$((count_failed + 1))
@@ -2681,7 +3012,7 @@ if [ "$NO_UNINSTALL" -eq 0 ]; then
         echo "    keep $app — on this host's leave list"
         count_orphan_kept=$((count_orphan_kept + 1))
       else
-        uninstall_app "$app"
+        uninstall_app "$app" "$(rec_appid "$rec" "$app")"
         # 3 = the switch runs inside this app: keep the record, retry next time.
         if [ $? -eq 3 ]; then deferred=1; else count_uninstalled=$((count_uninstalled + 1)); fi
       fi

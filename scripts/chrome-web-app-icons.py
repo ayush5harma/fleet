@@ -8,28 +8,28 @@
 Chrome builds every web-app shim's icon the same way: the site's own favicon
 centred on a WHITE macOS plate. On a dark Dock that is five white cards in a
 row of black ones, and for a site whose favicon is itself a full-bleed square
-(Amplitude) it is a square inside a rounded square. This turns one source
+(an analytics app's) it is a square inside a rounded square. This turns one source
 favicon into the dark icon the rest of the Dock wears, with no per-app artwork
 checked in and nothing fetched from the network:
 
-  1. DE-PLATE. If the source carries its own opaque background (Amplitude's
-     blue square, OneLens' near-white rounded card), unmix it: the plate colour
+  1. DE-PLATE. If the source carries its own opaque background (a blue
+     square, a near-white rounded card), unmix it: the plate colour
      is read from a ring of samples just inside the artwork's bounding box, and
      every pixel's distance from it becomes the glyph's alpha, its residue the
      glyph's colour. That recovers antialiased edges instead of key-punching
      them, so no plate-coloured fringe survives onto the dark plate.
   2. LIFT. Measure the remaining glyph against the plate it is going onto (WCAG
      relative luminance). Below MIN_CONTRAST it is invisible, so neutral line
-     art (Enigma's black shield) is inverted, and a saturated mark (OneLens'
-     dark teal) keeps its hue and gets its value raised to LIFT_VALUE. A mark
-     that already carries its own contrast (Fastly's red) is left alone.
+     art (a black shield) is inverted, and a saturated mark (a dark
+     teal) keeps its hue and gets its value raised to LIFT_VALUE. A mark
+     that already carries its own contrast (a red one) is left alone.
   3. PLATE. Compose on the macOS icon grid: the body is 824/1024 of the canvas
      with a 185.4/1024 corner radius, filled with the near-black vertical
      gradient the system's own dark icons use (measured off the Dock: #1F1F1F
      to #111111), a faint rim light so the edge reads against a black Dock, and
      the usual soft shadow.
   4. FIT. The glyph is fitted by the geometric mean of its bounding box rather
-     than its longest side, so a tall thin mark (Looker's rings) lands at the
+     than its longest side, so a tall thin mark (a set of rings) lands at the
      same visual weight as a square one, capped at GLYPH_MAX so nothing spills.
 
 Writes a complete .iconset directory (every size iconutil wants, each

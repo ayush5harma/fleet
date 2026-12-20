@@ -5,7 +5,10 @@
 set -uo pipefail
 
 _SCRIPTDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")"
-[ -f "$_SCRIPTDIR/lib/paths.sh" ] || _SCRIPTDIR="$HOME/Github/system-config/scripts"
+[ -f "$_SCRIPTDIR/lib/paths.sh" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _SCRIPTDIR="$_sc_r/scripts"; }
+[ -f "$_SCRIPTDIR/lib/paths.sh" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$_SCRIPTDIR/lib/paths.sh"
 # shellcheck disable=SC1091
@@ -87,8 +90,12 @@ profile_team="$(profile_value TeamIdentifier.0)"
 profile_appid="$(profile_value Entitlements.application-identifier)"
 [ -n "$profile_name" ] && [ -n "$profile_uuid" ] && [ -n "$profile_team" ] \
   || { echo "  could not read the declared provisioning profile" >&2; exit 1; }
+# The app's bundle id (2026-12-13): SAFARI_IOS_BUNDLE_ID, else the declared label
+# prefix (SC_LABEL_PREFIX, hosts/owner.nix) with ".claude-safari". No account is
+# written here; with neither, only a wildcard profile is accepted.
+bundle_id="${SAFARI_IOS_BUNDLE_ID:-${SC_LABEL_PREFIX:+$SC_LABEL_PREFIX.claude-safari}}"
 if [ "$profile_appid" != "$profile_team.*" ] \
-  && [ "$profile_appid" != "$profile_team.com.ayushsharma.claude-safari" ]; then
+  && { [ -z "$bundle_id" ] || [ "$profile_appid" != "$profile_team.$bundle_id" ]; }; then
   echo "  declared profile does not authorise Claude for Safari: $profile_appid" >&2
   exit 1
 fi

@@ -262,5 +262,27 @@ says "it says diverged"              "$out" "checkout: WARNING: main has diverge
 is   "HEAD unchanged"                "$(head_of "$d")" "$before"
 is   "the human file is still here"  "$(cat "$d/local.txt" 2>/dev/null)" "local"
 
+echo "================ 22. #220: a grafts file cannot fake a relock-only drop ===="
+# The drop path (test 15) resets main to origin's commit when every commit
+# main has beyond it is a relock. A human's hand edit of flake.lock (right
+# file, wrong subject) under a relock is 2 ahead, 1 behind and must be kept.
+# A graft that cuts the hand edit out of the relock's history shows the relock
+# alone on the base, a one-file change with the right subject: the reset would
+# take the human commit with it.
+d="$(mk s22)"
+printf 'by hand\n' >"$d/flake.lock"; git -C "$d" add flake.lock
+git -C "$d" commit -q -m "edit the lock by hand"
+relock_commit "$d" mine
+other_push s22 "two"
+git -C "$d" fetch -q origin
+printf '%s %s\n' "$(head_of "$d")" "$(git -C "$d" rev-parse HEAD~2)" >"$d/.git/info/grafts"
+is   "fixture: git alone sees only the relock ahead" "$(git -C "$d" -c advice.graftFileDeprecated=false rev-list --left-right --count HEAD...refs/remotes/origin/main | tr -s '\t ' ' ')" "1 1"
+before="$(head_of "$d")"
+out="$(sync "$d")"
+saysnt "it drops nothing"            "$out" "checkout: dropped"
+says "it says diverged"              "$out" "checkout: WARNING: main has diverged from origin/main (2 local, 1 upstream)"
+is   "HEAD unchanged"                "$(head_of "$d")" "$before"
+is   "the hand edit is still on main" "$(GIT_GRAFT_FILE=/dev/null/grafts git -C "$d" log --format=%s | grep -c '^edit the lock by hand$')" "1"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

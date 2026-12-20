@@ -26,7 +26,7 @@ yes_()  { if "$@"; then ok "$TITLE"; else bad "$TITLE"; fi; }
 
 if ! command -v nix >/dev/null 2>&1; then
   echo "SKIP: nix is not on PATH; the export renders and evaluates with it"
-  exit 0
+  exit 77
 fi
 
 # ── The fixture: a private repository with one invented host ────────────────
@@ -35,7 +35,7 @@ g() { git -C "$S" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=
 fixture() {
   rm -rf "$S"; mkdir -p "$S/scripts/lib" "$S/hosts/wyvern" "$S/notes" "$S/template/hosts/example" "$S/docs"
   cp "$W/scripts/public-export.sh" "$W/scripts/public-tree-check.sh" "$S/scripts/"
-  cp "$W/scripts/lib/public-tree-words.nix" "$S/scripts/lib/"
+  cp "$W/scripts/lib/public-tree-words.nix" "$W/scripts/lib/public-tree-words-for.nix" "$S/scripts/lib/"
   cat > "$S/hosts/registry.nix" <<'NIX'
 { wyvern = { role = "personal"; system = "aarch64-darwin"; user = "drakemaster";
              claudeAccount = "drake.claude@example.test"; personalAccount = "drake.home@example.test"; }; }
@@ -52,7 +52,7 @@ NIX
 NIX
   cat > "$S/template/owner.nix" <<'NIX'
 { workAccount = "you@work.example.com"; repoDir = "Github/fleet";
-  repoUrl = "git@github.com:ayush5harma/fleet.git"; }
+  repoUrl = "git@github.com:testowner/fleet.git"; }
 NIX
   printf '# an example host layer\n{ }\n' > "$S/template/hosts/example/default.nix"
   cat > "$S/scripts/bootstrap.sh" <<'SH'
@@ -67,7 +67,7 @@ HINT="README, 'Adding a machine' (https://github.com/someone/private-config#addi
 echo done
 SH
   chmod +x "$S/scripts/bootstrap.sh"
-  printf 'CLONE_URL="git@github.com:someone/private-config.git"\n' > "$S/scripts/fresh-mac-vm.sh"
+  printf 'clone_url() { nix eval --raw --file "$REPO/hosts/owner.nix" repoUrl; }\n' > "$S/scripts/fresh-mac-vm.sh"
   printf 'MIT, (c) the fleet authors\n' > "$S/LICENSE"
   printf 'A public guide.\n' > "$S/docs/guide.md"
   # The same render the real flake does: everything outside the markers is
@@ -138,10 +138,10 @@ TITLE="no flake.lock was rewritten";          yes_ cmp -s "$O/flake.lock" "$S/fl
 boot="$(cat "$O/scripts/bootstrap.sh")"
 says   "the block names the stand-in host"    "$boot" 'KNOWN_HOSTS="example"'
 says   "and its user"                         "$boot" 'EXPECTED_USER="you"'
-says   "and the public address, from the stand-in owner file" "$boot" 'REPO_URL_DEFAULT="git@github.com:ayush5harma/fleet.git"'
-says   "the hint outside the block names the public repository" "$boot" "https://github.com/ayush5harma/fleet#adding-a-machine"
+says   "and the public address, from the stand-in owner file" "$boot" 'REPO_URL_DEFAULT="git@github.com:testowner/fleet.git"'
+says   "the hint outside the block names the public repository" "$boot" "https://github.com/testowner/fleet#adding-a-machine"
 says   "the rest of the script is kept"       "$boot" 'echo done'
-says   "fresh-mac-vm clones the public repository" "$(cat "$O/scripts/fresh-mac-vm.sh")" "ayush5harma/fleet.git"
+says   "fresh-mac-vm is left as it was: it reads repoUrl when it runs" "$(cat "$O/scripts/fresh-mac-vm.sh")" 'hosts/owner.nix'
 saysnt "nothing names the private repository" "$(grep -r -F 'someone/private-config' "$O")" "private-config"
 saysnt "nothing names the private host"       "$(grep -r -i -F 'wyvern' "$O")" "wyvern"
 
@@ -168,6 +168,30 @@ says   "and commits nothing"                  "$out" "nothing was committed"
 TITLE="leaves the export for inspection";     yes_ test -f "$O/docs/guide.md"
 printf 'reach it at hop.AcmeCorp.example\n' > "$S/docs/guide.md"; recommit; export_
 is     "a manifest word fails too, in any case" "$rc" "1"
+
+echo "================ 3b. something shaped like a credential fails the export"
+# No word names it, so the word check passes; the shape is what is refused.
+# The strings are built from two pieces so this file holds none whole.
+fixture; printf 'token: %s%s\n' 'ghp_' '0123456789abcdefghijklmnopqrstuvwxyzAB' >> "$S/docs/guide.md"; recommit; export_
+is     "a GitHub token fails"                 "$rc" "1"
+says   "names the file and the shape"         "$out" "docs/guide.md holds what looks like a credential (GitHub token)"
+saysnt "never prints the token"               "$out" "0123456789abcdefghijklmnopqrstuvwxyzAB"
+says   "and commits nothing"                  "$out" "nothing was committed"
+fixture; printf '%s%s PRIVATE KEY-----\n' '-----BEGIN' ' OPENSSH' > "$S/docs/key.txt"; g add -A; recommit; export_
+is     "a private key block fails"            "$rc" "1"
+says   "names it"                             "$out" "docs/key.txt holds what looks like a credential (private key block)"
+fixture; printf 'id %s%s here\n' 'AKIA' 'ABCDEFGHIJKLMNOP' >> "$S/docs/guide.md"; recommit; export_
+is     "an AWS access key id fails"           "$rc" "1"
+# The kinds this repository's own secrets take (a cache token is a web token).
+fixture; printf 'cache: %s%s.%s%s.%s\n' 'ey' 'JhbGciOiJIUzI1NiJ9' 'ey' 'JzdWIiOiJ4eHh4In0' 'c2lnbmF0dXJlLWhlcmU' >> "$S/docs/guide.md"; recommit; export_
+is     "a web token fails"                    "$rc" "1"
+says   "names its shape"                      "$out" "(JSON web token)"
+fixture; printf 'key %s%s\n' 'tskey-' 'auth-kABCDEF1CNTRL' >> "$S/docs/guide.md"; recommit; export_
+is     "a mesh key fails"                     "$rc" "1"
+fixture; printf 'k %s%s\n' 'glpat-' 'ABCDEFGHIJKLMNOPQRST' >> "$S/docs/guide.md"; recommit; export_
+is     "a GitLab token fails"                 "$rc" "1"
+fixture; printf 'the word AKIA alone, and ghp_short, are not credentials\n' >> "$S/docs/guide.md"; recommit; export_
+is     "a prefix alone passes"                "$rc" "0"
 
 echo "================ 4. --rev exports an earlier commit"
 fixture; good="$(g rev-parse HEAD)"; printf 'drakemaster\n' >> "$S/docs/guide.md"; recommit
@@ -207,17 +231,17 @@ echo "================ 6. the repository's address"
 fixture; printf 'See someone/private-config for the source.\n' >> "$S/docs/guide.md"; recommit; export_
 is     "a public file still naming the private repository fails" "$rc" "1"
 says   "naming the file"                      "$out" "docs/guide.md"
-fixture; printf 'CLONE_URL="$1"\n' > "$S/scripts/fresh-mac-vm.sh"; recommit; export_
+fixture; perl -pi -e 's#someone/private-config#other/thing#g' "$S/scripts/bootstrap.sh"; recommit; export_
 is     "a declared file that no longer names it is a stale entry" "$rc" "2"
-says   "naming it"                            "$out" "scripts/fresh-mac-vm.sh"
+says   "naming it"                            "$out" "scripts/bootstrap.sh"
 fixture; printf '{ workAccount = "you@work.example.com"; repoDir = "x"; repoUrl = "https://github.com/someone/private-config"; }\n' > "$S/template/owner.nix"
 recommit; export_
 is     "a stand-in owner file with the private address fails, whatever the URL's form" "$rc" "1"
 says   "and says so"                          "$out" "names the private repository's address"
-fixture; printf '{ workAccount = "you@work.example.com"; repoDir = "x"; repoUrl = "https://github.com/ayush5harma/fleet.git/"; }\n' > "$S/template/owner.nix"
+fixture; printf '{ workAccount = "you@work.example.com"; repoDir = "x"; repoUrl = "https://github.com/testowner/fleet.git/"; }\n' > "$S/template/owner.nix"
 recommit; export_
 is     "an https address works as well as ssh" "$rc" "0"
-says   "fresh-mac-vm names it"                "$(cat "$O/scripts/fresh-mac-vm.sh")" 'git@github.com:ayush5harma/fleet.git'
+says   "bootstrap's hint names it"            "$(cat "$O/scripts/bootstrap.sh")" 'github.com/testowner/fleet#adding-a-machine'
 
 echo "================ 7. a stale block in the export fails its check"
 # A stand-in registry whose block the export did not render: the flake's
@@ -248,11 +272,11 @@ rm -rf "$O"
 out="$(GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_AUTHOR_EMAIL=env@acmecorp.test bash "$S/scripts/public-export.sh" --commit "$O" 2>&1)"; rc=$?
 is     "passes"                               "$rc" "0"
 G() { git -C "$O" "$@"; }
-NOREPLY="ayush5harma@users.noreply.github.com"
+NOREPLY="testowner@users.noreply.github.com"
 is     "one commit"                           "$(G rev-list --count HEAD 2>&1)" "1"
 is     "on main"                              "$(G symbolic-ref --short HEAD 2>&1)" "main"
-is     "authored by the noreply address"      "$(G log -1 --format='%an <%ae>')" "ayush5harma <$NOREPLY>"
-is     "and committed by it"                  "$(G log -1 --format='%cn <%ce>')" "ayush5harma <$NOREPLY>"
+is     "authored by the noreply address of the stand-in owner file's repoUrl owner" "$(G log -1 --format='%an <%ae>')" "testowner <$NOREPLY>"
+is     "and committed by it"                  "$(G log -1 --format='%cn <%ce>')" "testowner <$NOREPLY>"
 is     "the subject"                          "$(G log -1 --format=%s)" "fleet: initial public release"
 says   "the trailer"                          "$(G log -1 --format=%B)" "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 is     "no remote"                            "$(G remote)" ""
@@ -260,6 +284,12 @@ is     "a clean tree: every file committed"   "$(G status --porcelain)" ""
 is     "dated in UTC, not the caller's zone" "$(G log -1 --format=%ad --date=format:%z)" "+0000"
 is     "unsigned"                             "$(G log -1 --format=%G?)" "N"
 TITLE="no hook ran";                          yes_ test ! -e "$T/hooked"
+# The handle is not written in the script (2026-12-13): PUBLIC_COMMIT_NAME wins
+# over the repoUrl's owner part.
+rm -rf "$O"
+out="$(PUBLIC_COMMIT_NAME=otherhandle GIT_CONFIG_GLOBAL="$T/gitconfig" bash "$S/scripts/public-export.sh" --commit "$O" 2>&1)"; rc=$?
+is     "PUBLIC_COMMIT_NAME: passes"           "$rc" "0"
+is     "PUBLIC_COMMIT_NAME: it is the author" "$(G log -1 --format='%an <%ae>')" "otherhandle <otherhandle@users.noreply.github.com>"
 is     "the repository's own config names no one" "$(grep -c -i -E 'private|acmecorp' "$O/.git/config")" "0"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"

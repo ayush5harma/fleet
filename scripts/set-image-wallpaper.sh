@@ -67,7 +67,12 @@ if [ ! -f "$IMG" ]; then
   exit 0
 fi
 
-if /usr/bin/osascript -e "tell application \"System Events\" to set picture of every desktop to POSIX file \"$IMG\"" >/dev/null 2>&1; then
+# The path travels as an argument (2026-12-13): pasted into the AppleScript
+# source, a quote or a backslash in it ended the string and ran as script.
+# SC_OSASCRIPT is the seam test/arg-parsing/applescript-args.sh uses.
+if "${SC_OSASCRIPT:-/usr/bin/osascript}" -e 'on run argv' \
+     -e 'tell application "System Events" to set picture of every desktop to POSIX file (item 1 of argv)' \
+     -e 'end run' "$IMG" >/dev/null 2>&1; then
   echo "  Wallpaper set to $IMG"
 else
   echo "  WARNING: could not set wallpaper (System Events Automation not granted"

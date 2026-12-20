@@ -5,10 +5,20 @@ Two routes. **A** keeps fleet as a flake input and holds only your own files;
 administrator account, and a network connection. Read the
 [README](../README.md) first for what each route gives you.
 
-Nothing below erases or repartitions anything. A switch replaces the files
-nix-darwin and Home Manager manage (`/etc/zshrc`, your shell dotfiles, launchd
-agents) and installs the apps the manifests declare, so try it on a Mac you
-can afford to reconfigure.
+Nothing below erases a disk. The Determinate installer the bootstrapper runs
+does add an APFS volume named "Nix Store" and edit `/etc/synthetic.conf` and
+`/etc/fstab` (the README's [Before you run
+it](../README.md#before-you-run-it) says what the one-command route does to
+the Mac, row by row). A toggle you skip adds nothing of its own, but a switch
+also does what [every Mac gets, whatever you
+choose](../README.md#what-every-mac-gets-whatever-you-choose): it replaces
+`/etc/zshrc`, `~/.zshrc`, `~/.gitconfig`, `~/.ssh/config` and
+`~/.config/nix/nix.conf`, renames the Mac to its registry key, sets the time
+zone, installs a core set of packages and, unless you turn `nixGc` off, runs
+two root launchd daemons for Nix store housekeeping. If you turn on `sc.features.appInstallers` (off unless you
+choose it, see "App installers" below) it also installs the apps the
+manifests declare. Try it on a Mac you can afford to reconfigure. To take it
+off again, see the README's [Undoing it](../README.md#undoing-it).
 
 ## The short way: one command, and choose what you get
 
@@ -19,6 +29,14 @@ you will use (an administrator):
 curl -fsSLo bootstrap.sh https://raw.githubusercontent.com/ayush5harma/fleet/main/scripts/bootstrap.sh
 bash bootstrap.sh --init
 ```
+
+That address follows the `main` branch, and the script asks for your password
+along the way, so read it before the second line. To run exactly what you
+read on another day, put a commit id in place of `main` in the address and
+name the same commit as the fleet flake
+(`BOOTSTRAP_FLEET=github:ayush5harma/fleet/<commit> bash bootstrap.sh
+--init`), so the script and the configuration your flake takes are that one
+revision. There are no tagged releases yet.
 
 In order, each step skipped when it is already done (re-run the same command
 after any interruption):
@@ -42,7 +60,13 @@ after any interruption):
    `hosts/<hostname>/default.nix` between `# BEGIN fleet-init choices` and
    `# END fleet-init choices`, every feature written as `true` or `false`.
    The flake is a git repository and is locked as you, before anything runs
-   as root.
+   as root. It also prints a "Review before the first switch" list of the
+   values it filled in for you and where each came from: your git address
+   (copied into the two Google account fields unless it is a GitHub no-reply
+   address, in which case they hold the placeholder `you@example.com`), a
+   `labelPrefix` it invented from your user name (it names every launchd job
+   and is meant to be kept for good), and the placeholder `repoUrl` in
+   `owner.nix`. Check them before the switch; none is verified.
 6. The first switch:
    `sudo nix run ~/Github/my-macs#darwin-rebuild -- switch --flake ~/Github/my-macs#<hostname>`,
    the `darwin-rebuild` of the fleet your lock pins. It prints its wall time.
@@ -66,8 +90,11 @@ before anything is switched.
 Afterwards `fleet-init` is on your `PATH`. Run it in `~/Github/my-macs` to
 choose again (it edits only the marked block, starting from what the block
 says, so hand edits there are kept), then switch with the line in step 6.
-`fleet-init --help` lists its flags (`--preset`, `--enable`, `--disable`,
-`--skip-apps`, `--yes`, `--host`, `--dir`).
+`fleet-init --help` lists its flags: `--dir`, `--host`, `--preset`,
+`--enable`, `--disable`, `--skip-apps`, `--yes`, `--catalogue FILE` (a saved
+copy of the catalogue instead of asking the flake), `--fleet FLAKEREF` (the
+`fleet` input a new flake points at), `--email`, `--name` (your git identity)
+and `--account` (the Google account whose Drive holds this Mac's data).
 
 The longer routes below do the same by hand, and route B's bootstrapper is
 the full path for a fleet of your own Macs with iCloud-carried secrets.
@@ -80,11 +107,14 @@ the full path for a fleet of your own Macs with iCloud-carried secrets.
 2. **Name the Mac.** The registry key is the Mac's hostname
    (`scutil --get LocalHostName`). You can pick a new name instead; the first
    switch renames the Mac to its registry key.
-3. **iCloud Drive (recommended).** Sign in to iCloud in System Settings, turn
-   iCloud Drive on, and turn **Desktop & Documents Folders** off: the flake
-   links `~/Documents` and `~/Desktop` into a filing tree of its own, and it
-   refuses to convert them while iCloud owns them. The age key for
-   [secrets](secrets.md) also lives in iCloud Drive.
+3. **iCloud Drive (optional).** Sign in to iCloud in System Settings and turn
+   iCloud Drive on if you will use [secrets](secrets.md): the age key lives
+   there unless you keep it elsewhere (`SC_AGE_KEY`). Leave **Desktop &
+   Documents Folders** as you have it. Only a host that turns on the Finder
+   filing tree (`finderTree.enable` in its own `default.nix`; no preset and
+   no starter does) needs that setting off: the tree links `~/Documents` and
+   `~/Desktop` into a cloud folder and refuses to convert them while iCloud
+   owns them.
 4. **Full Disk Access for your terminal.** System Settings > Privacy &
    Security > Full Disk Access, turn your terminal app on. The first switch
    writes defaults that macOS protects. macOS quits the terminal when you
@@ -100,12 +130,20 @@ the full path for a fleet of your own Macs with iCloud-carried secrets.
    ```
 
 6. **Determinate Nix.** Follow
-   [Determinate Systems' installer](https://docs.determinate.systems/), whose
-   documented command is:
+   [Determinate Systems' installer](https://docs.determinate.systems/). Their
+   documented command pipes the installer script into a shell; the same
+   script, saved first so you can read what you run:
 
    ```sh
-   curl -fsSL https://install.determinate.systems/nix | sh -s -- install
+   curl -fsSLo nix-installer.sh https://install.determinate.systems/nix
+   less nix-installer.sh
+   sh nix-installer.sh install
    ```
+
+   The bootstrapper of the short way does not do this either: it downloads
+   one version-tagged installer binary and runs it only when its SHA-256
+   matches the one written in the script (`NIX_INSTALLER_VERSION` and
+   `NIX_INSTALLER_SHA256` near its top).
 
    Open a new terminal afterwards so `nix` is on your `PATH`.
 
@@ -181,8 +219,8 @@ are for route B.
    ```
 
 4. Review what the shipped choices would install: `hosts/roles/<role>.nix`
-   (which toggles your role turns on), `app-sources.json` (vendor apps on
-   every Mac), `repos.json` (repositories `clone-repos` checks out) and
+   (which toggles your role turns on), `app-sources.json` (the vendor apps a
+   Mac with `appInstallers` on takes), `repos.json` (repositories `clone-repos` checks out) and
    `mcp-registry.json` (MCP servers). Trim what you do not want.
 5. Check the configuration without building it:
 
@@ -281,6 +319,10 @@ boot.
   preflight and a secrets file that the key present on this Mac cannot
   decrypt ([secrets](secrets.md) has the override).
 - `pending` names the steps the last switch could not run.
+- To take fleet off a Mac again, or to turn one piece off, follow the
+  README's [Undoing it](../README.md#undoing-it): it lists what a switch
+  puts on the Mac. There is no uninstaller, and the list is read from the
+  code, not tested.
 
 ## Permissions macOS asks for (the consent table)
 
@@ -309,7 +351,11 @@ Calendars, Contacts, Bluetooth, Notifications, the Safari extension) stay
 
 The flake installs vendor apps from `app-sources.json` (downloads from
 upstream, the Mac App Store through `mas`, Xcode). That needs an App Store
-sign-in and takes time. `sc.features.appInstallers` (on by default) turns
-the whole pipeline off for a host: set it to `false` in the host's
-`default.nix` for a first switch, a headless Mac or CI. The repository's own
-`starter-e2e` workflow does exactly that on a fresh GitHub macOS runner.
+sign-in and takes time. `sc.features.appInstallers` is off unless you choose
+it: the `everything` preset, a role module that turns it on (both roles
+shipped in `hosts/roles/`, personal and work, do) or
+`sc.features.appInstallers = true;` in the host's `default.nix` turns the
+whole pipeline on. A first switch, a headless Mac or CI leaves it off, which
+is also what the `minimal` and `recommended` presets give you. The
+repository's own `starter-e2e` workflow keeps it off on a fresh GitHub macOS
+runner, even under the `everything` preset.

@@ -64,6 +64,9 @@
 # closure is built as the user, so root never evaluates the flake and never
 # opens a git checkout it does not own (libgit2 refuses one: "repository path
 # ... is not owned by current user", the first dialog run, 2026-09-07).
+# The one root step outside the block is a first switch's fleet-cache fetch
+# (below): root realises a derivation the user already evaluated, from /, and
+# still opens no checkout.
 
 # Variables below are read by scripts/lib/switch-ui.sh (the summary, the step
 # bookkeeping), which a lint run that does not follow `source` cannot see.
@@ -76,7 +79,23 @@ set -uo pipefail
 # production, where it is the live /etc copy.
 # shellcheck disable=SC1090
 [ -r "${SC_PATHS_ENV:-/etc/system-config/paths.env}" ] && . "${SC_PATHS_ENV:-/etc/system-config/paths.env}"
-REPO="${SC_SYSTEM_REPO:-$HOME/Github/system-config}"
+REPO="${SC_SYSTEM_REPO:-}"
+# Before a first switch there is no paths.env. The checkout is then the one
+# this script was run from (the first-run script runs <clone>/scripts/nix-switch.sh),
+# never a guess at somebody's clone path; the store copy behind ~/.local/bin
+# is no checkout.
+if [ -z "$REPO" ]; then
+  _self="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/.." 2>/dev/null && pwd -P)" || _self=""
+  case "$_self" in
+    ""|/nix/store/*) ;;
+    *) [ -f "$_self/flake.nix" ] && REPO="$_self" ;;
+  esac
+  unset _self
+fi
+if [ -z "$REPO" ]; then
+  echo "nix-switch: no checkout is declared (SC_SYSTEM_REPO in paths.env) and this script is not inside one; run it as <your clone>/scripts/nix-switch.sh" >&2
+  exit 1
+fi
 # Inside a checkout (a task worktree, say), that checkout is the target --
 # but only a worktree of the DECLARED clone (security review r3, M2,
 # 2026-12-05). Until then any directory that looked like this repository
@@ -172,8 +191,16 @@ done
 unset _lib
 # shellcheck source=lib/nix-gc.sh
 . "$REPO/scripts/lib/nix-gc.sh"
-export NIX_CONFIG="${NIX_CONFIG:+$NIX_CONFIG
+# Only while the daemon does not carry the setting itself (2026-12-12): the
+# primary user is a trusted user only where sc.features.nixTrustedUser is on,
+# and for anyone else the daemon ignores a client's min-free and says so in a
+# warning on every nix call of the switch. With `min-free = 0` in the daemon's
+# own file the override changes nothing, so it is left out.
+# NIX_SWITCH_DAEMON_CONF is the test's seam.
+if ! grep -qx 'min-free = 0' "${NIX_SWITCH_DAEMON_CONF:-/etc/nix/nix.custom.conf}" 2>/dev/null; then
+  export NIX_CONFIG="${NIX_CONFIG:+$NIX_CONFIG
 }min-free = 0"
+fi
 mkdir -p "$(dirname "$LOG")"
 if [ -f "$LOG" ] && [ "$(/usr/bin/stat -f %z "$LOG" 2>/dev/null || echo 0)" -gt 5242880 ]; then mv "$LOG" "$LOG.1"; fi
 
@@ -499,15 +526,16 @@ lock_plan() {
 # ── Root steps as one block ──────────────────────────────────────────────────
 # Written to a file so both auth paths run the same text. Output goes to the
 # log; the caller renders it live. `@@` lines are step markers for the renderer.
-# This staging copy is the USER's and is only ever read by the terminal path;
-# the dialog path has root install it at a root-only path first, for the reason
-# run_root_block's comment records.
+# This staging copy is the USER's, and root never executes it: both paths have
+# root install it at a root-only path and compare that copy with the digest
+# write_root_block took from the text in memory (run_root_block's comment
+# records why).
 ROOT_BLOCK="$(mktemp "${TMPDIR:-/tmp}/nix-switch-root.XXXXXX")"
 # The lock backup and the two scratch files the summary and the lock commit
 # share are created further down, so the cleanup is a function rather than a
 # literal: a trap string referencing a variable that is not set yet would fail
 # under `set -u` on an early exit.
-LOCK_BACKUP="" MOVED_FILE="" DIFF_FILE="" BUILD_OUT=""
+LOCK_BACKUP="" MOVED_FILE="" DIFF_FILE=""
 # LOCK_OK is 0 from the moment this run takes its lock backup until activation
 # has worked. THE ONE RULE for the lock (review L10/M1): a lock that has not
 # produced a working generation does not outlive the run, so cleanup puts the
@@ -546,7 +574,7 @@ cleanup() {
   [ -z "$SUM_DIR" ] || rm -rf "$SUM_DIR"
   # Only our own file: a concurrent switch's would carry its pid.
   case "$(sed -n 's/^pid=//p' "$SWITCH_ANCESTRY_FILE" 2>/dev/null)" in "$$") rm -f "$SWITCH_ANCESTRY_FILE" ;; esac
-  rm -f "$ROOT_BLOCK" ${MOVED_FILE:+"$MOVED_FILE"} ${DIFF_FILE:+"$DIFF_FILE"} ${LOCK_BACKUP:+"$LOCK_BACKUP"} ${BUILD_OUT:+"$BUILD_OUT"}
+  rm -f "$ROOT_BLOCK" ${MOVED_FILE:+"$MOVED_FILE"} ${DIFF_FILE:+"$DIFF_FILE"} ${LOCK_BACKUP:+"$LOCK_BACKUP"}
 }
 trap cleanup EXIT
 # A CTRL-C ENDS THE RUN AT THE STEP IT INTERRUPTED (review round 2, M2). nix
@@ -571,12 +599,20 @@ store_preflight() {
   return 0
 }
 write_root_block() {   # $1 = the system closure built as the user
-  {
+  # The text is built in memory and its SHA-256 taken from there, never by
+  # reading the file back: the file is the user's to write until root has its
+  # own copy, and run_root_block compares that copy with this digest.
+  local text
+  text="$({
     echo 'set -u'
     # The one-shot grant the dialog path installs (see run_root_block) is
     # revoked before anything else runs; a no-op on the terminal path.
     echo 'rm -f /etc/sudoers.d/zz-nix-switch-once'
-    echo 'export HOME=/var/root PATH=/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
+    # /usr/local/bin comes LAST (2026-12-20, security review): on a Mac with an
+    # Intel Homebrew it is writable by the admin group, and ahead of /usr/bin a
+    # file dropped there would be what root runs for any system tool's name.
+    # Last, it still resolves what lives only there (determinate-nixd).
+    echo 'export HOME=/var/root PATH=/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin'
     # Read by install-apps.sh (uninstall_app) through activation's environment.
     [ -z "$SWITCH_ANCESTRY" ] || printf 'export SC_SWITCH_ANCESTRY=%q\n' "$SWITCH_ANCESTRY"
     if [ "$UPDATE" -eq 1 ]; then
@@ -602,7 +638,9 @@ write_root_block() {   # $1 = the system closure built as the user
     echo 'echo "@@ Activate"'
     printf 'nix-env -p /nix/var/nix/profiles/system --set %q && %q/activate\n' "$1" "$1"
     echo 'rc=$?; [ "$rc" -eq 0 ] || exit "$rc"; echo "@@ done"; echo "@@ rc=0"'
-  } >"$ROOT_BLOCK"
+  })"
+  printf '%s\n' "$text" >"$ROOT_BLOCK"
+  ROOT_BLOCK_SHA="$(printf '%s\n' "$text" | /usr/bin/shasum -a 256 | cut -c1-64)"
 }
 
 need_gui() {
@@ -642,7 +680,23 @@ run_root_block() {
   # `set -u`, so the headless path (sudo -n already valid, no dialog) aborted
   # at the sudo line with "sudo_flags[@]: unbound variable" after the closure
   # had built (measured 2026-09-17 and again 2026-09-20 on generation 75).
-  local block="$ROOT_BLOCK" sudo_flags=(-H)
+  #
+  # ROOT NEVER EXECUTES THE USER'S FILE (review of the public tree, high 2,
+  # 2026-12-12). The terminal path used to run `sudo /bin/bash "$ROOT_BLOCK"`
+  # on the mktemp file itself. bash reads a script as it runs it and
+  # activation takes minutes, so any program running as this user could
+  # append to that file and have root execute the addition; the sudo ticket
+  # is bound to this terminal, the file was not. The dialog path copied the
+  # same file, which had sat writable since the build ended. So on both
+  # paths root installs a copy under /var/root (drwxr-x--- root:wheel; the
+  # reasoning is with the dialog below) and that copy must hash to the digest
+  # write_root_block took from the text in memory. A copy that does not is
+  # removed and nothing runs: the switch fails, saying the script changed.
+  local block="/var/root/nix-switch-root.sh" sudo_flags=(-H) got
+  case "${ROOT_BLOCK_SHA:-}" in
+    *[!0-9a-f]*|"") echo "  ${RD}no digest of the root script was recorded — refusing to hand anything to root${R}"; return 1 ;;
+  esac
+  [ ${#ROOT_BLOCK_SHA} -eq 64 ] || { echo "  ${RD}the recorded digest of the root script is malformed — refusing to hand anything to root${R}"; return 1; }
   if need_gui; then
     done_line "authenticating through the macOS administrator dialog (no terminal for a password)"
     # The dialog does NOT run the switch: a process the dialog spawns is its
@@ -686,13 +740,12 @@ run_root_block() {
     # final name with a leading dot (sudo skips such files in sudoers.d),
     # checks it with visudo and only then moves it into place, so a malformed
     # line can never break sudo for the whole Mac.
-    block="/var/root/nix-switch-root.sh"
     local notafter
     notafter="$(date -u -v+15M +%Y%m%d%H%M%S)Z"
     if ! osascript -e 'on run argv' \
-        -e 'do shell script "/bin/rm -f /etc/sudoers.d/zz-nix-switch-once /etc/sudoers.d/.zz-nix-switch-once.new /private/tmp/nix-switch-root.sh && /usr/bin/install -m 0700 -o root -g wheel " & quoted form of item 1 of argv & " " & quoted form of item 2 of argv & " && /bin/echo " & quoted form of item 3 of argv & " > /etc/sudoers.d/.zz-nix-switch-once.new && /bin/chmod 0440 /etc/sudoers.d/.zz-nix-switch-once.new && /usr/sbin/visudo -cqf /etc/sudoers.d/.zz-nix-switch-once.new && /bin/mv -f /etc/sudoers.d/.zz-nix-switch-once.new /etc/sudoers.d/zz-nix-switch-once" with administrator privileges' \
-        -e 'end run' "$ROOT_BLOCK" "$block" "$(id -un) ALL=(root) NOTAFTER=$notafter NOPASSWD: /bin/bash $block" >/dev/null 2>>"$LOG"; then
-      echo "  ${RD}the administrator dialog was cancelled or refused — see $LOG${R}"
+        -e 'do shell script "/bin/rm -f /etc/sudoers.d/zz-nix-switch-once /etc/sudoers.d/.zz-nix-switch-once.new /private/tmp/nix-switch-root.sh && /usr/bin/install -m 0700 -o root -g wheel " & quoted form of item 1 of argv & " " & quoted form of item 2 of argv & " && { [ \"$(/usr/bin/shasum -a 256 " & quoted form of item 2 of argv & " | /usr/bin/cut -c1-64)\" = " & quoted form of item 4 of argv & " ] || { /bin/rm -f " & quoted form of item 2 of argv & "; exit 65; }; } && /bin/echo " & quoted form of item 3 of argv & " > /etc/sudoers.d/.zz-nix-switch-once.new && /bin/chmod 0440 /etc/sudoers.d/.zz-nix-switch-once.new && /usr/sbin/visudo -cqf /etc/sudoers.d/.zz-nix-switch-once.new && /bin/mv -f /etc/sudoers.d/.zz-nix-switch-once.new /etc/sudoers.d/zz-nix-switch-once" with administrator privileges' \
+        -e 'end run' "$ROOT_BLOCK" "$block" "$(id -un) ALL=(root) NOTAFTER=$notafter NOPASSWD: /bin/bash $block" "$ROOT_BLOCK_SHA" >/dev/null 2>>"$LOG"; then
+      echo "  ${RD}the administrator dialog was cancelled or refused, or the root script changed after this run wrote it (nothing was run) — see $LOG${R}"
       return 1
     fi
   else
@@ -700,6 +753,17 @@ run_root_block() {
     # if it lapsed, ask again HERE, before the renderer's live line is drawn
     # over the prompt.
     sudo_auth "the sudo ticket lapsed — authenticate again to activate" || return 1
+    if ! "$SUDO" -n /usr/bin/install -m 0700 -o root -g wheel "$ROOT_BLOCK" "$block" 2>>"$LOG"; then
+      echo "  ${RD}could not install the root script at $block — see $LOG${R}"
+      return 1
+    fi
+    got="$("$SUDO" -n /usr/bin/shasum -a 256 "$block" 2>>"$LOG" | cut -c1-64)"
+    if [ "$got" != "$ROOT_BLOCK_SHA" ]; then
+      "$SUDO" -n /bin/rm -f "$block" 2>>"$LOG"
+      echo "  ${RD}the root script changed after this run wrote it — nothing was run as root.${R}"
+      echo "  ${RD}Something running as you wrote to $ROOT_BLOCK; find out what before switching again.${R}"
+      return 1
+    fi
   fi
   sudo_flags+=(-n)
   R_N="$STEP"
@@ -896,7 +960,13 @@ fi
 # set but got a thunk"), so it could not skip the placeholder key, and it
 # asks a trusted user y/N in a terminal. Only on a Mac with no generation
 # yet, with sudo's ticket alive (sudo_upfront), and never fatal.
-if [ ! -e /run/current-system ] && [ "$DRYRUN" -eq 0 ] && sudo -n true 2>/dev/null; then
+# Root does NOT evaluate the checkout here (the header's promise): the user
+# evaluates the system's derivation, which also instantiates it in the store,
+# and root only realises that store path, from /, so it opens no checkout and
+# cannot leave a root-owned flake.lock behind. A non-zero exit is normal when
+# the cache lacks something (--max-jobs 0 refuses to build it), so the line
+# says what happened rather than "done" either way.
+if [ ! -e /run/current-system ] && [ "$DRYRUN" -eq 0 ] && "$SUDO" -n true 2>/dev/null; then
   t_cache=$SECONDS
   cache_cfg="$(cd "$REPO" && nix eval --raw ".#darwinConfigurations.$HOST.config.sc.cache.active" \
     --apply 'l: builtins.concatStringsSep " " (map (s: s.url) l) + "\n" + builtins.concatStringsSep " " (map (s: s.publicKey) l)' 2>>"$LOG")" || cache_cfg=""
@@ -904,17 +974,38 @@ if [ ! -e /run/current-system ] && [ "$DRYRUN" -eq 0 ] && sudo -n true 2>/dev/nu
   cache_keys="$(printf '%s\n' "$cache_cfg" | sed -n 2p)"
   if [ -n "$cache_urls" ] && [ -n "$cache_keys" ]; then
     out "  fetching from the fleet cache as root first (this Mac's first switch): $cache_urls"
-    (cd "$REPO" && sudo -n "$(command -v nix)" build --no-link --max-jobs 0 --keep-going \
-      --option extra-substituters "$cache_urls" --option extra-trusted-public-keys "$cache_keys" \
-      ".#darwinConfigurations.$HOST.system") >>"$LOG" 2>&1 || true
-    done_line "fleet cache: substitution as root done · $(elapsed "$t_cache")"
+    if ! cache_drv="$(cd "$REPO" && nix eval --raw ".#darwinConfigurations.$HOST.system.drvPath" 2>>"$LOG")"; then
+      out "  fleet cache: could not evaluate the system derivation (see $LOG); the build goes on without the pre-fetch"
+    elif [ ! -x /nix/var/nix/profiles/default/bin/nix ]; then
+      # Root is handed the installer's own nix by its full path, never the one
+      # the user's PATH finds: ~/.nix-profile and ~/.local/bin are on it, and
+      # a file there is the user's to replace.
+      out "  fleet cache: no nix at /nix/var/nix/profiles/default/bin/nix for root to run; the build goes on without the pre-fetch"
+    elif case "$cache_drv" in /nix/store/*[!A-Za-z0-9._+/-]*|*/../*) true ;; /nix/store/?*.drv) false ;; *) true ;; esac; then
+      out "  fleet cache: the evaluation did not print a store derivation; the build goes on without the pre-fetch"
+    elif (cd / && "$SUDO" -n -H /nix/var/nix/profiles/default/bin/nix build --no-link --max-jobs 0 --keep-going \
+        --option extra-substituters "$cache_urls" --option extra-trusted-public-keys "$cache_keys" \
+        "$cache_drv^*") >>"$LOG" 2>&1; then
+      done_line "fleet cache: substitution as root done · $(elapsed "$t_cache")"
+    else
+      out "  fleet cache: the root pre-fetch did not finish (see $LOG); the build goes on and builds what is missing"
+    fi
   fi
 fi
-BUILD_OUT="$(mktemp "${TMPDIR:-/tmp}/nix-switch-out.XXXXXX")"
-(cd "$REPO" && nix_build ".#darwinConfigurations.$HOST.system" --out-link "$RESULT_LINK" --print-out-paths >"$BUILD_OUT") 2>&1 | build_sink
-build_rc=${PIPESTATUS[0]}
-SYSTEM_OUT="$(cat "$BUILD_OUT")"
-rm -f "$BUILD_OUT"; BUILD_OUT=""
+# The closure's path is taken from the build's own stdout, in memory. It used to
+# be written to a file in $TMPDIR and read back (until 2026-12-12): a file there
+# is the user's to rewrite between the build and the read, and root activates
+# whatever path this names, so the root block's digest could not catch a swap.
+# fd 7 is this script's stdout for the sink; fd 8 is the capture.
+exec 7>&1
+SYSTEM_OUT="$( { (cd "$REPO" && nix_build ".#darwinConfigurations.$HOST.system" --out-link "$RESULT_LINK" --print-out-paths) 2>&1 >&8 | build_sink >&7; exit "${PIPESTATUS[0]}"; } 8>&1 )" && build_rc=0 || build_rc=$?
+exec 7>&-
+# One store path and nothing else: anything other than that is not a closure.
+case "$SYSTEM_OUT" in
+  /nix/store/*[!A-Za-z0-9._+/-]*|*/../*|*/..) SYSTEM_OUT="" ;;
+  /nix/store/?*) ;;
+  *) SYSTEM_OUT="" ;;
+esac
 nom_wanted && build_digest "$build_rc"
 # A failed build exits through cleanup, which puts the lock back (LOCK_OK). The
 # Mac is still on its old generation and the checkout is back to what built

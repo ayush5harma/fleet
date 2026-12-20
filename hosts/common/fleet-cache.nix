@@ -41,20 +41,10 @@
   # stand-ins (the published example host). Their words are common ones
   # ("work", "example") that kept terraform's binary out of the published
   # tree's own CI push (2026-12-05; test/cache/words.sh).
-  privateWords = { hosts, owner }: let
-    localPart = a: builtins.head (builtins.split "@" a);
-    domainOf = a: let p = builtins.split "@" a; in if builtins.length p < 3 then "" else builtins.elemAt p 2;
-    reservedDomain = d: builtins.match "(.*\\.)?(example\\.(com|net|org)|[^.]+\\.(example|test|invalid|localhost)|example|test|invalid|localhost)" d != null;
-    standinAddr = a: reservedDomain (domainOf a);
-    standinPrefix = p: builtins.match "(com|net|org)\\.example(\\..*)?|(example|test|invalid)(\\..*)?" p != null;
-    long = builtins.filter (w: builtins.stringLength w >= 4);
-    addrWords = a: if a == "" || standinAddr a then [ ] else [ a (localPart a) ];
-    perHost = name: h:
-      if standinAddr h.claudeAccount && standinAddr h.personalAccount then [ ]
-      else long ([ name h.user ] ++ addrWords h.claudeAccount ++ addrWords h.personalAccount)
-        ++ [ "/Users/${h.user}" ];
-    ownerWords = long (addrWords (owner.workAccount or "")
-      ++ (if standinPrefix (owner.labelPrefix or "") then [ ] else [ (owner.labelPrefix or "") ])
-      ++ (if owner ? git then addrWords (owner.git.email or "") else [ ]));
-  in builtins.concatLists (builtins.attrValues (builtins.mapAttrs perHost hosts)) ++ ownerWords;
+  #
+  # The list itself is scripts/lib/public-tree-words-for.nix, the one
+  # definition the public-tree check reads too (2026-12-13: this file kept a
+  # copy, and the copy drifted). skipStandins is this file's reading of it.
+  privateWords = { hosts, owner }:
+    import ../../scripts/lib/public-tree-words-for.nix { inherit hosts owner; skipStandins = true; };
 }

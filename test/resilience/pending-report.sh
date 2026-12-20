@@ -82,10 +82,14 @@ mklog() {
   printf '2026-09-20 05:43:46 resilience-backup --hive-only: packed the hive into 2026-09-20_053404\n' >> "$LOG"
   printf '2026-09-20 05:44:22 resilience-backup --hive-only: hive unchanged since the last good tar\n' >> "$LOG"
 }
-lines() { RESILIENCE_DIR="$T/$1" HOME="$T/home" bash "$PS" 2>&1 \
+# The legacy-archive item ("old resilience snapshot(s) ... still hold
+# mcp-auth.tgz") reads this Mac's real iCloud folder, not RESILIENCE_DIR: on a
+# Mac that still has one, it is another item and none of this suite's business
+# (it made 12 of these checks fail on the work Mac until 2026-12-12).
+lines() { RESILIENCE_DIR="$T/$1" HOME="$T/home" bash "$PS" 2>&1 | /usr/bin/grep -v 'still hold mcp-auth.tgz' \
             | /usr/bin/grep -c -i 'resilience snapshot\|resilience-backup run\|hive pass' ; }
 rc()    { RESILIENCE_DIR="$T/$1" HOME="$T/home" bash "$PS" >/dev/null 2>&1; echo $?; }
-says()  { RESILIENCE_DIR="$T/$1" HOME="$T/home" bash "$PS" 2>&1 \
+says()  { RESILIENCE_DIR="$T/$1" HOME="$T/home" bash "$PS" 2>&1 | /usr/bin/grep -v 'still hold mcp-auth.tgz' \
             | /usr/bin/grep -i -m1 'resilience snapshot\|resilience-backup run\|hive pass'; }
 
 echo "================ the last weekly verdict is OK ================"

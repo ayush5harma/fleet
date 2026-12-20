@@ -126,6 +126,25 @@
   outputs = inputs @ { self, nixpkgs, ... }: let
     inherit (nixpkgs) lib;
 
+    # What mkFleet takes, and nothing else (2026-12-20). A misspelt optional
+    # argument (`hostDir` for `hostsDir`) used to evaluate fine and build the
+    # host from this flake's own hosts/common/, silently ignoring the caller's
+    # overrides, and a missing `registry` or `owner` surfaced as an attribute
+    # miss deep in the builder.
+    fleetArgNames = [
+      "registry" "owner" "hostsDir" "rolesDir" "reposFile" "appSources"
+      "rev" "shortRev" "ownCheckout" "registryName" "ownerName"
+    ];
+    checkFleetArgs = fleetArgs: result: let
+      unknown = lib.subtractLists fleetArgNames (lib.attrNames fleetArgs);
+      missing = lib.filter (a: !(fleetArgs ? ${a})) [ "registry" "owner" ];
+    in
+      if unknown != [ ] then
+        throw "lib.mkFleet: unknown argument(s) ${lib.concatStringsSep ", " unknown}; it takes ${lib.concatStringsSep ", " fleetArgNames}"
+      else if missing != [ ] then
+        throw "lib.mkFleet: missing argument(s) ${lib.concatStringsSep ", " missing}: `registry` is the value of your registry file and `owner` the value of your owner file"
+      else result;
+
     # ─── The fleet builder (lib.mkFleet) ───────────────────────────────────────
     # Everything that follows from a registry and an owner file, as ONE
     # function, so another flake can build its own Macs from these modules
@@ -136,6 +155,12 @@
     #   owner     the owner file's value (hosts/owner.nix's schema)
     #   hostsDir  where hosts/<name>/{default,home}.nix are looked up; a
     #             host without its own file gets hosts/common/'s
+    #   reposFile  the repository manifest the modules read (sc.nix: the
+    #             GitHub owners per side), a path to a JSON file shaped like
+    #             this flake's repos.json; this flake's own by default
+    #   registryName, ownerName  the file names an error message uses for the
+    #             registry and the owner file (this flake's own by default,
+    #             hosts/registry.nix and hosts/owner.nix; a starter says its own)
     #   rev, shortRev  what a generation records as its revision: the
     #             caller's own (self.rev ...), this flake's by default
     # The scripts, the shared modules, the roles and the published
@@ -148,9 +173,12 @@
     #             app, change a field, null removes one); with it, or with a
     #             hostsDir of the caller's own, each hosts/<name>/
     #             app-sources.json there is read as that host's manifest
-    mkFleet = fleetArgs: let
+    mkFleet = fleetArgs: checkFleetArgs fleetArgs (let
       hostsDir = fleetArgs.hostsDir or ./hosts;
       rolesDir = fleetArgs.rolesDir or ./hosts/roles;
+      reposFile = fleetArgs.reposFile or ./repos.json;
+      registryName = fleetArgs.registryName or "hosts/registry.nix";
+      ownerName = fleetArgs.ownerName or "hosts/owner.nix";
       rev = fleetArgs.rev or self.rev or self.dirtyRev or "dirty";
       shortRev = fleetArgs.shortRev or self.shortRev or "dirty";
 
@@ -171,17 +199,22 @@
       # work account, the time zone, where the clone lives, the git identity.
       # Modules receive it as the `owner` argument. Checked here for the same
       # reason the registry is: one named error at eval, not an attribute miss.
-      ownerFields = [ "labelPrefix" "workAccount" "timeZone" "repoDir" "repoUrl" "git" ];
+      ownerFields = [ "labelPrefix" "timeZone" "repoDir" "repoUrl" "git" ];
+      # May be left out (or null, like workAccount): with no sshKey nothing here names an SSH key, and with
+      # no workAccount (left out, null or "": 2026-12-13) there is no employer
+      # Drive: modules see "" and every path built from it is "".
+      ownerOptional = [ "sshKey" "workAccount" ];
       validateOwner = o: let
         matches = re: v: builtins.isString v && builtins.match re v != null;
         problems =
           map (f: "missing `${f}`") (lib.filter (f: !(o ? ${f})) ownerFields)
-          ++ map (f: "unknown field `${f}`") (lib.filter (f: !(lib.elem f ownerFields)) (lib.attrNames o))
+          ++ map (f: "unknown field `${f}`") (lib.filter (f: !(lib.elem f (ownerFields ++ ownerOptional))) (lib.attrNames o))
           # A launchd label and a shell word in paths.env.
           ++ lib.optional (o ? labelPrefix && !(matches "[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+" o.labelPrefix))
             "labelPrefix must be a reverse-DNS name (\"org.example\")"
-          ++ lib.optional (o ? workAccount && !(matches "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+" o.workAccount))
-            "workAccount must be an email address"
+          ++ lib.optional (o ? workAccount && o.workAccount != null && o.workAccount != ""
+                           && !(matches "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+" o.workAccount))
+            "workAccount must be an email address (or left out)"
           ++ lib.optional (o ? timeZone && !(matches "[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*" o.timeZone))
             "timeZone must be a tz identifier"
           # Joined to the home directory, and a shell word in paths.env.
@@ -198,23 +231,39 @@
           ++ lib.optional (o ? git && !(builtins.isAttrs o.git
                                         && lib.attrNames o.git == [ "email" "name" ]
                                         && lib.all (v: builtins.isString v && v != "") (lib.attrValues o.git)))
-            "git needs `name` and `email`, both non-empty, and nothing else";
+            "git needs `name` and `email`, both non-empty, and nothing else"
+          # Written into ~/.ssh/config and the git config as a path under the
+          # home directory; its public half is the same path with ".pub".
+          ++ lib.optional (o ? sshKey && o.sshKey != null && !(matches "~/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*" o.sshKey
+                                            && !(lib.any (c: c == "." || c == "..") (lib.splitString "/" o.sshKey))
+                                            && !(lib.hasSuffix ".pub" o.sshKey)))
+            "sshKey must be a private key's path under the home directory, written with a leading \"~/\" (\"~/.ssh/id_ed25519\")";
       in
         if problems == [ ] then o
-        else throw "hosts/owner.nix: ${lib.concatStringsSep "; " problems}";
-      owner = validateOwner fleetArgs.owner;
+        else throw "${ownerName}: ${lib.concatStringsSep "; " problems}";
+      # Normalised once: no work account reads as "" everywhere below.
+      owner = let
+        o = validateOwner fleetArgs.owner;
+        # A null sshKey is no key, as a null workAccount is no account.
+        withKey = if o ? sshKey && o.sshKey == null then removeAttrs o [ "sshKey" ] else o;
+      in
+        withKey // { workAccount = if (o.workAccount or null) == null then "" else o.workAccount; };
       inherit (owner) workAccount;
 
       # ─── Hosts (single source of truth: hosts/registry.nix) ─────────────────────
       # Every per-host fact lives in the registry; this only checks each entry,
       # so a typo is one named error at eval rather than an attribute miss deep
       # in a module.
-      hostFields = [ "role" "system" "user" "claudeAccount" "personalAccount" ];
+      hostFields = [ "role" "system" "user" "claudeAccount" ];
+      # No personalAccount (left out, null or "": 2026-12-13) is a Mac that
+      # acts for no personal account; it reads as "" everywhere below.
+      hostOptional = [ "personalAccount" ];
       # The name, user and accounts are also written into the published
       # bootstrap.sh as shell words, so each must be a plain one.
       validateHost = name: host: let
         missing = lib.filter (f: !(host ? ${f})) hostFields;
-        unknown = lib.filter (f: !(lib.elem f hostFields)) (lib.attrNames host);
+        unknown = lib.filter (f: !(lib.elem f (hostFields ++ hostOptional))) (lib.attrNames host);
+        personal = host.personalAccount or null;
         matches = re: v: builtins.isString v && builtins.match re v != null;
         isEmail = matches "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+";
         problems =
@@ -222,23 +271,32 @@
           ++ map (f: "unknown field `${f}`") unknown
           ++ lib.optional (!(matches "[A-Za-z0-9-]+" name))
             "the name must be a hostname (letters, digits, hyphens)"
+          # A host's check is named after it and the flake's own checks are
+          # merged over it with //, so a host called by one of these names
+          # lost its check without a word (review of 2026-12-20).
+          ++ lib.optional (lib.elem name [ "lint" "public-tree" "local-bin-libs" "bootstrap-block" "mcp-registry" ])
+            "the name is one of this flake's own checks (lint, public-tree, local-bin-libs, bootstrap-block, mcp-registry): choose another"
           ++ lib.optional (host ? role && !(builtins.isString host.role && matches "[a-z][a-z0-9-]*" host.role))
             "role must be a label (lowercase letters, digits and hyphens, starting with a letter), not \"${toString host.role}\""
           # Words that already have a meaning where a role is read: repos.json's
           # shared scope, and what git-WIP answers for a repository with no side.
           ++ lib.optional (host ? role && lib.elem host.role [ "common" "none" "unknown" "failed" "other" "both" "unreadable" ])
             "role \"${toString host.role}\" already means something (repos.json's shared scope, or a git-WIP answer): choose another label"
+          # Only Apple silicon: nixpkgs has dropped x86_64-darwin, so any other
+          # value used to fail deep in nixpkgs with no pointer to the registry.
+          ++ lib.optional (host ? system && host.system != "aarch64-darwin")
+            "system must be \"aarch64-darwin\" (Apple silicon is the only system this flake builds), not \"${toString host.system}\""
           ++ lib.optional (host ? user && !(matches "[a-z_][a-z0-9_.-]*" host.user))
             "user must be a macOS short name"
           ++ lib.optional (host ? claudeAccount && !(isEmail host.claudeAccount))
             "claudeAccount must be an email address"
-          ++ lib.optional (host ? personalAccount && !(isEmail host.personalAccount))
-            "personalAccount must be an email address"
-          ++ lib.optional (host ? personalAccount && host.personalAccount == workAccount)
+          ++ lib.optional (personal != null && personal != "" && !(isEmail personal))
+            "personalAccount must be an email address (or left out)"
+          ++ lib.optional (personal != null && personal != "" && personal == workAccount)
             "personalAccount is the work account (${workAccount})";
       in
-        if problems == [ ] then host // { inherit name; }
-        else throw "hosts/registry.nix, host ${name}: ${lib.concatStringsSep "; " problems}";
+        if problems == [ ] then host // { inherit name; personalAccount = if personal == null then "" else personal; }
+        else throw "${registryName}, host ${name}: ${lib.concatStringsSep "; " problems}";
 
       hostRegistry = lib.mapAttrs validateHost fleetArgs.registry;
       hosts = lib.attrNames hostRegistry;
@@ -251,8 +309,11 @@
       # derivation instead: the script with the lines between its
       # `# BEGIN host registry` / `# END host registry` markers rewritten from the
       # registry. Everything outside the markers is the script byte for byte.
+      # step_user checks the short name before pick_host knows the host, so
+      # one user for every host is a precondition of the script, not a choice.
+      bootstrapUsers = lib.unique (lib.mapAttrsToList (_: h: h.user) hostRegistry);
       bootstrapHostLines = let
-        users = lib.unique (lib.mapAttrsToList (_: h: h.user) hostRegistry);
+        users = bootstrapUsers;
         # host_has()'s answer before paths.env exists: the hand-over steps a
         # host has beyond every Mac's, read from what its configuration
         # declares and never from its role's name. `mdm`: it enrols in device
@@ -281,12 +342,13 @@
         # pair paths.env names (SC_MY_DRIVE, SC_WORK_MY_DRIVE) and drive_ok
         # checks after the first switch (owner's decision 2026-10-07).
         driveAccounts = lib.mapAttrsToList (name: h:
-          "${name}=${lib.concatStringsSep "," (lib.unique [ h.claudeAccount workAccount ])}") hostRegistry;
+          "${name}=${lib.concatStringsSep "," (lib.unique (lib.filter (a: a != "") [ h.claudeAccount workAccount ]))}") hostRegistry;
       in
-        # step_user checks the short name before pick_host knows the host, so
-        # one user for every host is a precondition of the script, not a choice.
+        # Only reached when the published copy is wanted: sc.features.bootstrapCopy
+        # forces it from activation (and `nix build .#bootstrap` does), so a
+        # registry with several users builds every host once the toggle is off.
         if lib.length users != 1 then
-          throw "hosts/registry.nix: bootstrap.sh checks ONE short name before it knows the host, but the hosts declare ${lib.concatStringsSep ", " users}; move step_user after pick_host first"
+          throw "${registryName}: the published bootstrap.sh checks ONE short name before it knows the host, but the hosts declare ${lib.concatStringsSep ", " users}. Set sc.features.bootstrapCopy = false on every host (the copy is only for a fresh Mac's day one), or give every host the same user; rendering a user per host needs scripts/bootstrap.sh's step_user moved after pick_host first"
         else [
           ''KNOWN_HOSTS="${lib.concatStringsSep " " hosts}"''
           ''HOST_DRIVE_ACCOUNTS="${lib.concatStringsSep " " driveAccounts}"''
@@ -404,7 +466,13 @@
       # One placement must not be "simplified": ageKey is always iCloud, because
       # the ciphertext lives beside flake.nix, so key and ciphertext sit behind
       # two different accounts — that separation IS the second security boundary.
-      mkPaths = host: let userHome = "/Users/${host.user}"; in rec {
+      mkPaths = host: let
+        userHome = "/Users/${host.user}";
+        # A path under an account that is not declared is "" (2026-12-13:
+        # workAccount and personalAccount are optional), never a mount named
+        # for nobody.
+        ifAccount = account: path: if account == "" then "" else path;
+      in rec {
         inherit workAccount;
         icloud  = "${userHome}/Library/Mobile Documents/com~apple~CloudDocs";
 
@@ -416,15 +484,15 @@
 
         # The work account, on whichever host we are. Same material, same
         # place, so a work path never follows a machine's personal identity.
-        workDrive   = "${userHome}/Library/CloudStorage/GoogleDrive-${workAccount}";
-        workMyDrive = "${workDrive}/My Drive";
+        workDrive   = ifAccount workAccount "${userHome}/Library/CloudStorage/GoogleDrive-${workAccount}";
+        workMyDrive = ifAccount workAccount "${workDrive}/My Drive";
         # And the personal account by name, on whichever host, declared in the
         # registry. Needed where a host acts for the OTHER account
         # (drive-viewer-deploy stores both accounts' viewer URLs from the personal Mac).
         # Only a host whose claudeAccount it is mounts it: on the work
         # Mac these paths name a Drive that is never there.
         inherit (host) personalAccount;
-        personalMyDrive = "${userHome}/Library/CloudStorage/GoogleDrive-${personalAccount}/My Drive";
+        personalMyDrive = ifAccount personalAccount "${userHome}/Library/CloudStorage/GoogleDrive-${personalAccount}/My Drive";
 
         # ONE FOLDER SCHEME, ONE SET OF NAMES, RENUMBERED PER ROOT (the owner's
         # decision, 2026-09-19). Every root carries the same folder NAMES,
@@ -488,9 +556,9 @@
         # this host's (scripts/drive-viewer-deploy.sh renders the viewer's
         # ROOT_PATH per account; scripts/cloud-layout-migrate.sh classifies the
         # retired iCloud twin against both).
-        workArtifacts =
+        workArtifacts = ifAccount workAccount
           "${workMyDrive}/${(claudeFolders workAccount).area}/${(claudeFolders workAccount).artifacts}";
-        personalArtifacts =
+        personalArtifacts = ifAccount personalAccount
           "${personalMyDrive}/${(claudeFolders personalAccount).area}/${(claudeFolders personalAccount).artifacts}";
         # A plain LOCAL clone, same path on every host, with the private GitHub
         # repo as the canonical remote (2026-08-22). Cloud sync mangled a git
@@ -589,9 +657,9 @@
 
         # The WORK account's work area is always [01]: it is that Drive's primary
         # area and its system numbers from there.
-        workTree  = "${workMyDrive}/[01] Work";
-        captures  = "${workTree}/[02] Screenshots & Recordings";
-        sharedDrives = "${workDrive}/Shared drives";
+        workTree  = ifAccount workAccount "${workMyDrive}/[01] Work";
+        captures  = ifAccount workAccount "${workTree}/[02] Screenshots & Recordings";
+        sharedDrives = ifAccount workAccount "${workDrive}/Shared drives";
       };
 
       # ─── Host builder ───────────────────────────────────────────────────────────
@@ -611,13 +679,18 @@
       };
 
       mkSpecialArgs = host: {
-        inherit inputs hosts hostRegistry owner safariUserAgent sideProjects;
+        inherit inputs hosts hostRegistry owner safariUserAgent sideProjects reposFile;
         hostname    = host.name;
         username    = host.user;
         userHome    = "/Users/${host.user}";
         pkgsAndroid = pkgsAndroidFor.${host.system};
         bootstrapScript = bootstrapFor host.system;
         repoSource = manifestDirFor host.system;
+        # True only for this flake's own call below: paths.systemRepo is then a
+        # checkout of THIS repository, so a file of it can be linked there for
+        # live edits (claude.nix, the theme). A flake built on this one keeps
+        # its own repository at that path and gets a store copy instead.
+        ownCheckout = fleetArgs.ownCheckout or false;
         scriptsDir = "${self}/scripts";
         paths = mkPaths host;
       };
@@ -701,17 +774,45 @@
       };
 
       darwinConfigurations = lib.mapAttrs (name: host: mcpRegistryUsable (mkHost name host)) hostRegistry;
+
+      # ─── The first switch's darwin-rebuild (apps.darwin-rebuild) ────────────────
+      # darwin-rebuild, with a --option for every binary cache one of THIS
+      # fleet's hosts declares (sc.cache.substituters; the first switch of a
+      # fresh Mac runs as root, the one client its daemon trusts to add a
+      # substituter, and before it no nix.conf names a cache). A host that
+      # declares none adds none: since 2026-12-13 nothing trusts the flake
+      # author's cache unless a host opted in. `FLEET_NO_CACHE=1` runs it
+      # without even those (`sudo FLEET_NO_CACHE=1 nix run ...`). Nothing is
+      # added while a key is the placeholder: Nix refuses every substitution
+      # with a malformed trusted key, and `active` has dropped such entries.
+      declaredCaches = lib.unique (lib.concatMap
+        (name: darwinConfigurations.${name}.config.sc.cache.active) hosts);
+      darwinRebuildProgram = system: let
+        pkgs = pkgsFor.${system};
+        dr = "${inputs.nix-darwin.packages.${system}.darwin-rebuild}/bin/darwin-rebuild";
+        wrapped = pkgs.writeShellScript "darwin-rebuild" ''
+          if [ -n "''${FLEET_NO_CACHE:-}" ]; then exec ${dr} "$@"; fi
+          exec ${dr} "$@" --option extra-substituters ${lib.escapeShellArg (lib.concatMapStringsSep " " (c: c.url) declaredCaches)} --option extra-trusted-public-keys ${lib.escapeShellArg (lib.concatMapStringsSep " " (c: c.publicKey) declaredCaches)}
+        '';
+      in if declaredCaches == [ ] then dr else "${wrapped}";
+      # What `nix run <flake>#darwin-rebuild` is, for the flake that calls
+      # mkFleet (the starter merges it over this flake's own).
+      apps = forAllSystems (system: {
+        darwin-rebuild = { type = "app"; program = darwinRebuildProgram system; };
+      });
     in {
       inherit darwinConfigurations hostRegistry forAllSystems pkgsFor
-        bootstrapFor bootstrapHostLines bootstrapBlockCurrent mcpRegistryProblems;
-    };
+        bootstrapFor bootstrapUsers bootstrapHostLines bootstrapBlockCurrent mcpRegistryProblems
+        apps;
+    });
 
     fleet = mkFleet {
       registry = import ./hosts/registry.nix;
       owner = import ./hosts/owner.nix;
+      ownCheckout = true;
     };
     inherit (fleet) hostRegistry forAllSystems pkgsFor
-      bootstrapFor bootstrapHostLines bootstrapBlockCurrent mcpRegistryProblems;
+      bootstrapFor bootstrapUsers bootstrapHostLines bootstrapBlockCurrent mcpRegistryProblems;
 
     # The identity checks.public-tree looks for. The same file the script
     # evaluates on a Mac, so the two cannot list different words
@@ -834,8 +935,14 @@
         # The checkout's bootstrap.sh host block is the render (see
         # bootstrapBlockCurrent). Fails at evaluation like mcp-registry, so
         # CI's Linux job reports it too, with the lines to paste.
+        # With several users there is no render to compare against (the
+        # script checks ONE short name); that is the registry's own choice,
+        # and sc.features.bootstrapCopy is what makes it an error.
         bootstrap-block =
-          if bootstrapBlockCurrent then pkgs.runCommand "bootstrap-block" { } "touch $out"
+          if lib.length bootstrapUsers != 1 then
+            lib.warn "bootstrap-block: the hosts declare ${toString (lib.length bootstrapUsers)} different users, so scripts/bootstrap.sh's host block is not compared"
+              (pkgs.runCommand "bootstrap-block" { } "touch $out")
+          else if bootstrapBlockCurrent then pkgs.runCommand "bootstrap-block" { } "touch $out"
           else throw (lib.concatStringsSep "\n" ([
             "scripts/bootstrap.sh: its host block is not hosts/registry.nix's, and README, `pending` and"
             "its own hints run that copy. Replace the lines between `# BEGIN host registry` and"
@@ -873,25 +980,24 @@
     # github:nix-darwin/...`, a floating HEAD that could differ from the
     # modules the lock builds.
     #
-    # It also names the fleet's binary cache (hosts/common/fleet-cache.nix)
-    # with --option, which darwin-rebuild passes to its `nix build`: the
-    # first switch of a starter flake runs as root (`sudo nix run
-    # fleet#darwin-rebuild -- switch`), the one client a fresh Mac's daemon
-    # trusts to add a substituter, and before that switch no nix.conf names
-    # the cache. Nothing is added while the key is the placeholder: Nix
-    # refuses every substitution with a malformed trusted key.
+    # It also names the binary caches this flake's own hosts declare
+    # (sc.cache.substituters; mkFleet's `apps`) with --option, which
+    # darwin-rebuild passes to its `nix build`: the first switch of a starter
+    # flake runs as root (`sudo nix run <fleet>#darwin-rebuild -- switch`),
+    # the one client a fresh Mac's daemon trusts to add a substituter, and
+    # before that switch no nix.conf names a cache. A flake built on this one
+    # gets the same from its own mkFleet result's `apps`, which names ITS
+    # hosts' caches and so never the author's unless one of them opted in
+    # (the starter's flake.nix merges the two).
+    #
+    # FLEET_NO_CACHE=1 runs it without any: a host that sets
+    # sc.cache.substituters = [ ] has declined the cache, and this command line
+    # is the one place that would otherwise trust it anyway (a newcomer's
+    # review of the public tree, 2026-12-12).
     apps = forAllSystems (system: let
       pkgs = pkgsFor.${system};
-      dr = "${inputs.nix-darwin.packages.${system}.darwin-rebuild}/bin/darwin-rebuild";
-      fc = import ./hosts/common/fleet-cache.nix;
-      wrapped = pkgsFor.${system}.writeShellScript "darwin-rebuild" ''
-        exec ${dr} "$@" --option extra-substituters ${fc.url} --option extra-trusted-public-keys ${fc.publicKey}
-      '';
     in {
-      darwin-rebuild = {
-        type = "app";
-        program = if lib.hasSuffix ":PLACEHOLDER" fc.publicKey then dr else "${wrapped}";
-      };
+      inherit (fleet.apps.${system}) darwin-rebuild;
       # `nix run <fleet>#init`: choose what a Mac gets and write it into a
       # flake of your own (scripts/fleet-init.sh). It brings its own jq and
       # git, because a fresh Mac may have neither yet, and the catalogue of

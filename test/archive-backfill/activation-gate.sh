@@ -25,10 +25,10 @@ bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$2')"; fi; }
 
 cd "$W" || exit 1
-command -v nix >/dev/null 2>&1 || { echo "  SKIP  nix is not on PATH"; echo "0 passed, 0 failed"; exit 0; }
+command -v nix >/dev/null 2>&1 || { echo "  SKIP  nix is not on PATH"; echo "0 passed, 0 failed"; exit 77; }
 # The host and its user are the registry's, not this test's.
 # shellcheck disable=SC1091
-. "$W/test/lib/hosts.sh" || { echo "  SKIP  the host registry could not be read"; echo "0 passed, 0 failed"; exit 0; }
+. "$W/test/lib/hosts.sh" || { echo "  SKIP  the host registry could not be read"; echo "0 passed, 0 failed"; exit 77; }
 
 # The subcommand is built rather than written out, because a bash command line
 # carrying those two words side by side is refused by this fleet's tooling; in
@@ -69,7 +69,7 @@ if [ -z "$full" ]; then
   # An evaluation that did not run must not read as green.
   echo "  SKIP  could not evaluate .#darwinConfigurations.$REG_ANY"
   sed 's/^/        /' "$ERR" | tail -3
-  echo "0 passed, 0 failed"; exit 0
+  echo "0 passed, 0 failed"; exit 77
 fi
 is "a \"full\" host queues --archive-backfill"   "$full"                       "true"
 is "an \"artifacts-only\" host does NOT have it" "$(has_entry artifacts-only)" "false"

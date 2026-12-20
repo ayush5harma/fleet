@@ -46,5 +46,26 @@ scratch_flake() {
 # SKIP, as the suites already do for a missing nix.
 registry_names() {
   # shellcheck source=test/lib/hosts.sh
-  . "$W/test/lib/hosts.sh" || { echo "SKIP the host registry cannot be read here (nix and jq are needed)"; echo "all passed"; exit 0; }
+  . "$W/test/lib/hosts.sh" || { echo "SKIP the host registry cannot be read here (nix and jq are needed)"; echo "all passed"; exit 77; }
+  # The work account a scratch registry may use. The owner file may declare
+  # none (the public tree's does not, since 2026-12-13), and an empty REG_WORK_ACCOUNT
+  # built into a scratch host's claudeAccount made 43 checks fail there on
+  # "claudeAccount must be an email address" (found 2026-12-20 by running this
+  # suite inside an export). Declared: that account. Not declared: an invented
+  # one, which give_work_account then writes into a scratch owner file.
+  WORKACCT="${REG_WORK_ACCOUNT:-staff@corp.example}"
+}
+
+# give_work_account <dir>: make the scratch flake's owner file declare WORKACCT,
+# for a case that is about the work account itself (a host's Drive list, the
+# "personalAccount is the work account" refusal). A tree whose owner already
+# declares one is left alone, so the real value is what those cases see.
+give_work_account() {
+  [ -z "${REG_WORK_ACCOUNT:-}" ] || return 0
+  local f="$1/hosts/owner.nix"
+  awk -v a="$WORKACCT" '
+    /^[[:space:]]*workAccount[[:space:]]*=/ { next }
+    !done && /^\{[[:space:]]*$/ { print; print "  workAccount = \"" a "\";"; done = 1; next }
+    { print }' "$f" > "$f.new" && mv "$f.new" "$f"
+  grep -qF "workAccount = \"$WORKACCT\"" "$f" || { echo "FAIL setup: give_work_account could not edit $f" >&2; return 1; }
 }

@@ -46,14 +46,15 @@
     claudeRouter = { group = "agents"; requires = [ "claudeCode" ];
       probe = "grep -q claude-launch \"$HOME/.local/share/system-config/aliases.tsv\""; };
     claudeSudoSession = { group = "agents"; requires = [ "claudeCode" ]; probe = daemon "claude-sudo-expire";
-      caution = "After one administrator dialog, a Claude Code session can run sudo without a password until it ends."; };
+      caution = "After one administrator dialog, every program running as you, not only Claude Code, can use sudo without a password for up to an hour."; };
     claudeAutoApprove = { group = "agents"; requires = [ "claudeCode" ];
       probe = "/usr/bin/grep -q '\"defaultMode\": *\"auto\"' \"$HOME/.claude/settings.json\"";
       caution = "Claude Code runs MCP tools and auto-mode actions without asking each time."; };
     mcpConfigs = { group = "agents"; probe = localBin "mcp-auth-warm";
-      caution = "Writes service tokens from secrets.env.age into the agent CLIs' MCP config files (mode 0600)."; };
+      caution = "Rewrites the agent CLIs' MCP config files on every switch (servers added by hand are dropped) and runs the newest npm or PyPI release of each server it lists: versions are not pinned."; };
     codexCli = { group = "agents"; requires = [ "toolsUpdate" ]; probe = lineProbe "SC_CODEX_CLI"; };
-    antigravityCli = { group = "agents"; requires = [ "toolsUpdate" ]; probe = lineProbe "SC_ANTIGRAVITY_CLI"; };
+    antigravityCli = { group = "agents"; requires = [ "toolsUpdate" ]; probe = lineProbe "SC_ANTIGRAVITY_CLI";
+      caution = "agy is set to run tools without asking and with its terminal sandbox off (agy-settings.base.json)."; };
 
     # ── Packages ──
     devToolchains = { group = "packages"; probe = bin "go"; };
@@ -62,7 +63,9 @@
     terraform = { group = "packages"; probe = bin "terraform"; };
     isoTools = { group = "packages"; probe = bin "wimlib-imagex"; };
     androidSdk = { group = "packages"; probe = "[ -n \"$(/usr/bin/env -i /bin/zsh -lc 'echo $ANDROID_HOME' 2>/dev/null)\" ]"; };
-    devenvCache = { group = "packages"; probe = "grep -q 'devenv[.]cachix[.]org' \"$HOME/.config/nix/nix.conf\""; };
+    devenvCache = { group = "packages"; probe = "grep -q 'devenv[.]cachix[.]org' /etc/nix/nix.custom.conf"; };
+    nixTrustedUser = { group = "packages"; probe = "grep -qE \"^trusted-users = .*[[:space:]]$USER([[:space:]]|$)\" /etc/nix/nix.custom.conf";
+      caution = "Makes every program running as you root-equivalent through the Nix daemon, with no password prompt."; };
     toolsUpdate = { group = "packages"; probe = offProbe "toolsUpdate";
       caution = "Downloads and installs software outside Nix (vendors' latest releases) on every switch."; };
 
@@ -76,7 +79,9 @@
     terminalProfile = { group = "macos"; probe = pref "com.apple.Terminal" "Default Window Settings" "Warp Dark"; };
     terminalTmux = { group = "macos"; probe = offProbe "terminalTmux"; };
     networkTuning = { group = "macos"; probe = daemon "sysctl-net-tuning"; };
-    watchIdSudo = { group = "macos"; probe = "grep -q pam_watchid /etc/pam.d/sudo_local";
+    sudoTouchId = { group = "macos"; probe = "grep -q pam_tid /etc/pam.d/sudo_local";
+      caution = "Takes over /etc/pam.d/sudo_local (Touch ID and pam_reattach for sudo) and adds a patched third-party PAM module to sudo's authentication; a module that stops loading after a macOS update locks sudo out until the file is removed through an administrator dialog."; };
+    watchIdSudo = { group = "macos"; requires = [ "sudoTouchId" ]; probe = "grep -q pam_watchid /etc/pam.d/sudo_local";
       caution = "Adds a PAM module built from this repository to sudo's authentication."; };
 
     # ── Safari ──
@@ -84,9 +89,10 @@
     safariAutomation = { group = "safari"; probe = "grep -q SAFARI_APPLE_EVENTS_JS=1 /run/current-system/activate";
       caution = "Lets other processes control Safari and run JavaScript in your open pages."; };
     safariBridge = { group = "safari"; requires = [ "safariAutomation" "toolsUpdate" ]; probe = agent "claude-safari-bridge";
-      caution = "A local server lets agents read and act in your signed-in Safari tabs."; };
+      caution = "A local server lets agents read and act in your signed-in Safari tabs; its helper apps are built from source on this Mac and signed with your identity, the screen helper from the newest commit of its repository."; };
     safariIosExport = { group = "safari"; requires = [ "safariBridge" ]; probe = "grep -q '^SC_SAFARI_EXTENSIONS_DIR=' ${pathsEnv}"; };
-    wblock = { group = "safari"; requires = [ "toolsUpdate" ]; probe = "[ -d /Applications/wBlock.app ]"; };
+    wblock = { group = "safari"; requires = [ "toolsUpdate" ]; probe = "[ -d /Applications/wBlock.app ]";
+      caution = "Builds the newest tagged source of a third party's Safari content blocker on this Mac, running its build scripts, and signs the result with your development identity."; };
 
     # ── Cloud folders and backups ──
     filing = { group = "cloud"; probe = localBin "filing-sweep";
@@ -98,7 +104,7 @@
     backups = { group = "cloud"; probe = localBin "resilience-backup";
       caution = "Writes git bundles and archives of agent memory and ~/Github work into iCloud or Google Drive."; };
     icloudMirror = { group = "cloud"; probe = lineProbe "SC_ICLOUD_MIRROR";
-      caution = "Copies iCloud documents into Google Drive every night."; };
+      caution = "Copies iCloud documents into Google Drive every night. Needs a workAccount in the owner file (the account it must never write into); without one the build fails."; };
     messagesBackup = { group = "cloud"; probe = lineProbe "SC_MESSAGES_BACKUP";
       caution = "Copies your Messages database and attachments into Google Drive."; };
     sshKeySync = { group = "cloud"; probe = offProbe "sshKeySync";
@@ -114,7 +120,7 @@
 
     # ── Remote access ──
     remoteShell = { group = "remote"; probe = lineProbe "SC_REMOTE_SHELL";
-      caution = "Turns on Remote Login (sshd, keys only) and lets mosh through the firewall: the Mac accepts connections."; };
+      caution = "Turns on Remote Login (sshd, keys only) and lets mosh through the firewall: the Mac accepts SSH connections from every network it joins, and the application firewall is not turned on for you."; };
     tailscale = { group = "remote"; probe = daemon "tailscaled";
       caution = "Joins this Mac to a Tailscale network: every device on it can reach this Mac."; };
 

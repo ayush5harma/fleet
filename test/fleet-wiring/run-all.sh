@@ -24,7 +24,7 @@ is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$2')"; f
 
 if ! command -v nix >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1 || ! git -C "$W" rev-parse --git-dir >/dev/null 2>&1; then
   printf 'SKIP  nix, jq or a git checkout is not available here\n0 passed, 0 failed\n'
-  exit 0
+  exit 77
 fi
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 sed "s#@REPO@#$W#" "$W/test/fleet-wiring/summary.nix" > "$T/summary.nix"

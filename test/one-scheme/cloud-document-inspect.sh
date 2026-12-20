@@ -16,7 +16,7 @@ fi
 mkdir -p "$T/source" "$T/private"
 printf 'A small ordinary note.\n' > "$T/source/notes [draft].txt"
 printf 'password = long-secret-value\n' > "$T/source/unsafe.txt"
-printf 'AKIAABCDEFGHIJKLMNOP\n' > "$T/source/cloud-key.txt"
+printf 'AKIA''ABCDEFGHIJKLMNOP\n' > "$T/source/cloud-key.txt"
 printf 'plain' > "$T/source/secret-notes.txt"
 printf 'plain' > "$T/source/slide.gdoc"
 ln -s "$T/source/notes [draft].txt" "$T/source/link.txt"

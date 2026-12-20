@@ -88,7 +88,7 @@ api_get() {  # api_get <url>: the body on stdout, non-zero on any failure
 # Nord's API is public and unauthenticated. The station IP is the peer address,
 # so the tunnel needs no DNS lookup of its own; the public key is the
 # wireguard_udp technology's `public_key` metadata entry (measured 2026-09-19:
-# in201.nordvpn.com, station 187.13.247.19, a 44-character base64 key).
+# one recommended server: a host name, a station address and a 44-character base64 key).
 resolve_server() {
   local url="$API/v1/servers/recommendations?filters[servers_technologies][identifier]=wireguard_udp&limit=1"
   if [ -n "$COUNTRY" ]; then

@@ -39,7 +39,7 @@ yes_() { if "$@"; then echo yes; else echo no; fi; }
 mode() { /usr/bin/stat -f '%Lp' "$1" 2>/dev/null; }
 
 command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1 || {
-  echo "  SKIP  age / age-keygen not on PATH"; echo; echo "0 passed, 0 failed"; exit 0; }
+  echo "  SKIP  age / age-keygen not on PATH"; echo; echo "0 passed, 0 failed"; exit 77; }
 
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 SRC="$T/icloud/Credentials"; mkdir -p "$SRC"; chmod 700 "$SRC"
@@ -78,12 +78,12 @@ publish
 plain_value() { age --decrypt --identity "$K" "$ENC" 2>/dev/null | awk -v k="$1=" 'index($0, k) == 1 { print substr($0, length(k) + 1); exit }'; }
 enc_sha() { /sbin/sha256 -q < "$ENC"; }
 
-NAMES="bssh-id bssh-id.pub bssh-vault-token bssh-vault-token.addr boto npmrc vault-token"
+NAMES="workssh-id workssh-id.pub workssh-vault-token workssh-vault-token.addr boto npmrc vault-token"
 dest() {
   case "$1" in
-    bssh-id) echo ".bssh/id" ;;          bssh-id.pub) echo ".bssh/id.pub" ;;
-    bssh-vault-token) echo ".bssh/vault-token" ;;
-    bssh-vault-token.addr) echo ".bssh/vault-token.addr" ;;
+    workssh-id) echo ".workssh/id" ;;          workssh-id.pub) echo ".workssh/id.pub" ;;
+    workssh-vault-token) echo ".workssh/vault-token" ;;
+    workssh-vault-token.addr) echo ".workssh/vault-token.addr" ;;
     boto) echo ".boto" ;;                npmrc) echo ".npmrc" ;;
     vault-token) echo ".vault-token" ;;
   esac
@@ -107,9 +107,9 @@ argv_watch() {
 
 # The source Mac: live files, one of them binary (an ssh key is), and a
 # TablePro folder holding a binary database beside connections.json.
-HS="$T/source"; mkdir -p "$HS/.bssh"
+HS="$T/source"; mkdir -p "$HS/.workssh"
 for n in $NAMES; do printf 'marker-%s\n' "$n" > "$HS/$(dest "$n")"; chmod 600 "$HS/$(dest "$n")"; done
-head -c 4096 /dev/urandom > "$HS/.bssh/id"; chmod 600 "$HS/.bssh/id"
+head -c 4096 /dev/urandom > "$HS/.workssh/id"; chmod 600 "$HS/.workssh/id"
 TPS="$HS/Library/Application Support/TablePro"; mkdir -p "$TPS"
 printf '{"connections":["marker-tp"]}\n' > "$TPS/connections.json"
 head -c 65536 /dev/urandom > "$TPS/query_history.db"
@@ -122,7 +122,7 @@ echo "== --capture stores every live file in secrets.env.age, nothing in iCloud 
 : > "$T/argv.log"
 ( argv_watch "$T/argv.log" $WATCHED; HOME="$HS" bash "$SYNC" --capture "$SRC" ) >"$T/out" 2>&1; echo $? > "$T/rc"
 is "exit 0" "$(rc)" "0"
-says "it names what it captured" "$(out)" "Captured into secrets.env.age: bssh-id, bssh-id.pub"
+says "it names what it captured" "$(out)" "Captured into secrets.env.age: workssh-id, workssh-id.pub"
 says "TablePro too" "$(out)" "tablepro"
 says "and says to commit and push the file" "$(out)" "git add secrets.env.age"
 lacks "output never carries a content" "$(out)" "marker-"
@@ -185,12 +185,12 @@ is "exit 0" "$(rc)" "0"
 for n in $NAMES; do
   if cmp -s "$HS/$(dest "$n")" "$H/$(dest "$n")"; then ok "restored $n from the secret, not iCloud"; else bad "restored $n from the secret, not iCloud"; fi
 done
-is "id is 0600"                  "$(mode "$H/.bssh/id")" "600"
-is "id.pub is 0600"              "$(mode "$H/.bssh/id.pub")" "600"
+is "id is 0600"                  "$(mode "$H/.workssh/id")" "600"
+is "id.pub is 0600"              "$(mode "$H/.workssh/id.pub")" "600"
 is ".boto is 0600"               "$(mode "$H/.boto")" "600"
 is ".npmrc is 0600"              "$(mode "$H/.npmrc")" "600"
 is ".vault-token is 0600"        "$(mode "$H/.vault-token")" "600"
-is "the .bssh directory is 0700" "$(mode "$H/.bssh")" "700"
+is "the .workssh directory is 0700" "$(mode "$H/.workssh")" "700"
 TP="$H/Library/Application Support/TablePro"
 if cmp -s "$TPS/query_history.db" "$TP/query_history.db" && cmp -s "$TPS/connections.json" "$TP/connections.json"; then
   ok "TablePro restored from the secret's zip, binary file byte for byte"; else bad "TablePro restored from the secret's zip, binary file byte for byte"; fi
@@ -239,15 +239,15 @@ run "$H" --force no-such-name
 is "--force of an unknown name: exit 2" "$(rc)" "2"
 
 echo
-echo "== a live symlink and a symlinked ~/.bssh are never written through =="
+echo "== a live symlink and a symlinked ~/.workssh are never written through =="
 rm -f "$H/.npmrc"; ln -s "$T/elsewhere" "$H/.npmrc"
 run "$H" --force npmrc
 is "--force onto a symlink refuses" "$(rc)" "1"
 is "nothing was written through it" "$(yes_ [ -e "$T/elsewhere" ])" "no"
 rm -f "$H/.npmrc"
-H7="$T/home7"; mkdir -p "$H7" "$T/bssh-target"; ln -s "$T/bssh-target" "$H7/.bssh"
+H7="$T/home7"; mkdir -p "$H7" "$T/workssh-target"; ln -s "$T/workssh-target" "$H7/.workssh"
 run "$H7"
-is "nothing lands in the symlink's target" "$(find "$T/bssh-target" -type f | wc -l | tr -d ' ')" "0"
+is "nothing lands in the symlink's target" "$(find "$T/workssh-target" -type f | wc -l | tr -d ' ')" "0"
 says "and it says why" "$(out)" "is a symlink"
 
 echo

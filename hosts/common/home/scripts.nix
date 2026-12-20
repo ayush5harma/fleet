@@ -27,6 +27,36 @@
     ".local/bin/claude-tab" = on.safariBridge;
     ".local/bin/safari-open" = on.safariBridge;
     ".local/bin/agent-screen" = on.safariBridge;
+    # sc.features.claudeCode says "off, nothing of Claude Code is installed or
+    # configured": these are its launcher, hooks, status line, login snapshot,
+    # privacy-grant identity and conversation archive, each Claude-only by its
+    # own header, and every caller that stays installed either sits inside the
+    # claudeCode gate (claude.nix, claude-dev.nix, the router aliases) or checks
+    # `command -v` first (bootstrap, claude-task, pending-erase). Kept for every
+    # Mac: agent-progress, agent-board, agent-worktree-lifecycle (agy and Codex
+    # sessions use them), tmux-gui-server (the Codex and agy phone sessions),
+    # claude-safari-bridge (see above) and the archive-backfill link, which is
+    # services.nix's under archiveMode. test/toggles holds the list.
+    ".local/bin/claude-launch" = on.claudeCode;
+    ".local/bin/claude-session" = on.claudeCode;
+    ".local/bin/claude-resume-compact" = on.claudeCode;
+    ".local/bin/claude-statusline" = on.claudeCode;
+    ".local/bin/claude-session-start" = on.claudeCode;
+    ".local/bin/claude-session-title" = on.claudeCode;
+    ".local/bin/claude-hold-notice" = on.claudeCode;
+    ".local/bin/claude-attention" = on.claudeCode;
+    ".local/bin/claude-guard" = on.claudeCode;
+    ".local/bin/claude-bypass-allow" = on.claudeCode;
+    ".local/bin/claude-sudo-session" = on.claudeCode;
+    ".local/bin/claude-delegation-guard" = on.claudeCode;
+    ".local/bin/claude-tcc" = on.claudeCode;
+    ".local/bin/claude-auth" = on.claudeCode;
+    ".local/bin/archive-conversation" = on.claudeCode;
+    # The MCP launchers are what generate-mcp-config writes into the clients'
+    # files, and activation runs it only under mcpConfigs (2026-12-20).
+    ".local/bin/mcp-grafana-launcher" = on.mcpConfigs;
+    ".local/bin/mcp-secret-launcher" = on.mcpConfigs;
+    ".local/bin/mcp-google-photos-launcher" = on.mcpConfigs;
   };
 in {
   home.file = lib.filterAttrs (name: _: fileGates.${name} or true) {

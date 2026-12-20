@@ -4,7 +4,7 @@
 #
 # Convention:
 #   secrets.env.age — age-encrypted, lives next to flake.nix. The repo's
-#                     working copy is ~/Github/system-config on BOTH hosts
+#                     working copy is the checkout (SC_SYSTEM_REPO) on BOTH hosts
 #                     (canonical remote: the private GitHub repo, 2026-08-22).
 #                     The retired cloud copies (<cloud>/Configuration/
 #                     system-config) stopped being probed on 2026-09-19: a
@@ -50,7 +50,13 @@ if [ -z "${SECRETS_ENC:-}" ]; then
   if [ -z "$_sec_repo" ] && [ -r "${SC_PATHS_ENV:-/etc/system-config/paths.env}" ]; then
     _sec_repo="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'\$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" | head -1)"
   fi
-  SECRETS_ENC="${_sec_repo:-$HOME/Github/system-config}/secrets.env.age"
+  if [ -z "$_sec_repo" ]; then
+    # Sourced from a checkout (not the read-only store copy): two levels up holds flake.nix.
+    _sec_repo="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/../.." 2>/dev/null && pwd)" || _sec_repo=""
+    case "$_sec_repo" in /nix/store/*) _sec_repo="" ;; esac
+    [ -f "$_sec_repo/flake.nix" ] || _sec_repo=""
+  fi
+  SECRETS_ENC="${_sec_repo:-(SC_SYSTEM_REPO is not set)}/secrets.env.age"
   unset _sec_repo
 fi
 

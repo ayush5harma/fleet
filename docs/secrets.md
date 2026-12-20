@@ -89,12 +89,24 @@ git add secrets.env.age && git commit -m "Add encrypted secrets"
 secrets-doctor
 ```
 
-`secrets-init` writes the key to `Documents/[90] System/age-key.txt` in
-iCloud Drive, mode 600. Your other Macs get the same key from iCloud; the
+`secrets-init` writes the key by default to `Documents/[90] System/age-key.txt`
+in iCloud Drive, mode 600. Your other Macs get the same key from iCloud; the
 bootstrapper waits for it. **Run `secrets-init` once, on one Mac.** On a Mac
 that joins an existing set it would mint a second key, which cannot read the
 committed file. If the key is not on a Mac yet, wait for iCloud or copy it
 from a Mac that has it.
+
+To put the key somewhere else, set `SC_AGE_KEY` to its full path in the shell
+that runs `secrets-init`, `secrets-edit` and `secrets-doctor`
+(`SC_AGE_KEY=$HOME/keys/age-key.txt secrets-init`); they read it from your
+environment, and the last two also take `AGE_KEY_FILE`, which wins. Nothing
+else follows it. The switch's own decrypt step, the MCP secret launchers and
+every other tool read the path in `/etc/system-config/paths.env`, which the
+flake always sets to the iCloud location and has no option to move. So with
+the key elsewhere a switch reports no age key and skips what needs secrets
+(Claude login snapshots, declared credential files, MCP server tokens), and
+`pending` keeps naming it. iCloud is needed for those to work during a
+switch, and for the bootstrapper to hand the key to a second Mac.
 
 Back the key up somewhere other than iCloud as well (a password manager, for
 example): losing it makes `secrets.env.age` unreadable for good.

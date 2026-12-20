@@ -42,6 +42,16 @@
 #   failed-steps.sh  tools-update names every step that failed (tu_fail) and
 #                  ends with one `WARNING: tools-update: failed step(s): ...`
 #                  line, so nix-switch's summary says which one (2026-12-11)
+#   toggles.sh     the real tools-update, whole: a CLI it did not install is
+#                  deleted only with sc.features.migrations on (never on a
+#                  missing paths.env), the codex install it made still goes
+#                  with its toggle; vault and argo-rollouts follow cloudClis,
+#                  the MCP package steps mcpConfigs, pymobiledevice3
+#                  devToolchains; no `uv tool upgrade --all` (2026-12-12)
+#   gates.sh       the real tools-update, whole: the signing import follows
+#                  safariBridge/wblock, caliper skillPacks, xcodes appInstallers,
+#                  claude-tcc claudeCode, and the retire script runs only when
+#                  migrations is on AND a paths.env was read (2026-12-13)
 #
 # The codex CHANNEL assertions are deliberately not here. They lived in a
 # `codex-channel.sh` beside this file for one day, while codex was a nixpkgs
@@ -61,14 +71,19 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 # profile and /usr/bin, the way a login shell here does.
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-ASSERTING="freshness.sh claude-guard.sh gcloud-tarball.sh parallel-group.sh gh-release-bin.sh uv-reclaim.sh uv-reclaim-root.sh failed-steps.sh"
+ASSERTING="freshness.sh claude-guard.sh gcloud-tarball.sh parallel-group.sh gh-release-bin.sh uv-reclaim.sh uv-reclaim-root.sh failed-steps.sh toggles.sh gates.sh"
 LOGDIR="$(mktemp -d)"
-rc=0
+# Exit 77 = the suite could not run here (a tool it needs is missing): shown as
+# SKIPPED, not a failure, and the runner then exits 77 unless something failed.
+rc=0 skipped=0
 
 for s in $ASSERTING; do
   printf '=== %-20s ' "$s"
-  if bash "$s" > "$LOGDIR/$s.out" 2>&1; then
+  bash "$s" > "$LOGDIR/$s.out" 2>&1; st=$?
+  if [ "$st" -eq 0 ]; then
     printf 'GREEN  (%s)\n' "$(tail -1 "$LOGDIR/$s.out" | sed 's/^[[:space:]]*//')"
+  elif [ "$st" -eq 77 ]; then
+    skipped=1; printf 'SKIPPED  (%s)\n' "$(grep -m1 SKIP "$LOGDIR/$s.out" | sed 's/^[[:space:]]*//')"
   else
     rc=1
     printf 'RED\n'
@@ -77,4 +92,5 @@ for s in $ASSERTING; do
 done
 
 printf '\nfull output: %s\n' "$LOGDIR"
+[ "$rc" -ne 0 ] || [ "$skipped" -eq 0 ] || rc=77
 exit "$rc"

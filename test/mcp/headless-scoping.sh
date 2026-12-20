@@ -24,8 +24,6 @@ bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 # the exemption is reviewable in the diff that adds it.
 allow_reason() {
   case "$1" in
-    morning-brief.sh)
-      printf '%s' "needs MCP, and CANNOT be scoped: over half the brief's sources are claude.ai ACCOUNT CONNECTORS (mcp__claude_ai_Gmail/_Slack/_Google_Calendar), which --strict-mcp-config drops along with everything else (measured 2026-09-20). Safe because the OAuth servers are native and open no page of their own." ;;
     claude-task.sh)
       printf '%s' "dispatches a full background session (claude --bg) told to follow dev-workflow.md, which legitimately uses MCP -- the Safari servers to prove a change by effect, and Jira on a work repo. Scoping the dispatch would scope the whole session." ;;
     *) return 1 ;;
@@ -34,8 +32,7 @@ allow_reason() {
 
 # ── Find the call sites ──────────────────────────────────────────────────────
 # Shell continuations are joined first, so a flag on the second line of an
-# invocation is seen as part of it (archive-conversation.sh and morning-brief.sh
-# both wrap). Comments are dropped: several headers quote the command they run.
+# invocation is seen as part of it (archive-conversation.sh wraps). Comments are dropped: several headers quote the command they run.
 #
 # A "headless invocation" is the Claude Code binary carrying -p / --print (a
 # one-shot run) or --bg (a background session); a bare interactive `claude` is

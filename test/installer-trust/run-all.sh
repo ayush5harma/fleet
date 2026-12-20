@@ -34,7 +34,7 @@ if [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
   for b in /run/current-system/sw/bin/bash /opt/homebrew/bin/bash; do
     [ -x "$b" ] && exec "$b" "$0" "$@"
   done
-  echo "SKIP: needs bash 4+ (install-apps re-execs under one)"; exit 0
+  echo "SKIP: needs bash 4+ (install-apps re-execs under one)"; exit 77
 fi
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 IA="$W/scripts/install-apps.sh"

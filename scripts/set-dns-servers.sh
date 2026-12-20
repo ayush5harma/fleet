@@ -49,9 +49,9 @@
 # -- `scutil list .*/DNS` on the personal Mac that day returned
 # State:/Network/Service/NetBird-Match-0/DNS and
 # State:/Network/Service/NetBird-Search-0/DNS beside the Wi-Fi service's own
-# key -- so the supplemental resolvers for bstack-internal.com, for
-# netbird.selfhosted and for the 66.100.in-addr.arpa reverse zone are not in
-# this file's reach. `.local` is mDNS and is likewise its own resolver. A
+# key -- so the supplemental resolvers for the employer's internal zone, for
+# the mesh's own search domain and for its reverse zone are not in this
+# file's reach. `.local` is mDNS and is likewise its own resolver. A
 # per-domain `/etc/resolver/<site>` file outranks a service's list as well,
 # which is what keeps the selective VPN working once it is armed.
 #
@@ -78,7 +78,7 @@ while [ "$#" -gt 0 ]; do
     # delta review, D3): still running after 4 s, silent. The flake always
     # passes a value; the usage line above is what invites a human to.
     --services)
-      [ "$#" -ge 2 ] || { echo "  DNS: --services needs a value"; exit 2; }
+      [ "$#" -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "  DNS: --services needs a value"; exit 2; }
       WANT_CSV="$2"; shift 2 ;;
     --)         shift; break ;;
     *)          break ;;

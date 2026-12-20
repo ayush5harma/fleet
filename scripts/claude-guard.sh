@@ -12,12 +12,85 @@
 # The shapes are high-precision on purpose (each is a prefix the issuer chose
 # to make grep-able), and a placeholder that is obviously fake still passes: a
 # matching line that also says EXAMPLE, placeholder, dummy, redacted or a run
-# of x's is ignored, the convention AWS uses for its documented
-# AKIAIOSFODNN7EXAMPLE. Fails open (exit 0) on input it cannot parse: a broken
+# of x's is ignored, the convention AWS uses for its documented example key
+# id (the one that ends in EXAMPLE). Fails open (exit 0) on input it cannot parse: a broken
 # hook must never block work. /usr/bin/grep, because the interactive shell
 # here aliases grep to ugrep, whose ERE dialect differs.
+#
+# A SECOND JOB, on Bash tool calls (security audit finding 5): refuse a command
+# that names a credential store. `permissions.deny` Read(...) rules bind the Read
+# tool only; `cat ~/.aws/credentials` is a Bash call and is not a Read, so the
+# deny floor does not cover it. See the Bash block below for what the check is
+# and is not. Wiring: claude-settings.base.json must register this hook under
+# the Bash matcher as well as Write|Edit.
 set -u
 input=$(cat)
+
+if [ "$(printf '%s' "$input" | jq -r '.tool_name // empty' 2>/dev/null)" = "Bash" ]; then
+  # WHAT THIS IS: a string match on the command after it is normalised the way a
+  # shell would see a path -- quote characters and backslashes removed (so
+  # ~/.n''etrc and ~/.ne\trc read as ~/.netrc), a leading ~ and $HOME / ${HOME}
+  # expanded -- against path fragments of the usual credential stores. It stops
+  # the plain spelling and the quote-split spellings.
+  # WHAT IT IS NOT: a sandbox. A path assembled at run time (d=.aws; cat
+  # ~/$d/credentials), a glob (~/.aw?/credential?), `find -exec`, a `cd` into
+  # the directory and a relative name, $'\x..' escapes, or an interpreter
+  # (python -c 'open(...)') all get past it, and so does any store not in the
+  # list. It reduces an accident and a lazy prompt injection; it does not
+  # contain an adversary, and nothing here should be read as saying it does.
+  # It cannot tell a read from a mention either: a commit message that names
+  # ~/.aws/credentials matches. That is chosen (a false match costs one retry,
+  # a missed read costs a credential) and the reason line says how to go on.
+  # Public keys are fine: only an id_ file that does not end in .pub is a hit.
+  cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null)
+  if [ -n "$cmd" ]; then
+    norm=$(printf '%s' "$cmd" | LC_ALL=C /usr/bin/tr -d "'\"\\\\")
+    # The expansions below change no verdict today (every fragment starts with a
+    # slash, so ~/.netrc and $HOME/.netrc already contain /.netrc); they are here
+    # so a fragment anchored on the home directory can be added without a gap.
+    norm=${norm//'${HOME}'/$HOME}
+    norm=${norm//'$HOME'/$HOME}
+    norm=${norm//' ~/'/" $HOME/"}
+    case "$norm" in \~/*) norm="$HOME/${norm#\~/}" ;; esac
+    # A kubeconfig handed to a tool by path (--kubeconfig <path>, KUBECONFIG=
+    # <path>) is the file being used, not read into the conversation, and every
+    # kubectl call that names its own config would be refused otherwise. Only
+    # that one store, only in those two spellings: the same path anywhere else
+    # in the command is still a hit. Not when the command asks the tool to print
+    # the file whole (`config view --raw`, `--flatten`): that is a read again.
+    case "$norm" in *--raw*|*--flatten*) ;; *)
+    # Only for a tool that takes a kubeconfig (2026-12-12: the first version
+    # excused the flag after any command, so `cat -- --kubeconfig <path>` read
+    # the file), and the variable only as a prefix of such a tool's own call.
+    kt='kubectl|helm|k9s|kustomize|flux|argocd|argo|stern|kubectx|kubens'
+    norm=$(printf '%s' "$norm" | LC_ALL=C /usr/bin/sed -E \
+      -e "s#((^|[[:space:];|&(])($kt)([[:space:]][^;|&<>()]*)?[[:space:]]--kubeconfig[= ])[^[:space:];|&<>()]*/\\.kube/config([[:space:];|&<>()]|\$)#\\1 \\5#g" \
+      -e "s#KUBECONFIG=[^[:space:];|&<>()]*/\\.kube/config([[:space:]]+($kt)([[:space:];|&<>()]|\$))#KUBECONFIG= \\1#g") ;;
+    esac
+    hit=""
+    if printf '%s' "$norm" | /usr/bin/grep -o -E '/\.ssh/id_[^[:space:];|&<>()]*' | /usr/bin/grep -qv '\.pub$'; then
+      hit='/.ssh/id_'
+    fi
+    if [ -z "$hit" ]; then
+      # Every store the floor's Read denies name has a fragment here (the two
+      # Claude logins and the saved login snapshots were missing until
+      # 2026-12-12), plus the cloud and registry stores the same reasoning covers.
+      for frag in /.aws/credentials /.aws/sso/cache /.netrc /.git-credentials /.config/gh/hosts.yml \
+                  /.kube/config /.codex/auth.json /.claude/.credentials /.claude-personal/.credentials \
+                  /system-config/claude-auth/ /.mcp-auth/ antigravity-oauth-token age-key.txt \
+                  /.config/gcloud/credentials.db /.config/gcloud/access_tokens.db \
+                  /.config/gcloud/legacy_credentials application_default_credentials.json \
+                  /.docker/config.json; do
+        case "$norm" in *"$frag"*) hit=$frag; break ;; esac
+      done
+    fi
+    if [ -n "$hit" ]; then
+      printf 'claude-guard: refusing a Bash command that names a credential store (%s). Ask the owner to run it, or if the path is only prose (a commit message) put the text in a file with the Write tool and use `git commit -F`.\n' "$hit" >&2
+      exit 2
+    fi
+  fi
+  exit 0
+fi
 content=$(printf '%s' "$input" | jq -r '.tool_input.content // .tool_input.new_string // empty' 2>/dev/null)
 [ -n "$content" ] || exit 0
 

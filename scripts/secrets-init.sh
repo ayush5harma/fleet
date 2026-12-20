@@ -15,7 +15,10 @@
 set -uo pipefail
 
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$_LIBDIR/paths.sh"
 unset _LIBDIR
@@ -30,13 +33,19 @@ ICLOUD="$HOME/Library/Mobile Documents/com~apple~CloudDocs"
 SYSTEM_DIR="${SC_ICLOUD_SYSTEM:-$ICLOUD/Documents/[90] System}"
 KEY_FILE="${SC_AGE_KEY:-$SYSTEM_DIR/age-key.txt}"
 [ -f "$KEY_FILE" ] || { [ -f "$ICLOUD/age-key.txt" ] && KEY_FILE="$ICLOUD/age-key.txt"; }
-# Repo location: the ~/Github/system-config clone on both hosts (private
+# Repo location: the checkout on both hosts (private
 # GitHub remote). Until 2026-09-19 this still defaulted to the retired
 # <iCloud>/Configuration/system-config copy and only then probed the clone,
 # so on a Mac with no clone it seeded secrets into a folder nothing reads.
 # The key stays in iCloud on BOTH hosts — a different service from the
 # ciphertext.
-REPO_DIR="${SC_SYSTEM_REPO:-$HOME/Github/system-config}"
+REPO_DIR="${SC_SYSTEM_REPO:-}"
+if [ -z "$REPO_DIR" ]; then
+  # Run from a checkout (not the read-only store copy): its parent holds flake.nix.
+  REPO_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/.." 2>/dev/null && pwd)" || REPO_DIR=""
+  case "$REPO_DIR" in /nix/store/*) REPO_DIR="" ;; esac
+  [ -f "$REPO_DIR/flake.nix" ] || { echo "ERROR: secrets-init: cannot find the checkout (set SC_SYSTEM_REPO)" >&2; exit 1; }
+fi
 SECRETS_ENC="$REPO_DIR/secrets.env.age"
 SECRETS_EXAMPLE="$REPO_DIR/secrets.env.example"
 PLAIN="/private/tmp/secrets-init.$$"
@@ -57,11 +66,31 @@ fi
 if [ ! -f "$KEY_FILE" ]; then
   mkdir -p "$(dirname "$KEY_FILE")"
   echo "Generating age identity key → $KEY_FILE"
+  # Said before the file exists (2026-12-20, security review): the default
+  # path is in iCloud Drive, and nothing told whoever ran this what that means.
+  case "$KEY_FILE" in
+    "$ICLOUD"/*)
+      echo "  This is a plain file in iCloud Drive (mode 600, no passphrase). It decrypts"
+      echo "  every secret in secrets.env.age, and anyone who can sign in to your Apple"
+      echo "  Account, or any program running as you, can read it. To keep it elsewhere,"
+      echo "  before you store a secret with this key: delete the file this run writes"
+      echo "  and run secrets-init again with SC_AGE_KEY set to a full path"
+      echo "  (docs/secrets.md says how, and what a switch then skips)."
+      ;;
+  esac
   umask 077
   age-keygen -o "$KEY_FILE"
   chmod 600 "$KEY_FILE"
-  echo "  Key generated. iCloud Drive will sync it to other Macs on this Apple ID."
-  echo "  Do NOT commit it. Do NOT move it out of iCloud Drive."
+  case "$KEY_FILE" in
+    "$ICLOUD"/*)
+      echo "  Key generated. iCloud Drive will sync it to other Macs on this Apple ID."
+      echo "  Do NOT commit it. Do NOT move it out of iCloud Drive."
+      ;;
+    *)
+      echo "  Key generated outside iCloud Drive: nothing syncs it, so copy it to your"
+      echo "  other Macs yourself. Do NOT commit it, and keep a backup."
+      ;;
+  esac
 else
   echo "Reusing existing age key: $KEY_FILE"
   chmod 600 "$KEY_FILE" 2>/dev/null || true

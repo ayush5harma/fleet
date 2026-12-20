@@ -15,7 +15,10 @@
 #   Moshi        the downloaded hook binaries, ~/.config/moshi, the agent log,
 #                and the moshi-hook entries the old hook sync wrote into
 #                ~/.codex/hooks.json and ~/.gemini/config/hooks.json
-#   twg          ~/.local/bin/twg (a 106 MB binary) and ~/.config/twg
+#   twg          NOT removed (2026-12-13): its binary was a plain file the
+#                vendor's installer wrote and its login is the user's own, so
+#                nothing proves this flake put them there. One line names
+#                them and says how to delete them by hand.
 #   Logi Options+  the per-user agent com.logi.cp-dev-mgr and its Accessibility
 #                and Input Monitoring grants, only while /Applications/
 #                logioptionsplus.app is absent (the root-owned leftovers go in
@@ -189,8 +192,15 @@ if [ ! -e "$logi_root/Applications/logioptionsplus.app" ]; then
 fi
 
 # ── twg ──────────────────────────────────────────────────────────────────────
-remove_path "$HOME/.local/bin/twg"
-remove_path "$HOME/.config/twg"
+# Not removed (2026-12-13): the binary was a plain file the vendor's installer
+# wrote, with no marker, no link into the Nix store and no label to tie it to
+# this flake, and ~/.config/twg is the user's own login. Anything that cannot
+# be proved ours stays, and one line says so; the line repeats while they exist.
+for p in "$HOME/.local/bin/twg" "$HOME/.config/twg"; do
+  if [ -e "$p" ] || [ -L "$p" ]; then
+    say "left ~${p#"$HOME"} in place (nothing shows this flake installed it; delete it by hand if you do not use it)"
+  fi
+done
 
 # ── agent-screen (BetterDisplay era) ─────────────────────────────────────────
 # The old script's names are exact: the new tool's state is

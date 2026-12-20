@@ -12,7 +12,7 @@ set -u
 
 # run-all.sh and CI narrow PATH; nix lives in its own profile.
 PATH="$PATH:/nix/var/nix/profiles/default/bin"
-command -v nix >/dev/null 2>&1 || { echo "SKIP nix is not installed here"; echo "all passed"; exit 0; }
+command -v nix >/dev/null 2>&1 || { echo "SKIP nix is not installed here"; echo "all passed"; exit 77; }
 registry_names
 
 echo "== both Macs evaluate"

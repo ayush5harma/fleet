@@ -299,6 +299,48 @@ out=$(fi_run "$T/caution-yes" --preset everything --yes); rc=$?
 is "--yes: exit 0" "$rc" "0"
 says "--yes says the caution" "$out" "CAUTION tailscale: Opens remote access to this Mac."
 
+echo "== what it filled in for you: from where, and what to review =="
+# found 2026-12-20: init --yes copied the git address into both Google account
+# fields (a GitHub no-reply address is no Google account), invented a
+# labelPrefix and left a placeholder repoUrl, none of it said.
+D="$T/review"
+out=$(fi_run "$D" --preset minimal --yes); rc=$?
+is "exit 0" "$rc" "0"
+says "it lists what to review before the first switch" "$out" "Review before the first switch"
+says "the accounts say where they came from" "$out" "copied from the git address (--email)"
+says "the label prefix is named as invented" "$out" "labelPrefix = local."
+says "... and as kept for good" "$out" "kept for good"
+says "the placeholder repoUrl is named" "$out" "repoUrl = https://github.com/you/my-macs.git is a PLACEHOLDER"
+says "the git identity says where it came from" "$out" "git.email = owner@example.com (from --email), git.name = Test Owner (from --name)"
+grep -q 'repoUrl .*# PLACEHOLDER' "$D/owner.nix" && ok "owner.nix marks repoUrl as a placeholder" || bad "owner.nix marks repoUrl as a placeholder"
+grep -q 'claudeAccount = .*# REVIEW' "$D/registry.nix" && ok "registry.nix marks the account for review" || bad "registry.nix marks the account for review"
+# A GitHub no-reply address stays the commit address and is never an account.
+D="$T/noreply"
+NR="12345+someone@users.noreply.github.com"
+out=$(/bin/bash "$FI" --dir "$D" --host testhost --catalogue "$CAT" --email "$NR" --name T --preset minimal --yes 2>&1); rc=$?
+is "no-reply: exit 0" "$rc" "0"
+grep -q 'claudeAccount = "you@example.com";' "$D/registry.nix" && ok "no-reply: claudeAccount is the placeholder" || bad "no-reply: claudeAccount is the placeholder"
+grep -q 'personalAccount = "you@example.com";' "$D/registry.nix" && ok "no-reply: personalAccount is the placeholder" || bad "no-reply: personalAccount is the placeholder"
+grep -q "email = \"$NR\";" "$D/owner.nix" && ok "no-reply: it is still the git email" || bad "no-reply: it is still the git email"
+saysnt "no-reply: not written into the registry" "$(cat "$D/registry.nix")" "noreply"
+says "no-reply: it says the account is left for you" "$out" "PLACEHOLDER: $NR is a GitHub no-reply address, not a Google account"
+# --account names it outright.
+D="$T/account"
+out=$(/bin/bash "$FI" --dir "$D" --host testhost --catalogue "$CAT" --email "$NR" --account drive.owner@example.org --name T --preset minimal --yes 2>&1); rc=$?
+is "--account: exit 0" "$rc" "0"
+grep -q 'claudeAccount = "drive.owner@example.org";' "$D/registry.nix" && ok "--account is the claudeAccount" || bad "--account is the claudeAccount"
+grep -q 'personalAccount = "drive.owner@example.org";' "$D/registry.nix" && ok "--account is the personalAccount" || bad "--account is the personalAccount"
+says "--account says so" "$out" "registry.nix  claudeAccount, personalAccount = drive.owner@example.org"
+out=$(/bin/bash "$FI" --dir "$T/badacct" --host testhost --catalogue "$CAT" --email owner@example.com --account nonsense --name T --preset minimal --yes 2>&1); rc=$?
+is "--account that is no address: exit 2" "$rc" "2"
+# No address anywhere: the invented one is not an account either.
+D="$T/noaddr"; : >"$T/empty-gitconfig"
+out=$(GIT_CONFIG_GLOBAL="$T/empty-gitconfig" /bin/bash "$FI" --dir "$D" --host testhost --catalogue "$CAT" --name T --preset minimal --yes 2>&1); rc=$?
+is "no address given or set: exit 0" "$rc" "0"
+grep -q 'claudeAccount = "you@example.com";' "$D/registry.nix" && ok "no address: the account is the placeholder" || bad "no address: the account is the placeholder"
+says "no address: it says the account is a placeholder" "$out" "PLACEHOLDER: no email was given and none is set in git"
+says "no address: the git email says it was invented" "$out" "(from an address invented from your user name"
+
 if [ "${FLEET_INIT_EVAL:-0}" = 1 ]; then
   echo "== the written flake evaluates against this checkout =="
   CAT_REAL="$T/real.json"
@@ -308,6 +350,15 @@ if [ "${FLEET_INIT_EVAL:-0}" = 1 ]; then
       --fleet "path:$W" --preset minimal --yes >/dev/null 2>&1
     if nix eval --raw "$D#darwinConfigurations.testhost.system.drvPath" >/dev/null 2>"$T/eval.err"; then ok "evaluates"
     else bad "evaluates"; grep -E 'error' "$T/eval.err" | tail -3; fi
+    # The largest preset, on an owner file with no work account (what the
+    # starter writes): an assertion about a toggle it turns on once stopped
+    # this from evaluating, and only `minimal` was evaluated here (2026-12-20).
+    D="$T/eval-everything"
+    FLEET_INIT_NO_LOCK='' /bin/bash "$FI" --dir "$D" --host testhost --catalogue "$CAT_REAL" --email owner@example.com --name T \
+      --fleet "path:$W" --preset everything --yes >/dev/null 2>&1
+    if nix eval --raw "$D#darwinConfigurations.testhost.system.drvPath" >/dev/null 2>"$T/eval.err"; then ok "preset everything evaluates"
+    else bad "preset everything evaluates"; grep -E 'error|Failed assertions|^- ' "$T/eval.err" | tail -4; fi
+    grep -q 'icloudMirror is on but' "$T/eval.err" && ok "and warns that the mirror has no work account" || bad "and warns that the mirror has no work account"
   else
     bad "the checkout has no fleetCatalogue output"
   fi

@@ -53,7 +53,10 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" && pwd)"
 _LIBDIR="$HERE/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck source=lib/paths.sh
 . "$_LIBDIR/paths.sh"
 # shellcheck source=lib/viewer-sign.sh
@@ -65,7 +68,7 @@ sc_load_paths
 
 SECRETS_EDIT="${DRIVE_VIEWER_SECRETS_EDIT:-}"
 if [ -z "$SECRETS_EDIT" ]; then
-  for c in "$HERE/secrets-edit.sh" "$HOME/.local/bin/secrets-edit" "${SC_SYSTEM_REPO:-$HOME/Github/system-config}/scripts/secrets-edit.sh"; do
+  for c in "$HERE/secrets-edit.sh" "$HOME/.local/bin/secrets-edit" "${SC_SYSTEM_REPO:-}/scripts/secrets-edit.sh"; do
     [ -f "$c" ] && { SECRETS_EDIT="$c"; break; }
   done
 fi

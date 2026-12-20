@@ -17,13 +17,34 @@
 #          bootstrap package), then the offline suites that pass on a fresh
 #          runner: no cloud, no age key, no GUI session, no switch. A suite
 #          that needs this fleet's own state stays local (`run-all.sh` beside
-#          each); the list below is the measured set.
+#          each); the list below is the measured set. In the public
+#          repository these run against the template registry (one host,
+#          `example`, no work account), not the maintainer's two Macs: a case
+#          that is only meaningful on a declared work Mac, or on the
+#          maintainer's private work layer, prints SKIP with its reason and
+#          is not counted as a pass, and a suite that cannot run at all exits
+#          77, which fails the loop below. Cases about the work account itself
+#          invent one (`staff@corp.example`) in a scratch owner file.
+#   more-tests  macOS, in parallel with `tests` so its wall time does not
+#          grow. The suites added on 2026-12-12 that need nothing from this
+#          fleet's Macs: they passed under `env -i` with a scratch HOME and a
+#          PATH of the system and Nix profiles, and none seeds its PATH from
+#          /run/current-system (the shape that failed on a runner for
+#          messages-backup). Since 2026-12-13 it also runs the security suites
+#          that are stubbed end to end (installer-trust, installer-bundle-id,
+#          installer-root-home, installer-root-interpreters, xcode-archive,
+#          lib-resolution,
+#          credentials, switch-updates/root-block-owned.sh): a suite that
+#          guards root-run code was not run by anything before. Every other
+#          suite under test/ is left out on purpose; the reason for each is
+#          in the notes above its list below.
 #
 # Building a host's whole system is deliberately left to `nix-check` on the
 # Macs: it needs the unfree Android SDK, which no binary cache carries.
 #
 # Third-party actions are pinned to a commit (the tag in the comment): a tag
-# or branch is a mutable ref, and these run against a private repository.
+# or branch is a mutable ref, and these jobs run code from the checkout and
+# from the pull requests it receives.
 name: ci
 on:
   push:
@@ -134,7 +155,111 @@ jobs:
           rc=0
           for s in host-registry resilience nix-gc one-scheme git-wip erase-readiness session-title fleet agy-profiles fleet-wiring public-tree public-template public-export public-sync catalogue apps-skip cache public-page; do
             echo "::group::test/$s"
-            if bash "test/$s/run-all.sh"; then echo "PASS $s"; else echo "FAIL $s"; rc=1; fi
+            # 77 = the suite (or a file in it) skipped itself because a tool is
+            # missing. On a Mac that is a "skipped" report; here the tools are
+            # installed above, so a skip means the suite proved nothing.
+            # `|| st=$?`: the step runs under `bash -e`, which would end it at the first non-zero suite.
+            st=0; bash "test/$s/run-all.sh" || st=$?
+            if [ "$st" -eq 0 ]; then echo "PASS $s"
+            elif [ "$st" -eq 77 ]; then echo "FAIL $s: SKIPPED (exit 77): it did not run everything it asserts; see its SKIP lines above"; rc=1
+            else echo "FAIL $s"; rc=1; fi
+            echo "::endgroup::"
+          done
+          exit "$rc"
+
+  more-tests:
+    name: more offline test suites
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        with:
+          use-flakehub: false
+      - name: the suites' tools, from the lock (as they resolve on the Macs)
+        run: |
+          for p in bash jq python3 shellcheck age; do
+            nix build --no-link --print-out-paths --inputs-from . "nixpkgs#$p" \
+              | sed 's#$#/bin#' >> "$GITHUB_PATH"
+          done
+      # The security suites added on 2026-12-13, each run as this job runs them:
+      # `env -i` with USER=runner, a scratch HOME and TMPDIR, and a PATH of the
+      # tools step's store paths, then the default Nix profile and the system
+      # directories (the Mac's /run/current-system and per-user profile were
+      # still on disk when this was measured, but each suite takes its bash 4+
+      # from the PATH or from the default Nix profile that the step below
+      # fills). Measured on the personal Mac: installer-trust 17 s (134 checks),
+      # installer-bundle-id 23 s (49), installer-root-interpreters 1 s (20),
+      # installer-root-home 11 s on the work Mac (80; added 2026-12-14),
+      # lib-resolution 21 s (524), xcode-archive 30 s (46), credentials 58 s
+      # (267), switch-updates/root-block-owned.sh 1 s (17). Not measured on a
+      # runner, which has no /run/current-system: the first run there is the
+      # proof, and a skip (exit 77) fails the loop below.
+      # Left out of both lists, and why. Each suite was run under `env -i` with a
+      # scratch HOME and a PATH of the system and Nix profiles, except where a
+      # reason says "not run": those were never run off the Macs.
+      #   agent-hive, agentic-screens   failed there: they read what the Mac has installed
+      #   agent-arm                     fails there: needs `claude` and `codex` on PATH
+      #   agent-progress                failed there on wall-clock bounds (50 to 260 ms)
+      #                                 a shared runner cannot keep
+      #   mcp                           passed there (362 s) but its off-servers-listed.sh
+      #                                 keeps those wall-clock bounds, and it seeds PATH
+      #                                 from /run/current-system
+      #   claude-tcc                    passed there (131 s) but builds a helper with the
+      #                                 system compiler and checks kernel behaviour, and
+      #                                 seeds PATH from /run/current-system: not run on a runner
+      #   claude-floor                  failed there: hold-notice.sh runs the hook without
+      #                                 its scratch environment and reads the real quota state
+      #   archive-backfill fm-task installer-freshness
+      #   installer-required-output repo-sync tools-freshness agentic-clis messages-backup
+      #   claude-token drive-viewer cloud-fetch xcode-2fa
+      #   code paths that seed PATH from /run/current-system, which a runner lacks:
+      #                                 they passed here only because it exists (messages-backup
+      #                                 failed that way in the tests job); drive-viewer also
+      #                                 needs node
+      #   installer-run-zip             not run: it needs root or passwordless sudo (it stages
+      #                                 the installer under /private/var/tmp as root first) and
+      #                                 exits 77 without; it must be run on a Mac by hand
+      #   installer-volume-run installer-reconcile
+      #   watch-auth switch-updates (the other files) wblock-source terminal retire-removed
+      #   usage-meter                   not run: they use sudo, hdiutil, osascript, launchd or
+      #                                 the keychain, even if only through stubs; code-signing
+      #                                 is in the list below, on a scratch HOME and keychain
+      #   phone-access                  not run (it must not be run from agent sessions)
+      #   bootstrap, except mas-host-apps.sh   not run: the suites drive the first-run script
+      #   lib caliper                   helpers and a fixture, not suites
+      # bash 4+ where the suites look for it: xcode-archive's fetch run takes the
+      # Mac's /run/current-system bash or the default Nix profile's, and the
+      # runner has the second only once this puts it there (the same way the
+      # `tests` job puts rg there).
+      - name: bash 4+ in the default Nix profile
+        run: |
+          sudo "$(command -v nix)" profile add --profile /nix/var/nix/profiles/default \
+            --inputs-from . nixpkgs#bash
+          /nix/var/nix/profiles/default/bin/bash --version | head -1
+      - name: more offline suites
+        run: |
+          rc=0
+          for s in activation-hardening arg-parsing artifact-publish audio-route chrome-web-apps code-signing credentials custom-manifest disk-cleanup fleet-init installer-bundle-id installer-copy-apps installer-file-version installer-host-manifest installer-root-home installer-root-interpreters installer-run-ipa installer-trust lib-resolution parallel-steps skip-handling ssh-config ssh-sync-stamp stamp switch-drive-jobs switch-warm toggles xcode-archive; do
+            echo "::group::test/$s"
+            # 77 = skipped for a missing tool: here the tools are installed above, so a skip proved nothing.
+            # `|| st=$?`: the step runs under `bash -e`.
+            st=0; bash "test/$s/run-all.sh" || st=$?
+            if [ "$st" -eq 0 ]; then echo "PASS $s"
+            elif [ "$st" -eq 77 ]; then echo "FAIL $s: SKIPPED (exit 77): it did not run everything it asserts; see its SKIP lines above"; rc=1
+            else echo "FAIL $s"; rc=1; fi
+            echo "::endgroup::"
+          done
+          # Directories whose suites are single files, no run-all.sh.
+          for f in switch-updates/root-block-owned pending/claude-missing pending/feature-gates agent-rules/same-safari-block agent-skills/crosscli agent-skills/reference-resolution model-brain/resolver safari/tabs-settings safari/toolbar-repair safari-web-apps/generate safari-web-apps/pending bootstrap/mas-host-apps bootstrap/status-gates; do
+            echo "::group::test/$f.sh"
+            st=0; bash "test/$f.sh" || st=$?
+            if [ "$st" -eq 0 ]; then echo "PASS $f"
+            elif [ "$st" -eq 77 ]; then echo "FAIL $f: SKIPPED (exit 77); see its SKIP lines above"; rc=1
+            else echo "FAIL $f"; rc=1; fi
             echo "::endgroup::"
           done
           exit "$rc"

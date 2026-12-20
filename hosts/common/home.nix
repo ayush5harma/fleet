@@ -4,7 +4,7 @@
 # home/)". Two placements are worth knowing here: nix-housekeeping's daemon is
 # hosts/common/nix-gc.nix and only its CLI helper is in home/services.nix, and
 # terminal.nix is on BOTH hosts (Terminal.app ships with macOS).
-{ pkgs, ... }: {
+{ pkgs, lib, osConfig, ... }: {
   imports = [
     ./home/activation.nix
     ./home/shell.nix
@@ -28,7 +28,7 @@
   home = {
     stateVersion = "24.05";
 
-    packages = with pkgs; [
+    packages = with pkgs; let apps = osConfig.sc.features.appInstallers; in [
       neovim     # $EDITOR/$VISUAL (hosts/common/shell.nix)
 
       # age and xcodes are ALSO system packages (hosts/common/packages.nix); the
@@ -41,7 +41,11 @@
       # /etc, before postActivation, and is already on every script's PATH. Same
       # store paths, no extra closure. Audit 2026-09-07.
       age
+    ] ++ lib.optionals apps [
+      # Only where the app installers run (the system copy is gated the same
+      # way, hosts/common/packages.nix; 2026-12-20).
       xcodes
+    ] ++ [
 
       # icloudpd is NOT here: nixpkgs' build aborts at startup with the same
       # macOS 27 libffi trampoline assertion as gcloud/awscli2 (closures.c:258,

@@ -74,7 +74,10 @@ set -uo pipefail
 SELF="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")"
 SCRIPTS="${SDJ_SCRIPTS_DIR:-$(dirname "$SELF")}"
 _LIBDIR="$(dirname "$SELF")/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck source=lib/proc.sh
 . "$_LIBDIR/proc.sh"
 # shellcheck source=lib/log.sh
@@ -102,9 +105,9 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --detach)           DETACH=1 ;;
     --dry-run)          DRY=1 ;;
-    --drive-root)       ROOT="${2:-}"; shift ;;
-    --extra-path)       EXTRA="${2:-}"; shift ;;
-    --filing-root)      FILING_ROOTS+=("${2:-}"); shift ;;
+    --drive-root)       [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "switch-drive-jobs: --drive-root needs a value" >&2; exit 2; }; ROOT="$2"; shift ;;
+    --extra-path)       [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "switch-drive-jobs: --extra-path needs a value" >&2; exit 2; }; EXTRA="$2"; shift ;;
+    --filing-root)      [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "switch-drive-jobs: --filing-root needs a value" >&2; exit 2; }; FILING_ROOTS+=("$2"); shift ;;
     --filing)           want_filing=1 ;;
     --hive)             want_hive=1 ;;
     --hive-backup)      want_hive_backup=1 ;;

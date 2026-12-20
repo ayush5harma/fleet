@@ -7,6 +7,8 @@ personal.
 
 ## Before you start
 
+- Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+
 - **Open an issue first** for anything beyond a typo: what is wrong or
   missing, how you noticed, and what you propose. A change that has been
   agreed in an issue is much easier to review.
@@ -45,7 +47,8 @@ nix shell --inputs-from . nixpkgs#statix nixpkgs#deadnix -c sh -c 'statix check 
 
 ## Tests
 
-Each folder under `test/` is one area's offline suite with a `run-all.sh`:
+Most folders under `test/` are one area's offline suite with a `run-all.sh`
+(a few hold single scripts, which `.github/workflows/ci.yml` runs by name):
 
 ```sh
 bash test/fleet/run-all.sh
@@ -61,12 +64,27 @@ for a test that evaluates the real flake, source `test/lib/hosts.sh` and use
 its `REG_*` variables. CI runs the host-independent suites listed in
 `.github/workflows/ci.yml`.
 
+The suites were written on the maintainer's own two Macs, and in this
+repository they run against the template registry: one host, `example`, and no
+work account. A case that is only meaningful on a declared work Mac, or on the
+maintainer's private work layer, prints `SKIP` with its reason (a skip is not a
+pass, and a suite that cannot run at all exits 77, which CI treats as a
+failure); a case about the work account itself invents one
+(`staff@corp.example`) in a scratch owner file. A test that fails here and
+passes on the maintainer's Macs, or the other way round, is a bug in the test:
+say so in the issue.
+
 Then prove the change by its effect, not by an exit status: build the host
 (`nix build --no-link .#darwinConfigurations.<host>.system`), and when you
 can, switch a Mac you can afford to and look at the result. Say plainly in
 the pull request what you verified and what you could not.
 
 ## Pull requests
+
+Opening one fills in the [pull request template](.github/PULL_REQUEST_TEMPLATE.md):
+what changed, how you verified it and which suites ran. Bugs and ideas have
+templates too ([bug report](.github/ISSUE_TEMPLATE/bug_report.md), [feature
+request](.github/ISSUE_TEMPLATE/feature_request.md)).
 
 - Base the branch on `main`; never force-push a branch under review.
 - Commit messages say why the change is needed, not only what it does.

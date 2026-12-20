@@ -33,7 +33,8 @@
 #      the render checks.bootstrap-block compares the file with), so the
 #      block is the flake's and not a second generator that could drift.
 #   6. Verifies: no private word left (public-tree-check.sh --tree --expect-zero,
-#      this checkout's manifest and registry words), no private path left
+#      this checkout's manifest and registry words), nothing shaped like a
+#      credential (CRED_SHAPES below), no private path left
 #      but a stand-in's target, each target equal to its source, and the
 #      export's flake evaluating every host's system.drvPath and
 #      checks.<system>.bootstrap-block (built on a system that can).
@@ -53,7 +54,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REV=HEAD COMMIT=0 OUT=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --rev)    [ $# -ge 2 ] || die "--rev needs a value"; REV="$2"; shift 2 ;;
+    --rev)    [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || die "--rev needs a value"; REV="$2"; shift 2 ;;
     --commit) COMMIT=1; shift ;;
     -h|--help) usage; exit 0 ;;
     -*) usage >&2; die "unknown argument '$1'" ;;
@@ -73,12 +74,9 @@ done
 # files are listed so a new mention is a decision, not a silent rewrite, and
 # a listed file that no longer holds it is reported as a stale entry. The
 # bootstrap's REPO_URL_DEFAULT is not among them: step 5 renders it from the
-# stand-in's repoUrl.
-REPO_IDENTITY_FILES=(scripts/bootstrap.sh scripts/fresh-mac-vm.sh)
-COMMIT_NAME="ayush5harma"
-# The plain noreply form: the <id>+<login> one would publish the account's
-# number, which the leak check counts as the owner's.
-COMMIT_EMAIL="$COMMIT_NAME@users.noreply.github.com"
+# stand-in's repoUrl. scripts/fresh-mac-vm.sh left the list on 2026-12-13: it
+# reads repoUrl from the checkout's owner file when it runs.
+REPO_IDENTITY_FILES=(scripts/bootstrap.sh)
 COMMIT_MSG="fleet: initial public release
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
@@ -223,6 +221,43 @@ elif [ "$id_rc" -eq 0 ]; then
   problems=$((problems + 1))
 fi
 
+# Nothing shaped like a credential (2026-12-20, security review). The word
+# list knows names, not secrets: a token pasted into a public file passed
+# every check above. The shapes are the ones scripts/claude-guard.sh refuses
+# to write to disk, searched in every file (binaries too: -a), .git left out.
+# Only the file and the shape's name are printed, never the match. There is
+# no allow list: a test that needs such a string builds it from two pieces at
+# run time, so no file in this tree holds one whole.
+CRED_SHAPES='AWS access key id	(^|[^A-Z0-9])(AKIA|ASIA)[0-9A-Z]{16}([^A-Z0-9]|$)
+GitHub token	gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}
+Slack token	xox[abprs]-[0-9A-Za-z-]{10,}
+Google API key	AIza[0-9A-Za-z_-]{35}
+Anthropic API key	sk-ant-[A-Za-z0-9_-]{20,}
+Atlassian API token	ATATT3x[A-Za-z0-9_-]{20,}
+age secret key	AGE-SECRET-KEY-1[A-Z0-9]{50,}
+JSON web token	eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}
+Grafana service token	glsa_[A-Za-z0-9]{32}_[0-9a-f]{8}
+Tailscale key	tskey-[a-z]+-[A-Za-z0-9]{10,}
+npm token	npm_[A-Za-z0-9]{36}
+GitLab token	glpat-[A-Za-z0-9_-]{20,}
+OpenAI API key	sk-proj-[A-Za-z0-9_-]{20,}|(^|[^A-Za-z0-9-])sk-[A-Za-z0-9]{48}([^A-Za-z0-9]|$)
+private key block	-----BEGIN [A-Z ]*PRIVATE KEY-----'
+cred_hits=0
+while IFS=$'\t' read -r shape_name shape_re; do
+  [ -n "$shape_re" ] || continue
+  sh_rc=0
+  LC_ALL=C grep -r -l -a -E --exclude-dir=.git -e "$shape_re" "$OUT" > "$T/cred" 2>/dev/null || sh_rc=$?
+  if [ "$sh_rc" -ge 2 ]; then
+    echo "public-export: could not search $OUT for the shape of a credential ($shape_name)" >&2
+    problems=$((problems + 1))
+  elif [ "$sh_rc" -eq 0 ]; then
+    while IFS= read -r f; do
+      echo "public-export: ${f#"$OUT"/} holds what looks like a credential ($shape_name)" >&2
+      cred_hits=$((cred_hits + 1))
+    done < "$T/cred"
+  fi
+done <<< "$CRED_SHAPES"
+[ "$cred_hits" -eq 0 ] || problems=$((problems + cred_hits))
 
 # Activation-table rows whose steps live under private/ go with those paths:
 # in the exported tree nothing would run them.
@@ -285,6 +320,13 @@ echo "  bootstrap: block regenerated; checks.bootstrap-block $block_state"
 
 # ── 7. The one commit ───────────────────────────────────────────────────────
 if [ "$COMMIT" = 1 ]; then
+  # The public handle: PUBLIC_COMMIT_NAME, else the owner part of the stand-in
+  # owner file's repoUrl (<owner>/<repository>); no account is written into this
+  # script (2026-12-13). Its plain noreply form: the <id>+<login> one would
+  # publish the account's number, which the leak check counts as the owner's.
+  COMMIT_NAME="${PUBLIC_COMMIT_NAME:-${REPO_IDENTITY_TO%%/*}}"
+  [ -n "$COMMIT_NAME" ] || fail "no public handle to commit as (the stand-in owner file's repoUrl names no owner; set PUBLIC_COMMIT_NAME)"
+  COMMIT_EMAIL="$COMMIT_NAME@users.noreply.github.com"
   # No configuration but these flags: the caller's global file carries a
   # private address, and may sign commits or name a hooks directory.
   g() {

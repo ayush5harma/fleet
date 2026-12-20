@@ -47,7 +47,7 @@ chmod 0333 "$ARTS"
 if /bin/ls "$ARTS" >/dev/null 2>&1; then
   # Root reads any directory; nothing here can make one unlistable for it.
   printf 'SKIP: %s is still listable after chmod 0333 (running as root?)\n' "$ARTS"
-  printf '%s passed, %s failed\n' "$PASS" "$FAIL"; exit 0
+  printf '%s passed, %s failed\n' "$PASS" "$FAIL"; [ "$FAIL" -eq 0 ] || exit 1; exit 77
 fi
 ab_run "$AC" --backfill > "$T/out1" 2>&1
 is "the session without an artifact is archived"   "$(ab_archives work-plainrepo)" "1"

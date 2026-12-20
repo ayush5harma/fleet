@@ -16,4 +16,10 @@ _: {
   # sc.features.macosDefaults = true;  # macOS preferences as code
   # sc.apps.skip = [ "Zoom" ];         # an app of app-sources.json not taken
   # system.defaults.dock.autohide = true;
+  #
+  # Binary caches are trust: each one's signing key is accepted by your Nix
+  # daemon for ANY store path, so none is added until you name it. The fleet's
+  # own public cache saves a first switch most of its builds; trusting it
+  # means trusting whoever pushes to it.
+  # sc.cache.substituters = [ { inherit (import ../common/fleet-cache.nix) url publicKey; } ];
 }

@@ -24,8 +24,7 @@
 # skips the features that need one, each named below with its reason, and
 # those are then expected to probe as off like any other skipped feature.
 #
-# Runs on the public repository, where macOS minutes are free; the private
-# one reaches it through scripts/public-export.sh.
+# Runs on the public repository, where macOS minutes are free.
 name: starter-e2e
 on:
   workflow_dispatch:

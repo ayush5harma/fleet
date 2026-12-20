@@ -97,8 +97,8 @@ to actually be visible (live device streams, video, anything gated on
   the bridge reads it (under ~/Downloads, ~/Desktop, ~/Documents, ~/Github,
   ~/.cache/system-config or the temp dir; never credentials; 24 MB), so the
   bytes never pass through the model. Measured 2026-09-26: a 20 MB APK in 1 s.
-- An App Accessibility (or App Live) device session is always a dedicated
-  run: the whole task -- session, app, scan, report -- happens in the agent
+- A live device session in a device cloud (a remote device stream, with or
+  without an accessibility scan) is always a dedicated run: the whole task -- session, app, scan, report -- happens in the agent
   window, and the answer is the report URL and its findings.
 - In-app pop-ups (an Android "built for an older version" dialog, a
   permission prompt inside the app) are part of the app under test: dismiss

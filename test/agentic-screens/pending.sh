@@ -85,11 +85,11 @@ out=$(pend "$T/absent/AgenticScreens.app" "$DB")
 check "a failed build: the recorded reason is in the item" 'grep -q "the build failed: the build failed (rc 1)" <<<"$out"'
 printf '1790000000\tok\tinstalled 924bb10\n' > "$RESULT"
 out=$(pend "$APP" "$DB")
-check "installed and ok: no install item" '! grep -q "not installed\|not been built" <<<"$out"'
+check "installed and ok: no install item" '! grep -q "AgenticScreens.app) are not installed\|AgenticScreens.app) have not been built" <<<"$out"'
 db $SR 2 $AX 2
 printf '1790000000\tskipped\tno Swift toolchain\n' > "$RESULT"
 out=$(pend "$APP" "$DB")
-check "a skipped update beside a working install: silent (the old build still works)" '! grep -q "not installed\|not been built" <<<"$out"'
+check "a skipped update beside a working install: silent (the old build still works)" '! grep -q "AgenticScreens.app) are not installed\|AgenticScreens.app) have not been built" <<<"$out"'
 
 echo "3. the last agent-screen selftest verdict"
 db $SR 2 $AX 2

@@ -16,21 +16,24 @@ bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
 is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$2')"; fi; }
 if ! command -v nix >/dev/null 2>&1 || ! git -C "$REPO" ls-files --error-unmatch hosts/common/home/fleet.nix >/dev/null 2>&1; then
   printf 'SKIP  nix or a tracked fleet.nix is not available here\n0 passed, 0 failed\n'
-  exit 0
+  exit 77
 fi
 # The hosts are the registry's: this file names none.
 if ! . "$REPO/test/lib/hosts.sh"; then
   printf 'SKIP  the host registry could not be read\n0 passed, 0 failed\n'
-  exit 0
+  exit 77
 fi
 P="$REG_PERSONAL"; WK="$REG_WORK"; ON=""
 # A registry with no Mac of role personal (the public tree's stand-in, role
 # "mac", whose base turns these off) lends its first other host, with what
 # the cases read turned on. Priority 60 sits above a role's mkDefault and
 # below a case's own mkForce, so the refusal cases still switch agy off.
+# toolsUpdate too: codexCli and antigravityCli require it (catalogue.nix), and
+# without it the example host failed its assertions inside the public export
+# (found 2026-12-20).
 if [ -z "$P" ]; then
   for h in $REG_HOSTS; do [ "$h" = "$WK" ] || { P="$h"; break; }; done
-  ON='sc.features.antigravityCli = lib.mkOverride 60 true; sc.features.codexCli = lib.mkOverride 60 true; sc.features.fleet = lib.mkOverride 60 true;'
+  ON='sc.features.antigravityCli = lib.mkOverride 60 true; sc.features.codexCli = lib.mkOverride 60 true; sc.features.fleet = lib.mkOverride 60 true; sc.features.toolsUpdate = lib.mkOverride 60 true;'
 fi
 
 # ev HOST EXTRA-MODULE-TEXT ATTR-EXPRESSION (over cfg, hm)

@@ -1,9 +1,17 @@
 # sudo authentication: the PAM stack (Apple Watch, then Touch ID, then the
 # password) and the root job that reaps Claude's session sudo grant at its
-# deadline. Issue #197.
+# deadline.
+#
+# The PAM stack is managed only where sc.features.sudoTouchId is on (2026-12-20;
+# until then it was written on every host and the Watch module was built into
+# every closure, whatever the toggles said, so a stranger's Mac had a root
+# install check it had no way to switch off). With it off this file adds
+# nothing to /etc/pam.d, builds no PAM module and names none; the session
+# grant's reaper at the end is independent of it.
 { config, lib, pkgs, scriptsDir, owner, ... }:
 let
   cfg = config.security.pam.services.sudo_local;
+  touch = config.sc.features.sudoTouchId;
   watch = config.sc.features.watchIdSudo;
   # Seconds an unanswered Watch prompt may hold sudo before the line gives up
   # and Touch ID, then the password, decide (issue #197: no hang). Read by
@@ -12,8 +20,10 @@ let
   watchModule = "${pkgs.pam-watchid-local}/lib/pam/pam_watchid_local.so";
   reattachModule = "${pkgs.pam-reattach}/lib/pam/pam_reattach.so";
   # The load check built beside the Watch module
-  # (helpers/pam_watchid_local_load.c); the guard below runs it on every
-  # host, the Watch line on or off.
+  # (helpers/pam_watchid_local_load.c); the guard below runs it on every host
+  # that manages sudo_local, the Watch line on or off, which is why the
+  # Watch module's derivation is in such a host's closure even with
+  # watchIdSudo off. Only sudoTouchId off leaves it out.
   loadCheck = "${pkgs.pam-watchid-local}/libexec/pam_watchid_local_load";
   sudoLocal = lib.concatLines (
     [ "auth       optional       ${reattachModule} ignore_ssh" ]
@@ -21,7 +31,8 @@ let
     ++ [ "auth       sufficient     pam_tid.so" ]
   );
 in
-{
+lib.mkMerge [
+(lib.mkIf touch {
   # /etc/pam.d/sudo is Apple's and includes sudo_local first, so this file
   # runs before pam_smartcard and the password (pam_opendirectory, `required`).
   # Every line here is `optional` or `sufficient`, so no module's ANSWER can
@@ -33,8 +44,11 @@ in
   # one-shot rule and Claude's grant alike. Three load tests keep that from
   # shipping: the overlay's install check, on the bytes that ship (a failure
   # fails the whole system build on the Mac that builds it, which keeps the
-  # generation it has: the safe outcome; `sc.features.watchIdSudo = false`
-  # for that host is the way through), test/watch-auth against the store
+  # generation it has: the safe outcome; `sc.features.sudoTouchId = false`
+  # for that host (with `watchIdSudo = false` where a role turns that on: it
+  # requires this one) is the way through, since the load check the guard runs is
+  # built with the Watch module and so stays with watchIdSudo off),
+  # test/watch-auth against the store
   # build, and the activation guard below. If it happens anyway (a macOS
   # update after the switch), the way back does not go through sudo:
   #   osascript -e 'do shell script "/bin/rm -f /etc/pam.d/sudo_local" with administrator privileges'
@@ -42,8 +56,9 @@ in
   # the file, which is the state the activation guard below leaves: OpenPAM
   # reads a missing included file as empty, and Apple's smartcard and
   # password lines run again. Then fix the module or set
-  # `sc.features.watchIdSudo = false` and switch; the switch writes the file
-  # again. pam_reattach carries the same exposure, and is the more fragile
+  # `sc.features.sudoTouchId = false` together with `watchIdSudo = false`
+  # (the Watch toggle requires the other) and switch; the switch writes
+  # or drops the file accordingly. pam_reattach carries the same exposure, and is the more fragile
   # (it binds libxpc's undocumented xpc_pipe_* calls and nixpkgs' libpam at
   # load), so the suite and activation load it too (review round 4, L3).
   #
@@ -181,10 +196,24 @@ in
       hosts/common/sudo.nix writes /etc/pam.d/sudo_local itself (the Watch must
       come before pam_tid), so security.pam.services.sudo_local.{touchIdAuth,
       watchIdAuth,reattach} would do nothing. Use sc.features.watchIdSudo to
-      turn the Watch line on or off for a host.
+      turn the Watch line on or off for a host, or turn sc.features.sudoTouchId
+      off to leave sudo's PAM stack to those options.
     '';
   }];
+})
 
+# nix-darwin manages sudo_local by default, writing an empty file when no
+# flag is set, and edits /etc/pam.d/sudo to include it. Without sudoTouchId
+# this flake leaves the file alone unless the host turns on one of
+# nix-darwin's own flags (touchIdAuth, watchIdAuth, reattach), which then
+# work as that module documents. A file an earlier generation linked is
+# removed by the etc step's sweep of dangling /etc/static links.
+(lib.mkIf (!touch) {
+  security.pam.services.sudo_local.enable =
+    lib.mkDefault (cfg.touchIdAuth || cfg.watchIdAuth || cfg.reattach);
+})
+
+{
   # Claude's session sudo grant (scripts/claude-sudo-session.sh) is the one
   # file in /etc/sudoers.d that the flake does not write: a hook installs it
   # after one administrator dialog. Its rule carries NOTAFTER=<deadline>, so
@@ -215,3 +244,4 @@ in
     };
   };
 }
+]

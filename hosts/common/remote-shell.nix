@@ -7,8 +7,9 @@
 # This module declares the second route: Apple's sshd and the firewall rule
 # mosh-server needs. Pairing a phone stays manual.
 #
-# Both Macs: `sc.features.remoteShell` defaults true whatever the role (sc.nix,
-# where the MDM caveat is recorded).
+# `sc.features.remoteShell` is off unless a host or its role turns it on
+# (sc.nix, where the MDM caveat is recorded). Turned off again, the first
+# switch turns Remote Login off as well (the last block of this file).
 #
 # WHAT THIS EXPOSES, stated plainly because the first draft of this header got
 # it wrong ("the NetBird mesh is the only path in", in the same sentence as
@@ -43,8 +44,9 @@
 # below existed nowhere. The block moved here verbatim in intent (the
 # launchctl-read-then-systemsetup-write shape is kept and explained below) and
 # grew the fallback order, the sshd_config.d hardening and the firewall step.
-{ pkgs, lib, config, username, ... }: let
+{ pkgs, lib, config, username, scriptsDir, ... }: let
   cfg = config.sc;
+  inherit (import ./activation-steps.nix { inherit lib; }) actRun;
   # mosh-server's real store path: the firewall rule below is keyed to it, and
   # `environment.systemPackages` already puts this same derivation on PATH
   # (hosts/common/packages.nix -- `mosh` and `tmux` are BOTH already declared
@@ -52,7 +54,13 @@
   # give the system profile two claims on one bin/ entry).
   moshServer = "${pkgs.mosh}/bin/mosh-server";
 in {
-  config = lib.mkIf cfg.features.remoteShell {
+  config = lib.mkMerge [ (lib.mkIf cfg.features.remoteShell {
+    # mosh-server refuses to start without a UTF-8 locale (the sshd block
+    # below has the measurement), and a client may forward none. A host that
+    # names no locale of its own gets this one; sc.locale.lang on the host
+    # wins (2026-12-13: the locale stopped being a literal in home/shell.nix).
+    sc.locale.lang = lib.mkDefault "en_US.UTF-8";
+
     # ── sshd hardening ────────────────────────────────────────────────────────
     # /etc/ssh/sshd_config on macOS 27 ends with `Include /etc/ssh/sshd_config.d/*`
     # (verified by reading the file on the personal Mac, 2026-09-20), and that directory
@@ -103,8 +111,9 @@ in {
       # the terminal emulator's: the client may forward its own (this line,
       # which Apple's 100-macos.conf also carries -- AcceptEnv is a multivalue
       # keyword, so declaring it here makes it independent of Apple's file
-      # rather than conflicting with it), and home/shell.nix exports LANG into
-      # ~/.zshenv so a client that forwards nothing still lands in UTF-8.
+      # rather than conflicting with it), and home/shell.nix exports sc.locale.lang
+      # (set above unless the host names its own) as LANG into ~/.zshenv, so a
+      # client that forwards nothing still lands in UTF-8.
       AcceptEnv LANG LC_*
     '';
 
@@ -145,6 +154,10 @@ in {
       # The READ stays on launchctl in both cases. Reading through systemsetup
       # made this fall silent whenever FDA was missing, which looked like "did
       # nothing" -- the trap the personal Mac block this replaces already recorded.
+      # The mark the off branch below acts on (act_remote_login_mark says why).
+      # shellcheck source=/dev/null
+      . ${scriptsDir}/lib/activation-root.sh
+      act_remote_login_mark
       if /bin/launchctl print system/com.openssh.sshd >/dev/null 2>&1; then
         echo "  Remote Login (SSH): already on"
       else
@@ -344,5 +357,18 @@ in {
           ;;
       esac
     '';
-  };
+  })
+  # ── The toggle turned off ────────────────────────────────────────────────────
+  # Without this the drop-in above disappears and sshd stays: password login on
+  # every network. act_remote_login_release (lib/activation-root.sh) turns
+  # Remote Login off once, only on a Mac a switch with the toggle on has
+  # marked, and warns on every switch while it cannot. A Mac that never had
+  # the toggle on is not touched.
+  (lib.mkIf (!cfg.features.remoteShell) {
+    system.activationScripts.postActivation.text = lib.mkAfter ''
+      # shellcheck source=/dev/null
+      . ${scriptsDir}/lib/activation-root.sh
+      ${actRun "remote-login-release"} act_remote_login_release
+    '';
+  }) ];
 }

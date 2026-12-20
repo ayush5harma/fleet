@@ -31,7 +31,7 @@ says()  { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 -- no '$3' in: $(printf '%s
 saysnt(){ case "$2" in *"$3"*) bad "$1 -- '$3' is in the output" ;; *) ok "$1" ;; esac; }
 
 if ! command -v python3 >/dev/null 2>&1; then
-  echo "SKIP: python3 is not on PATH"; exit 0
+  echo "SKIP: python3 is not on PATH"; exit 77
 fi
 [ -f "$PAGE" ] || { echo "FAIL: $PAGE does not exist"; exit 1; }
 
@@ -179,8 +179,11 @@ for t, c in p.tabs:
     if c not in p.panels:
         problems.append("tab %s controls a missing panel %s" % (t, c))
 for h in p.hrefs:
-    if h and h not in p.ids and h not in names:
-        problems.append("anchor #%s resolves to nothing" % h)
+    # An id, not a tab's name: the tab handler resolves a bare tab name, but
+    # without JavaScript only an id is a target (the page's own links used
+    # #choose, #cache ... until 2026-12-20 and did nothing there).
+    if h and h not in p.ids:
+        problems.append("anchor #%s is no element's id" % h)
 if not re.search(r'<meta name="viewport" content="width=device-width', text):
     problems.append("no viewport meta")
 if "prefers-color-scheme: dark" not in text or ':root[data-theme="dark"]' not in text:
@@ -197,6 +200,47 @@ PY
 )"
 if [ "$out" = "ok" ]; then ok "markup, tabs, anchors, schemes, no external assets, no emoji"; else bad "page problems:
 $out"; fi
+
+echo "== the cache tab's defaults are the options' defaults =="
+# The generated block covers the toggles only; the cache tab's table is hand
+# written, and it once said the project's cache was on by default and gave two
+# push defaults wrong (found 2026-12-20). The expected values are read from
+# the option declarations, never from the page.
+if ! command -v nix >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
+  skip "the cache defaults: nix and jq are needed to evaluate the options"
+else
+  H="$(nix eval --json --file "$W/test/lib/hosts.nix" hosts 2>/dev/null | jq -r '.[0] // empty')"
+  D="$(nix eval --json "path:$W#darwinConfigurations.\"$H\".options.sc.cache" --apply 'o: {
+      substituters = o.substituters.default; community = map (c: c.url) o.community.default;
+      pushEnable = o.push.enable.default; pushCache = o.push.cache.default;
+      tokenSecret = o.push.tokenSecret.default; pushPublic = o.push.public.default; }' 2>/dev/null)"
+  if [ -z "$H" ] || [ -z "$D" ]; then bad "the cache options did not evaluate (host '$H')"
+  else
+    out="$(DEFAULTS="$D" python3 -I - "$PAGE" <<'PY'
+import json, os, re, sys
+d = json.loads(os.environ["DEFAULTS"])
+page = open(sys.argv[1], encoding="utf-8").read()
+def cell(opt):
+    m = re.search(r"<tr><td><code>%s</code></td><td>(.*?)</td>" % re.escape(opt), page, re.S)
+    return re.sub(r"<[^>]+>", "", m.group(1)) if m else None
+problems = []
+def want(opt, ok, why):
+    c = cell(opt)
+    if c is None: problems.append("no row for " + opt)
+    elif not ok(c): problems.append("%s: the page says %r, %s" % (opt, c, why))
+want("sc.cache.substituters", (lambda c: "none" in c) if d["substituters"] == [] else (lambda c: False), "the option's default is %r" % d["substituters"])
+want("sc.cache.community", lambda c: all(u in c for u in d["community"]), "the option's default is %r" % d["community"])
+want("sc.cache.push.enable", lambda c: c.strip() == ("on" if d["pushEnable"] else "off"), "the option's default is %r" % d["pushEnable"])
+want("sc.cache.push.cache", lambda c: d["pushCache"] in c, "the option's default is %r" % d["pushCache"])
+want("sc.cache.push.tokenSecret", lambda c: d["tokenSecret"] in c, "the option's default is %r" % d["tokenSecret"])
+want("sc.cache.push.public", lambda c: c.strip() == ("true" if d["pushPublic"] else "false"), "the option's default is %r" % d["pushPublic"])
+print("\n".join(problems) if problems else "ok")
+PY
+)"
+    if [ "$out" = "ok" ]; then ok "every cache option's default on the page is the option's own"; else bad "cache defaults differ from the options:
+$out"; fi
+  fi
+fi
 
 echo
 echo "public-page: $PASS passed, $FAIL failed, $SKIP skipped"

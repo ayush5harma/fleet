@@ -14,7 +14,11 @@ says()  { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 -- no '$3' in the plan" ;; 
 saysnt(){ case "$2" in *"$3"*) bad "$1 -- '$3' is in the plan" ;; *) ok "$1" ;; esac; }
 mkdir -p "$T/home"
 printf "SC_CACHE_PUSH_CACHE='testcache'\n" > "$T/cache-push.env"
-plan() { (cd "$W" && HOME="$T/home" bash "$NS" --dry-run "$@" 2>&1); }
+# SC_PATHS_ENV names no file: a Mac's own /etc/system-config/paths.env declares
+# its own clone, and nix-switch refuses to plan any other checkout (a scratch
+# export of this tree, say) until it has been told --this-checkout (found
+# 2026-12-20, running this suite in a public export on a configured Mac).
+plan() { (cd "$W" && HOME="$T/home" SC_PATHS_ENV="$T/absent-paths.env" bash "$NS" --dry-run "$@" 2>&1); }
 
 echo "================ 1. push settings rendered: a Cache step before the lock ================"
 out="$(SC_CACHE_PUSH_ENV="$T/cache-push.env" plan)"

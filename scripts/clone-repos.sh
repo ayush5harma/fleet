@@ -54,8 +54,8 @@
 # "current" that lives outside Nix.
 #
 # WHY one ref, one connection, in the background (PR #213 review H1). The
-# first version fetched every head of 49 work repositories on the switch's
-# critical path: 40-90 s per no-change switch, because railsApp advertises
+# first version fetched every head of 49 repositories on the switch's
+# critical path: 40-90 s per no-change switch, because the largest advertises
 # 48k refs and each SSH handshake to github.com took 3.6 s; its 120 s bound
 # SIGKILLed the big fetches and left objects/pack/tmp_* behind. The decision
 # needs one remote ref, and protocol v2 filters the advertisement down to it
@@ -79,12 +79,21 @@ set -uo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")"
 _LIBDIR="$(dirname "$SELF")/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$_LIBDIR/proc.sh"
 # shellcheck disable=SC1091
 . "$_LIBDIR/paths.sh"
+# shellcheck disable=SC1091
+. "$_LIBDIR/git-stored.sh"
 unset _LIBDIR
+
+# Repository variables a caller inherited (a git hook sets GIT_DIR) must not
+# redirect the clones and fetches below (issue #220).
+git_clear_repo_env
 
 # A bound sends SIGTERM and gives git this long to remove its temporary
 # files before the SIGKILL (scripts/lib/proc.sh).
@@ -100,13 +109,10 @@ export GIT_TERMINAL_PROMPT=0
 # a `git commit` of theirs at that instant fails (review round 2, L-d). The
 # fast-forward's lock is a required one and is still taken.
 export GIT_OPTIONAL_LOCKS=0
-# Commits as stored: a local `git replace` ref could make the upstream's
-# history appear to contain a local commit, and the fast-forward would then
-# drop that commit from the branch (PR #213 review round 3, L-r3a). A
-# .git/info/grafts line does the same and that variable leaves it alone; a
-# path that cannot exist is read as no grafts, silently (relock-commit.sh says
-# why not /dev/null).
-export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/grafts
+# Commits are read as stored (git_clear_repo_env, above): a local `git replace`
+# ref could make the upstream's history appear to contain a local commit, and
+# the fast-forward would then drop that commit from the branch (PR #213 review
+# round 3, L-r3a; scripts/lib/git-stored.sh).
 if [ -z "${GIT_SSH_COMMAND:-}" ] && [ -z "$(git config --global core.sshCommand 2>/dev/null)" ]; then
   export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new"
   OWN_SSH=1
@@ -157,7 +163,7 @@ mid_operation() {   # mid_operation <gitdir>: the operation in progress, if any
 }
 
 # sweep_tmp_packs <gitdir> <dir>: a fetch SIGKILLed mid-pack leaves
-# objects/pack/tmp_* (railsApp held two). A live index-pack keeps its file's
+# objects/pack/tmp_* (one large repository held two). A live index-pack keeps its file's
 # mtime fresh, so only files untouched for 30 minutes are someone's leftovers.
 sweep_tmp_packs() {
   local pack="$1/objects/pack"
@@ -281,12 +287,12 @@ while [ $# -gt 0 ]; do
     --audit)      AUDIT=1; shift ;;
     --background) BACKGROUND=1; shift ;;
     --last)       LAST=1; shift ;;
-    --log)        LOG_TO="${2:-}"; shift 2 ;;
-    --dir)        TARGET_DIR="${2:-}"; shift 2 ;;
-    --manifest)   MANIFEST="${2:-}"; shift 2 ;;
-    --role)       ROLE="${2:-}"; shift 2 ;;
-    --host)       HOST="${2:-}"; shift 2 ;;
-    --jobs)       JOBS="${2:-}"; shift 2 ;;
+    --log)        [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "clone-repos: --log needs a value" >&2; exit 64; }; LOG_TO="${2:-}"; shift 2 ;;
+    --dir)        [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "clone-repos: --dir needs a value" >&2; exit 64; }; TARGET_DIR="${2:-}"; shift 2 ;;
+    --manifest)   [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "clone-repos: --manifest needs a value" >&2; exit 64; }; MANIFEST="${2:-}"; shift 2 ;;
+    --role)       [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "clone-repos: --role needs a value" >&2; exit 64; }; ROLE="${2:-}"; shift 2 ;;
+    --host)       [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "clone-repos: --host needs a value" >&2; exit 64; }; HOST="${2:-}"; shift 2 ;;
+    --jobs)       [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "clone-repos: --jobs needs a value" >&2; exit 64; }; JOBS="${2:-}"; shift 2 ;;
     --dry-run)    DRY=1; shift ;;
     -h|--help)    awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$SELF"; exit 0 ;;
     -*)           echo "clone-repos: unknown flag $1" >&2; exit 64 ;;
@@ -384,7 +390,7 @@ HOST="${HOST:-$(sc_host)}"
 case "$JOBS" in ''|*[!0-9]*|0) JOBS=6 ;; esac
 if [ -z "$MANIFEST" ]; then
   MANIFEST="$(dirname "$(dirname "$SELF")")/repos.json"
-  [ -f "$MANIFEST" ] || MANIFEST="${SC_SYSTEM_REPO:-$HOME/Github/system-config}/repos.json"
+  [ -f "$MANIFEST" ] || [ -z "${SC_SYSTEM_REPO:-}" ] || MANIFEST="$SC_SYSTEM_REPO/repos.json"
 fi
 command -v jq >/dev/null 2>&1 || { echo "repos: FAILED: jq is not on PATH"; exit 1; }
 [ -r "$MANIFEST" ] || { echo "repos: FAILED: no manifest at $MANIFEST"; exit 1; }

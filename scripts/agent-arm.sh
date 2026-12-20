@@ -68,7 +68,10 @@ fi
 # The fleet helpers and the role preambles live in lib/, beside the script in
 # the repo and in the store; the clone is the last resort, as for the launchers.
 ARM_LIB="$_arm_dir/lib"
-[ -d "$ARM_LIB" ] || ARM_LIB="$HOME/Github/system-config/scripts/lib"
+[ -d "$ARM_LIB" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  ARM_LIB="$_sc_r/scripts/lib"; }
+[ -d "$ARM_LIB" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 unset _arm_dir
 # A lookup that fails is an empty answer and never an abort: under `set -e` a
 # failing command substitution ended the script with no message at all, and an
@@ -101,8 +104,8 @@ if [ "${1:-}" = "--list" ]; then
 fi
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --label) [ "$#" -ge 3 ] || usage; label="$2"; shift 2 ;;
-    --implementer-family) [ "$#" -ge 3 ] || usage; implementer_family="$2"; shift 2 ;;
+    --label) [ "$#" -ge 3 ] && [ "${2#--}" = "$2" ] || usage; label="$2"; shift 2 ;;
+    --implementer-family) [ "$#" -ge 3 ] && [ "${2#--}" = "$2" ] || usage; implementer_family="$2"; shift 2 ;;
     *) break ;;
   esac
 done
@@ -455,17 +458,44 @@ fi
 posture "$provider" || usage
 
 printf 'agent-arm: provider=%s model=%s role=%s task=%s\n' "$provider" "$model" "$role" "$label" >&2
+
+# The fallback is bounded like the routed run, and a Claude delegate gets no
+# MCP server it was not given (2026-12-13, review). It used to exec `claude -p`
+# with no time limit and with every default MCP server, for an unattended run
+# the router was not there to scope: the role's limit was lost and so was the
+# empty strict list the routed path passes. Codex's servers come from its own
+# config, which a flag here cannot empty, so for Codex only the limit applies.
+run_claude_fallback() {
+  "$bin" -p --model "$model" ${effort:+--effort "$effort"} \
+    --permission-mode "$mode" --permission-prompts none --strict-mcp-config --mcp-config "$work/mcp.empty"
+}
+run_codex_fallback() {
+  if [ "$role" = implement ]; then
+    "$bin" exec --model "$model" --sandbox "$sandbox" --approve-for-me -
+  else
+    "$bin" exec --model "$model" --sandbox "$sandbox" --skip-git-repo-check -
+  fi
+}
+run_fallback_bounded() {   # run_fallback_bounded <function>
+  if [ -z "$work" ]; then
+    work="$(mktemp -d "${TMPDIR:-/tmp}/agent-arm.XXXXXX")"
+    trap 'rm -rf "$work"' EXIT
+  fi
+  if [ -z "$task_file" ]; then task_file="$work/task"; cat > "$task_file"; fi
+  cp "$task_file" "$work/prompt"
+  printf '{"mcpServers":{}}\n' > "$work/mcp.empty"
+  limit_s="$(time_limit "$role")"
+  local rc=0
+  bounded "$limit_s" "$work/out" "$work/err" "$1" || rc=$?
+  if [ "$rc" -eq 124 ]; then
+    printf 'agent-arm: %s stopped at the %ss limit for %s\n' "$provider" "$limit_s" "$role" >&2
+  fi
+  cat "$work/out"; cat "$work/err" >&2
+  exit "$rc"
+}
 case "$provider" in
-  claude)
-    run_final "$bin" -p --model "$model" ${effort:+--effort "$effort"} \
-      --permission-mode "$mode" --permission-prompts none
-    ;;
-  codex)
-    if [ "$role" = implement ]; then
-      run_final "$bin" exec --model "$model" --sandbox "$sandbox" --approve-for-me -
-    fi
-    run_final "$bin" exec --model "$model" --sandbox "$sandbox" --skip-git-repo-check -
-    ;;
+  claude) run_fallback_bounded run_claude_fallback ;;
+  codex) run_fallback_bounded run_codex_fallback ;;
   fm)
     if [ "$routed" -eq 1 ]; then
       started="$(date +%s)"; fm_rc=0

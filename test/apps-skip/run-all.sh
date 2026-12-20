@@ -29,7 +29,7 @@ is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$2')"; f
 has() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 (no '$3' in: $(printf '%s' "$2" | head -3))" ;; esac; }
 hasnt() { case "$2" in *"$3"*) bad "$1 (found '$3')" ;; *) ok "$1" ;; esac; }
 
-command -v jq >/dev/null 2>&1 || { echo "  SKIP  no jq on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || { echo "  SKIP  no jq on PATH"; exit 77; }
 
 D="$T/repo"; mkdir -p "$D/hosts/testhost"
 cat > "$D/app-sources.json" <<'EOF'

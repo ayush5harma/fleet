@@ -49,18 +49,18 @@ o_cache="" o_cachix="" o_up="" o_words="" o_excl="" o_exclp="" o_public="" o_tar
 ROOTS=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --env) ENV_FILE="$2"; shift 2 ;;
-    --cache) o_cache="$2"; shift 2 ;;
-    --cachix) o_cachix="$2"; shift 2 ;;
-    --upstreams) o_up="$2"; shift 2 ;;
-    --words) o_words="$2"; shift 2 ;;
-    --exclude) o_excl="$2"; shift 2 ;;
-    --exclude-paths) o_exclp="$2"; shift 2 ;;
-    --public) o_public="$2"; shift 2 ;;
-    --target-url) o_target="$2"; shift 2 ;;
-    --timeout) TIMEOUT="$2"; shift 2 ;;
+    --env) [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "cache-push: --env needs a value" >&2; exit 2; }; ENV_FILE="$2"; shift 2 ;;
+    --cache) [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "cache-push: --cache needs a value" >&2; exit 2; }; o_cache="$2"; shift 2 ;;
+    --cachix) [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "cache-push: --cachix needs a value" >&2; exit 2; }; o_cachix="$2"; shift 2 ;;
+    --upstreams) [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "cache-push: --upstreams needs a value" >&2; exit 2; }; o_up="$2"; shift 2 ;;
+    --words) [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "cache-push: --words needs a value" >&2; exit 2; }; o_words="$2"; shift 2 ;;
+    --exclude) [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "cache-push: --exclude needs a value" >&2; exit 2; }; o_excl="$2"; shift 2 ;;
+    --exclude-paths) [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "cache-push: --exclude-paths needs a value" >&2; exit 2; }; o_exclp="$2"; shift 2 ;;
+    --public) [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "cache-push: --public needs a value" >&2; exit 2; }; o_public="$2"; shift 2 ;;
+    --target-url) [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "cache-push: --target-url needs a value" >&2; exit 2; }; o_target="$2"; shift 2 ;;
+    --timeout) [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "cache-push: --timeout needs a value" >&2; exit 2; }; TIMEOUT="$2"; shift 2 ;;
     --dry-run) DRYRUN=1; shift ;;
-    --list) LIST_OUT="$2"; shift 2 ;;
+    --list) [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "cache-push: --list needs a value" >&2; exit 2; }; LIST_OUT="$2"; shift 2 ;;
     -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
     -*) echo "cache-push: unknown option $1" >&2; exit 2 ;;
     *) ROOTS+=("$1"); shift ;;

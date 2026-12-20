@@ -15,14 +15,14 @@ cred_table_fixture() {
   {
     printf '# a suite fixture, in the shape sc.credentials renders\n'
     printf 'file|%s|%s|600|%s\n' \
-      bssh-id .bssh/id "$h" \
-      bssh-id.pub .bssh/id.pub "$h" \
-      bssh-vault-token .bssh/vault-token "$h" \
-      bssh-vault-token.addr .bssh/vault-token.addr "$h" \
+      workssh-id .workssh/id "$h" \
+      workssh-id.pub .workssh/id.pub "$h" \
+      workssh-vault-token .workssh/vault-token "$h" \
+      workssh-vault-token.addr .workssh/vault-token.addr "$h" \
       boto .boto "$h" \
       npmrc .npmrc "$h" \
       vault-token .vault-token "$h"
-    printf 'dir|.bssh|700\n'
+    printf 'dir|.workssh|700\n'
     printf 'tablepro|%s\n' "$tp"
   } > "$f"
 }

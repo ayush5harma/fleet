@@ -17,6 +17,8 @@ is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$2')"; f
 has() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 (no '$3' in: $2)" ;; esac; }
 
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+# gone <pid>: wait, bounded (2 s), until the process has ended; a condition, not a fixed sleep.
+gone() { local n=0; while [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null && [ "$n" -lt 40 ]; do sleep 0.05; n=$((n+1)); done; }
 
 for SH in bash /bin/bash; do
   echo "-- under $SH ($("$SH" -c 'echo $BASH_VERSION'))"
@@ -66,9 +68,10 @@ for SH in bash /bin/bash; do
   # 6. par_abort kills a running step.
   "$SH" -c '. "$1"; par_begin
     par_step sleeper sh -c "echo \$\$ >\"$2/pid\"; exec sleep 30"
-    sleep 0.5; par_abort' _ "$LIB" "$T" >/dev/null
-  sleep 0.3
+    n=0; while [ ! -s "$2/pid" ] && [ "$n" -lt 200 ]; do sleep 0.05; n=$((n+1)); done
+    par_abort' _ "$LIB" "$T" >/dev/null
   pid="$(cat "$T/pid" 2>/dev/null)"
+  gone "$pid"
   if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then ok "$SH: par_abort leaves nothing running"; else bad "$SH: par_abort leaves nothing running (pid ${pid:-?})"; kill "$pid" 2>/dev/null; fi
   rm -f "$T/pid"
 
@@ -77,9 +80,10 @@ for SH in bash /bin/bash; do
   # reports the step as interrupted.
   out="$("$SH" -c '. "$1"; par_begin
     par_step leaver sh -c "( sleep 30 & echo \$! >\"$2/orphan\" ); exec sleep 30"
-    sleep 0.5; par_abort' _ "$LIB" "$T")"
-  sleep 0.3
+    n=0; while [ ! -s "$2/orphan" ] && [ "$n" -lt 200 ]; do sleep 0.05; n=$((n+1)); done
+    par_abort' _ "$LIB" "$T")"
   pid="$(cat "$T/orphan" 2>/dev/null)"
+  gone "$pid"
   if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then ok "$SH: par_abort stops a process that left the step's tree"; else bad "$SH: par_abort stops a process that left the step's tree (pid ${pid:-?})"; kill "$pid" 2>/dev/null; fi
   has "$SH: par_abort reports the step as interrupted" "$out" "[parallel] leaver: interrupted after"
   rm -f "$T/orphan"

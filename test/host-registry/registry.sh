@@ -19,7 +19,7 @@ ev() { nix eval --raw "path:$1#$2" 2>&1; }
 echo "== a third Mac is one registry entry"
 S="$T/third"; scratch_flake "$S"
 with_entry "$S" 'NewMac = { role = "work"; system = "aarch64-darwin"; user = "'"$REG_USER"'";
-  claudeAccount = "'"$REG_WORK_ACCOUNT"'"; personalAccount = "'"$REG_PERSONAL_ACCOUNT"'"; };'
+  claudeAccount = "'"$WORKACCT"'"; personalAccount = "'"$REG_PERSONAL_ACCOUNT"'"; };'
 out=$(nix eval --json "path:$S#darwinConfigurations" --apply builtins.attrNames 2>&1)
 expect "darwinConfigurations lists it" "$out" '"NewMac"'
 out=$(nix eval --json "path:$S#checks.aarch64-darwin" --apply builtins.attrNames 2>&1)
@@ -31,9 +31,9 @@ out=$(ev "$S" darwinConfigurations.NewMac.system.drvPath)
 expect "its whole system evaluates without a hosts/NewMac directory" "$out" '-darwin-system-'
 
 echo "== a malformed entry is one named error"
-S="$T/bad"; scratch_flake "$S"
+S="$T/bad"; scratch_flake "$S"; give_work_account "$S" || exit 1
 with_entry "$S" 'Bad = { role = "Server Room"; system = "aarch64-darwin"; usr = "x";
-  claudeAccount = "a@b"; personalAccount = "'"$REG_WORK_ACCOUNT"'"; };'
+  claudeAccount = "a@b"; personalAccount = "'"$WORKACCT"'"; };'
 out=$(ev "$S" darwinConfigurations.Bad.config.sc.role)
 expect "missing field named"   "$out" 'hosts/registry.nix, host Bad: missing `user`'
 expect "unknown field named"   "$out" 'unknown field `usr`'
@@ -130,7 +130,7 @@ sites() { nix eval --json "path:$1#darwinConfigurations.$2.config" --apply 'c: l
   in {
     agyBridge = h.home.file ? ".local/bin/agy-usage-statusline";
     codexPanel = (h.launchd.agents.claude-safari-bridge.config.EnvironmentVariables or { }) ? BRIDGE_CODEX_PANEL;
-    devenvCache = builtins.any (l: builtins.isString l && builtins.match "extra-substituters = .*devenv[.]cachix[.]org.*" l != null) (builtins.split "\n" h.home.file.".config/nix/nix.conf".text);
+    devenvCache = builtins.any (l: builtins.isString l && builtins.match "extra-substituters = .*devenv[.]cachix[.]org.*" l != null) (builtins.split "\n" c.environment.etc."nix/nix.custom.conf".text);
     icloudFilingVar = has "SC_ICLOUD_FILING=.1." c.environment.etc."system-config/paths.env".text;
     icloudDownloads = builtins.any (has "CloudDocs/Downloads") (h.launchd.agents.downloads-sweep.config.WatchPaths or [ ]);
     icloudFilingRoot = has "--filing-root [^-]*CloudDocs/Documents" h.home.activation.driveJobs.data;
@@ -315,6 +315,34 @@ if whole Maca personal personal Maca && whole Macb labq7 personal Maca && whole 
 else
   fail "the four invented hosts did not evaluate: $(tail -1 "$T/nix.err" | cut -c1-200)"
 fi
+
+echo "== a shipped role warns until its host has accepted it"
+# hosts/roles/personal.nix and work.nix describe the maintainer's own Macs
+# and are shipped under labels anyone may type, so a host that types one gets
+# its dozens of defaults and a build warning, until it sets
+# sc.acceptShippedRole (2026-12-20). A label with no module never warns, and
+# a copy of the file under another label is the user's own file.
+S="$T/shipped"; scratch_flake "$S"
+printf '{ %s }\n' "$(entry HomeMac personal) $(entry DeskMac work) $(entry LabMac lab) $(entry OkMac personal)" > "$S/hosts/registry.nix"
+mkdir -p "$S/hosts/OkMac"
+printf '{ ... }: { imports = [ ../common ]; sc.acceptShippedRole = true; }\n' > "$S/hosts/OkMac/default.nix"
+shipped() { nix eval --json "path:$S#darwinConfigurations.$1.config.warnings" --apply 'ws: builtins.filter (w: builtins.match ".*shipped role.*" w != null) ws' 2>"$T/nix.err" || tail -1 "$T/nix.err"; }
+out=$(shipped HomeMac)
+expect "the personal role's host warns, naming the role" "$out" 'shipped role \"personal\"'
+expect "... says it describes the maintainer's own Mac" "$out" "maintainer's own Mac"
+expect "... names the passwordless sudo session" "$out" 'passwordless sudo session'
+expect "... names Remote Login" "$out" 'Remote Login'
+expect "... names the cache push and the MCP servers" "$out" 'personal.mcp-registry.json'
+expect "... and says how to proceed" "$out" 'sc.acceptShippedRole = true'
+out=$(shipped DeskMac)
+expect "the work role's host warns, naming the role and the trusted Nix user" "$out" 'shipped role \"work\"'
+expect "... and the trusted user" "$out" 'trusting your user'
+is_json "a label with no module does not warn" "$(shipped LabMac)" 'length' '0'
+is_json "a host that accepted the role does not warn" "$(shipped OkMac)" 'length' '0'
+for h in $REG_HOSTS; do
+  w=$(nix eval --json "path:$W#darwinConfigurations.\"$h\".config.warnings" --apply 'ws: builtins.filter (w: builtins.match ".*shipped role.*" w != null) ws' 2>"$T/nix.err" || tail -1 "$T/nix.err")
+  if [ "$w" = "[]" ]; then pass "a declared host builds without the shipped-role warning"; else fail "a declared host warns: $w"; fi
+done
 
 echo "== a registry the MCP generator would refuse fails host evaluation"
 S="$T/mcp"; scratch_flake "$S"

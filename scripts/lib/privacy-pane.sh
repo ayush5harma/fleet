@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # sc_override_pane: what System Settings calls the Privacy & Security section
-# that holds the per-app Accessibility-style grant (TCC service
+# that holds the per-app grant of the Accessibility kind (TCC service
 # kTCCServiceAccessibility, anchor Privacy_Accessibility), for the macOS this
 # runs on. One definition, so the hints in claude-tcc, mail-quick-actions and
 # pending-setup cannot drift apart.

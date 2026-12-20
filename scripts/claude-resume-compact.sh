@@ -47,7 +47,10 @@ cfg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 # every large resume, and which start no session at all -- pay nothing;
 # `sc_claude_bin` memoises, so the one pass that needs it resolves once.
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # The fallback is DEFINED FIRST and the library then replaces it: the other
 # way round, the definition below would have overridden the real one on every
 # Mac that has the library -- silently, and the tests would still have passed

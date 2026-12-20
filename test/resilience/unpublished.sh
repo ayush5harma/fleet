@@ -41,7 +41,7 @@ run() {
 }
 size() { /usr/bin/stat -f %z "$1" 2>/dev/null || echo missing; }
 
-if [ "$(id -u)" = 0 ]; then echo "  SKIP  root can write anywhere"; printf 'unpublished.sh: 0 passed, 0 failed\n'; exit 0; fi
+if [ "$(id -u)" = 0 ]; then echo "  SKIP  root can write anywhere"; printf 'unpublished.sh: 0 passed, 0 failed\n'; exit 77; fi
 
 echo "================ 1. a destination that cannot be written: the artefacts stay staged ================"
 mkdir -p "$SNAPS/ScratchHost"; chmod 555 "$SNAPS/ScratchHost"   # the snapshot folder cannot be created

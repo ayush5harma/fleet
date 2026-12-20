@@ -225,7 +225,10 @@ is "nix-store did not run"               "$(calls)" "$n"
 
 # ── nix-switch's pre-update collection, through --dry-run ───────────────────
 echo "================ 11. nix-switch reads the same floor ====================="
-plan() { (cd "$W" && HOME="$T/swhome" NIX_GC_DF="$T/bin/df" "$@" bash "$W/scripts/nix-switch.sh" --dry-run --no-update 2>&1); }
+# SC_PATHS_ENV names no file: a configured Mac's own paths.env declares its own
+# clone, which nix-switch then insists on, so this suite failed in a scratch
+# export of the tree on such a Mac (2026-12-20).
+plan() { (cd "$W" && HOME="$T/swhome" SC_PATHS_ENV="$T/absent-paths.env" NIX_GC_DF="$T/bin/df" "$@" bash "$W/scripts/nix-switch.sh" --dry-run --no-update 2>&1); }
 mkdir -p "$T/swhome"
 set_free $((6 * GiB))
 out="$(plan env)"

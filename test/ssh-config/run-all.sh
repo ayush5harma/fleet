@@ -19,7 +19,7 @@ ok()  { PASS=$((PASS+1)); printf '  PASS  %s\n' "$1"; }
 bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 NIX="$(command -v nix 2>/dev/null || true)"; [ -n "$NIX" ] || NIX=/nix/var/nix/profiles/default/bin/nix
 if [ ! -x "$NIX" ] || ! git -C "$W" rev-parse --git-dir >/dev/null 2>&1; then
-  printf 'SKIP  nix or a git checkout is not available here\n0 passed, 0 failed\n'; exit 0
+  printf 'SKIP  nix or a git checkout is not available here\n0 passed, 0 failed\n'; exit 77
 fi
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 hosts="$("$NIX" eval --raw --file "$W/hosts/registry.nix" --apply 'r: builtins.concatStringsSep " " (builtins.attrNames r)' 2>/dev/null)" \

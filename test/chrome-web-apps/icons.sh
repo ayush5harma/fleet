@@ -17,7 +17,7 @@
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
 REPO="$PWD"
-command -v uv >/dev/null 2>&1 || { echo "SKIP: uv is not on PATH"; exit 0; }
+command -v uv >/dev/null 2>&1 || { echo "SKIP: uv is not on PATH"; exit 77; }
 
 SCR="$(mktemp -d "${TMPDIR:-/tmp}/chrome-web-app-icons.XXXXXX")"
 trap 'rm -rf "$SCR"' EXIT
@@ -46,7 +46,7 @@ mkshim() {   # mkshim <name>: a bundle with Chrome's app.icns and nothing else
   /bin/cp "$RES/GenericApplicationIcon.icns" "$APPS/$1.app/Contents/Resources/app.icns"
 }
 mkshim Looker
-mkshim Fastly
+mkshim Fastpath
 
 cat >"$SCR/curl" <<EOF
 #!/bin/bash
@@ -62,23 +62,23 @@ chmod +x "$SCR/curl"
 run() {   # run <icons.tsv contents>: one pass of the script for both apps
   printf '%b' "$1" >"$SCR/icons.tsv"
   CHROME_WEB_APP_ICONS_TSV="$SCR/icons.tsv" CHROME_WEB_APP_ICONS_CURL="$SCR/curl" \
-    CHROME_WEB_APP_ICONS_NO_DOCK=1 bash "$REPO/scripts/chrome-web-app-icons.sh" Looker Fastly 2>&1
+    CHROME_WEB_APP_ICONS_NO_DOCK=1 bash "$REPO/scripts/chrome-web-app-icons.sh" Looker Fastpath 2>&1
 }
 calls() { [ -f "$SCR/curl.calls" ] && /usr/bin/wc -l <"$SCR/curl.calls" | /usr/bin/tr -d ' ' || echo 0; }
 key()   { /usr/bin/sed -n 's/^source_key=//p' "$CACHE/$1.stamp" 2>/dev/null; }
-reset() { rm -rf "$CACHE" "$SCR/curl.calls"; for a in Looker Fastly; do rm -rf "$APPS/$a.app"; mkshim "$a"; done; }
+reset() { rm -rf "$CACHE" "$SCR/curl.calls"; for a in Looker Fastpath; do rm -rf "$APPS/$a.app"; mkshim "$a"; done; }
 
 URL="https://www.gstatic.com/cloud/images/navigation/looker.png"
 
 echo "1. declared artwork is fetched once, pinned, and rendered"
 out="$(run "Looker\t$URL\t$MARK_SHA\n")"
-printf '%s' "$out" | grep -q "rendered dark: Looker Fastly" && ok "both tiles rendered" || fail "render line" "$out"
+printf '%s' "$out" | grep -q "rendered dark: Looker Fastpath" && ok "both tiles rendered" || fail "render line" "$out"
 [ "$(key Looker)" = "$MARK_SHA-$(sha "$REPO/scripts/chrome-web-app-icons.py")" ] \
   && ok "Looker's stamp names the declared artwork" || fail "Looker key $(key Looker)"
 [ -f "$CACHE/sources/$MARK_SHA.png" ] && ok "cached as sources/<sha256>.png" || fail "not cached"
 [ "$(calls)" = 1 ] && grep -q -- "--proto =https" "$SCR/curl.calls" \
   && ok "one fetch, https-only on every hop" || fail "curl calls: $(cat "$SCR/curl.calls" 2>/dev/null)"
-case "$(key Fastly)" in "$MARK_SHA"-*) fail "Fastly rendered from Looker's artwork" ;; ?*) ok "an undeclared app keeps its own icon" ;; *) fail "Fastly not stamped" ;; esac
+case "$(key Fastpath)" in "$MARK_SHA"-*) fail "Fastpath rendered from Looker's artwork" ;; ?*) ok "an undeclared app keeps its own icon" ;; *) fail "Fastpath not stamped" ;; esac
 [ -s "$APPS/Looker.app/Icon"$'\r'/..namedfork/rsrc ] && ok "a custom icon is attached" || fail "no Icon\\r resource fork"
 
 echo "2. a second run fetches nothing and prints nothing"
@@ -122,7 +122,7 @@ out="$(CHROME_WEB_APP_ICONS_TSV="$SCR/none.tsv" CHROME_WEB_APP_ICONS_CURL="$SCR/
 echo "7. --watch re-attaches the switch's icon after Chrome replaces a shim"
 reset
 LOGF="$HOME/.cache/system-config/chrome-web-app-icons.log"
-printf 'Looker\thttps://acme.looker.example/dashboards/2642\nFastly\thttps://manage.fastly.com/home\n' >"$SCR/apps.tsv"
+printf 'Looker\thttps://acme.looker.example/dashboards/2642\nFastpath\thttps://manage.fastpath.example/home\n' >"$SCR/apps.tsv"
 watch() {
   CHROME_WEB_APPS_TSV="$SCR/apps.tsv" CHROME_WEB_APP_ICONS_SETTLE=0 \
     CHROME_WEB_APP_ICONS_TSV="$SCR/none.tsv" CHROME_WEB_APP_ICONS_CURL="$SCR/curl" \

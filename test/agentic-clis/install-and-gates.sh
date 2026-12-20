@@ -412,8 +412,8 @@ whole_run() {  # whole_run <agy declared> <codex declared> -> "<agy state> <code
   # loaded, so neither script can retire anything outside the scratch home.
   printf '#!/bin/sh\nexit 113\n' > "$T/launchctl-none"; chmod +x "$T/launchctl-none"
   HOME="$h" SC_PATHS_ENV="$T/no-such-paths.env" SC_LAUNCHCTL="$T/launchctl-none" \
-    SC_ANTIGRAVITY_CLI="$agy_d" SC_CODEX_CLI="$cx_d" \
-    env -u SC_LABEL_PREFIX bash "$W/scripts/tools-update.sh" testhost >"$T/whole-$agy_d$cx_d.log" 2>&1
+    SC_ANTIGRAVITY_CLI="$agy_d" SC_CODEX_CLI="$cx_d" SC_FEATURES_OFF="${WHOLE_FEATURES_OFF:-}" \
+    env -u SC_LABEL_PREFIX bash "$W/scripts/tools-update.sh" testhost >"$T/whole-$agy_d$cx_d${WHOLE_FEATURES_OFF:+-nomig}.log" 2>&1
   { [ -e "$h/.local/bin/agy" ] && printf 'EXISTS' || printf 'GONE'; }
   printf ' '
   { [ -e "$h/.local/bin/codex" ] && [ -d "$h/.local/share/codex/0.0.0" ] \
@@ -464,6 +464,25 @@ grep -qi 'not declared on this host' "$T/whole-00.log" \
 grep -q 'removed the Codex CLI install tree' "$T/whole-00.log" \
   && ok "whole run, both OFF: the tree is named, not just the symlink" \
   || bad "whole run, both OFF: the install tree was removed silently or not at all"
+
+# The same run with sc.features.migrations off: a host that did not ask for
+# clean-ups keeps an agy it may have installed itself (the script has no
+# receipt for agy) and says what stayed and which toggle removes it, while
+# the codex the script demonstrably installed (a link into its own tree) still
+# goes with its toggle (review, 2026-12-12; test/tools-freshness/toggles.sh has
+# the rest of the matrix).
+WHOLE_FEATURES_OFF=migrations
+state="$(whole_run 0 0)"
+unset WHOLE_FEATURES_OFF
+[ "${state% *}" = "EXISTS" ] \
+  && ok "whole run, both OFF, migrations off: the agy binary is left alone" \
+  || bad "whole run, both OFF, migrations off: agy was deleted without the migrations toggle"
+grep -q 'left in place: .*/\.local/bin/agy .*sc\.features\.migrations' "$T/whole-00-nomig.log" \
+  && ok "whole run, both OFF, migrations off: one line says what was left and which toggle removes it" \
+  || bad "whole run, both OFF, migrations off: the leftover agy was not named -- $(grep -i 'agy' "$T/whole-00-nomig.log" | tr '\n' ' ')"
+[ "${state#* }" = "GONE" ] \
+  && ok "whole run, both OFF, migrations off: the codex install this flake made still goes with its toggle" \
+  || bad "whole run, both OFF, migrations off: the flake's own codex install was kept"
 
 # Exactly ONE place removes each binary, so an install and a retirement can
 # never fight again. Comments stripped: both are discussed in prose above.

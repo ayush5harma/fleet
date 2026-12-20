@@ -1,6 +1,24 @@
 # What the label "work" turns on, on every Mac that carries it. See
 # personal.nix for what a role file is.
-{ lib, ... }: {
+{ lib, config, ... }: {
+  # This file describes the maintainer's own work Mac, and it is shipped
+  # under a label any host may type (2026-12-20). The build says so until the
+  # host has read it and set sc.acceptShippedRole; copying the file under a
+  # label of your own (and deleting this block) is the better start.
+  warnings = lib.optional (!config.sc.acceptShippedRole) ''
+    The host "${config.networking.hostName}" carries the shipped role "work"
+    (hosts/roles/work.nix), which describes the maintainer's own work Mac and
+    turns on, as defaults: the Nix daemon trusting your user (root-equivalent
+    for any program you run), a passwordless sudo session for Claude Code
+    (one administrator dialog, then an hour), auto-approval of Claude Code's
+    actions, Remote Login (sshd) and a firewall hole for mosh, root
+    installs and removal of apps from the app manifest, filing and backups
+    that move your data, unattended SSH key sync and file-deleting
+    migrations, the devenv binary cache, and the expectation of an MDM
+    enrolment profile. Read hosts/roles/work.nix, then set
+    sc.acceptShippedRole = true in the host's folder, or copy the file under
+    a role label of your own and delete its `warnings`.
+  '';
   sc = {
     # The transcripts of work sessions are archived whole, into that Mac's own
     # Drive; a Mac without this keeps to the published artifacts.
@@ -10,8 +28,14 @@
     resilience.destination = lib.mkDefault "drive";
     features = {
       # The employer's repositories build with devenv and reach its cache only
-      # through the user's nix.conf.
+      # through a global setting.
       devenvCache = lib.mkDefault true;
+      # Those repositories also name caches in their own flakes' nixConfig,
+      # which the daemon honours only for a trusted user: without this their
+      # dev shells build from source. It is root-equivalence for the user
+      # (hosts/common/sc.nix says so); this role's Macs had it before it
+      # became a choice (2026-12-12), and keep it for that reason alone.
+      nixTrustedUser = lib.mkDefault true;
       # The employer manages these Macs: `pending` asks for the enrolment
       # profile until it is installed.
       mdmEnrollment = lib.mkDefault true;
@@ -26,6 +50,7 @@
       audioRoute = lib.mkDefault true;
       filing = lib.mkDefault true;
       backups = lib.mkDefault true;
+      sudoTouchId = lib.mkDefault true;
       watchIdSudo = lib.mkDefault true;
       appInstallers = lib.mkDefault true;
       remoteShell = lib.mkDefault true;

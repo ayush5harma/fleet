@@ -54,9 +54,14 @@ skipped=0
 # usage-meter-retire.sh) and scripts/lib/*.sh — same probe order as
 # scripts/lib/secrets.sh.
 _SCRIPTDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")"
-[ -f "$_SCRIPTDIR/src-inputs-stamp.sh" ] || _SCRIPTDIR="$HOME/Github/system-config/scripts"
+[ -f "$_SCRIPTDIR/src-inputs-stamp.sh" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _SCRIPTDIR="$_sc_r/scripts"; }
 _LIBDIR="$_SCRIPTDIR/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$_LIBDIR/paths.sh"
 # shellcheck disable=SC1091
@@ -90,6 +95,39 @@ src_build() {
 # SC_SRC_* (the side-project store paths) come from /etc/system-config/paths.env;
 # every SC_* value is a DEFAULT, so an operator export still wins.
 sc_load_paths
+
+# A clean-up that deletes something this flake did not install asks
+# tu_migrations_on first. It is true only when paths.env (or an operator's own
+# export of its codex/agy lines) was actually read AND sc.features.migrations
+# is not off. The second half alone is not enough: sc_feature_off reads a
+# missing paths.env as "every toggle on" so the other gates keep working on a
+# Mac that predates the toggles, and for a DELETION that default is the unsafe
+# one. paths-env.nix always renders SC_CODEX_CLI and SC_ANTIGRAVITY_CLI (0 or
+# 1), so an unset pair means no paths.env was read, and nothing is deleted.
+tu_paths_known() { [ -n "${SC_CODEX_CLI+x}" ] || [ -n "${SC_ANTIGRAVITY_CLI+x}" ]; }
+tu_migrations_on() { tu_paths_known && ! sc_feature_off migrations; }
+# tu_feature_on <name>: the same proof for an INSTALL that only one toggle
+# owns (2026-12-13). Those sections used to run on any Mac with toolsUpdate on,
+# whatever the owning toggle said, and sc_feature_off alone would still run
+# them when no paths.env was read; so they start only when paths.env was read
+# and the toggle is not off.
+tu_feature_on() { tu_paths_known && ! sc_feature_off "$1"; }
+# tu_why_off <toggle text>: the reason a tu_feature_on section did not run.
+# "off (sc.features.X)" was printed for both causes, and it is false on a Mac
+# whose paths.env was not read or predates the SC_CODEX_CLI lines: the toggle
+# may well be on there (review of 2026-12-20).
+tu_why_off() {
+  if tu_paths_known; then
+    echo "off (sc.features.$1)"
+  else
+    echo "not run: /etc/system-config/paths.env was not read or predates this script, so sc.features.$1 is not known to be on (a switch renders it)"
+  fi
+}
+# tu_left <path> <why>: the one line for something a clean-up would have
+# deleted and did not.
+tu_left() {
+  echo "  left in place: $1 ($2; sc.features.migrations on removes it)"
+}
 
 # sc.features.toolsUpdate off: nothing is installed outside Nix, from any
 # caller (the switch's activation entry and nix-switch alike).
@@ -209,7 +247,7 @@ unset claude_channel claude_want claude_have
 echo "==> Claude Code TCC identity"
 _CT=""
 for _c in "$HOME/.local/bin/claude-tcc" \
-          "$HOME/Github/system-config/scripts/claude-tcc.sh"; do
+          "$_SCRIPTDIR/claude-tcc.sh"; do
   [ -f "$_c" ] && { _CT="$_c"; break; }
 done
 if [ -z "$_CT" ]; then
@@ -230,8 +268,9 @@ fi
 # needs nothing here: home-manager boots out an agent whose definition is
 # gone. Held while a claude-rs process runs, because its bridge still reads
 # files under its install root. Silent once nothing is left; drop the block
-# once both Macs have run it.
-if sc_feature_off migrations; then
+# once both Macs have run it. A deletion, so tu_migrations_on decides: with no
+# paths.env read, nothing is removed.
+if ! tu_migrations_on; then
   :
 elif pgrep -x claude-rs >/dev/null 2>&1; then
   echo "==> claude-rs retired: a claude-rs session is still running; its files go at the next run"
@@ -274,12 +313,28 @@ fi
 # this loop any more. The NPM tree still is: nothing here installs codex
 # through npm, so a `@openai/codex` module directory can only be the 2026-08
 # leftover, and an npm install puts its own shim on PATH.
-[ -e "$HOME/.local/bin/copilot" ] || [ -L "$HOME/.local/bin/copilot" ] \
-  && rm -f "$HOME/.local/bin/copilot" \
-  && echo "  removed unmanaged binary (dropped tool): $HOME/.local/bin/copilot"
-[ -d "$HOME/.local/lib/node_modules/@openai/codex" ] \
-  && rm -rf "$HOME/.local/lib/node_modules/@openai/codex" \
-  && echo "  removed unmanaged npm install of codex (this fleet installs the release tarball): @openai/codex"
+#
+# NOTHING HERE WAS INSTALLED BY A RECEIPT: a copilot binary or an npm codex
+# tree in these places may be the owner's own, put there by hand since. So the
+# deletion is a migration (sc.features.migrations), not part of keeping the
+# tools this flake installs current; off, or with no paths.env to say, they
+# stay and one line names them.
+if [ -e "$HOME/.local/bin/copilot" ] || [ -L "$HOME/.local/bin/copilot" ]; then
+  if tu_migrations_on; then
+    rm -f "$HOME/.local/bin/copilot" \
+      && echo "  removed unmanaged binary (dropped tool): $HOME/.local/bin/copilot"
+  else
+    tu_left "$HOME/.local/bin/copilot" "a Copilot CLI this flake stopped managing"
+  fi
+fi
+if [ -d "$HOME/.local/lib/node_modules/@openai/codex" ]; then
+  if tu_migrations_on; then
+    rm -rf "$HOME/.local/lib/node_modules/@openai/codex" \
+      && echo "  removed unmanaged npm install of codex (this fleet installs the release tarball): @openai/codex"
+  else
+    tu_left "$HOME/.local/lib/node_modules/@openai/codex" "an npm install of codex this flake does not manage"
+  fi
+fi
 
 # ── OpenAI Codex CLI, on the hosts that declare it ──────────────────────────
 # sc.features.codexCli -> SC_CODEX_CLI in paths.env.
@@ -808,31 +863,64 @@ return "$fail"
 # an `else` branch of its own, so there is one removal with one reason rather
 # than two that can drift apart. Idempotent, and reports only when it really
 # removes something.
-if [ "${SC_ANTIGRAVITY_CLI:-0}" != "1" ] \
+#
+# WHAT MAY BE DELETED, since the review that found `:-0` deleting a user's own
+# agy, Codex and Copilot on every switch (2026-12-12). Two conditions, both
+# required: the host DECLARED the feature off (a literal 0 -- an unset line,
+# which is what a missing paths.env looks like, is not a declaration), and
+# either this script can show it installed the thing, or sc.features.migrations
+# is on (tu_migrations_on). Otherwise it stays and one line says which toggle
+# removes it.
+#   - codex: ~/.local/bin/codex is OURS when it is a symlink into
+#     ~/.local/share/codex/ (the only shape the install block above creates);
+#     the tree is ours when that link points into it.
+#   - agy: the install block leaves a bare file and no receipt, so an agy
+#     binary is only ever removed as a migration.
+if [ "${SC_ANTIGRAVITY_CLI:-}" = "0" ] \
    && { [ -e "$HOME/.local/bin/agy" ] || [ -L "$HOME/.local/bin/agy" ]; }; then
-  rm -f "$HOME/.local/bin/agy" \
-    && echo "  removed Antigravity CLI binary (not declared on this host)"
+  if tu_migrations_on; then
+    rm -f "$HOME/.local/bin/agy" \
+      && echo "  removed Antigravity CLI binary (not declared on this host)"
+  else
+    tu_left "$HOME/.local/bin/agy" "an Antigravity CLI binary; this host does not declare it, and nothing proves this flake installed it"
+  fi
 fi
 # Codex leaves its extracted tree behind too (302 MB per version under
 # ~/.local/share/codex), so an undeclared host reclaims both. The sign-in at
 # ~/.codex/auth.json is deliberately NOT touched -- `pending` names it
 # instead, on the same reasoning as agy's: deleting a human's credential is
 # worse than leaving one, and nothing here ever reads that file.
-if [ "${SC_CODEX_CLI:-0}" != "1" ]; then
+if [ "${SC_CODEX_CLI:-}" = "0" ]; then
+  _cx_tree="$HOME/.local/share/codex"
+  _cx_ours=0
+  case "$(readlink "$HOME/.local/bin/codex" 2>/dev/null)" in
+    "$_cx_tree"/*) _cx_ours=1 ;;
+  esac
   if [ -e "$HOME/.local/bin/codex" ] || [ -L "$HOME/.local/bin/codex" ]; then
-    rm -f "$HOME/.local/bin/codex" \
-      && echo "  removed Codex CLI binary (not declared on this host)"
+    if [ "$_cx_ours" = 1 ] || tu_migrations_on; then
+      rm -f "$HOME/.local/bin/codex" \
+        && echo "  removed Codex CLI binary (not declared on this host)"
+    else
+      tu_left "$HOME/.local/bin/codex" "a Codex CLI binary; this host does not declare it, and it does not point into the install this flake makes"
+    fi
   fi
-  if [ -d "$HOME/.local/share/codex" ]; then
-    rm -rf "$HOME/.local/share/codex" \
-      && echo "  removed the Codex CLI install tree (not declared on this host)"
+  if [ -d "$_cx_tree" ]; then
+    if [ "$_cx_ours" = 1 ] || tu_migrations_on; then
+      rm -rf "$_cx_tree" \
+        && echo "  removed the Codex CLI install tree (not declared on this host)"
+    else
+      tu_left "$_cx_tree" "a Codex CLI install tree; this host does not declare it, and no link of this flake's points into it"
+    fi
   fi
+  unset _cx_tree _cx_ours
 fi
 
 # What the removed Window Fill, Moshi and twg left on a Mac that already had
 # them (the flake only stops installing them). Silent when there is nothing.
 # sc.features.migrations off: nothing a removed tool left is deleted.
-sc_feature_off migrations || bash "$_SCRIPTDIR/retire-removed-tools.sh" || true
+# tu_migrations_on, not sc_feature_off: a missing paths.env must not read as
+# "migrations on" for a script that deletes (2026-12-13).
+tu_migrations_on && { bash "$_SCRIPTDIR/retire-removed-tools.sh" || true; }
 
 # Claude Code plugins: refresh every marketplace, then update every user-scope
 # plugin (2026-10-26). claude-plugins-ensure (an activation step) only installs
@@ -896,10 +984,19 @@ return "$fail"
 # par_end replays each step under its own "==> <name>", then a
 # "[parallel] <name>: Ns" line with its real duration (nix-switch logs that).
 echo "==> Google Cloud Toolbox, gcloud, AWS CLI and Claude Code plugins (in parallel)"
-# A Ctrl-C, TERM or HUP mid-group takes the four steps down with this
+# A Ctrl-C, Ctrl-\, TERM or HUP mid-group takes the four steps down with this
 # script (par_abort stops each step's process group and says where each one
 # was), and the script then ends as nix-switch's own INT trap does: 130.
+# QUIT (131) was the one terminal signal left out until 2026-12-20, and the
+# script died of it at once with the steps still running as orphans.
+# Ctrl-Z is not handled: each step has a process group of its own (see
+# lib/parallel.sh), never the terminal's foreground one, so the stop reaches
+# this script alone and the steps run on to their own bounds, their output
+# waiting in the scratch files for the `fg` that replays it. By construction,
+# not measured under a pty; stopping them too would need a TSTP/CONT pair
+# that can strand a step stopped, worse than a step that finishes unwatched.
 trap 'par_abort; exit 130' INT
+trap 'par_abort; exit 131' QUIT
 trap 'par_abort; exit 143' TERM HUP
 par_begin 4
 # A step whose sc.features toggle is off (cloudClis, claudeCode) is not
@@ -911,15 +1008,22 @@ if ! sc_feature_off cloudClis; then
 fi
 sc_feature_off claudeCode || par_step "Claude Code plugins" _tu_claude_plugins
 par_end || tu_fail "${PAR_FAILED:-toolbox, gcloud, AWS CLI, plugins}"
-trap - INT TERM HUP
+trap - INT QUIT TERM HUP
 echo "  [parallel] toolbox, gcloud, AWS CLI, plugins: ${PAR_WALL}s together, ${PAR_SERIAL}s in series"
 
 # ── Signing identity and profiles, before anything below signs ──────────────
 # The .p12 and profiles in SC_SIGNING_CERTIFICATES_DIR into the login keychain
 # and Xcode's store (2026-10-26), so a fresh Mac's first switch signs Claude
 # for Safari, wBlock and the iOS export with the real identity, not ad hoc.
+# Only the builds below use it (Claude for Safari, Agentic Screens, wBlock): a
+# Mac with sc.features.safariBridge and wblock both off imports no certificate
+# from iCloud and fetches nothing from Apple (2026-12-13).
 echo "==> signing identity"
-bash "$_SCRIPTDIR/signing-import.sh" || tu_fail "signing identity"
+if tu_paths_known && { ! sc_feature_off safariBridge || ! sc_feature_off wblock; }; then
+  bash "$_SCRIPTDIR/signing-import.sh" || tu_fail "signing identity"
+else
+  echo "  $(tu_why_off "safariBridge and sc.features.wblock") -- nothing here signs, so nothing is imported"
+fi
 
 # ── Claude for Safari (wrapper app) ─────────────────────────────────────────────
 # The extension, this build script and the hub are the `claude-for-safari`
@@ -944,8 +1048,8 @@ bash "$_SCRIPTDIR/signing-import.sh" || tu_fail "signing identity"
 # moved, "rebuild" is the answer that cannot be wrong, and it costs one
 # xcodebuild on the rare switch that bumps the input.
 echo "==> Claude for Safari (wrapper app)"
-if sc_feature_off safariBridge; then
-  echo "  off (sc.features.safariBridge) — skipping"
+if ! tu_feature_on safariBridge; then
+  echo "  $(tu_why_off safariBridge) — skipping"
 elif [ -z "${SC_SRC_CLAUDE_SAFARI:-}" ] || [ ! -d "${SC_SRC_CLAUDE_SAFARI:-}" ]; then
   echo "  source not found (SC_SRC_CLAUDE_SAFARI absent from /etc/system-config/paths.env) — skipping"
   skipped=1
@@ -1040,8 +1144,8 @@ fi
 # and refuses an unsigned fallback because Safari would not retain it.
 echo "==> wBlock (source build)"
 _wb_rc=0
-if sc_feature_off wblock; then
-  echo "  off (sc.features.wblock) -- skipping"
+if ! tu_feature_on wblock; then
+  echo "  $(tu_why_off wblock) -- skipping"
 elif [ -f "$HOME/.local/state/system-config/signing-deferred" ]; then
   echo "  deferred: bootstrap builds it in its second switch, after codesign is given the signing keys"
   _wb_rc=75
@@ -1065,8 +1169,8 @@ unset _wb_rc
 # flag holds the side-project input stamp back, and this is not an input.
 echo "==> Agentic Screens (agent-screen)"
 _as_rc=0
-if sc_feature_off safariBridge; then
-  echo "  off (sc.features.safariBridge) — skipping"
+if ! tu_feature_on safariBridge; then
+  echo "  $(tu_why_off safariBridge) — skipping"
 else
   bash "$_SCRIPTDIR/agentic-screens-install.sh" || _as_rc=$?
 fi
@@ -1110,7 +1214,11 @@ if command -v uv >/dev/null 2>&1; then
 fi
 
 echo "==> caliper"
-if command -v uv >/dev/null 2>&1; then
+# skillPacks owns it: the skill A/B tool is a companion of the skill packs, and
+# nothing else calls it (2026-12-13).
+if ! tu_feature_on skillPacks; then
+  echo "  $(tu_why_off skillPacks) -- skipping"
+elif command -v uv >/dev/null 2>&1; then
   CALIPER_CUR="$(uv tool list 2>/dev/null | sed -nE 's/^caliper-eval v?(.*)$/\1/p')"
   if [ -x "$HOME/.local/bin/caliper" ] && [ -n "$CALIPER_CUR" ]; then
     echo "  caliper-eval $CALIPER_CUR present"
@@ -1149,7 +1257,12 @@ fi
 # Behaviour note for the iPhone path: 10.x+ made a macOS-native RSD tunnel
 # the default (no root), the swap flake.nix's pmd3 comment warns about.
 echo "==> pymobiledevice3"
-if command -v uv >/dev/null 2>&1; then
+# packages.nix carried it inside the devToolchains list (an iOS device tool,
+# beside libimobiledevice and ifuse) until it moved here, so that toggle is
+# the one that covers it. sc.nix's own description does not name it.
+if sc_feature_off devToolchains; then
+  echo "  off (sc.features.devToolchains) — skipping"
+elif command -v uv >/dev/null 2>&1; then
   _pmd3_ver() { uv tool list 2>/dev/null | sed -nE 's/^pymobiledevice3 v?(.*)$/\1/p'; }
   PMD3_CUR="$(_pmd3_ver)"
   if [ -x "$HOME/.local/bin/pymobiledevice3" ] && [ -n "$PMD3_CUR" ]; then
@@ -1180,22 +1293,13 @@ else
   echo "  WARNING: uv not found — pymobiledevice3 cannot be installed"; tu_fail "pymobiledevice3"
 fi
 
-# ── Every other uv tool (2026-10-26) ─────────────────────────────────────────
-# caliper-eval and pymobiledevice3 above upgrade themselves, but a uv tool
-# nothing here installs stayed where it was installed: icloudpd (left over
-# from the retired photo pipeline, whose install block went with it) had no
-# upgrade path at all. One `uv tool upgrade --all` moves every uv tool to the
-# newest release its install constraints allow, the two above included (a
-# no-op for them by now). Measured with nothing to upgrade: 1.4 s.
-echo "==> uv tools (all)"
-if command -v uv >/dev/null 2>&1; then
-  if _uv_out="$(uv tool upgrade --all 2>&1)"; then
-    printf '%s\n' "$_uv_out" | grep -E '^(Updated|Upgraded|Nothing)' | sed 's/^/  /' | head -20
-  else
-    echo "  WARNING: uv tool upgrade --all failed:"; printf '%s\n' "$_uv_out" | tail -3 | sed 's/^/    /'; tu_fail "uv tools upgrade"
-  fi
-  unset _uv_out
-fi
+# ── No `uv tool upgrade --all` (review, 2026-12-12) ──────────────────────────
+# From 2026-10-26 one `uv tool upgrade --all` moved every uv tool, so a leftover
+# icloudpd got upgraded too. It also upgraded every tool the owner installed
+# and pinned by hand, which nothing here has any right to touch. The uv tools
+# this script installs are exactly caliper-eval and pymobiledevice3, each
+# upgraded by name in its own block above; any other uv tool is the owner's
+# and is left where they put it.
 # Only the uv tool commands above: the side-project builds further down run
 # their own toolchains and must not inherit it.
 unset UV_COMPILE_BYTECODE
@@ -1206,7 +1310,11 @@ unset UV_COMPILE_BYTECODE
 # 0.17.2; the script resolves the newest release and regenerates the configs
 # when it moved. One bounded `npm view` when current, never a failure.
 echo "==> mcp-remote"
-bash "$_SCRIPTDIR/mcp-remote-latest.sh" "${1:-}" || true
+if sc_feature_off mcpConfigs; then
+  echo "  off (sc.features.mcpConfigs) — skipping"
+else
+  bash "$_SCRIPTDIR/mcp-remote-latest.sh" "${1:-}" || true
+fi
 
 # ── The npx/uvx-started MCP servers' packages (round-3 review H5) ────────────
 # apple-mcp, mcp-server-apple-events, context7 and prometheus-mcp-server were
@@ -1215,14 +1323,23 @@ bash "$_SCRIPTDIR/mcp-remote-latest.sh" "${1:-}" || true
 # recorded (mcp-package-floors.json holds the floors); same rule as mcp-remote
 # above, one bounded registry call per package, never a failure.
 echo "==> MCP server packages"
-bash "$_SCRIPTDIR/mcp-pins-latest.sh" "${1:-}" || true
+if sc_feature_off mcpConfigs; then
+  echo "  off (sc.features.mcpConfigs) — skipping"
+else
+  bash "$_SCRIPTDIR/mcp-pins-latest.sh" "${1:-}" || true
+fi
 
 # ── Google Photos MCP server (the host the registry names, 2026-12-01) ───────
 # Third-party code at one reviewed commit, installed from its own lockfile
 # without the login extras; its own script decides whether this host gets it
 # and is silent when it is already installed. Not a `uv tool` (so the upgrade
 # step above never moves it past the pin).
-bash "$_SCRIPTDIR/google-photos-mcp-install.sh" || tu_fail "google-photos-mcp"
+if sc_feature_off mcpConfigs; then
+  echo "==> Google Photos MCP server"
+  echo "  off (sc.features.mcpConfigs) — skipping"
+else
+  bash "$_SCRIPTDIR/google-photos-mcp-install.sh" || tu_fail "google-photos-mcp"
+fi
 
 # ── HashiCorp Vault CLI (official release binary, latest) ────────────────────
 # Until 2026-10-07 `vault` came from nixpkgs (hosts/common/home.nix), and it
@@ -1249,6 +1366,9 @@ bash "$_SCRIPTDIR/google-photos-mcp-install.sh" || tu_fail "google-photos-mcp"
 # interactive PATH puts ~/.local/bin ahead of the stray root-owned 2.0.0 in
 # /usr/local/bin that a corp install left on the work Mac).
 echo "==> vault"
+if sc_feature_off cloudClis; then
+  echo "  off (sc.features.cloudClis) — skipping"
+else
 _vault_bin="$HOME/.local/bin/vault"
 _vault_cur=""
 [ -x "$_vault_bin" ] && _vault_cur="$("$_vault_bin" version 2>/dev/null | sed -nE 's/^Vault v([0-9][0-9.]*).*/\1/p')"
@@ -1298,6 +1418,7 @@ else
     fi
   fi
   rm -rf "$_vault_tmp"
+fi
 fi
 unset _vault_bin _vault_cur _vault_new _vault_arch _vault_tmp _vault_zip _vault_url
 
@@ -1393,10 +1514,20 @@ if [ "${SC_MESSAGES_BACKUP:-0}" = 1 ]; then
   gh_release_bin imessage-exporter ReagentX/imessage-exporter \
     imessage-exporter-aarch64-apple-darwin --version || tu_fail "imessage-exporter"
 fi
-gh_release_bin kubectl-argo-rollouts argoproj/argo-rollouts \
-  kubectl-argo-rollouts-darwin-arm64 version || tu_fail "kubectl-argo-rollouts"
+if sc_feature_off cloudClis; then
+  echo "  kubectl-argo-rollouts: off (sc.features.cloudClis) — skipping"
+else
+  gh_release_bin kubectl-argo-rollouts argoproj/argo-rollouts \
+    kubectl-argo-rollouts-darwin-arm64 version || tu_fail "kubectl-argo-rollouts"
+fi
 # ZU6GR6B2FY: the Developer ID team that signs the 2.1.0 release (read off it).
-gh_release_bin xcodes XcodesOrg/xcodes xcodes.zip version ZU6GR6B2FY || tu_fail "xcodes"
+# appInstallers owns it: the Xcode download and sign-in are that toggle's
+# (install-apps.sh, fetch-installers.sh); no other step calls xcodes (2026-12-13).
+if tu_feature_on appInstallers; then
+  gh_release_bin xcodes XcodesOrg/xcodes xcodes.zip version ZU6GR6B2FY || tu_fail "xcodes"
+else
+  echo "  xcodes: $(tu_why_off appInstallers) -- skipping"
+fi
 
 # ── The two menubar apps, built from their own PUBLIC repos ──────────────────
 # usage-meter and stay-awake left this repo on 2026-09-12 and come back as

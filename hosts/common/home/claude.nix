@@ -13,7 +13,7 @@
 # backup beats accumulating .bak files (`overwriteBackup` in flake.nix settles
 # the repeat-collision abort those used to cause). Directory entries stay
 # unforced on purpose: a real directory there holds data worth failing over.
-{ config, lib, pkgs, userHome, osConfig, scriptsDir, paths, ... }: let
+{ config, lib, pkgs, userHome, osConfig, scriptsDir, paths, ownCheckout, ... }: let
   # Deliberately NOT shared: .claude.json (carries oauthAccount, and each
   # profile's Keychain item is namespaced off its config dir), and the runtime
   # state dirs (sessions, session-env, shell-snapshots, file-history, cache,
@@ -133,6 +133,14 @@
   sessionTitleEnv = {
     env = {
       CLAUDE_SESSION_TITLE_CLAUDE_BIN = "${userHome}/.local/share/claude/ClaudeCode.app/Contents/MacOS/claude";
+      # The launcher's placeholder name (derive_name + unique_name in
+      # scripts/claude-launch.sh): <repo>@<branch>, the branch possibly with
+      # `/`, and a -N suffix when the name was taken. Lets a session that
+      # predates the hooks, or was resumed without CLAUDE_SESSION_LAUNCH_NAME,
+      # count as automatic. The prompt-slug form is deliberately not matched
+      # (too generic), nor the bare directory name used outside a repository.
+      # Always set, so the merge overwrites a stale value without a `del`.
+      CLAUDE_SESSION_TITLE_PLACEHOLDER_RE = "^[A-Za-z0-9._+-]+@[^[:space:]]+(-[0-9]+)?$";
     };
   };
 
@@ -191,8 +199,18 @@ in {
     # session's panel in under six seconds, so an edit of the repo file
     # previews live in every open session and the commit is the only step left;
     # a store copy would need a switch per tweak.
-    ".claude/themes/warp-dark.json".source =
-      config.lib.file.mkOutOfStoreSymlink "${paths.systemRepo}/claude-theme.warp-dark.json";
+    #
+    # Only where the flake IS the checkout. A flake built on this one (the
+    # starter) keeps its own repository at paths.systemRepo, which has no such
+    # file, so the link dangled on every starter and Claude Code fell back to
+    # its built-in theme (found in review, 2026-12-12). `ownCheckout` is what
+    # this flake's own mkFleet call says and no other caller does (flake.nix),
+    # so the two are told apart by declaration: no pathExists on the checkout,
+    # which Nix cannot see purely, and no guess from what else a caller passed.
+    ".claude/themes/warp-dark.json" =
+      if ownCheckout
+      then { source = config.lib.file.mkOutOfStoreSymlink "${paths.systemRepo}/claude-theme.warp-dark.json"; }
+      else { source = ../../../claude-theme.warp-dark.json; };
   };
 
   # Drive-bound jobs for switch-drive-jobs (sc.driveJobs, home/activation.nix).

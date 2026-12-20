@@ -41,7 +41,9 @@ mkrepo() {
 }
 relock() {   # relock <repo-dir> [args...] -- stdout+stderr, temp root masked
   local d=$1; shift
-  HOME="$T/home" bash "$RC" --repo "$d" "$@" 2>&1 | sed "s#$T#<T>#g"
+  # SC_RELOCK_PUSH=1: pushing is off by default since 2026-12-13, and this
+  # table is the pushing one; relock-push-default.sh covers the default.
+  HOME="$T/home" SC_RELOCK_PUSH=1 bash "$RC" --repo "$d" "$@" 2>&1 | sed "s#$T#<T>#g"
 }
 dirty_lock() { printf '{ "nodes": { "root": {}, "moved": {} }, "version": 7 }\n' > "$1/flake.lock"; }
 head_of()    { git -C "$1" rev-parse HEAD; }
@@ -518,6 +520,57 @@ saysnt "it never takes the retry path" "$out" "pushing the earlier relock"
 says "the real R is no lone relock" "$out" "flake.lock unchanged"
 saysnt "  and git's graft hint stays out" "$out" "grafts is deprecated"
 never_published r33 "$d" "$base33"
+
+echo "================ 34. #220: the push names the sha that was checked =========="
+# A ref that moved after the checks must not go out: the refspec carries the
+# commit's own id, which a pre-push hook sees as the local ref (a branch name
+# there would mean the ref is resolved again at push time).
+d="$(mkrepo r34 main)"
+printf '#!/bin/sh\ncat >"%s/prepush.in"\n' "$T" >"$d/.git/hooks/pre-push"
+chmod +x "$d/.git/hooks/pre-push"
+dirty_lock "$d"
+out="$(relock "$d")"
+says "it pushed"                   "$out" "pushed to origin/main"
+is   "the local ref is the checked sha" "$(cut -d' ' -f1,2 "$T/prepush.in")" "$(head_of "$d") $(head_of "$d")"
+is   "the remote ref is the branch" "$(cut -d' ' -f3 "$T/prepush.in")" "refs/heads/main"
+
+echo "================ 34b. #220: a commit landing after the checks stays local ===="
+# A git first on PATH that, the first time the ancestry check runs (the last
+# check before the push), makes a human commit on main and then does what it
+# was asked. With HEAD read again after the checks that commit was pushed.
+d="$(mkrepo r34b main)"
+mkdir -p "$T/racebin"
+cat >"$T/racebin/git" <<RACE
+#!/bin/bash
+real="$(command -v git)"
+case " \$* " in *" merge-base --is-ancestor "*)
+  if [ ! -e "$T/raced" ]; then
+    : >"$T/raced"
+    printf 'human edit\n' >"$d/other.txt"
+    "\$real" -C "$d" commit -q -am "human WIP in the gap"
+  fi ;;
+esac
+exec "\$real" "\$@"
+RACE
+chmod +x "$T/racebin/git"
+dirty_lock "$d"
+out="$(PATH="$T/racebin:$PATH" relock "$d")"
+is   "fixture: the commit landed in the gap" "$(git -C "$d" log -1 --format=%s)" "human WIP in the gap"
+says "it pushed"                   "$out" "pushed to origin/main"
+is   "origin has the relock alone" "$(git -C "$T/r34b.git" rev-parse refs/heads/main)" "$(git -C "$d" rev-parse HEAD~1)"
+is   "origin's other.txt is untouched" "$(git -C "$T/r34b.git" show refs/heads/main:other.txt)" "other"
+
+echo "================ 35. #220: an inherited GIT_DIR cannot redirect it =========="
+# A switch started from a git hook or `git rebase --exec` inherits GIT_DIR and
+# GIT_INDEX_FILE; every `git -C "$REPO"` would then act on that repository.
+d="$(mkrepo r35 main)"
+decoy="$(mkrepo r35decoy main)"
+decoy_head="$(head_of "$decoy")"
+dirty_lock "$d"
+out="$(GIT_DIR="$decoy/.git" GIT_INDEX_FILE="$decoy/.git/index" relock "$d")"
+says "it pushed the checkout"      "$out" "pushed to origin/main"
+is   "origin has the relock"       "$(git -C "$T/r35.git" rev-parse refs/heads/main)" "$(head_of "$d")"
+is   "the other repository is untouched" "$(head_of "$decoy")" "$decoy_head"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

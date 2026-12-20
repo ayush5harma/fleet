@@ -26,7 +26,7 @@ bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 eq()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 -- got '$2', want '$3'"; fi; }
 says(){ case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 -- no '$3' in: $2" ;; esac; }
 
-command -v age-keygen >/dev/null 2>&1 || { echo "SKIP: age-keygen is not on PATH"; exit 0; }
+command -v age-keygen >/dev/null 2>&1 || { echo "SKIP: age-keygen is not on PATH"; exit 77; }
 
 KEY="$T/age-key.txt"
 age-keygen -o "$KEY" 2>/dev/null; chmod 600 "$KEY"

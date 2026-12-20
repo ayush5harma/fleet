@@ -51,14 +51,18 @@
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
-rc=0
+# Exit 77 = the suite could not run here (a tool it needs is missing): shown as
+# SKIPPED, not a failure, and the runner then exits 77 unless something failed.
+rc=0 skipped=0
 for s in signing.sh viewer-gs.mjs link-shim.mjs mutants.sh sidecars.sh keys.sh artifact-url.sh account-kind.sh deploy.sh; do
   [ -f "$s" ] || continue
   echo "######## $s"
   case "$s" in
-    *.mjs) if command -v node >/dev/null 2>&1; then node "./$s" || rc=1; else echo "  SKIP  node is not on PATH"; fi ;;
-    *)     bash "./$s" || rc=1 ;;
+    *.mjs) if command -v node >/dev/null 2>&1; then node "./$s" || rc=1; else echo "  SKIP  node is not on PATH"; skipped=1; fi ;;
+    *)     bash "./$s"; st=$?
+           if [ "$st" -eq 77 ]; then skipped=1; echo "SKIPPED  $s"; elif [ "$st" -ne 0 ]; then rc=1; fi ;;
   esac
   echo
 done
+[ "$rc" -ne 0 ] || [ "$skipped" -eq 0 ] || rc=77
 exit "$rc"

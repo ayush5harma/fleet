@@ -7,6 +7,12 @@
   imports = [ inputs.self.darwinModules.default ];
 
   # sc.features.tailscale = false;   # the toggles: fleet's hosts/common/sc.nix
+
+  # Binary caches are trust: each one's signing key is accepted by your Nix
+  # daemon for ANY store path, so none is added until you name it. fleet's own
+  # public cache saves a first switch most of its builds; trusting it means
+  # trusting whoever pushes to it. Uncomment to opt in:
+  # sc.cache.substituters = [ { inherit (import "${inputs.self}/hosts/common/fleet-cache.nix") url publicKey; } ];
 }
 
 # Or only some of it (`nix flake show fleet` lists the slices). `sc` and

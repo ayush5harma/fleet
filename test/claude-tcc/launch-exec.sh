@@ -285,8 +285,8 @@ out="$(claude-tcc path --refresh 2>"$T/err2")"
 is  "stdout is the bundle path and nothing else" "$out" "$BUNDLE"
 is  "no progress line on stdout"                 "$(printf '%s' "$out" | wc -l | tr -d ' ')" "0"
 is  "and nothing on stderr on the happy path"    "$(cat "$T/err2")" ""
-# The bare form still reports for a human, which morning-brief and
-# claude-headless rely on.
+# The bare form still reports for a human, which claude-headless
+# relies on.
 has "bare refresh still says what it did" "$(claude-tcc refresh 2>&1)" "bundle already links 2.0.0"
 
 echo

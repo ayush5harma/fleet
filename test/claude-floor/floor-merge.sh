@@ -69,9 +69,22 @@ grep -qF "| $FOOT'" "$NIX" \
 grep -qF -- '--argjson footerLinks ${lib.escapeShellArg (builtins.toJSON osConfig.sc.claude.footerLinks)}' "$NIX" \
   && ok "claude.nix passes sc.claude.footerLinks to the merge" \
   || bad "claude.nix does not pass sc.claude.footerLinks to the merge"
-grep -qF "$NOFLEET" "$NIX" && grep -qF "$TAIL" "$NIX" \
+# claude.nix splices two optional filters into the floor's own term (the sudo
+# hook taken out where sc.features.claudeSudoSession is off, defaultMode where
+# claudeAutoApprove is off), so the expression is compared in the two pieces
+# either side of that splice, not as one string: as one string this check had
+# been failing on every tree since those toggles arrived (found 2026-12-12).
+# The merge below is the expression with both features on, the shipped roles.
+TAIL_HEAD="${TAIL%%) \* \$brain*}"
+TAIL_REST="${TAIL#"$TAIL_HEAD"}"
+[ -n "$TAIL_HEAD" ] && [ "$TAIL_HEAD$TAIL_REST" = "$TAIL" ] && [ "$TAIL_REST" != "$TAIL" ] \
+  || bad "this suite could not split its own merge expression at the floor's term"
+grep -qF "$NOFLEET" "$NIX" && grep -qF "$TAIL_HEAD" "$NIX" && grep -qF "$TAIL_REST" "$NIX" \
   && ok "claude.nix merges the resolved brain between the floor and SessionEnd" \
   || bad "claude.nix's merge expression no longer matches the one tested here"
+grep -qF "$TAIL_HEAD"'${lib.optionalString (!sudoSessionOn) " | nosudo"}${lib.optionalString (!autoApproveOn) " | del(.permissions.defaultMode)"}'"$TAIL_REST" "$NIX" \
+  && ok "and only the two feature filters sit between the two pieces" \
+  || bad "something other than the two feature filters now sits inside the floor's term"
 grep -qF -- '--argjson fleet ${lib.boolToString fleetOn}' "$NIX" \
   && ok "claude.nix passes the fleet switch to the merge" \
   || bad "claude.nix no longer passes sc.fleet.enable to the merge"
@@ -143,6 +156,8 @@ has "PermissionRequest -> claude-bypass-allow, matcher *" \
   '[.hooks.PermissionRequest[] | select(.matcher == "*") | .hooks[].command] | any(endswith("claude-bypass-allow"))'
 has "PreToolUse on Write|Edit -> claude-guard" \
   '[.hooks.PreToolUse[] | select(.matcher == "Write|Edit") | .hooks[].command] | any(endswith("claude-guard"))'
+has "PreToolUse on Bash -> claude-guard (the credential-store check; the Read deny rules bind the Read tool only)" \
+  '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command] | any(endswith("claude-guard"))'
 has "PreToolUse on Bash -> claude-sudo-session" \
   '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command] | any(endswith("claude-sudo-session"))'
 # The dialog is bounded at 120 s inside the script, so the hook's own budget

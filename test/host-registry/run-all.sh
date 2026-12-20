@@ -31,11 +31,18 @@
 #                     checks.bootstrap-block failing when it is not), a third
 #                     Mac from its entry alone, host_has by declaration, and
 #                     pick_host refusing a new Mac with the README pointer
+#   owner-ssh-key.sh  hosts/owner.nix's optional sshKey: named, it is the
+#                     identity file and the signing key; left out, ssh keeps
+#                     its defaults and nothing is signed
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
-rc=0
-for s in hosts-helper.sh overlay-bundle-id.sh mcp-registry.sh mcp-registry-layers.sh registry.sh credential-table.sh bootstrap.sh codex-agents.sh; do
+# Exit 77 = the suite could not run here (a tool it needs is missing): shown as
+# SKIPPED, not a failure, and the runner then exits 77 unless something failed.
+rc=0 skipped=0
+for s in hosts-helper.sh overlay-bundle-id.sh mcp-registry.sh mcp-registry-layers.sh registry.sh credential-table.sh bootstrap.sh codex-agents.sh owner-ssh-key.sh; do
   echo "===== $s ====="
-  bash "$s" || rc=1
+  bash "$s"; st=$?
+  if [ "$st" -eq 77 ]; then skipped=1; echo "SKIPPED  $s"; elif [ "$st" -ne 0 ]; then rc=1; fi
 done
+[ "$rc" -ne 0 ] || [ "$skipped" -eq 0 ] || rc=77
 exit "$rc"

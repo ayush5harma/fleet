@@ -87,8 +87,9 @@ or not a skill is running.
 - Agent teams stay off by default; enable them for one session only when
   workers must argue with each other (competing hypotheses, cross-layer
   contracts).
-- Work repos with the employer's AI harness can use `/stack:dev` by hand;
-  `claude-task` no longer picks it for them. Same launcher, same rules.
+- A work repository that carries its employer's own AI harness can use that
+  harness's command by hand; `claude-task` does not pick it. Same launcher,
+  same rules.
 - Which role does which piece is `model-routing.md` beside this file; a team,
   a workflow or a swarm beats subagents only when pieces must talk to each
   other or the same step repeats across many items.

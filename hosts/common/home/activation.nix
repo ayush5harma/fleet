@@ -72,11 +72,20 @@ in {
   # viewer link beside every page in this host's Drive (2026-09-27);
   # hive-backup and messages: the copies only a switch can make, because the
   # reads are TCC-gated and a process forked from the switch inherits the
-  # terminal's Full Disk Access. messages is gated
-  # inside the script (SC_MESSAGES_BACKUP), where `pending` reads the policy.
-  # filing and hive-backup follow sc.features.filing and .backups.
+  # terminal's Full Disk Access. Each follows the toggle whose description
+  # covers it: filing (sc.features.filing), hive-backup (.backups) and
+  # messages (.messagesBackup; the script still checks SC_MESSAGES_BACKUP
+  # itself, so a stale queue entry stays harmless, but a Mac that never
+  # declared the backup no longer starts a job to be told so).
+  # --sidecars is queued on every Mac: no toggle describes it (filing's
+  # description is the folder tree, not links beside pages), so gating it on
+  # one would turn a documented behaviour off for a Mac that has a deployed
+  # viewer. It cannot act without one: html-sidecars writes nothing until
+  # drive-viewer-deploy has recorded an owner-only or signing viewer for this
+  # account, so on a Mac with none it writes nothing.
   config.sc.driveJobs = lib.optional osConfig.sc.features.filing "--filing" ++ [ "--sidecars" ]
-    ++ lib.optional osConfig.sc.features.backups "--hive-backup" ++ [ "--messages" ];
+    ++ lib.optional osConfig.sc.features.backups "--hive-backup"
+    ++ lib.optional osConfig.sc.features.messagesBackup "--messages";
 
   config.home.activation = {
     # The record of failed steps describes THIS switch: the previous switch's
@@ -214,9 +223,12 @@ in {
       # Tools that moved OUT of Nix onto this script (vault, pymobiledevice3,
       # 2026-10-07) must not wait out the 24h stamp: the switch that drops the
       # Nix copy -- a `nix-switch --no-update` included -- would otherwise
-      # leave the command missing until tomorrow.
+      # leave the command missing until tomorrow. Only a tool whose toggle is
+      # on counts: tools-update installs neither with cloudClis or
+      # devToolchains off, and a tool it will never install would otherwise
+      # force the whole step on every switch.
       _toolsMissing=0
-      for _t in vault pymobiledevice3; do
+      for _t in ${lib.concatStringsSep " " (lib.optional osConfig.sc.features.cloudClis "vault" ++ lib.optional osConfig.sc.features.devToolchains "pymobiledevice3")}; do
         [ -x "${userHome}/.local/bin/$_t" ] || _toolsMissing=1
       done
       if [ "$_nsDriver" -eq 1 ]; then

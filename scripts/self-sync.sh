@@ -35,30 +35,41 @@
 set -uo pipefail
 
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$_LIBDIR/proc.sh"
+# shellcheck disable=SC1091
+. "$_LIBDIR/git-stored.sh"
 unset _LIBDIR
+
+# Before the first git call (the --show-toplevel probe below reads GIT_DIR):
+# a caller's repository variables must not pick the repository (issue #220).
+git_clear_repo_env
 
 REPO="" DRY=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --repo)    REPO="${2:-}"; shift 2 ;;
+    --repo)    [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "self-sync: --repo needs a value" >&2; exit 64; }; REPO="${2:-}"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
     *) echo "self-sync: unknown flag $1" >&2; exit 64 ;;
   esac
 done
 [ -n "$REPO" ] || REPO="$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null || true)"
-[ -n "$REPO" ] || REPO="${SC_SYSTEM_REPO:-$HOME/Github/system-config}"
+[ -n "$REPO" ] || REPO="${SC_SYSTEM_REPO:-}"
+# The checkout the environment does not name is the one paths.env does, never a
+# guess (2026-12-13); with neither there is nothing to sync, said in one line.
+[ -n "$REPO" ] || REPO="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+[ -n "$REPO" ] || { echo "checkout: no checkout known (set SC_SYSTEM_REPO or run it from the checkout) — nothing synced"; exit 0; }
 
 export GIT_TERMINAL_PROMPT=0
-# Commits as stored: a local `git replace` ref could make origin's history
-# appear to contain a local commit, and the fast-forward then drops it from
-# main (PR #213 review round 3, L-r3a). A .git/info/grafts line does the same
-# and that variable leaves it alone; a path that cannot exist is read as no
-# grafts, silently (relock-commit.sh says why not /dev/null).
-export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/grafts
+# Commits are read as stored (git_clear_repo_env, above): a local `git replace`
+# ref or a grafts line could make origin's history appear to contain a local
+# commit, and the fast-forward then drops it from main (PR #213 review round
+# 3, L-r3a; scripts/lib/git-stored.sh).
 # Any core.sshCommand (global or this repo's own) wins: GIT_SSH_COMMAND would
 # override it.
 if [ -z "${GIT_SSH_COMMAND:-}" ] && [ -z "$(git -C "$REPO" config core.sshCommand 2>/dev/null)" ]; then

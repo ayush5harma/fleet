@@ -28,7 +28,7 @@ for b in /run/current-system/sw/bin/bash "/etc/profiles/per-user/${USER:-$(id -u
          /nix/var/nix/profiles/default/bin/bash; do
   [ -x "$b" ] && { BASH4="$b"; break; }
 done
-[ -n "$BASH4" ] || { echo "SKIP: no bash 4+ (fetch-installers.sh needs one)"; exit 0; }
+[ -n "$BASH4" ] || { echo "SKIP: no bash 4+ (fetch-installers.sh needs one)"; exit 77; }
 
 SCR="$(mktemp -d "${TMPDIR:-/tmp}/xcode-2fa.XXXXXX")"
 trap 'rm -rf "$SCR"' EXIT

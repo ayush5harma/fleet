@@ -16,7 +16,10 @@
 set -uo pipefail
 
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$_LIBDIR/paths.sh"
 # shellcheck disable=SC1091
@@ -39,7 +42,7 @@ DO_DELETE=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --apply)    APPLY=1; shift ;;
-    --max-size) MAX_SIZE="${2:?}"; shift 2 ;;
+    --max-size) [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "icloud-drive-mirror: --max-size needs a value" >&2; exit 2; }; MAX_SIZE="$2"; shift 2 ;;
     --delete)   DO_DELETE=1; shift ;;
     -h|--help)  awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
     *)          echo "unknown flag: $1" >&2; exit 2 ;;

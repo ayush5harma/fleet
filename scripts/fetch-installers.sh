@@ -98,8 +98,8 @@ while [ "$#" -gt 0 ]; do
     --manual)    MODE="manual"; shift ;;
     --no-manual) NO_MANUAL=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
-    --only)    ONLY="${2:-}"; shift 2 ;;
-    --host)    HOST="${2:-}"; shift 2 ;;
+    --only)    [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "fetch-installers: --only needs a value" >&2; exit 2; }; ONLY="${2:-}"; shift 2 ;;
+    --host)    [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "fetch-installers: --host needs a value" >&2; exit 2; }; HOST="${2:-}"; shift 2 ;;
     --log)     DO_LOG=1; shift ;;
     # Print the leading comment block, however long it grows (a hardcoded
     # sed range silently truncates after a header edit).
@@ -118,7 +118,10 @@ ROOT="${ARGS[1]}"
 
 # Resolve scripts/lib/*.sh — same probe order as scripts/lib/secrets.sh.
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$_LIBDIR/paths.sh"
 # shellcheck disable=SC1091

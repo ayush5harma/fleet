@@ -8,7 +8,7 @@
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 OWNER_HOME="$HOME"   # before common.sh points HOME at the scratch world
 . ./common.sh
-[ -x /usr/bin/security ] || { echo "SKIP  no /usr/bin/security"; done_; exit $?; }
+[ -x /usr/bin/security ] || { echo "SKIP  no /usr/bin/security"; done_; exit 77; }
 REAL_BEFORE_DEFAULT="$(env HOME="$OWNER_HOME" /usr/bin/security default-keychain 2>&1)"
 REAL_BEFORE_LIST="$(env HOME="$OWNER_HOME" /usr/bin/security list-keychains -d user 2>&1)"
 export AGY_PROFILE_SECURITY=/usr/bin/security
