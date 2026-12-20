@@ -119,11 +119,15 @@ jobs:
       # /usr/bin), so a tool on the job's PATH is invisible to it, and two of
       # its files call rg. On a Mac rg comes from the system profile; here the
       # default profile, which that PATH names, is the one there is.
-      - name: rg where one-scheme's PATH looks for it
+      # age beside it since 2026-12-20: secrets-parse.sh encrypts a scratch
+      # file, skipped without age, and a skip fails this job since the round
+      # of 2026-12-15 (the first run after it was red for that alone).
+      - name: rg and age where one-scheme's PATH looks for them
         run: |
           sudo "$(command -v nix)" profile add --profile /nix/var/nix/profiles/default \
-            --inputs-from . nixpkgs#ripgrep
+            --inputs-from . nixpkgs#ripgrep nixpkgs#age
           /nix/var/nix/profiles/default/bin/rg --version | head -1
+          /nix/var/nix/profiles/default/bin/age --version
       # The suites that build their own world under mktemp -d (no cloud, no
       # age key, no root, no GUI) and pass on a fresh runner, measured in this
       # job on 2026-10-21: host-registry 78 s, resilience 16 s, nix-gc 15 s,
