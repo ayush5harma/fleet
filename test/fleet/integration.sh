@@ -681,7 +681,8 @@ is "a named login is still mapped" "$LRC:$(lf CFG)" "0:UNSET"
 task -r "$W/repo" "do the thing"
 has "claude-task dispatches as before, on opus" "$(lf ARGV)" "--permission-mode auto --model opus"
 arm auto implement
-is "agent-arm auto is the claude arm of the role, as before" "$ARC:$(lf ARGV)" "0:-p --model sonnet --effort high --permission-mode auto --permission-prompts none"
+# plus the empty strict MCP list the paused path passes since 2026-12-13
+is "agent-arm auto is the claude arm of the role, as before" "$ARC:$(lf ARGV | sed 's/ --mcp-config .*$//')" "0:-p --model sonnet --effort high --permission-mode auto --permission-prompts none --strict-mcp-config"
 has "...and says so" "$(cat "$W/err")" "fleet is not answering; auto runs the claude arm"
 is "the spare queue does not run" "$(fl spare run --json | jq -r '.stopped')" "fleet is paused"
 fl pause --off >/dev/null

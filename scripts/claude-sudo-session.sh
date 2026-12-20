@@ -42,7 +42,8 @@
 # its own arguments (path `^/etc/sudoers.d/[A-Za-z0-9][A-Za-z0-9_-]*$`, no dot
 # because sudo ignores such files, a plain user name, a numeric TTL of at most
 # an hour) and refuses with exit 2 before creating anything. No part of the
-# model's command reaches it either. macOS shows its own authentication panel;
+# model's command reaches it either; the command reaches the dialog only as its
+# PROMPT text (see prompt_for), as data. macOS shows its own authentication panel;
 # the password is typed into that panel and is never seen, passed or stored by
 # any part of this. The prompt says who is asking and for what, because an
 # unexplained administrator dialog is one a person clicks through.
@@ -138,7 +139,10 @@
 # and $CLAUDE_SUDO_OSASCRIPT rather than the real binaries.
 set -u
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck source-path=SCRIPTDIR source=lib/log.sh
 . "$_LIBDIR/log.sh"
 # shellcheck source=lib/proc.sh
@@ -185,7 +189,28 @@ ttl_words() {
 # what the rule covers and how it ends, truthfully (H4): every program the
 # user runs, not only Claude; the TTL; and that /clear and resume do NOT end
 # it (they leave the grant for the sessions still using it).
-PROMPT="Claude Code wants passwordless sudo for every program you run on this Mac, not only Claude, for $(ttl_words "$TTL"). It ends by itself after that, or when a Claude session exits; /clear and resume do not end it."
+PROMPT="Claude Code wants passwordless sudo for every command, from every program you run on this Mac, not only Claude, for $(ttl_words "$TTL"). It ends by itself after that, or when a Claude session exits; /clear and resume do not end it."
+
+# prompt_for <command>: the dialog's text with the command that triggered it in
+# front (audit finding 6: the dialog used to say a grant was wanted but not by
+# what, and a person clicks through an unexplained dialog). The command is
+# model-written text, so it is made inert for a reader and stays DATA for the
+# machinery: control characters and newlines become spaces (a newline could
+# otherwise push the grant text off the dialog or fake a second paragraph),
+# so does every byte outside printable ASCII, it is cut at CMD_SHOWN characters with a marker,
+# and the result travels only as the prompt ARGUMENT of osascript (item 2 of
+# argv), never inside the AppleScript source or the root script.
+CMD_SHOWN=200
+prompt_for() {
+  local c
+  # Printable ASCII only (2026-12-12): Unicode line and paragraph separators
+  # and bidi overrides are valid UTF-8 that a first version let through, and a
+  # command built from them could push the grant text out of view or reorder
+  # what is shown. Every other byte becomes a space, runs of them one.
+  c=$(printf '%s' "$1" | LC_ALL=C /usr/bin/tr -cs '\040-\176' ' ')
+  if [ "${#c}" -gt "$CMD_SHOWN" ]; then c="${c:0:CMD_SHOWN}..."; fi
+  printf 'The command that asked: %s\n\n%s' "$c" "$PROMPT"
+}
 
 # needs_sudo <command>: true when the command really runs sudo, rather than
 # merely mentioning it. The command is cut at the shell separators (newline,
@@ -371,7 +396,7 @@ log_quiet "raising the administrator dialog (session $session)"
 as_args=(); for _l in "${APPLESCRIPT[@]}"; do as_args+=(-e "$_l"); done
 grant_args=(); while IFS= read -r _a; do grant_args+=("$_a"); done < <(grant_argv)
 run_bounded "$DIALOG_BOUND" "$OSASCRIPT" "${as_args[@]}" \
-  "$(grant_script)" "$PROMPT" "${grant_args[@]}" || true
+  "$(grant_script)" "$(prompt_for "$command_text")" "${grant_args[@]}" || true
 
 # The FILE is the verdict, never run_bounded's status: the bound kills the
 # process group, so a dialog answered in its last moments installs the grant

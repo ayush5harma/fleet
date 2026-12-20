@@ -12,11 +12,12 @@
 #
 # Substitution is daemon-side, so it goes into determinateNix.customSettings
 # (/etc/nix/nix.custom.conf): the user's ~/.config/nix/nix.conf reaches the
-# daemon only for a trusted user, and a fresh Mac's user is not one until
-# its first switch has written this very file (hosts/common/default.nix has
-# the two-files rule). That first switch fetches from these caches as root
-# instead (scripts/nix-switch.sh, "fleet cache"), the one trusted client a
-# fresh Mac has.
+# daemon only for a trusted user, and the user is not one unless
+# sc.features.nixTrustedUser is on (hosts/common/default.nix says why). So
+# every cache is declared here: the flake's own (sc.cache.substituters),
+# third parties' (sc.cache.community) and devenv's behind its toggle. A Mac's
+# first switch has no such file yet and fetches from the flake's caches as
+# root instead (scripts/nix-switch.sh, "fleet cache").
 #
 # Pushing: with sc.cache.push.enable, every plain nix-switch hands the new
 # system closure (the home-manager generation is inside it) to
@@ -32,6 +33,21 @@
   # What a Nix public key looks like: name, colon, 32 bytes in base64.
   wellFormed = s: builtins.match "[^:[:space:]]+:[A-Za-z0-9+/]{43}=" s.publicKey != null;
   active = builtins.filter (s: !(pending s)) cfg.substituters;
+  # devenv.cachix.org, only with sc.features.devenvCache (review round 2, L5).
+  # No flake in this repository uses it, but the work Mac's own repositories
+  # do: one takes cachix/devenv-nixpkgs as its nixpkgs and has no nixConfig, so
+  # this global setting is its only route to the cache, and two declare it
+  # only as a flake nixConfig, which a non-interactive `use flake` ignores. A
+  # Mac without the toggle keeps the #207 saving: one narinfo round fewer for
+  # every path no cache has.
+  devenv = lib.optional config.sc.features.devenvCache {
+    url = "https://devenv.cachix.org";
+    publicKey = "devenv.cachix.org-1:w1cLUi8dv3hnoSPGAuibQv+f9TZLr6cv/Hm9XgU50cw=";
+  };
+  # Everything the daemon substitutes from beside cache.nixos.org, in lookup
+  # order. `active` stays the flake's own caches alone: it is what the first
+  # switch fetches from as root and what a push compares against.
+  daemonCaches = active ++ devenv ++ cfg.community;
   # The private repository's leak-check words (public-tree.json, which the
   # export leaves out) are private words here too: what may not be named in
   # the public tree may not go to a public cache either.
@@ -54,11 +70,39 @@ in {
           publicKey = lib.mkOption { type = lib.types.str; description = "Its signing key's public half, `name-1:<base64>`."; };
         };
       });
-      default = [ { inherit (fleet) url publicKey; } ];
+      # Empty since 2026-12-13: the default was the flake author's own Cachix
+      # cache, so every adopter's Nix daemon trusted its key for any store
+      # path without having chosen to (review of the public tree). A host
+      # opts in by naming a cache; the two shipped host folders do.
+      default = [ ];
       description = ''
         Binary caches substituted from before building, after cache.nixos.org.
-        The default is the fleet's public Cachix cache. An entry whose key
-        still ends in ":PLACEHOLDER" is skipped (the cache is not created yet).
+        None by default: each entry is a signing key this Mac's Nix daemon
+        trusts for any store path, so a cache is something you choose. The
+        fleet's own public Cachix cache is
+        `{ inherit (import ./hosts/common/fleet-cache.nix) url publicKey; }`
+        in the fleet's tree; trusting it means trusting its owner. An entry
+        whose key still ends in ":PLACEHOLDER" is skipped (the cache is not
+        created yet).
+      '';
+    };
+    community = lib.mkOption {
+      type = lib.types.listOf (lib.types.submodule {
+        options = {
+          url = lib.mkOption { type = lib.types.str; description = "The binary cache's URL."; };
+          publicKey = lib.mkOption { type = lib.types.str; description = "Its signing key's public half, `name-1:<base64>`."; };
+        };
+      });
+      default = [ {
+        url = "https://nix-community.cachix.org";
+        publicKey = "nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs=";
+      } ];
+      description = ''
+        Third parties' binary caches substituted from as well: this is trust
+        in a third party, not in this flake. The default is nix-community's,
+        which serves the unfree terraform and vault's 662 MB of Go modules.
+        Each one is a key this Mac's Nix daemon trusts for any store path,
+        and one more lookup for every path no cache has; `[ ]` trusts none.
       '';
     };
     active = lib.mkOption {
@@ -112,12 +156,12 @@ in {
       assertions = map (s: {
         assertion = pending s || wellFormed s;
         message = "sc.cache.substituters: ${s.url} has a malformed publicKey; Nix would refuse every substitution with it.";
-      }) cfg.substituters;
+      }) (cfg.substituters ++ cfg.community);
     }
-    (lib.mkIf (active != [ ]) {
+    (lib.mkIf (daemonCaches != [ ]) {
       determinateNix.customSettings = {
-        extra-substituters = map (s: s.url) active;
-        extra-trusted-public-keys = map (s: s.publicKey) active;
+        extra-substituters = map (s: s.url) daemonCaches;
+        extra-trusted-public-keys = map (s: s.publicKey) daemonCaches;
       };
     })
     (lib.mkIf cfg.push.enable {

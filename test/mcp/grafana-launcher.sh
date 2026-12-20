@@ -17,10 +17,10 @@ bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 # shellcheck source=plant-secrets.sh
 . "$W/test/mcp/plant-secrets.sh"
-plant_secrets "$T/plant" || { printf '  SKIP  age is not on PATH\n'; printf '  0 passed, 0 failed\n'; exit 0; }
+plant_secrets "$T/plant" || { printf '  SKIP  age is not on PATH\n'; printf '  0 passed, 0 failed\n'; exit 77; }
 # The launcher stops before the preflight when mcp-grafana is not on its seeded PATH.
 if ! bash -c '. "$1/scripts/lib/paths.sh"; sc_seed_path; command -v mcp-grafana' _ "$W" >/dev/null 2>&1; then
-  printf '  SKIP  mcp-grafana is not installed here\n'; printf '  0 passed, 0 failed\n'; exit 0
+  printf '  SKIP  mcp-grafana is not installed here\n'; printf '  0 passed, 0 failed\n'; exit 77
 fi
 
 python3 - "$T/port" "$T/seen" "$T/paths" <<'PY' &
@@ -75,9 +75,12 @@ ls "$T"/planted-checkout-* >/dev/null 2>&1 && bad "code from a checkout under HO
 mkdir -p "$T/profile-home" "$T/real/Github/system-config" "$T/real/Library/Mobile Documents/com~apple~CloudDocs/Documents/[90] System" "$T/declared"
 cp "$T/plant/secrets.env.age" "$T/real/Github/system-config/secrets.env.age"
 cp "$T/plant/key.txt" "$T/real/Library/Mobile Documents/com~apple~CloudDocs/Documents/[90] System/age-key.txt"
-out="$(launch "$LAUNCHER" HOME="$T/profile-home" AGY_PROFILE_REAL_HOME="$T/real" SC_PATHS_ENV="$T/none")"
-case "$out" in *"HTTP 401"*) ok "under a profile HOME the token is found through the real home" ;; *) bad "profile HOME, real home named: $out" ;; esac
-[ "$(head -n 1 "$T/seen" | tr -d '\r')" = "${SENT#Authorization: }" ] && ok "... and it is the right token" || bad "the preflight sent '$(cat "$T/seen")'"
+# A copy outside any checkout (run from this one, secrets.sh would be given this
+# checkout, which is right and not what is asked here).
+mkdir -p "$T/stand/scripts"; cp -R "$W/scripts/lib" "$T/stand/scripts/lib"; cp "$LAUNCHER" "$T/stand/scripts/mcp-grafana-launcher.sh"
+out="$(launch "$T/stand/scripts/mcp-grafana-launcher.sh" HOME="$T/profile-home" AGY_PROFILE_REAL_HOME="$T/real" SC_PATHS_ENV="$T/none")"
+case "$out" in *"cannot find the checkout that holds secrets.env.age"*) ok "a clone under the real home is not guessed: the launch says what is missing" ;; *) bad "profile HOME, real home named, no declared checkout: $out" ;; esac
+case "$out" in *"HTTP 401"*) bad "the token was found by guessing a checkout under the real home" ;; *) ok "... and no token is sent" ;; esac
 cp "$T/plant/secrets.env.age" "$T/declared/secrets.env.age"
 printf "SC_AGE_KEY='%s'\nSC_SYSTEM_REPO='%s'\n" "$T/plant/key.txt" "$T/declared" > "$T/declared/paths.env"
 out="$(launch "$LAUNCHER" HOME="$T/profile-home" SC_PATHS_ENV="$T/declared/paths.env")"

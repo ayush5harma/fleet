@@ -86,12 +86,17 @@ export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)
 ASSERTING="fresh-mac-guest.sh secrets-parse.sh filing-system.sh filing-tidy.sh filing-sweep.sh viewer-deploy.sh notes-plan-retirement.sh cloud-document-inspect.sh downloads-plan.sh downloads-guard.sh downloads-airdrop.sh credentials.sh icloud-drive-mirror.sh paths-claude-area.sh"
 EVIDENCE="secrets-key-path.sh secrets-doctor.sh ssh-restore.sh fresh-mac-seed.sh"
 LOGDIR="$(mktemp -d)"
-rc=0
+# Exit 77 = the suite could not run here (a tool it needs is missing): shown as
+# SKIPPED, not a failure, and the runner then exits 77 unless something failed.
+rc=0 skipped=0
 
 for s in $ASSERTING; do
   printf '=== %-26s ' "$s"
-  if bash "$s" > "$LOGDIR/$s.out" 2>&1; then
+  bash "$s" > "$LOGDIR/$s.out" 2>&1; st=$?
+  if [ "$st" -eq 0 ]; then
     printf 'GREEN  (%s)\n' "$(tail -1 "$LOGDIR/$s.out")"
+  elif [ "$st" -eq 77 ]; then
+    skipped=1; printf 'SKIPPED  (%s)\n' "$(grep -m1 SKIP "$LOGDIR/$s.out" | sed 's/^[[:space:]]*//')"
   else
     rc=1
     printf 'RED\n'
@@ -109,4 +114,5 @@ else
 fi
 
 printf '\nfull output: %s\n' "$LOGDIR"
+[ "$rc" -ne 0 ] || [ "$skipped" -eq 0 ] || rc=77
 exit "$rc"

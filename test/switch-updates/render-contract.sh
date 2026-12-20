@@ -32,11 +32,11 @@ nix() {
   printf 'diagnostic from build\n' >&2
   return "${NIX_RC:-0}"
 }
-eval "$(sed -n '/^BUILD_OUT=.*mktemp/,/^rm -f "\$BUILD_OUT"/p' "$NS")" >"$T/build-stderr"
+eval "$(sed -n '/^exec 7>&1$/,/^exec 7>&-$/p' "$NS")" >"$T/build-stderr"
 if [ "$SYSTEM_OUT" = "$T/closure" ] && [ "$build_rc" -eq 0 ]; then ok "build captures only the closure path"; else bad "build stdout contains diagnostics or status changed"; fi
 if grep -q 'diagnostic from build' "$T/build-stderr" && grep -q 'diagnostic from build' "$LOG"; then ok "build diagnostics stream and are logged"; else bad "build diagnostics are missing"; fi
 NIX_RC=17
-eval "$(sed -n '/^BUILD_OUT=.*mktemp/,/^rm -f "\$BUILD_OUT"/p' "$NS")" >"$T/build-failed-stderr"
+eval "$(sed -n '/^exec 7>&1$/,/^exec 7>&-$/p' "$NS")" >"$T/build-failed-stderr"
 if [ "$build_rc" -eq 17 ] && [ "$SYSTEM_OUT" = "$T/closure" ]; then ok "nonzero build status survives a printed path"; else bad "nonzero build status was lost"; fi
 
 printf 'last line without newline' | render >"$T/rendered"
@@ -56,9 +56,15 @@ eval "$(sed -n '/^run_root_block() {/,/^# ── Go/p' "$NS" | sed '$d')"
 need_gui() { return 1; }
 sudo_auth() { return 0; }
 sudo_keepalive_stop() { :; }
-sudo() { printf '@@ rc=0\n'; return 19; }
+# run_root_block first has root install its own copy of the block and compare
+# its digest (root-block-owned.sh covers that); here both succeed so the two
+# cases below reach the execution they are about.
+# shellcheck disable=SC2034  # read by the lifted run_root_block
+ROOT_BLOCK_SHA="$(printf 'x' | /usr/bin/shasum -a 256 | cut -c1-64)"
+root_copy() { case " $* " in *" /usr/bin/install "*) return 0 ;; *" /usr/bin/shasum "*) printf '%s  -\n' "$ROOT_BLOCK_SHA"; return 0 ;; esac; return 1; }
+sudo() { root_copy "$@" && return 0; printf '@@ rc=0\n'; return 19; }
 if run_root_block >"$T/root-output"; then bad "root producer failure was accepted"; else ok "root producer failure survives a success marker"; fi
-sudo() { printf '@@ Preflight\npreflight failed\n'; return 19; }
+sudo() { root_copy "$@" && return 0; printf '@@ Preflight\npreflight failed\n'; return 19; }
 # The Presentation section sets TOTAL itself: UPDATE=0 is Build, Preflight,
 # Activate, External tools, Repos (#213) and Lock, so the preflight is 1 of 6.
 if STEP=0 run_root_block >"$T/root-failed-output"; then bad "failed preflight was accepted"; elif grep -q '\[1/6\] Preflight' "$T/root-failed-output" && ! grep -q 'ok Preflight\|✔ Preflight' "$T/root-failed-output"; then ok "failed root stage is never marked done"; else bad "failed root stage was marked done or never shown"; fi

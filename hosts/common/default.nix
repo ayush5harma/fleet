@@ -19,6 +19,28 @@
     ./sudo.nix         # sudo_local (Watch, Touch ID, password) and the session-grant reaper
   ];
 
+  # ── Toggles that need another toggle ──────────────────────────────────────────
+  # catalogue.nix says per feature what it `requires`; the chooser
+  # (scripts/fleet-init.sh) turns those on with it, and this is the same rule
+  # for a hand-written host (2026-12-13): `skillPacks` or `claudeHive` without
+  # `claudeCode` evaluated, and gave a half-working Mac.
+  assertions = let
+    inherit ((import ./catalogue.nix { inherit lib; appSources = { }; })) features;
+    on = name: config.sc.features.${name};
+  in lib.concatMap (name: map (req: {
+    assertion = !(on name) || on req;
+    message = "sc.features.${name} is on but sc.features.${req}, which it needs, is off: turn ${req} on too, or ${name} off (hosts/common/catalogue.nix lists what each toggle requires)";
+  }) features.${name}.requires) (lib.attrNames features);
+
+  # A warning, not a failed assertion (2026-12-20): the catalogue's
+  # `everything` preset turns the mirror on, and a new owner's file declares
+  # no work account, so as an assertion this stopped that preset's first
+  # switch from evaluating. The mirror compares the Drive it writes to with
+  # the declared work account (scripts/icloud-drive-mirror.sh) and refuses
+  # every run when none is declared; this says so at build time.
+  warnings = lib.optional (config.sc.features.icloudMirror && owner.workAccount == "")
+    "sc.features.icloudMirror is on but hosts/owner.nix declares no workAccount: the mirror's daily run will refuse without the work account it must never write into. Declare `workAccount` in the owner file, or turn icloudMirror off";
+
   # ── Nix ───────────────────────────────────────────────────────────────────────
   # `nixpkgs.config` is set at the flake level (flake.nix:nixpkgsConfig) because
   # we pass a prebuilt `pkgs` via `nixpkgs.pkgs`; nix-darwin asserts those two
@@ -31,10 +53,46 @@
   # substitution settings must live here — putting one in the user conf is a
   # silent no-op. See CLAUDE.md, "Two `nix.conf` files, different readers".
   determinateNix.customSettings = {
-    # Trust the primary user, or its ~/.config/nix/nix.conf settings (extra
-    # substituters, download-buffer-size, …) are rejected as "restricted
-    # setting … not a trusted user".
-    trusted-users = [ "root" username ];
+    # The primary user is NOT a trusted user of the daemon unless
+    # sc.features.nixTrustedUser says so (a security review of the public
+    # tree, 2026-12-12). Until then it was one on every Mac, for the sake of
+    # the settings its ~/.config/nix/nix.conf carried; Nix's manual calls that
+    # "essentially equivalent to giving that user root access": a trusted
+    # client may hand the daemon a post-build-hook, which the daemon runs as
+    # root, with no prompt and no sudo. Everything the flake itself needs is
+    # daemon-side now (the lines below and cache.nix), so nothing here depends
+    # on the trust.
+    trusted-users = [ "root" ] ++ lib.optional config.sc.features.nixTrustedUser username;
+
+    # Were in the user's nix.conf (home/nix-conf.nix) and reached the daemon
+    # only as a trusted user's overrides: an untrusted client's are dropped
+    # without a word. Substituters and their keys are in cache.nix.
+    # 256 MiB download buffer saturates gigabit on large nars (Ruby, MySQL).
+    download-buffer-size = 268435456;
+    # More parallel substituter connections.
+    http-connections = 50;
+    # Fail fast on dead substituters instead of hanging.
+    connect-timeout = 5;
+    stalled-download-timeout = 30;
+    # If a substituter advertises a path but the download fails, build it
+    # locally instead of aborting the whole rebuild. With connect-timeout=5 a
+    # dead cache fails fast; fallback turns that failure into a local build
+    # rather than a failed nix-switch you have to re-run. Never slower on the
+    # happy path (only consulted after substitution already failed).
+    fallback = true;
+    # Upstream's default (#207): Determinate turns it on for FlakeHub Cache,
+    # which this fleet does not substitute from, so allowSubstitutes = false
+    # derivations only cost lookups that all miss. Narinfo lookups for a new
+    # rev's ~17 missing paths: 5.85 s -> 3.52 s (this) -> 2.41 s (+ devenv gone,
+    # personal role).
+    always-allow-substitutes = false;
+
+    # NOTE: do NOT set `narinfo-cache-negative-ttl = 0` (the Confluence guide's
+    # original recommendation). This flake has many overlays / vendored sources
+    # that no public substituter caches, and TTL=0 forces an HTTP HEAD against
+    # every configured substituter for every uncached path on every eval —
+    # measured 1m45s cold eval vs 7s with the default 3600s TTL. The default
+    # is fine here.
 
     # The daemon's synchronous auto-GC stays OFF (2026-10-07). It was on at
     # min-free 10 GiB / max-free 25 GiB, and with the disk under 10 GiB any

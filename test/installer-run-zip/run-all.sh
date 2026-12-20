@@ -8,7 +8,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
-pass=0; fail=0
+pass=0; fail=0; skipped=0
 ok() { pass=$((pass + 1)); }
 bad() { fail=$((fail + 1)); printf 'FAIL: %s\n' "$1"; }
 
@@ -52,7 +52,7 @@ run_case() {
 # cached/passwordless sudo. Without either the refusals cannot be reached.
 if [ "$(id -u)" -ne 0 ] && ! sudo -n true 2>/dev/null; then
   printf 'SKIP: needs root or passwordless sudo (the installer is staged under root before it is verified)\n'
-  exit 0
+  exit 77
 fi
 
 REFUSED='failed code-signature verification (valid seal, Apple-anchored, team QED4VVPZWA); not running it as root'
@@ -94,11 +94,11 @@ if [ "$forged" -eq 1 ]; then
     run_case
     if grep -Fq "$REFUSED" "$T/out" && [ ! -e "$T/ran" ]; then ok; else bad "self-signed look-alike installer was not refused"; cat "$T/out"; fi
   else
-    printf 'SKIP case 3: the forged app does not pass a plain verify here, so it proves nothing\n'
+    printf 'SKIP case 3: the forged app does not pass a plain verify here, so it proves nothing\n'; skipped=1
   fi
   security delete-keychain "$KC" >/dev/null 2>&1 || true
 else
-  printf 'SKIP case 3: could not create a self-signed code-signing identity in a scratch keychain\n'
+  printf 'SKIP case 3: could not create a self-signed code-signing identity in a scratch keychain\n'; skipped=1
   security delete-keychain "$KC" >/dev/null 2>&1 || true
 fi
 
@@ -106,4 +106,7 @@ fi
 if [ "$(stage_leak)" = "$leak0" ]; then ok; else bad "a root staging directory was left in /private/var/tmp"; fi
 
 printf '%d passed, %d failed\n' "$pass" "$fail"
-[ "$fail" -eq 0 ]
+# Case 3 (the forged installer must be refused) is the one that matters most: when it
+# could not run the suite proved less than it says, so it exits 77 (a failure still wins).
+[ "$fail" -eq 0 ] || exit 1
+[ "$skipped" -eq 0 ] || exit 77

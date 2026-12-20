@@ -21,7 +21,10 @@
 set -uo pipefail
 
 _SCRIPTDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")"
-[ -f "$_SCRIPTDIR/lib/paths.sh" ] || _SCRIPTDIR="$HOME/Github/system-config/scripts"
+[ -f "$_SCRIPTDIR/lib/paths.sh" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _SCRIPTDIR="$_sc_r/scripts"; }
+[ -f "$_SCRIPTDIR/lib/paths.sh" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$_SCRIPTDIR/lib/paths.sh"
 # shellcheck disable=SC1091

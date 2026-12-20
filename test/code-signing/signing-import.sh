@@ -3,8 +3,10 @@
 # .p12 and a CMS-signed provisioning profile in a certificates folder whose
 # path has spaces and brackets (the real one is ".../[90] System/
 # Certificates"), imported into a SCRATCH keychain with the real `security`.
-# The scratch keychain is taken off the user's search list the moment it is
-# made and deleted on exit; the login keychain is never named.
+# The whole run has a scratch HOME (`security` reads its keychain search list
+# from the home directory's preferences), so the user's real search list, which
+# `security create-keychain` would append to, is never read or written (it was
+# rewritten and restored until 2026-12-13); the login keychain is never named.
 #
 #   bash test/code-signing/signing-import.sh
 set -u
@@ -12,7 +14,7 @@ W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 S="$W/scripts/signing-import.sh"
 T="$(mktemp -d)"
 KC="$T/scratch.keychain-db"
-SEARCH="$(security list-keychains -d user | tr -d '"' | sed 's/^ *//')"
+export HOME="$T/home"; mkdir -p "$HOME/Library/Keychains" "$HOME/Library/Preferences"
 cleanup() { security delete-keychain "$KC" 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT
 PASS=0; FAIL=0
@@ -45,11 +47,16 @@ printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>
   -out "$DIR/Dev Profile.mobileprovision" 2>/dev/null
 
 security create-keychain -p scratch "$KC" || { bad "scratch keychain"; exit 1; }
-# create-keychain appends to the user's search list: put the list back now.
-# shellcheck disable=SC2086
-security list-keychains -d user -s $SEARCH
-case "$(security list-keychains -d user)" in *scratch*) bad "the scratch keychain is off the search list" ;; *) ok "the scratch keychain is off the search list" ;; esac
+# create-keychain appends to the search list of THIS (scratch) home: the list
+# holds the scratch keychain and nothing of the user's.
+case "$(security list-keychains -d user)" in
+  *login.keychain*) bad "the search list is the scratch home's, not the user's" ;;
+  *) ok "the search list is the scratch home's, not the user's" ;;
+esac
 security unlock-keychain -p scratch "$KC"
+# `security cms -D` (the profile's UUID) wants a default keychain; in the scratch
+# home that is the scratch keychain, never the user's login keychain.
+security default-keychain -d user -s "$KC" || { bad "scratch default keychain"; exit 1; }
 PROFILES="$T/Provisioning Profiles"
 
 run() {  # run [password|-]: the script, sandboxed; "-" = no password in the environment

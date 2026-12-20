@@ -20,7 +20,7 @@ ok()  { PASS=$((PASS+1)); printf '  PASS  %s\n' "$1"; }
 bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$2')"; fi; }
 command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1 || {
-  echo "  SKIP  age / age-keygen not on PATH"; echo "0 passed, 0 failed"; exit 0; }
+  echo "  SKIP  age / age-keygen not on PATH"; echo "0 passed, 0 failed"; exit 77; }
 
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 K="$T/key.txt"; age-keygen -o "$K" 2>/dev/null

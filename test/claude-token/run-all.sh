@@ -40,8 +40,8 @@ mode() { /usr/bin/stat -f '%Lp' "$1" 2>/dev/null; }
 stamp(){ /usr/bin/stat -f '%i %m' "$1" 2>/dev/null; }
 
 command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || {
-  echo "  SKIP  age, age-keygen or jq not on PATH"; echo; echo "claude-token: 0 passed, 0 failed"; exit 0; }
-[ -x /usr/bin/security ] || { echo "  SKIP  no /usr/bin/security"; echo; echo "claude-token: 0 passed, 0 failed"; exit 0; }
+  echo "  SKIP  age, age-keygen or jq not on PATH"; echo; echo "claude-token: 0 passed, 0 failed"; exit 77; }
+[ -x /usr/bin/security ] || { echo "  SKIP  no /usr/bin/security"; echo; echo "claude-token: 0 passed, 0 failed"; exit 77; }
 
 T="$(mktemp -d)"
 LIST_BEFORE="$(/usr/bin/security list-keychains -d user)"
@@ -93,7 +93,7 @@ chmod 755 "$T/bin/security"
 # change the bytes on their way in, to prove a bad import is caught.
 command -v /usr/bin/cc >/dev/null 2>&1 && mkdir -p "$T/libexec" \
   && /usr/bin/cc -fobjc-arc -framework Foundation -framework Security "$W/helpers/keychain-put.m" -o "$T/libexec/keychain-put" 2>/dev/null \
-  || { echo "  SKIP  no compiler for helpers/keychain-put.m"; echo; echo "claude-token: 0 passed, 0 failed"; exit 0; }
+  || { echo "  SKIP  no compiler for helpers/keychain-put.m"; echo; echo "claude-token: 0 passed, 0 failed"; exit 77; }
 KPLOG="$T/keychain-put-argv.log"; : > "$KPLOG"
 cat > "$T/bin/keychain-put" <<KPEOF
 #!/bin/bash

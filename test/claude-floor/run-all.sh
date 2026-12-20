@@ -23,6 +23,14 @@
 #                     the rename, a dot-prefixed temp name sudo ignores, and
 #                     the 12 h cap stamped into the rule as sudo's own
 #                     NOTAFTER -- plus that the hook itself decides nothing
+#   sudo-session-prompt.sh  the administrator dialog shows the command that
+#                     asked, cut and flattened, and a command full of quotes,
+#                     `"; do shell script` and newlines arrives as inert text
+#                     (the AppleScript and the root script do not change)
+#   claude-guard-bash.sh  claude-guard refuses a Bash command that names a
+#                     credential store (after quotes, ~ and $HOME are
+#                     normalised) without echoing the command; and the cases
+#                     that get past it on purpose, so it is not read as a sandbox
 #                     and writes nothing on the paths that return early
 #   sudo-expire.sh    the root job that removes that grant once it is past
 #                     its NOTAFTER (or, undated, 12 h past its mtime), never
@@ -91,15 +99,21 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 # this runner printed GREEN (review round 3, L2).
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-ASSERTING="bypass-allow.sh sudo-session.sh sudo-expire.sh delegation-guard.sh floor-merge.sh footer-links.sh plugins-declared.sh plugins-ensure.sh ecc-rules.sh statusline-fleet.sh fleet-session-end.sh hold-notice.sh compaction-spec.sh"
+ASSERTING="bypass-allow.sh sudo-session.sh sudo-session-prompt.sh claude-guard-bash.sh sudo-expire.sh delegation-guard.sh floor-merge.sh footer-links.sh plugins-declared.sh plugins-ensure.sh ecc-rules.sh statusline-fleet.sh fleet-session-end.sh hold-notice.sh compaction-spec.sh"
 LOGDIR="$(mktemp -d)"
-rc=0
+rc=0 skipped=0
 
 # A suite that passes with a SKIP line in it did not run everything it
-# asserts, so it is not GREEN: SKIPPED fails the runner, with the lines.
+# asserts, so it is not GREEN: SKIPPED fails the runner, with the lines. A
+# suite that could not run at all exits 77 (a tool is missing): SKIPPED too,
+# and the runner exits 77 unless something failed.
 for s in $ASSERTING; do
   printf '=== %-20s ' "$s"
-  if bash "$s" > "$LOGDIR/$s.out" 2>&1; then
+  bash "$s" > "$LOGDIR/$s.out" 2>&1; st=$?
+  if [ "$st" -eq 77 ]; then
+    skipped=1
+    printf 'SKIPPED  (%s)\n' "$(grep -m1 SKIP "$LOGDIR/$s.out" | sed 's/^[[:space:]]*//')"
+  elif [ "$st" -eq 0 ]; then
     skips=$(grep -c '^[[:space:]]*SKIP' "$LOGDIR/$s.out")
     if [ "$skips" -gt 0 ]; then
       rc=1
@@ -115,4 +129,5 @@ for s in $ASSERTING; do
   fi
 done
 
+[ "$rc" -ne 0 ] || [ "$skipped" -eq 0 ] || rc=77
 exit "$rc"

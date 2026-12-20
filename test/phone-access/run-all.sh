@@ -12,14 +12,21 @@
 # sshd, firewall, tmux server or Claude profile is touched. They run from any
 # clone or worktree: each resolves the checkout from its own path.
 #
-# All four ASSERT (count PASS/FAIL and exit non-zero on a failure); this
-# runner's exit status is theirs.
+# All of them ASSERT (count PASS/FAIL and exit non-zero on a failure); this
+# runner's exit status is theirs, except that a suite which could not run here
+# (nix missing: it exits 77) is shown as SKIPPED, and the runner exits 77 unless
+# something failed.
 #
 #   authorized-keys.sh     the composition that makes key-only SSH usable at
 #                          all: the fleet's own *.pub, the phone's key in
 #                          authorized_keys.d/, idempotence, mode 0600, a
 #                          revoked key disappearing, and an empty source never
 #                          emptying a good file
+#   authorized-keys-lines.sh  what may land in authorized_keys from the cloud
+#                          folder: only the key of a `<type> <base64>` line;
+#                          option, cert-authority, @marker and certificate
+#                          lines are refused by file name, authorized_keys2
+#                          is not restored
 #   activation-block.sh    the Remote Login block LIFTED out of the built
 #                          generation's own postActivation text and run
 #                          against a scratch root with stubbed launchctl /
@@ -49,12 +56,15 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 LOGDIR="$(mktemp -d)"
-rc=0
+rc=0 skipped=0
 
-for s in authorized-keys.sh activation-block.sh remote-launch.sh tmux-gui-server.sh; do
+for s in authorized-keys.sh authorized-keys-lines.sh activation-block.sh remote-launch.sh tmux-gui-server.sh; do
   printf '=== %-22s ' "$s"
-  if bash "$s" > "$LOGDIR/$s.out" 2>&1; then
+  bash "$s" > "$LOGDIR/$s.out" 2>&1; st=$?
+  if [ "$st" -eq 0 ]; then
     printf 'GREEN  (%s)\n' "$(tail -1 "$LOGDIR/$s.out")"
+  elif [ "$st" -eq 77 ]; then
+    skipped=1; printf 'SKIPPED  (%s)\n' "$(grep -m1 SKIP "$LOGDIR/$s.out" | sed 's/^[[:space:]]*//')"
   else
     rc=1; printf 'RED\n'; sed 's/^/    /' "$LOGDIR/$s.out"
   fi
@@ -68,4 +78,5 @@ else
 fi
 
 printf '\nfull output: %s\n' "$LOGDIR"
+[ "$rc" -ne 0 ] || [ "$skipped" -eq 0 ] || rc=77
 exit "$rc"

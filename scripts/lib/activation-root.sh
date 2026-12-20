@@ -112,6 +112,78 @@ act_fda_check() {
   return 0
 }
 
+# Remote Login and sc.features.remoteShell (a review of the public tree,
+# 2026-12-12). The toggle does two things: it turns Apple's sshd on, and it
+# renders the drop-in that makes that sshd key-only. Turning the toggle OFF
+# removed the drop-in and left sshd running, so the Mac went on listening on
+# every interface with Apple's defaults, password and keyboard-interactive
+# login included: worse than before the toggle was ever on. So a switch with
+# the toggle on leaves a mark, and the first switch with it off turns Remote
+# Login off where the mark is, once, and says so. Off is the safe side of not
+# knowing who turned it on; the owner who wants Apple's sshd without this
+# flake turns it back on in System Settings, and no later switch touches it,
+# because the mark is gone. The mark stays while sshd could not be turned
+# off, so that switch and every later one warns.
+act_remote_login_mark() {
+  [ "${ACT_ROOT_STATE_OK:-1}" -eq 1 ] || return 0
+  : > "$ACT_ROOT_STATE/remote-login.managed" 2>/dev/null || true
+  return 0
+}
+
+# ACT_SYSTEMSETUP is the test's seam, as ACT_LAUNCHCTL is; ACT_PREV_SYSTEM
+# stands in for /run/current-system, which is still the generation being
+# replaced while postActivation runs.
+#
+# "This configuration turned it on" is the mark, or the outgoing generation
+# carrying the key-only drop-in: a Mac whose toggle was on before the mark
+# existed (it is written since 2026-12-12) has no mark at the switch that turns
+# the toggle off, and its drop-in is exactly what that switch removes. A Mac
+# that turned the toggle off under an older revision has neither: its sshd may
+# be on with Apple's defaults and nothing here can tell who turned it on, so it
+# is told once (a stamp, never a reminder on every switch) and left alone.
+act_remote_login_release() {
+  local mark="$ACT_ROOT_STATE/remote-login.managed" noted="$ACT_ROOT_STATE/remote-login.noted"
+  local lc="${ACT_LAUNCHCTL:-/bin/launchctl}" state_ok=0 managed=0
+  local prev="${ACT_PREV_SYSTEM:-/run/current-system}/etc/ssh/sshd_config.d/100-system-config.conf"
+  [ "${ACT_ROOT_STATE_OK:-1}" -eq 1 ] && state_ok=1
+  if [ "$state_ok" -eq 1 ] && [ -e "$mark" ]; then managed=1; fi
+  if [ -e "$prev" ] || [ -L "$prev" ]; then managed=1; fi
+  if [ "$managed" -eq 0 ]; then
+    if "$lc" print system/com.openssh.sshd >/dev/null 2>&1 && { [ "$state_ok" -eq 0 ] || [ ! -e "$noted" ]; }; then
+      echo "  NOTE: Remote Login (SSH) is on and sc.features.remoteShell is off: this configuration is not managing it,"
+      echo "  NOTE: so Apple's defaults apply, password logins included. If you did not turn it on yourself, turn it off"
+      echo "  NOTE: in System Settings > General > Sharing, or turn remoteShell on for key-only login. Said once."
+      [ "$state_ok" -eq 1 ] && : > "$noted" 2>/dev/null
+    fi
+    return 0
+  fi
+  if "$lc" print system/com.openssh.sshd >/dev/null 2>&1; then
+    # The reverse of how remote-shell.nix turns it on: unload the job, then
+    # record it disabled in launchd's override database so a restart does not
+    # bring it back. systemsetup is the fallback there too (-f: no question).
+    "$lc" bootout system/com.openssh.sshd >/dev/null 2>&1 || true
+    "$lc" disable system/com.openssh.sshd >/dev/null 2>&1 || true
+    if "$lc" print system/com.openssh.sshd >/dev/null 2>&1; then
+      "${ACT_SYSTEMSETUP:-/usr/sbin/systemsetup}" -f -setremotelogin off >/dev/null 2>&1 || true
+    fi
+    if "$lc" print system/com.openssh.sshd >/dev/null 2>&1; then
+      echo "  WARNING: Remote Login (SSH) is still ON although sc.features.remoteShell is off, and the key-only"
+      echo "  WARNING: setting went with the toggle: this Mac accepts password logins over SSH on every network."
+      echo "  WARNING: Turn it off: System Settings > General > Sharing > Remote Login (or turn remoteShell back on)."
+      # The outgoing generation's drop-in is gone after this switch: the mark
+      # is what makes the next one try, and warn, again.
+      [ "$state_ok" -eq 1 ] && : > "$mark" 2>/dev/null
+      return 1
+    fi
+    echo "  Remote Login (SSH) turned off: sc.features.remoteShell is off, and its key-only setting went with it"
+    echo "    (to run Apple's sshd without this flake, turn Remote Login on in System Settings > General > Sharing)"
+  fi
+  # Told above, or nothing to tell: a Remote Login the owner turns on by hand
+  # after this is theirs, and no note follows it.
+  if [ "$state_ok" -eq 1 ]; then rm -f "$mark"; : > "$noted" 2>/dev/null; fi
+  return 0
+}
+
 # act_publish_bootstrap <dest> <src>: the repo is PRIVATE, so a fresh machine
 # cannot curl bootstrap.sh from GitHub; iCloud is signed in first and is the
 # trusted channel. As the USER (root-owned files in a FileProvider mount

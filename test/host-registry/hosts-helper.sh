@@ -8,7 +8,7 @@
 #   bash test/host-registry/hosts-helper.sh
 # shellcheck source=test/host-registry/lib.sh
 . "$(dirname "$0")/lib.sh"
-command -v nix >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || { echo "SKIP hosts-helper: nix and jq are needed"; exit 0; }
+command -v nix >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || { echo "SKIP hosts-helper: nix and jq are needed"; exit 77; }
 
 is() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (want '$3', got '$2')"; fi; }
 

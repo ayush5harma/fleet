@@ -66,7 +66,7 @@ eval "$(printf '%s' "$_reg_json" | jq -r '
   "REG_WORK=\(.work // "" | @sh)",
   "REG_USER=\(.user | @sh)",
   "REG_PERSONAL_ACCOUNT=\(.personalAccount // "" | @sh)",
-  "REG_WORK_ACCOUNT=\(.workAccount | @sh)",
+  "REG_WORK_ACCOUNT=\(.workAccount // "" | @sh)",
   "REG_WORK_HOST_ACCOUNT=\(.workHostAccount // "" | @sh)",
   "REG_LABEL_PREFIX=\(.labelPrefix | @sh)",
   "REG_REPO_DIR=\(.repoDir | @sh)",

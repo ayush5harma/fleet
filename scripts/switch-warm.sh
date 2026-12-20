@@ -29,7 +29,10 @@ set -uo pipefail
 
 _SCRIPTDIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")" && pwd)"
 _LIBDIR="$_SCRIPTDIR/lib"
-[ -f "$_LIBDIR/proc.sh" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -f "$_LIBDIR/proc.sh" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -f "$_LIBDIR/proc.sh" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck source=lib/proc.sh
 . "$_LIBDIR/proc.sh"
 # shellcheck source=lib/nix-gc.sh

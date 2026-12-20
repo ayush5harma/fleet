@@ -144,7 +144,10 @@ set -uo pipefail
 export PATH="/usr/bin:/bin:/usr/sbin:$PATH"
 
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck source=lib/paths.sh
 . "$_LIBDIR/paths.sh"
 # shellcheck source=lib/log.sh
@@ -168,9 +171,10 @@ while [ $# -gt 0 ]; do
     --apply) APPLY=1; shift ;;
     --quiet) QUIET=1; shift ;;
     --undo)  UNDO=1; shift ;;
-    # Two shifts only when there are two words: `shift 2` with one left
-    # fails without shifting, and the loop would spin on "--root" for ever.
-    --root)  ROOT="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+    # `shift 2` with one word left fails without shifting, and the loop would
+    # spin on "--root" for ever; a following option is not a folder either
+    # (2026-12-13), and this script exits 0 on a bad argument, so this one does too.
+    --root)  [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { printf 'html-sidecars: --root needs a value\n' >&2; exit 0; }; ROOT="$2"; shift 2 ;;
     -h|--help) awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
     *) printf 'html-sidecars: unknown argument %s (see --help)\n' "$1" >&2; exit 0 ;;
   esac

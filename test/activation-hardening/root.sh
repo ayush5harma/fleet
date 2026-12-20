@@ -7,8 +7,8 @@
 # withheld when an essential step failed, root writes its stamps under its
 # own state dir and never under the user's ~/.cache, and a stamp a previous
 # generation left in the user's cache is migrated once. The root-only half of
-# act_root_env (seams dropped, table and state dir pinned) needs EUID 0 and
-# is not exercised here.
+# act_root_env (seams dropped, table and state dir pinned) is taken by the
+# ACT_EUID=0 stand-in (section 10): the real EUID 0 is never needed.
 # The ACT_* variables are read by the sourced libs, which shellcheck cannot see.
 # shellcheck disable=SC2034,SC1090
 set -u
@@ -191,6 +191,26 @@ chmod 644 "$H/Library/Safari/Bookmarks.plist"
 out="$(rootblock 0 0)"
 says "granted is reported"                   "$out" "Full Disk Access: granted"
 is "and clears the root stamp"               "$(exists "$RS/fda-prompted")" "no"
+
+echo "================ 10. as root, every test seam is dropped and the table and state dir are pinned ====="
+# ACT_EUID=0 takes act_root_env's root branch without being root. Every seam is
+# set to a marker; none may survive, and the table and state dir are Nix's.
+SEAMS="ACT_AS_USER ACT_GUI_AS_USER ACT_LAUNCHCTL ACT_EUID ACT_STAMP ACT_NIX_CUSTOM_CONF ACT_SYSTEMSETUP ACT_PREV_SYSTEM"
+root_env() {  # root_env <ACT_EUID value or -> : the variables left after act_root_env alice
+  ( export ACT_AS_USER=seam ACT_GUI_AS_USER=seam ACT_LAUNCHCTL=seam ACT_STAMP=seam ACT_NIX_CUSTOM_CONF=seam \
+      ACT_SYSTEMSETUP=seam ACT_PREV_SYSTEM=seam ACT_TABLE=/seam/table ACT_ROOT_STATE=/seam/state
+    [ "$1" = - ] || export ACT_EUID="$1"
+    . "$LIB"
+    act_root_env alice "$H" /pinned/state
+    left=""; for v in $SEAMS; do [ -z "${!v+x}" ] || left="$left $v"; done
+    echo "left:${left:- none}"; echo "table:$ACT_TABLE"; echo "state:$ACT_ROOT_STATE" )
+}
+out="$(root_env 0)"
+says "no seam survives a root activation"    "$out" "left: none"
+says "the table is the lib's own"            "$out" "table:$W/scripts/lib/activation-steps.tsv"
+says "the state dir is the one Nix passed"   "$out" "state:/pinned/state"
+out="$(root_env 1000)"
+says "without root (and no stand-in) the seams stay, as the offline tests need" "$out" "left: ACT_AS_USER ACT_GUI_AS_USER ACT_LAUNCHCTL ACT_EUID ACT_STAMP ACT_NIX_CUSTOM_CONF ACT_SYSTEMSETUP ACT_PREV_SYSTEM"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

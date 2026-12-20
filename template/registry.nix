@@ -28,9 +28,10 @@
 #                    the published artifacts. Declared, never discovered: a
 #                    glob over ~/Library/CloudStorage resolves in alphabetical
 #                    order, which once picked the wrong account's Drive.
-#   personalAccount  your personal Google account, named on every host so a
-#                    Mac can act for it. On a personal Mac it is usually the
-#                    same as claudeAccount. It must not be the work account
+#   personalAccount  optional: your personal Google account, named on every
+#                    host so a Mac can act for it. On a personal Mac it is
+#                    usually the same as claudeAccount. Left out, the Mac
+#                    acts for none. It must not be the work account
 #                    (hosts/owner.nix `workAccount`).
 {
   example = {

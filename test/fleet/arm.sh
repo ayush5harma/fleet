@@ -8,7 +8,7 @@
 #   bash test/fleet/arm.sh
 set -u
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-ARM="$REPO/scripts/agent-arm.sh"
+ARM="${ARM_UNDER_TEST:-$REPO/scripts/agent-arm.sh}"
 PROMPTS="$REPO/scripts/lib/fleet-role-prompts"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
@@ -344,29 +344,50 @@ is "the default limits are per role: explore 600" "$(bash -c '. /dev/stdin; time
 is "implement 1800" "$(bash -c '. /dev/stdin; time_limit implement' <<< "$(sed -n '/^time_limit()/,/^}/p' "$ARM")")" "1800"
 
 # ---- fail open, four ways ---------------------------------------------------
-today_claude='-p --model sonnet --effort low --permission-mode plan --permission-prompts none'
+# The fallback now passes an empty strict MCP list (2026-12-13): the arguments
+# are today's plus --strict-mcp-config and a per-run file, whose path varies.
+today_claude='-p --model sonnet --effort low --permission-mode plan --permission-prompts none --strict-mcp-config'
+fb_argv() { field "$1" ARGV | sed 's/ --mcp-config .*$//'; }
 reset; route "$CLAUDE_ANSWER"
 mv "$W/bin/fleet" "$W/fleet.away"
 arm claude explore
-is "no fleet: claude runs exactly as before (arguments)" "$(field claude.1 ARGV)" "$today_claude"
+is "no fleet: claude runs exactly as before (arguments)" "$(fb_argv claude.1)" "$today_claude"
 is "no fleet: the task alone on stdin, no preamble" "$(cat "$FX/claude.1.stdin")" "the task text"
 is "no fleet: no archive guard, no login change" "$(field claude.1 ARCHIVE_SKIP)/$(field claude.1 CFG)" "UNSET/UNSET"
 arm auto explore
-is "no fleet: auto is the claude arm of the role" "$(field claude.1 ARGV)" "$today_claude"
+is "no fleet: auto is the claude arm of the role" "$(fb_argv claude.1)" "$today_claude"
 has "no fleet: and says so" "$(cat "$W/err")" "auto runs the claude arm"
+is "no fleet: claude gets an empty strict MCP list, not every default server" "$(cat "$FX/claude.1.mcp")" '{"mcpServers":{}}'
+has "no fleet: and the file is named after --mcp-config" "$(field claude.1 ARGV)" "--strict-mcp-config --mcp-config "
+# The fallback is bounded by the role's limit, like the routed run.
+printf '31.41\n' > "$FX/claude.sleep"
+start=$(date +%s); AGENT_ARM_TIME_LIMIT=1 arm claude explore; took=$(( $(date +%s) - start ))
+is "no fleet: a claude run past the limit ends with status 124" "$RC" "124"
+[ "$took" -le 6 ] && ok "no fleet: and does not wait for the delegate (${took}s)" || bad "no fleet: limit took ${took}s"
+has "no fleet: the limit is said on stderr" "$(cat "$W/err")" "limit for explore"
+[ -z "$(pgrep -f "sleep 31.41" 2>/dev/null | head -1)" ] && ok "no fleet: and the delegate's process tree is gone" || { bad "no fleet: a sleeper outlived the limit"; pkill -f "sleep 31.41"; }
+rm -f "$FX/claude.sleep"
+printf '31.42\n' > "$FX/codex.sleep"
+start=$(date +%s); AGENT_ARM_TIME_LIMIT=1 arm codex explore; took=$(( $(date +%s) - start ))
+is "no fleet: a codex run past the limit ends with status 124" "$RC" "124"
+[ "$took" -le 6 ] && ok "no fleet: and codex is not waited for either (${took}s)" || bad "no fleet: codex limit took ${took}s"
+[ -z "$(pgrep -f "sleep 31.42" 2>/dev/null | head -1)" ] || { bad "no fleet: a codex sleeper outlived the limit"; pkill -f "sleep 31.42"; }
+rm -f "$FX/codex.sleep"
+arm claude explore
+is "no fleet: a normal run still returns the delegate's answer and status" "$RC:$(cat "$W/out")" "0:claude-result"
 mv "$W/fleet.away" "$W/bin/fleet"
 : > "$FLEET_STATE_DIR/paused"; arm claude explore
-is "paused: as before" "$(field claude.1 ARGV)" "$today_claude"
+is "paused: as before" "$(fb_argv claude.1)" "$today_claude"
 is "paused: the router is not asked" "$(flog | grep -c '^route')" "0"
 rm -f "$FLEET_STATE_DIR/paused"
 printf '7\n' > "$FX/route.sleep"
 start=$(date +%s); arm claude explore; took=$(( $(date +%s) - start ))
-is "slow: as before" "$(field claude.1 ARGV)" "$today_claude"
+is "slow: as before" "$(fb_argv claude.1)" "$today_claude"
 is "slow: and the task still reaches claude" "$(cat "$FX/claude.1.stdin")" "the task text"
 [ "$took" -le 5 ] && ok "slow: bounded (${took}s)" || bad "slow: took ${took}s"
 rm -f "$FX/route.sleep"
 printf '1\n' > "$FX/route.rc"; arm claude explore
-is "status 1: as before" "$(field claude.1 ARGV)" "$today_claude"
+is "status 1: as before" "$(fb_argv claude.1)" "$today_claude"
 is "status 1: the task alone on stdin" "$(cat "$FX/claude.1.stdin")" "the task text"
 rm -f "$FX/route.rc"
 printf 'not json\n' > "$FX/route.json"; arm codex review
@@ -406,7 +427,7 @@ for pair in "codex review" "codex implement"; do
   is "$pair, nothing resolved: the tool never ran" "$(rec "${pair%% *}.1")$(cat "$FX/agy.stdin" 2>/dev/null)" ""
 done
 arm claude explore
-is "claude's tiers are declared aliases, so it still runs with no inventory" "$(field claude.1 ARGV)" "$today_claude"
+is "claude's tiers are declared aliases, so it still runs with no inventory" "$(fb_argv claude.1)" "$today_claude"
 # The same with the inventory there and the ranking command itself failing.
 mv "$W/fleet/inventory.away" "$W/fleet/cache/inventory.json"
 ( export MODEL_BRAIN_FLEET=/usr/bin/false; arm codex review

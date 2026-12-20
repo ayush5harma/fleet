@@ -378,6 +378,13 @@ if command -v nix >/dev/null 2>&1 || [ -x /nix/var/nix/profiles/default/bin/nix 
   fresh; run
   check "with no AS_REPO it fetches the owner's own repository" \
     '[ -n "$REG_REPO_OWNER" ] && [ "$RC" = 0 ] && [ "$(builds)" = 1 ] && calls | grep -q "^git .*ls-remote $REMOTE_URL/$SLUG HEAD$" && calls | grep -qE "^git (.* )?clone .*$REMOTE_URL/$SLUG "'
+  # The derived repository is a guess for anyone but the owner. With nothing
+  # installed and no such repository to fetch, the step is skipped with the
+  # variable to set, not failed on every switch (2026-12-20). Section 10 holds
+  # the other half: a repository NAMED in AS_REPO that cannot be fetched fails.
+  fresh; REMOTE_URL="file://$T/nowhere"; run
+  check "a derived repository that cannot be fetched, nothing installed: skipped (75), AS_REPO named, no build" \
+    '[ "$RC" = 75 ] && [ "$(result_status)" = skipped ] && grep -q "set AS_REPO" <<<"$OUT" && [ ! -d "$APP" ] && [ "$(builds)" = 0 ]'
   DEFAULT_REPO=
 else
   echo "  SKIP  the default repository (nix is needed to read the declared owner)"

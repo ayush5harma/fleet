@@ -92,9 +92,13 @@ export GRAFANA_URL
 sc_load_paths
 _REAL_HOME="${AGY_PROFILE_REAL_HOME:-$HOME}"
 : "${ICLOUD_ROOT:=$_REAL_HOME/Library/Mobile Documents/com~apple~CloudDocs}"
-: "${SECRETS_ENC:=${SC_SYSTEM_REPO:-$_REAL_HOME/Github/system-config}/secrets.env.age}"
+: "${SECRETS_ENC:=${SC_SYSTEM_REPO:+$SC_SYSTEM_REPO/secrets.env.age}}"
 # shellcheck disable=SC1091
 . "$_LIBDIR/secrets.sh"
+# No guessed checkout (2026-12-13): the environment, then paths.env (loaded
+# above), then the checkout this lib sits in, which secrets.sh derives; with
+# none of them the launch stops here, not on a missing file in the real home.
+case "$SECRETS_ENC" in "("*) echo "mcp-grafana-launcher: cannot find the checkout that holds secrets.env.age (set SC_SYSTEM_REPO or run nix-switch so paths.env names it)" >&2; exit 1 ;; esac
 unset _LIBDIR _REAL _REAL_HOME
 
 if ! declare -F secrets_load >/dev/null 2>&1; then

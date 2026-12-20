@@ -35,7 +35,7 @@
 #     `claude-tcc path --refresh` on every path it takes, and so does every
 #     other script here that starts a Claude Code process -- claude-team,
 #     claude-resume-compact, archive-conversation and mcp-auth-warm, plus
-#     morning-brief and claude-task's `-l` listing, all
+#     claude-task's `-l` listing, all
 #     through `sc_claude_bin` in scripts/lib/claude-bin.sh. No process this
 #     fleet starts has a version number in its path. The one call that does
 #     not name the bundle is claude-task's own `--bg` dispatch, and it does
@@ -316,6 +316,22 @@ sync_info_plist() {   # sync_info_plist <binary>
 # hardlinked to a version that is no longer the one `claude` resolves to.
 REFRESH_VERIFIED=0
 
+# sweep_stale_tmp <path>...: remove <path>.tmp.<pid> for every given path whose
+# pid is not a live process other than this one. A suffix that is not all
+# digits is not ours and is left alone.
+sweep_stale_tmp() {
+  local base f pid
+  for base in "$@"; do
+    for f in "$base".tmp.*; do
+      [ -e "$f" ] || [ -L "$f" ] || continue
+      pid="${f##*.tmp.}"
+      case "$pid" in ''|*[!0-9]*) continue ;; esac
+      if [ "$pid" != "$$" ] && kill -0 "$pid" 2>/dev/null; then continue; fi
+      rm -f "$f" 2>/dev/null || true
+    done
+  done
+}
+
 cmd_refresh() {
   local bin
   # A SIGTERM landing between the `ln` and the `mv -f` below leaves a
@@ -323,7 +339,15 @@ cmd_refresh() {
   # bound in scripts/lib/claude-bin.sh can deliver exactly that (PR #64
   # review). Nothing else would ever remove one, and each is a second name for
   # a ~199 MB inode, so every refresh sweeps them first.
-  rm -f "$APP_EXE".tmp.* "$APP/Contents/Info.plist.tmp."* 2>/dev/null || true
+  #
+  # ONLY THE DEAD ONES (2026-12-13, review). Two refreshes race routinely (see
+  # the link-then-rename comment below), and a sweep of every `claude.tmp.*`
+  # let process B delete the link process A had just made, between A's `ln` and
+  # `mv`: A then returned 1, the very race the rename was meant to close. A
+  # name is swept when its pid suffix is not a live process; this process's
+  # own is always swept, it is a stale leftover of an earlier run that got the
+  # same pid.
+  sweep_stale_tmp "$APP_EXE" "$APP/Contents/Info.plist"
 
   bin="$(resolve_claude)" || { warn "claude is not on PATH — nothing to link"; return 0; }
 

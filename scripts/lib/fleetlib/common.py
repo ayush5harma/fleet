@@ -147,14 +147,44 @@ def paused():
     return os.path.exists(os.path.join(state_dir(), "paused"))
 
 
+# How long a first use of the ledger waits for another process that is
+# creating it, in seconds.
+LEDGER_OPEN_S = 10
+
+
+def retry_locked(step):
+    """Run step(); run it again while sqlite reports the database locked.
+
+    busy_timeout does not cover everything a first use does: the switch to WAL
+    and a read that turns into a write fail at once with "database is locked"
+    when another process holds the file, and five sessions asking `fleet up`
+    of a ledger that did not exist yet lost one of them that way (7 runs in
+    20 of test/fleet/up-race.sh on the personal Mac, 2026-12-20).
+    """
+    deadline = time.monotonic() + LEDGER_OPEN_S
+    delay = 0.01
+    while True:
+        try:
+            return step()
+        except sqlite3.OperationalError as error:
+            if "locked" not in str(error) or time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.2)
+
+
 def db():
     """The live ledger. Local only: sqlite does not belong on a synced folder."""
     path = os.path.join(ensure_dir(state_dir()), "ledger.db")
     conn = sqlite3.connect(path, timeout=5)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=5000")
-    conn.execute("CREATE TABLE IF NOT EXISTS schema_versions (module TEXT PRIMARY KEY, version INTEGER NOT NULL)")
+
+    def prepare():
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("CREATE TABLE IF NOT EXISTS schema_versions (module TEXT PRIMARY KEY, version INTEGER NOT NULL)")
+
+    retry_locked(prepare)
     return conn
 
 
@@ -164,20 +194,43 @@ def ensure_schema(conn, module, migrations):
     `migrations` is a list of (version, [sql, ...]) in ascending order. Each
     command file owns its own tables under its own module name, so two
     commands never edit one schema list.
+
+    Each version is applied under the write lock, with the stored version read
+    again inside it: two processes that both read "not applied" used to both
+    apply it, and the one that lost the lock failed instead of waiting.
     """
-    row = conn.execute("SELECT version FROM schema_versions WHERE module = ?", (module,)).fetchone()
-    current = row["version"] if row else 0
+    def stored():
+        row = conn.execute("SELECT version FROM schema_versions WHERE module = ?", (module,)).fetchone()
+        return row["version"] if row else 0
+
+    def apply(version, statements):
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if stored() < version:
+                for statement in statements:
+                    conn.execute(statement)
+                conn.execute(
+                    "INSERT INTO schema_versions (module, version) VALUES (?, ?) "
+                    "ON CONFLICT(module) DO UPDATE SET version = excluded.version",
+                    (module, version),
+                )
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+
+    current = retry_locked(stored)
     for version, statements in migrations:
         if version <= current:
             continue
-        with conn:
-            for statement in statements:
-                conn.execute(statement)
-            conn.execute(
-                "INSERT INTO schema_versions (module, version) VALUES (?, ?) "
-                "ON CONFLICT(module) DO UPDATE SET version = excluded.version",
-                (module, version),
-            )
+        # Explicit transactions for the migration: the module's default mode
+        # would not put the DDL inside one.
+        mode = conn.isolation_level
+        conn.isolation_level = None
+        try:
+            retry_locked(lambda v=version, st=statements: apply(v, st))
+        finally:
+            conn.isolation_level = mode
         current = version
     return current
 

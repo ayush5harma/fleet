@@ -351,6 +351,28 @@ saysnt "and it says nothing of rustup"          "$out" "rustup"
 cp "$T/source-plain.tar.gz" "$T/source.tar.gz"
 fresh; run >/dev/null
 
+# The detach's perl one-liner, lifted from the real script (#207): setsid
+# fails (EPERM) for a caller that is already a process group leader, and the
+# command must then still start. Measured 2026-12-20: the perl macOS ships
+# reports that failure as -1, not undef, so the `//` fallback never fires;
+# that is harmless, since a failing caller already leads its own group, and
+# what this pins is that the command runs for both callers: an ordinary one
+# (a background job of this shell, never a leader) and a leader.
+prog="$(sed -n "s#^.*/usr/bin/perl -e '\\(use POSIX.*\\)' .*#\\1#p" "$SUT" | head -n 1)"
+case "$prog" in *"POSIX::setsid() // setpgrp(0, 0)"*) ok "lifted the detach one-liner from the script" ;;
+  *) bad "could not lift the detach one-liner from the script (got '$prog')" ;; esac
+probe='echo "ran $$ $(ps -o pgid= -p $$ | tr -d " ")"'
+out="$(/usr/bin/perl -e "$prog" sh -c "$probe" 2>&1)"
+set -- $out
+is "an ordinary caller: the command runs, leading a group of its own" "$1 $2" "ran $3"
+# A leader: the outer perl leads its group and execs into the one-liner, so
+# the same pid reaches it as a group leader.
+is "fixture: setsid alone fails for a group leader" \
+  "$(/usr/bin/perl -MPOSIX -e 'setpgrp(0, 0); my $s = POSIX::setsid(); print defined($s) && $s != -1 ? "worked" : "failed"')" "failed"
+out="$(/usr/bin/perl -e 'setpgrp(0, 0); exec { $ARGV[0] } @ARGV or exit 127' /usr/bin/perl -e "$prog" sh -c "$probe" 2>&1)"
+set -- $out
+is "a group leader: the fallback still runs the command" "$1 $2" "ran $3"
+
 # --- mutant: the suite must catch a build that keeps the caller's pipe -------
 if [ -z "${WBLOCK_NO_MUTANTS:-}" ]; then
   echo "== mutant: a detached build holding the caller's stdout must fail =="

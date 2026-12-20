@@ -30,7 +30,7 @@ usage() { echo 'usage: artifact-publish [--title "Descriptive Title"] FILE' >&2;
 title=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --title) shift; [ -n "${1:-}" ] || usage; title="$1" ;;
+    --title) shift; [ -n "${1:-}" ] && [ "${1#--}" = "$1" ] || { echo "artifact-publish: --title needs a value" >&2; usage; }; title="$1" ;;
     -h|--help) sed -n '2,/^set -/ { s/^# \{0,1\}//; p; }' "$0"; exit 0 ;;
     --*) usage ;;
     *) [ -z "${src:-}" ] || usage; src="$1" ;;

@@ -18,10 +18,16 @@ set -uo pipefail
 
 # Resolve scripts/lib/*.sh — same probe order as scripts/lib/secrets.sh.
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$_LIBDIR/paths.sh"
 . "$_LIBDIR/proc.sh"
+# git_stored: a merge-base that ignores replace refs and grafts.
+# shellcheck disable=SC1091
+. "$_LIBDIR/git-stored.sh"
 # sc_override_pane: the pane name Accessibility grants sit under on this macOS.
 # shellcheck disable=SC1091
 . "$_LIBDIR/privacy-pane.sh"
@@ -73,6 +79,22 @@ item() {  # item <title> <command>
   printf '  %s%s %s%s\n      %s$ %s%s\n' "$_BOLD" "●" "$1" "$_RESET" "$_DIM" "$2" "$_RESET" >>"$BUF"
 }
 
+# feat_on <toggle>...: every named sc.features toggle is on. Each item below
+# that only a toggle brings (a tool, an agent, an account) asks for it first,
+# so a Mac that never turned the feature on is not told to set it up (a review
+# of the public page, 2026-12-12: the `minimal` preset printed gcloud, two
+# Claude logins and the menubar apps at the end of every switch). Only the
+# toggles paths.env lists in SC_FEATURES_OFF can be asked here; the ones with a
+# line of their own (SC_REMOTE_SHELL, SC_CODEX_CLI, SC_MESSAGES_BACKUP, ...)
+# are read from it, as the items for them always were.
+feat_on() {
+  local f
+  for f in "$@"; do
+    sc_feature_off "$f" && return 1
+  done
+  return 0
+}
+
 # ── The declared account ─────────────────────────────────────────────────────
 # flake.nix's `username`, rendered as SC_USERNAME. Every path the flake
 # computes is built from it and home-manager owns that home directory, so a
@@ -106,6 +128,29 @@ fda_state() {
 [ "$(fda_state)" = "denied" ] && \
   item "Full Disk Access not granted to this terminal (macOS cannot grant it headlessly)" "grant-fda"
 
+# ── Claude Code itself ───────────────────────────────────────────────────────
+# sc.features.claudeCode sets Claude Code up (settings, hooks, the launcher);
+# the program is installed by tools-update, which is a toggle of its own
+# because it installs outside Nix. The `recommended` preset takes the first
+# and not the second, so such a Mac has a launcher for a program that is not
+# there, and until this item nothing said so (a review of the public page,
+# 2026-12-12). No item when either is off the table: claudeCode off, or a
+# `claude` anywhere on PATH, however it got there. PENDING_CLAUDE_BIN names
+# the program for test/pending/claude-missing.sh.
+if ! sc_feature_off claudeCode; then
+  _cb="${PENDING_CLAUDE_BIN-$(command -v claude 2>/dev/null || true)}"
+  [ -n "$_cb" ] || { [ -x "$HOME/.local/bin/claude" ] && _cb="$HOME/.local/bin/claude"; }
+  if [ -z "$_cb" ] || [ ! -x "$_cb" ]; then
+    if sc_feature_off toolsUpdate; then
+      item "Claude Code is set up but not installed: sc.features.toolsUpdate is off, so nothing here installs it" \
+           "set sc.features.toolsUpdate = true and switch    # or install Claude Code yourself (claude.com/claude-code)"
+    else
+      item "Claude Code is set up but not installed yet" "tools-update"
+    fi
+  fi
+  unset _cb
+fi
+
 # ── Claude Code's privacy grants ─────────────────────────────────────────────
 # `claude-tcc` pins the identity to Anthropic's
 # ClaudeCode.app bundle so a grant survives every update, and what remains is
@@ -114,7 +159,7 @@ fda_state() {
 # ONE LINE PER KIND (2026-09-07: was a line per grant plus a line per stale
 # row, six of ten items on a healthy Mac). Grants macOS 27 cannot read back
 # are not listed: a step nobody can verify is not a step.
-if command -v claude-tcc >/dev/null 2>&1; then
+if feat_on claudeCode && command -v claude-tcc >/dev/null 2>&1; then
   tcc_missing=""; tcc_who=""; tcc_stale=""; tcc_open=""; tcc_dead=0
   # Bounded (2026-09-20): in the fresh-Mac guest this read hung `pending` for
   # 35 minutes and with it the proof; a privacy check that cannot answer in
@@ -182,7 +227,7 @@ fi
 # repeated here.
 sec_status="$(cat "${SECRETS_STATUS_FILE:-$HOME/.cache/system-config/secrets.status}" 2>/dev/null || true)"
 # The repository's ciphertext, where restore-secrets looks for it (lib/secrets.sh).
-_sec_enc="${SC_SYSTEM_REPO:-$HOME/Github/system-config}/secrets.env.age"
+_sec_enc="${SC_SYSTEM_REPO:-/nonexistent}/secrets.env.age"
 case "$sec_status" in
   "unavailable rc=1"|"") ;;
   none)
@@ -215,10 +260,23 @@ unset sec_status
 # are the same account. SC_PERSONAL_MY_DRIVE is deliberately not checked: on
 # the personal Mac it IS this host's own, and on the work Mac it never mounts, so naming
 # it there would be an item no switch and no sign-in is meant to clear.
+#
+# The registry always names an account, so naming one is no declaration that
+# Drive is wanted: the mount is only asked for when something this Mac turned
+# on writes to it (a Mac on the `minimal` preset needs no Drive, and was told
+# to sign in on every switch). Claude Code is not on that list: its archive
+# hook falls back to a local folder, so it does not need the mount.
+drive_wanted() {
+  feat_on claudeHive || feat_on filing || feat_on downloadsSweep \
+    || [ "${SC_MESSAGES_BACKUP:-0}" = 1 ] || [ "${SC_ICLOUD_MIRROR:-0}" = 1 ] \
+    || [ "${SC_RESILIENCE_DEST:-}" = drive ] \
+    || [ -n "${SC_DOCUMENTS_TARGET:-}${SC_DESKTOP_TARGET:-}" ]
+}
 drive_missing=""
 for _pair in "${SC_DRIVE_ACCOUNT:-}|${SC_MY_DRIVE:-}" \
              "${SC_WORK_ACCOUNT:-}|${SC_WORK_MY_DRIVE:-}"; do
   _acct="${_pair%%|*}"; _dir="${_pair#*|}"
+  drive_wanted || continue
   { [ -n "$_dir" ] && [ ! -d "$_dir" ]; } || continue
   case ",$drive_missing," in *",$_acct,"*) continue ;; esac
   drive_missing="${drive_missing:+$drive_missing,}${_acct:-unnamed account}"
@@ -237,7 +295,7 @@ unset drive_missing _pair _acct _dir
 # the checkout pins. Deliberately NOT also keyed on ~/Documents: the
 # filing-tree item below already carries that one, and one human step must
 # produce exactly one line.
-if [ -d "${SC_MY_DRIVE:-/nonexistent}" ] && [ -n "${SC_HIVE_DIR:-}" ]; then
+if feat_on claudeHive && [ -d "${SC_MY_DRIVE:-/nonexistent}" ] && [ -n "${SC_HIVE_DIR:-}" ]; then
   case "$(readlink "$HOME/.claude/rules" 2>/dev/null)" in
     "$SC_HIVE_DIR"/*) ;;
     *) item "Google Drive is mounted but no switch has picked it up yet: the Claude hive is not linked (memory, rules, plans)" \
@@ -307,7 +365,8 @@ unset _wa_tsv _wa_hashes _wa_name _wa_url _wa_rest _wa_app _wa_uuid _wa_have _wa
 # a jq warning, a shell diagnostic naming a line number -- would have been
 # concatenated onto the count and reported an arrears of 1234106 rather than
 # 106. The count is the script's last line by construction.
-if [ ! -d "${SC_MY_DRIVE:-/nonexistent}" ] && [ -x "$HOME/.local/bin/archive-conversation" ]; then
+if feat_on claudeCode && drive_wanted && [ ! -d "${SC_MY_DRIVE:-/nonexistent}" ] \
+   && [ -x "$HOME/.local/bin/archive-conversation" ]; then
   _ab_tmp="$(mktemp)"
   if bounded_capture 60 1 "$_ab_tmp" \
        "$HOME/.local/bin/archive-conversation" --backfill --count >/dev/null 2>&1; then
@@ -372,7 +431,9 @@ unset _px_dir _px _px_out _px_title _px_cmd
 # verdict on purpose, and with nothing declared there is no cloud to look for a
 # snapshot in, so the checks below have nothing to judge (2026-12-03).
 _res_snap=""
-if resilience_dest_declared; then
+if sc_feature_off backups; then
+  :   # sc.features.backups is off: no weekly snapshot is meant to exist
+elif resilience_dest_declared; then
   _res_root="$(resilience_dest_root)"
   _res_snap="$(resilience_newest_snapshot "$_res_root" "$(sc_host)")"
 else
@@ -548,6 +609,7 @@ unset _mb_root _mb_src _mb_newest _mb_day _mb_cut _mb_fail
 # years, and a line nobody can drive to zero would print for ever and break
 # the "a healthy switch prints nothing" contract (PR #26 review).
 for _fc in "$HOME/.local/state/system-config/filing"/*.counts; do
+  feat_on filing || break
   [ -f "$_fc" ] || continue
   counts_read "$_fc" || continue
   [ $(( CNT_DEEP + CNT_CONTAINERS + CNT_AGED )) -gt 0 ] || continue
@@ -568,7 +630,11 @@ unset _fc _when
 for _left in "$HOME/.local/state/downloads-to-drive/left-in-place.tsv" \
              "$HOME/.local/state/filing-sweep/left-in-place.tsv"; do
   [ -s "$_left" ] || continue
-  case "$_left" in *filing-sweep*) _which="the weekly filing sweep" ;; *) _which="the cloud sweep" ;; esac
+  # The cloud sweep is downloads-to-drive, which filing deploys too.
+  case "$_left" in
+    *filing-sweep*) feat_on filing || continue; _which="the weekly filing sweep" ;;
+    *) feat_on downloadsSweep || feat_on filing || continue; _which="the cloud sweep" ;;
+  esac
   while IFS=$'\t' read -r _k _dir _name _why; do
     [ -n "$_name" ] || continue
     case "$_k" in
@@ -609,9 +675,14 @@ unset _pair _name _tgt
 # to the same directory and on the work host two sync engines would fight over
 # the same files. finder-tree refuses to convert either way, and nothing
 # declarative can turn the toggle off, so the refusal is only ever visible here.
+# Only a Mac whose host declares the conversion (finder-tree renders the two
+# targets) has a refusal to report; for any other, iCloud owning those folders
+# is the user's own choice.
 dnd=""
-[ "$(defaults read com.apple.finder FXICloudDriveDesktop 2>/dev/null)" = "1" ] && dnd="Desktop"
-[ "$(defaults read com.apple.finder FXICloudDriveDocuments 2>/dev/null)" = "1" ] && dnd="${dnd:+$dnd and }Documents"
+if [ -n "${SC_DOCUMENTS_TARGET:-}${SC_DESKTOP_TARGET:-}" ]; then
+  [ "$(defaults read com.apple.finder FXICloudDriveDesktop 2>/dev/null)" = "1" ] && dnd="Desktop"
+  [ "$(defaults read com.apple.finder FXICloudDriveDocuments 2>/dev/null)" = "1" ] && dnd="${dnd:+$dnd and }Documents"
+fi
 [ -n "$dnd" ] && \
   item "iCloud is syncing your $dnd folder(s)" \
        "turn off System Settings > Apple ID > iCloud Drive > Desktop & Documents Folders; the switch refuses to convert while it is on"
@@ -624,7 +695,7 @@ unset dnd
 # convergence gap the 2026-09-07 review found: the other Mac's agents keep
 # running old scripts until someone pulls and switches, silently. A "-dirty"
 # suffix on the same revision is work in progress, not a stale generation.
-repo="${SC_SYSTEM_REPO:-$HOME/Github/system-config}"
+repo="${SC_SYSTEM_REPO:-/nonexistent}"
 if command -v darwin-version >/dev/null 2>&1 && [ -d "$repo/.git" ]; then
   gen_rev="$(darwin-version --json 2>/dev/null | jq -r '.configurationRevision // empty' 2>/dev/null)"
   head_rev="$(git -C "$repo" rev-parse HEAD 2>/dev/null)"
@@ -632,6 +703,22 @@ if command -v darwin-version >/dev/null 2>&1 && [ -d "$repo/.git" ]; then
     ""|"$head_rev"|"$head_rev-dirty") ;;
     *) item "The running generation was built from ${gen_rev%-dirty} but the checkout is at $head_rev (${gen_rev:0:7} vs ${head_rev:0:7})" "nix-switch" ;;
   esac
+fi
+
+# ── A role module Git does not track (2026-12-20, issue #336) ───────────────
+# What a role turns on lives in hosts/roles/<label>.nix (roles/<label>.nix in
+# a flake made from the starter), with an optional MCP registry layer beside it. The switch builds the flake's copy of the
+# checkout, which holds tracked files only, so one written and never added is
+# silently not applied. Network-free: ls-files reads the index.
+if [ -n "${SC_ROLE:-}" ] && [ -e "$repo/.git" ]; then   # -e: a worktree's .git is a file
+  for rm_f in "hosts/roles/$SC_ROLE.nix" "hosts/roles/$SC_ROLE.mcp-registry.json" \
+              "roles/$SC_ROLE.nix" "roles/$SC_ROLE.mcp-registry.json"; do
+    if [ -f "$repo/$rm_f" ] && ! git -C "$repo" ls-files --error-unmatch -- "$rm_f" >/dev/null 2>&1; then
+      item "The role module $rm_f is not in Git: a switch copies tracked files only, so what the \"$SC_ROLE\" role turns on is not applied on this Mac" \
+           "cd $repo && git add $rm_f    # then commit it"
+    fi
+  done
+  unset rm_f
 fi
 
 # ── Flake and tool freshness (2026-09-20) ───────────────────────────────────
@@ -700,7 +787,9 @@ fi
 # (or tools-update last failed -- activation only stamps on a clean run), which
 # is worth naming on its own.
 fresh_stamp="$HOME/.cache/system-config/tools-update.stamp"
-if [ ! -f "$fresh_stamp" ]; then
+if sc_feature_off toolsUpdate; then
+  :   # nothing installs outside Nix here, so there is no stamp to age
+elif [ ! -f "$fresh_stamp" ]; then
   fresh_say="${fresh_say:+$fresh_say, and }the outside-Nix tools (gcloud, AWS CLI, agy, the menubar apps) have never been installed on this Mac"
 else
   fresh_tdays=$(( $(stamp_age "$fresh_stamp") / 86400 ))
@@ -723,8 +812,8 @@ if [ -f "$relock_mark" ]; then
   rl_sha="$(sed -n 's/^sha=//p' "$relock_mark")"
   rl_repo="$(sed -n 's/^repo=//p' "$relock_mark")"
   if [ -z "$rl_sha" ] || [ ! -e "${rl_repo:-/nonexistent}/.git" ] \
-     || git -C "$rl_repo" merge-base --is-ancestor "$rl_sha" refs/remotes/origin/main 2>/dev/null \
-     || ! git -C "$rl_repo" merge-base --is-ancestor "$rl_sha" refs/heads/main 2>/dev/null; then
+     || git_stored -C "$rl_repo" merge-base --is-ancestor "$rl_sha" refs/remotes/origin/main 2>/dev/null \
+     || ! git_stored -C "$rl_repo" merge-base --is-ancestor "$rl_sha" refs/heads/main 2>/dev/null; then
     rm -f "$relock_mark"
   else
     item "flake.lock relock ${rl_sha:0:7} is on this Mac's main but not on origin: $(sed -n 's/^reason=//p' "$relock_mark")" \
@@ -751,7 +840,7 @@ unset rs_log rs_failed
 # build (an unanswered keychain prompt, a compile error) is reported here as
 # soon as it ends. last-result is "<epoch> <rc> <tag> <commit> <how>".
 wb_dir="$HOME/.local/state/system-config/wblock-source"
-if read -r wb_epoch wb_rc wb_tag _ 2>/dev/null <"$wb_dir/last-result" && [ "${wb_rc:-0}" != 0 ]; then
+if feat_on wblock && read -r wb_epoch wb_rc wb_tag _ 2>/dev/null <"$wb_dir/last-result" && [ "${wb_rc:-0}" != 0 ]; then
   item "the last wBlock $wb_tag source build failed or was stopped (exit $wb_rc, $(/bin/date -r "${wb_epoch:-0}" '+%Y-%m-%d %H:%M' 2>/dev/null); logs in $wb_dir)" \
        "tools-update    # retries it; at a keychain prompt enter the login password and choose Always Allow"
 fi
@@ -761,8 +850,13 @@ unset wb_dir wb_epoch wb_rc wb_tag
 # this line says why.
 # Captured first: under pipefail an early `grep -q` exit can SIGPIPE
 # `security` and read as "no identity".
-_ids="$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null || true)"
-if ! printf '%s\n' "$_ids" | grep -v 'CSSMERR_' \
+# Only wBlock and the Claude for Safari build need one, and both are built by
+# tools-update. PENDING_SECURITY_BIN and PENDING_APPS_ROOT (/Applications, for
+# the menubar apps and Xcode below) exist for test/pending/feature-gates.sh and
+# nothing sets them.
+_ids="$("${PENDING_SECURITY_BIN:-/usr/bin/security}" find-identity -v -p codesigning 2>/dev/null || true)"
+if feat_on toolsUpdate && { feat_on wblock || feat_on safariBridge; } \
+   && ! printf '%s\n' "$_ids" | grep -v 'CSSMERR_' \
      | grep -E '"(Developer ID Application|Apple Development|iPhone Developer):' >/dev/null; then
   item "no Apple signing identity in the login keychain, so wBlock (and a signed Claude for Safari) are not built" \
        "tools-update    # imports Certificates.p12 from iCloud's [90] System/Certificates (signing-import.sh)"
@@ -776,11 +870,13 @@ unset _ids
 # deliberately the NEW name only, because a Mac still carrying the old one
 # has a meter and needs no item -- and during the transition the old path
 # is a symlink the input's build.sh writes, which `-d` follows.
-if ! { [ -x /Library/Developer/CommandLineTools/usr/bin/swiftc ] \
+if ! feat_on menubarApps toolsUpdate; then
+  :   # no menubar apps to build on this Mac
+elif ! { [ -x /Library/Developer/CommandLineTools/usr/bin/swiftc ] \
        || [ -x /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc ]; }; then
   item "Xcode Command Line Tools not installed -- the Usage Meter and Stay Awake menubar apps cannot be built" \
        "xcode-select --install    # then: tools-update"
-elif [ ! -d "/Applications/Usage Meter.app" ] || [ ! -d "/Applications/Stay Awake.app" ]; then
+elif [ ! -d "${PENDING_APPS_ROOT:-/Applications}/Usage Meter.app" ] || [ ! -d "${PENDING_APPS_ROOT:-/Applications}/Stay Awake.app" ]; then
   item "A menubar app is missing (Usage Meter / Stay Awake) although the compiler is present" "tools-update"
 fi
 
@@ -802,7 +898,7 @@ _ssh_src="${SC_SSH_DIR:-${SC_ICLOUD:+$SC_ICLOUD/Documents/[90] System/SSH}}"
 # The retired iCloud-root folder until this Mac's migrating switch has run.
 [ -n "$_ssh_src" ] && [ ! -d "$_ssh_src" ] && [ -d "${SC_ICLOUD:-/nonexistent}/SSH" ] \
   && _ssh_src="$SC_ICLOUD/SSH"
-if [ -n "$_ssh_src" ] && [ -d "$_ssh_src" ]; then
+if feat_on sshKeySync && [ -n "$_ssh_src" ] && [ -d "$_ssh_src" ]; then
   ssh_missing=""
   for _f in "$_ssh_src"/*; do
     [ -f "$_f" ] || continue
@@ -873,7 +969,10 @@ unset _cred_script
 # one the flake gives a signing-certificates folder, SC_SIGNING_CERTIFICATES_DIR)
 # needs them. Xcode 16+ keeps them under Library/Developer/Xcode/UserData; older
 # Xcodes under Library/MobileDevice. Fixed globs, no read.
-if [ -n "${SC_SIGNING_CERTIFICATES_DIR:-}" ] && [ -d /Applications/Xcode.app ]; then
+# paths.env renders the certificates folder on every host now, so the iOS build
+# is told by its own declaration: SC_SAFARI_EXTENSIONS_DIR, the hand-off folder
+# of the Claude for Safari iOS build (sc.features.safariIosExport).
+if [ -n "${SC_SAFARI_EXTENSIONS_DIR:-}" ] && [ -n "${SC_SIGNING_CERTIFICATES_DIR:-}" ] && [ -d "${PENDING_APPS_ROOT:-/Applications}/Xcode.app" ]; then
   _pp_found=0
   for _pp in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"/*.mobileprovision \
              "$HOME/Library/MobileDevice/Provisioning Profiles"/*.mobileprovision; do
@@ -890,7 +989,7 @@ fi
 # the owner can approve one. chrome-web-apps.sh --check compares what is
 # installed with the declared list; the .tsv exists only where it is declared.
 if [ -r /etc/system-config/chrome-web-apps.tsv ]; then
-  if _cwa_gap="$(bash "${SC_SYSTEM_REPO:-$HOME/Github/system-config}/scripts/chrome-web-apps.sh" --check /etc/system-config/chrome-web-apps.tsv 2>/dev/null)"; then :; else
+  if _cwa_gap="$(bash "${SC_SYSTEM_REPO:-/nonexistent}/scripts/chrome-web-apps.sh" --check /etc/system-config/chrome-web-apps.tsv 2>/dev/null)"; then :; else
     # One item per line: --check can name several things, each with its own remedy.
     while IFS= read -r _cwa_line; do
       case "$_cwa_line" in
@@ -963,14 +1062,19 @@ gc_missing=""
 [ -f "$HOME/.config/gcloud/active_config" ] || gc_missing="no configuration"
 [ -f "$HOME/.config/gcloud/application_default_credentials.json" ] \
   || gc_missing="${gc_missing:+$gc_missing, }no Application Default Credentials"
-[ -n "$gc_missing" ] && \
+# cloudClis brings the Google Cloud CLI (tools-update installs it).
+[ -n "$gc_missing" ] && feat_on cloudClis && \
   item "gcloud: $gc_missing — the BigQuery toolbox" \
        "gcloud init && gcloud auth application-default login"
 unset gc_missing
 # With this host's snapshot on disk (restore-secrets writes it), the first
 # thing to try is putting it back; claude-launch does that by itself on the
 # next launch of that identity.
-if command -v jq >/dev/null 2>&1; then
+# Two identities exist only where claude-launch fronts `claude`
+# (sc.features.claudeRouter: `claude` is ~/.claude-personal, `claude-extended`
+# the default profile). Without it `claude` is Anthropic's own command and the
+# login is the user's to make when they first run it.
+if feat_on claudeCode claudeRouter && command -v jq >/dev/null 2>&1; then
   _snap_hint() { [ -s "$(claude_auth_file "$1")" ] && printf "claude-auth --restore %s    # from this Mac's snapshot; if Claude still asks: " "$1"; }
   jq -e '.oauthAccount' "$HOME/.claude-personal/.claude.json" >/dev/null 2>&1 || \
     item "Claude Code's PERSONAL identity is not logged in" "$(_snap_hint claude)claude    # then: /login"
@@ -987,7 +1091,7 @@ fi
 # stored: name it, with the owner's command. After a failed read the secrets
 # item above already speaks and the files say nothing, so this stays quiet.
 # Read from the files, not the ciphertext, so pending decrypts nothing for it.
-if [ ! -s "${SECRETS_STATUS_FILE:-$HOME/.cache/system-config/secrets.status}" ]; then
+if feat_on claudeCode claudeRouter && [ ! -s "${SECRETS_STATUS_FILE:-$HOME/.cache/system-config/secrets.status}" ]; then
   _auth_host="$(claude_auth_hostkey "$(sc_host)")"; _auth_missing=""
   for _auth_ident in "${CLAUDE_AUTH_IDENTITIES[@]}"; do
     [ -s "$(claude_auth_file "$_auth_ident")" ] && continue
@@ -1029,7 +1133,7 @@ fi
 # 09:45; anything older is treated as "not measured recently" rather than as a
 # gap, exactly like a missing file.
 _needs_auth="$HOME/.local/state/system-config/mcp-needs-auth"
-if [ -f "$_needs_auth" ] && [ "$(stamp_age "$_needs_auth")" -lt 93600 ]; then
+if feat_on mcpConfigs && [ -f "$_needs_auth" ] && [ "$(stamp_age "$_needs_auth")" -lt 93600 ]; then
   while IFS="$(printf '\t')" read -r _launcher _srv; do
     # Tolerate a record written before the launcher field existed.
     [ -n "$_srv" ] || { _srv="$_launcher"; _launcher=""; }
@@ -1066,15 +1170,15 @@ pending_mcp_registry() {
   local f
   for f in "$HOME/.config/system-config/mcp-registry.json" \
            "$HOME/.config/system-config/fleet/mcp-registry.json" \
-           "$HOME/Github/system-config/mcp-registry.json"; do
+           "${SC_SYSTEM_REPO:-/nonexistent}/mcp-registry.json"; do
     [ -r "$f" ] && { printf '%s' "$f"; return 0; }
   done
   printf '%s' "$f"
 }
 atl_reg="$(pending_mcp_registry)"
 atl_gen="$HOME/.local/bin/generate-mcp-config"
-[ -r "$atl_gen" ] || atl_gen="$HOME/Github/system-config/scripts/generate-mcp-config.sh"
-if [ -r "$atl_reg" ] && [ -r "$atl_gen" ] && command -v jq >/dev/null 2>&1; then
+[ -r "$atl_gen" ] || atl_gen="${SC_SYSTEM_REPO:-/nonexistent}/scripts/generate-mcp-config.sh"
+if feat_on mcpConfigs && [ -r "$atl_reg" ] && [ -r "$atl_gen" ] && command -v jq >/dev/null 2>&1; then
   atl_url="$(jq -r --arg h "${SC_HOST:-}" --arg r "${SC_ROLE:-}" '.servers[] | select(.id == "atlassian" and .single_sign_in == true and ((has("host") | not) or ($h != "" and .host == $h)) and ((has("role") | not) or ($r != "" and .role == $r))) | .url // empty' "$atl_reg" 2>/dev/null)"
   atl_ver="$(sed -n 's/^MCP_REMOTE="mcp-remote@\(.*\)"$/\1/p' "$atl_gen" 2>/dev/null | head -n 1)"
   # The generator's rule: the cached newest release when it is a plain x.y.z
@@ -1106,7 +1210,7 @@ unset atl_reg atl_gen
 # empty (a stat each; no read of a cookie, no network). The server is optional,
 # so `touch ~/.config/system-config/google-photos-mcp/skip` hides the item.
 gp_reg="$(pending_mcp_registry)"
-if [ -r "$gp_reg" ] && command -v jq >/dev/null 2>&1 \
+if feat_on mcpConfigs && [ -r "$gp_reg" ] && command -v jq >/dev/null 2>&1 \
    && jq -e --arg h "${SC_HOST:-}" --arg r "${SC_ROLE:-}" '.servers[]? | select(.id == "google-photos" and ((has("host") | not) or ($h != "" and .host == $h)) and ((has("role") | not) or ($r != "" and .role == $r)))' "$gp_reg" >/dev/null 2>&1; then
   if [ ! -e "$HOME/.config/system-config/google-photos-mcp/skip" ] \
      && { [ ! -s "$HOME/.config/system-config/google-photos-mcp/account" ] \
@@ -1123,8 +1227,11 @@ unset gp_reg
 # artifact — but only once this account's viewer /exec URL is in secrets
 # (DRIVE_VIEWER_URL_PERSONAL / _WORK). A bare `artifact-url` exits non-zero
 # exactly when that setup is missing (and prints the steps), so probe it —
-# gated on the artifacts tree existing so an unmounted Drive stays silent.
-if [ -d "${SC_ARTIFACTS_DIR:-/nonexistent}" ] && command -v artifact-url >/dev/null 2>&1 \
+# gated on the artifacts tree existing so an unmounted Drive stays silent, and
+# on Claude Code, whose hook is what exports the artifacts.
+if ! feat_on claudeCode; then
+  :   # no artifact export on this Mac, so no share links to make
+elif [ -d "${SC_ARTIFACTS_DIR:-/nonexistent}" ] && command -v artifact-url >/dev/null 2>&1 \
    && ! run_bounded 30 artifact-url; then
   item "Drive HTML Viewer not deployed for this account (${SC_DRIVE_ACCOUNT:-?}) — artifact .url.txt share links are skipped" \
        "drive-viewer-deploy    # names the two one-time steps (Apps Script API toggle, --login), then deploys and stores the URL"
@@ -1183,7 +1290,7 @@ fi
 # The design is in scripts/downloads-to-drive.sh. Wrong
 # states here: the 2026-09-05 symlink still in place, or the sweep agent not
 # loaded (this item's test was inverted and fired every switch until 2026-09-07).
-if [ -n "${SC_DOWNLOADS_DIR:-}" ]; then
+if feat_on downloadsSweep && [ -n "${SC_DOWNLOADS_DIR:-}" ]; then
   if [ -L "$HOME/Downloads" ]; then
     item "Downloads is still the 2026-09-05 symlink (AirDrop and the Dock stack break) — restore the inbox folder" \
          "downloads-to-drive --activation"
@@ -1195,7 +1302,8 @@ if [ -n "${SC_DOWNLOADS_DIR:-}" ]; then
     item "The downloads-sweep agent is not loaded — files left in ~/Downloads are not moving to Drive" "nix-switch"
   fi
 fi
-if [ -d "$HOME/Downloads.local" ] && [ -n "$(ls -A "$HOME/Downloads.local" 2>/dev/null)" ]; then
+if { feat_on downloadsSweep || feat_on filing; } \
+   && [ -d "$HOME/Downloads.local" ] && [ -n "$(ls -A "$HOME/Downloads.local" 2>/dev/null)" ]; then
   dl_n="$(find "$HOME/Downloads.local" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
   item "Held-back downloads: ~/Downloads.local has $dl_n item(s) kept OFF Drive ($(du -sh "$HOME/Downloads.local" 2>/dev/null | cut -f1)) — cracked installers are never uploaded; delete them, or move what is legitimate into ~/Downloads" \
        "open ~/Downloads.local    # the folder removes itself once empty"
@@ -1283,7 +1391,7 @@ fi
 # notification and leaves this marker (stamp read, network-free), cleared by
 # the next successful run.
 mqa_denied="$HOME/.cache/system-config/mail-quick-actions.accessibility-denied"
-if [ -f "$mqa_denied" ]; then
+if feat_on mailRules && [ -f "$mqa_denied" ]; then
   # macOS 27 moved the Accessibility grant to another pane (name per version:
   # lib/privacy-pane.sh); the new row may not show even though the grant is
   # live (measured 2026-09-04).
@@ -1296,7 +1404,7 @@ fi
 # but a folder Mac Mail creates on Exchange never reaches iOS (measured
 # 2026-09-05) -- those must come from the iPhone. Asked only when Mail is
 # already running: one bounded Apple event round.
-if pgrep -x Mail >/dev/null 2>&1 && command -v mail-mailboxes >/dev/null 2>&1; then
+if feat_on mailRules && pgrep -x Mail >/dev/null 2>&1 && command -v mail-mailboxes >/dev/null 2>&1; then
   _mm_out="$(/usr/bin/mktemp -t pending-mail)"
   bounded_capture 30 1 "$_mm_out" mail-mailboxes --check || :
   while IFS= read -r acct; do
@@ -1313,9 +1421,16 @@ fi
 # `xcode-signin` is a shell ALIAS (shell.nix), never a binary on PATH, so the
 # old `command -v xcode-signin` guard was always false and this item never
 # fired -- call the script directly with the paths.env paths the alias passes.
-xc_script="${SC_SYSTEM_REPO:-$HOME/Github/system-config}/scripts/xcode-signin.sh"
-if [ -f "$xc_script" ] && [ -f "${SC_SYSTEM_REPO:-$HOME/Github/system-config}/app-sources.json" ]; then
-  bash "$xc_script" --check "${SC_SYSTEM_REPO:-$HOME/Github/system-config}/app-sources.json" \
+xc_script="${SC_SYSTEM_REPO:-/nonexistent}/scripts/xcode-signin.sh"
+# A Mac that installs no vendor apps (sc.features.appInstallers off), or that
+# skips the Xcode entry (sc.apps.skip, by stem, file or full key), is not
+# waiting for an installer.
+feat_on appInstallers || xc_script=""
+case " ${SC_APPS_SKIP:-} " in
+  *" Xcode_27_beta "*|*" Xcode_27_beta.xip "*|*" common/Xcode_27_beta.xip "*) xc_script="" ;;
+esac
+if [ -f "$xc_script" ] && [ -f "${SC_SYSTEM_REPO:-/nonexistent}/app-sources.json" ]; then
+  bash "$xc_script" --check "${SC_SYSTEM_REPO:-/nonexistent}/app-sources.json" \
     "${SC_INSTALLERS_CACHE:-$HOME/.cache/system-config/installers}" >/dev/null 2>&1; xc_rc=$?
   case "$xc_rc" in
     1) item "Xcode installer needs an Apple sign-in (xcodes authenticates only during a download)" \
@@ -1439,7 +1554,10 @@ as_app="${PENDING_AGENTIC_SCREENS_APP:-/Applications/AgenticScreens.app}"
 as_result="${PENDING_AGENTIC_SCREENS_RESULT:-$HOME/.local/state/system-config/agentic-screens/last-result}"
 as_tcc="${PENDING_TCC_DB:-/Library/Application Support/com.apple.TCC/TCC.db}"
 as_grants_missing=0
-if [ ! -d "$as_app" ]; then
+# agent-screen, and the app behind it, belong to sc.features.safariBridge.
+if ! feat_on safariBridge; then
+  :
+elif [ ! -d "$as_app" ]; then
   IFS=$'\t' read -r _ as_kind as_why < "$as_result" 2>/dev/null || as_kind=""
   case "${as_kind:-}" in
     skipped|failed)
@@ -1478,7 +1596,7 @@ fi
 # install. A code-15 verdict (blank picture-in-picture) is the grants item
 # above already, so it is not said twice.
 st_file="${PENDING_AGENT_SCREEN_VERDICT:-$HOME/.local/state/agentic-screens-selftest.tsv}"
-if [ -d "$as_app" ]; then
+if feat_on safariBridge && [ -d "$as_app" ]; then
   if [ ! -r "$st_file" ]; then
     item "Agent screens have never been checked on this Mac -- run the selftest once after the install (bootstrap --auths walks through anything it finds missing)" \
          "agent-screen selftest"
@@ -1486,7 +1604,7 @@ if [ -d "$as_app" ]; then
     IFS=$'\t' read -r _ st_code st_reason < "$st_file" || true
     if [ -n "${st_code:-}" ] && [ "$st_code" != 0 ] && ! { [ "$st_code" = 15 ] && [ "$as_grants_missing" = 1 ]; }; then
       item "Agent screens: the last selftest failed (exit $st_code): ${st_reason:-no reason recorded}" \
-           "bash ~/Github/system-config/scripts/bootstrap.sh --auths   # then: agent-screen selftest"
+           "bash ${SC_SYSTEM_REPO:-<your checkout>}/scripts/bootstrap.sh --auths   # then: agent-screen selftest"
     fi
   fi
 fi
@@ -1689,6 +1807,7 @@ appex_mf="/Applications/Claude for Safari.app/Contents/PlugIns/Claude for Safari
 # paths.env), not a path in this checkout. No fallback: with the variable
 # absent there is nothing to compare against and the check self-gates below.
 repo_mf="${SC_SRC_CLAUDE_SAFARI:-}/extension/manifest.json"
+feat_on safariBridge || repo_mf=""   # no extension is built on a Mac without the bridge
 mf_ver() { /usr/bin/python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$1" 2>/dev/null; }
 if [ -f "$repo_mf" ]; then
   ext_want="$(mf_ver "$repo_mf")"; ext_have="$(mf_ver "$appex_mf")"
@@ -1754,7 +1873,9 @@ if [ -r "$_hm_act" ]; then
     | grep -oE "[A-Za-z0-9._-]+@[A-Za-z0-9._-]+" | tr '\n' ' ') "
 fi
 ipj="$HOME/.claude/plugins/installed_plugins.json"
-if [ -r "$ipj" ] && command -v jq >/dev/null 2>&1; then
+# Only where the flake declares Claude's plugins (skillPacks): with it off a
+# plugin the user installed is theirs, not drift from a declaration.
+if feat_on skillPacks && [ -r "$ipj" ] && command -v jq >/dev/null 2>&1; then
   while IFS= read -r plug; do
     [ -n "$plug" ] || continue
     case "$_plug_ok" in
@@ -1793,6 +1914,7 @@ unset _hm_act _plug_ok
 # nothing in the flake may touch that file (rewritten constantly), so the key
 # is only named here.
 for cj in "$HOME/.claude.json" "$HOME/.claude-personal/.claude.json"; do
+  feat_on claudeCode || break
   [ -r "$cj" ] || continue
   if [ "$(jq -r '.resumeReturnDismissed // false' "$cj" 2>/dev/null)" = "true" ]; then
     item "Claude Code's 'Resume from summary' dialog was dismissed for good in $cj" \
@@ -1996,18 +2118,18 @@ if [ "${SC_FLEET:-0}" = 1 ]; then
   # checkout, which holds tracked files only, so a file that was written and
   # never added is the same as no file: say so, or the item would go quiet
   # while the whole pack is still deployed.
-  fl_repo="$HOME/Github/system-config"
+  fl_repo="${SC_SYSTEM_REPO:-/nonexistent}"
   fl_keep="$fl_repo/claude-skills-keep.json"
   fl_own="hosts/${SC_HOST:-}/claude-skills-keep.json"
   if [ -r "$fl_keep" ] && [ -n "${SC_HOST:-}" ] && command -v jq >/dev/null 2>&1 \
      && jq -e . "$fl_keep" >/dev/null 2>&1; then
     if [ ! -f "$fl_repo/$fl_own" ]; then
       item "No skills keep-list for $SC_HOST: the whole ECC pack is deployed here, so every session lists skills nothing uses" \
-           "cd ~/Github/system-config && fleet skills-used --days 30 --write-keep-list $fl_own && git add $fl_own    # then commit it"
+           "cd ${SC_SYSTEM_REPO:-<your checkout>} && fleet skills-used --days 30 --write-keep-list $fl_own && git add $fl_own    # then commit it"
     elif git -C "$fl_repo" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
          && ! git -C "$fl_repo" ls-files --error-unmatch -- "$fl_own" >/dev/null 2>&1; then
       item "The skills keep-list for $SC_HOST is not in Git: a switch copies tracked files only, so the whole ECC pack is still deployed here" \
-           "cd ~/Github/system-config && git add $fl_own    # then commit it"
+           "cd ${SC_SYSTEM_REPO:-<your checkout>} && git add $fl_own    # then commit it"
     fi
   fi
   unset fl_repo fl_keep fl_own
@@ -2068,7 +2190,10 @@ if [ -s "$ACT_WARN_FILE" ]; then
 fi
 
 # ── What an erase would lose (scripts/lib/pending-erase.sh) ─────────────────
-declare -F pending_erase_items >/dev/null && pending_erase_items
+# The report is written by the weekly git-wip-backup agent, which sc.features.backups owns:
+# without it nothing refreshes the report and its "nothing has checked" item
+# could never clear.
+feat_on backups && declare -F pending_erase_items >/dev/null && pending_erase_items
 
 # ── Output ───────────────────────────────────────────────────────────────────
 if [ "$N" -gt 0 ]; then

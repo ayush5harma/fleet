@@ -241,8 +241,14 @@ act_root_env() {
   # shellcheck disable=SC2034 # read by lib/activation-root.sh
   ACT_USERHOME="$2"
   ACT_ORIGIN=root
-  if [ "$EUID" -eq 0 ]; then
-    unset ACT_AS_USER ACT_GUI_AS_USER ACT_LAUNCHCTL ACT_EUID ACT_STAMP ACT_NIX_CUSTOM_CONF
+  # `|| ACT_EUID=0` lets the offline test take this branch without being root;
+  # it can only make a run stricter: a real root takes it whatever ACT_EUID says.
+  if [ "$EUID" -eq 0 ] || [ "${ACT_EUID:-}" = 0 ]; then
+    # ACT_SYSTEMSETUP is executed by root (act_remote_login_release) and
+    # ACT_PREV_SYSTEM decides whether sshd is turned off: both are seams too
+    # (2026-12-13).
+    unset ACT_AS_USER ACT_GUI_AS_USER ACT_LAUNCHCTL ACT_EUID ACT_STAMP ACT_NIX_CUSTOM_CONF \
+      ACT_SYSTEMSETUP ACT_PREV_SYSTEM
     ACT_TABLE="$_ACT_DIR/activation-steps.tsv"
     ACT_ROOT_STATE="${3:-}"
   else

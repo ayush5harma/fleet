@@ -36,7 +36,10 @@ set -uo pipefail
 # ── Resolve scripts/lib/*.sh from any deploy location ─────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")")" && pwd)"
 _LIBDIR="$SCRIPT_DIR/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$_LIBDIR/paths.sh"
 # shellcheck source=lib/claude-mcp-off.sh
@@ -74,7 +77,7 @@ REGISTRY_ARG="${3:-}"
 for candidate in \
   "$SCRIPT_DIR/lib/secrets.sh" \
   "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/lib/secrets.sh" \
-  "$HOME/Github/system-config/scripts/lib/secrets.sh"
+  "${SC_SYSTEM_REPO:-}/scripts/lib/secrets.sh"
 do
   if [ -f "$candidate" ]; then
     # shellcheck disable=SC1090

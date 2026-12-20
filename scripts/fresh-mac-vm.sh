@@ -56,7 +56,10 @@ set -euo pipefail
 # Same resolution precedent as scripts/lib/secrets.sh: the lib/ sibling of
 # whatever copy is running (store path or bare checkout), else the clone.
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck source=lib/paths.sh
 . "$_LIBDIR/paths.sh"
 # shellcheck source=lib/log.sh
@@ -76,8 +79,9 @@ if [ -n "${FRESH_MAC_VM_REPO:-}" ]; then
 elif [ -f "$_HERE/../flake.nix" ]; then
   REPO="$(cd "$_HERE/.." && pwd)"
 else
-  REPO="${SC_SYSTEM_REPO:-$HOME/Github/system-config}"
+  REPO="${SC_SYSTEM_REPO:-}"
 fi
+[ -n "$REPO" ] || { echo "fresh-mac-vm: cannot find the checkout (set SC_SYSTEM_REPO or FRESH_MAC_VM_REPO)" >&2; exit 1; }
 
 STATE="${FRESH_MAC_VM_STATE:-$HOME/.cache/system-config/fresh-mac-vm}"
 LOG="${FRESH_MAC_VM_LOG:-$HOME/.cache/system-config/fresh-mac-vm.log}"
@@ -128,7 +132,16 @@ GUEST_ICLOUD_REL="Library/Mobile Documents/com~apple~CloudDocs"
 # symlink, which is the "nothing is lost" half of the finder-tree guard.
 SEED_MARKER="fresh-mac-vm-seed.txt"
 LOCAL_MARKER="fresh-mac-vm-local.txt"
-CLONE_URL="git@github.com:ayush5harma/fleet.git"
+# The address the guest clones (2026-12-13): FRESH_MAC_VM_CLONE_URL, else this
+# checkout's own declared repoUrl (hosts/owner.nix, read with nix). Until then
+# the maintainer's repository was written here and the public export rewrote it.
+# Errors go to stderr: the caller captures stdout.
+clone_url() {
+  local u="${FRESH_MAC_VM_CLONE_URL:-}"
+  [ -n "$u" ] || u="$(nix --extra-experimental-features 'nix-command flakes' eval --raw --file "$REPO/hosts/owner.nix" repoUrl 2>/dev/null)" || u=""
+  [ -n "$u" ] || { echo "no clone address: set FRESH_MAC_VM_CLONE_URL, or declare repoUrl in $REPO/hosts/owner.nix" >&2; return 1; }
+  printf '%s' "$u"
+}
 
 log_init "$LOG"
 # The dual-output log() variant sanctioned by lib/log.sh's header: this script
@@ -364,10 +377,10 @@ cmd_prepare() {
   local age_mode=test ssh_mode=deploy icloud_mode=seeded ref="" force=0 keys_named=0
   while [ $# -gt 0 ]; do
     case "$1" in
-      --age-key) age_mode="${2:-}"; keys_named=1; shift 2 ;;
-      --ssh-key) ssh_mode="${2:-}"; keys_named=1; shift 2 ;;
-      --icloud)  icloud_mode="${2:-}"; shift 2 ;;
-      --ref)     ref="${2:-}"; shift 2 ;;
+      --age-key) [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || die "--age-key needs a value"; age_mode="${2:-}"; keys_named=1; shift 2 ;;
+      --ssh-key) [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || die "--ssh-key needs a value"; ssh_mode="${2:-}"; keys_named=1; shift 2 ;;
+      --icloud)  [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || die "--icloud needs a value"; icloud_mode="${2:-}"; shift 2 ;;
+      --ref)     [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || die "--ref needs a value"; ref="${2:-}"; shift 2 ;;
       --force)   force=1; shift ;;
       *) die "prepare: unknown flag $1" ;;
     esac
@@ -509,7 +522,7 @@ EOF
 
   log "prepare: seed ready at $SEED (ref=$ref, icloud=$icloud_mode, age=$age_mode, ssh=$ssh_mode)"
   if [ -n "$pub" ]; then
-    printf '\n  Add this as a READ-ONLY deploy key on ayush5harma/fleet\n'
+    printf '\n  Add this as a READ-ONLY deploy key on %s\n' "$(clone_url 2>/dev/null || echo 'the repository the guest clones')"
     printf '  (Settings > Deploy keys > Add deploy key; leave "Allow write access" OFF):\n\n'
     printf '    %s\n\n' "$pub"
   fi
@@ -529,7 +542,7 @@ cmd_create() {
       # 2026-09-12, it resolved to UniversalMac_26.6.2_25G83 two days before
       # macOS 27's GA, and --provisioning-opts needs a macOS 27 GUEST. Name a
       # Golden Gate IPSW here to get the one-gate path.
-      --ipsw) ipsw="${2:-}"; shift 2 ;;
+      --ipsw) [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || die "--ipsw needs a value"; ipsw="${2:-}"; shift 2 ;;
       *) die "create: unknown flag $1" ;;
     esac
   done
@@ -787,7 +800,7 @@ gate_open() {
 cmd_gate_check() {
   local timeout=1800
   while [ $# -gt 0 ]; do
-    case "$1" in --timeout) timeout="${2:-}"; shift 2 ;; *) die "gate-check: unknown flag $1" ;; esac
+    case "$1" in --timeout) [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || die "--timeout needs a value"; timeout="${2:-}"; shift 2 ;; *) die "gate-check: unknown flag $1" ;; esac
   done
   # Fail loudly on "no VM yet" rather than polling a missing address for half
   # an hour: inside the loop gate_open's failure is indistinguishable from a
@@ -881,6 +894,8 @@ cmd_bootstrap() {
     || die "no label prefix: neither $REPO/hosts/owner.nix nor this Mac's paths.env (SC_LABEL_PREFIX) declares one, so the guest's agents could not be kept off the real clouds"
   valid_prefix "$GUEST_LABEL_PREFIX" \
     || die "the label prefix '$GUEST_LABEL_PREFIX' is not a reverse-DNS name (two or more \".\"-separated parts of letters, digits and \"-\")"
+  # Before any connection, with the other things that must be known first.
+  CLONE_URL="$(clone_url)" || die "bootstrap: no clone address (set FRESH_MAC_VM_CLONE_URL, or declare repoUrl in $REPO/hosts/owner.nix)"
   local ip pw ref
   ip="$(require_ip)"; pw="$(seed_password)"; ref="$(seed_ref)"
   gate_open || die "the human gate is still closed -- see 'fresh-mac-vm gate-check'"
@@ -1225,7 +1240,7 @@ cmd_verify() {
   # must already have linked the hive. Both paths come from the guest's own
   # paths.env, never a third copy of the account names.
   local drive_first=0 hive_first=0
-  if gssh "$(rpre)"'. /etc/system-config/paths.env && test -d "$SC_MY_DRIVE" && test -d "$SC_WORK_MY_DRIVE"'; then
+  if gssh "$(rpre)"'. /etc/system-config/paths.env && test -d "$SC_MY_DRIVE" && { test -z "${SC_WORK_ACCOUNT:-}" || test -d "$SC_WORK_MY_DRIVE"; }'; then
     drive_first=1
     # ~/.claude/agents is a symlink claude-hive makes into the hive; a plain
     # directory there is the unmounted case ("is not a directory (hive

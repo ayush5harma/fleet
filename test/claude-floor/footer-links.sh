@@ -9,7 +9,7 @@ PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); printf '  PASS  %s\n' "$1"; }
 bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$2')"; fi; }
-command -v nix >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || { printf '  SKIP  nix or jq is not on PATH\n'; exit 0; }
+command -v nix >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || { printf '  SKIP  nix or jq is not on PATH\n'; exit 77; }
 # shellcheck source=test/lib/hosts.sh
 . "$W/test/lib/hosts.sh"
 

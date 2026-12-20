@@ -32,7 +32,7 @@ bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 if ! command -v jq >/dev/null 2>&1; then
   printf '  SKIP  no jq on PATH\n'
   printf '%s passed, %s failed\n' "$PASS" "$FAIL"
-  exit 0
+  exit 77
 fi
 
 if [ ! -f "$SETTINGS" ]; then

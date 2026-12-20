@@ -205,20 +205,6 @@ got="$(ARCHIVE_DRIVE_DIR="$T/arch2" ARCHIVE_ARTIFACTS_DIR="$T/arts2" \
 has "the titler falls back to what PATH resolves to" "$got" "RAN $T/root/versions/9.9.9"
 
 echo
-echo "================ morning-brief: the fourth copy, now the same one ================"
-# A launchd 10:05 agent, so the same rule (3) case as mcp-auth-warm. Driven by
-# lifting its resolution out of the script rather than running the whole brief,
-# which wants a network, a session and a Drive.
-with_bundle
-got="$(PATH="$T/bin:/usr/bin:/bin" HOME="$HOME" bash -c '
-  _LIBDIR="$1/scripts/lib"; . "$_LIBDIR/claude-bin.sh"; sc_claude_bin' _ "$W")"
-if [ "$got" = "$BUNDLE" ]; then ok "morning-brief's resolver answers the bundle"
-else bad "morning-brief's resolver (want '$BUNDLE', got '$got')"; fi
-case "$(/usr/bin/grep -c '^[^#]*claude-tcc path' "$W/scripts/morning-brief.sh")" in
-  0) ok "and its own hand-rolled claude-tcc call is gone" ;;
-  *) bad "morning-brief still carries its own claude-tcc resolution" ;;
-esac
-
 echo
 echo "================ --backfill --dry-run writes nothing into the bundle ================"
 with_bundle

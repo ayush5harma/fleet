@@ -43,7 +43,7 @@ if [ -z "$PMAC" ]; then
 fi
 DRIVE_TABLE=""
 for h in $REG_HOSTS; do
-  if [ "$h" = "$PMAC" ]; then DRIVE_TABLE="$DRIVE_TABLE $h=$REG_PERSONAL_ACCOUNT,$REG_WORK_ACCOUNT"
+  if [ "$h" = "$PMAC" ]; then DRIVE_TABLE="$DRIVE_TABLE $h=$REG_PERSONAL_ACCOUNT${REG_WORK_ACCOUNT:+,$REG_WORK_ACCOUNT}"
   else DRIVE_TABLE="$DRIVE_TABLE $h=$REG_WORK_HOST_ACCOUNT"; fi
 done
 DRIVE_TABLE=${DRIVE_TABLE# }
@@ -86,18 +86,20 @@ out=$(block_check "$S")
 expect "checks.bootstrap-block evaluates while the two agree" "$out" '/nix/store/'
 
 echo "== a third Mac comes from its entry alone"
-S="$T/third"; scratch_flake "$S"
+# This section is about the work account's place in the block, so its owner
+# file declares one whatever the tree's own does (WORKACCT, lib.sh).
+S="$T/third"; scratch_flake "$S"; give_work_account "$S" || exit 1
 mv "$S/hosts/registry.nix" "$S/hosts/registry.declared.nix"
 cat > "$S/hosts/registry.nix" <<EOF
 (import ./registry.declared.nix) // {
   NewMac = { role = "personal"; system = "aarch64-darwin"; user = "$REG_USER";
     claudeAccount = "$NEWACCT"; personalAccount = "$NEWACCT"; };
   NewWork = { role = "work"; system = "aarch64-darwin"; user = "$REG_USER";
-    claudeAccount = "$REG_WORK_ACCOUNT"; personalAccount = "$REG_PERSONAL_ACCOUNT"; };
+    claudeAccount = "$WORKACCT"; personalAccount = "$REG_PERSONAL_ACCOUNT"; };
   LabMac = { role = "lab"; system = "aarch64-darwin"; user = "$REG_USER";
     claudeAccount = "$NEWACCT"; personalAccount = "$NEWACCT"; };
   PlainWork = { role = "work"; system = "aarch64-darwin"; user = "$REG_USER";
-    claudeAccount = "$REG_WORK_ACCOUNT"; personalAccount = "$REG_PERSONAL_ACCOUNT"; };
+    claudeAccount = "$WORKACCT"; personalAccount = "$REG_PERSONAL_ACCOUNT"; };
   TilesMac = { role = "personal"; system = "aarch64-darwin"; user = "$REG_USER";
     claudeAccount = "$NEWACCT"; personalAccount = "$NEWACCT"; };
   TilesOff = { role = "personal"; system = "aarch64-darwin"; user = "$REG_USER";
@@ -125,7 +127,7 @@ EOF
 R3=$(build "$S")
 out=$(block "$R3")
 expect "the new hosts are offered" "$out" "KNOWN_HOSTS=\"$KNOWN_THIRD\""
-expect "its account is waited for, with the work one" "$out" "NewMac=$NEWACCT,$REG_WORK_ACCOUNT"
+expect "its account is waited for, with the work one" "$out" "NewMac=$NEWACCT,$WORKACCT"
 # In the registry's own order (its keys, sorted); a host with no step is left out.
 STEPS_THIRD=$(steps_of LabMac=mdm NewWork=mdm TilesMac=chrome-apps ${REG_WORK:+"$REG_WORK=mdm,chrome-apps"})
 expect "each host's steps are what its configuration declares, whatever its label" "$out" "HOST_EXTRA_STEPS=\"$STEPS_THIRD\""
@@ -232,16 +234,16 @@ DA="$T/drive_accounts.sh"
   sed -n '/^drive_accounts() {$/,/^}$/p' "$R3"
   echo 'printf "%s\n" "$(drive_accounts)"'
 } > "$DA"
-expect "the personal Mac waits for the personal and the work Drive" "$(HOST="$PMAC" bash "$DA")" "$REG_PERSONAL_ACCOUNT $REG_WORK_ACCOUNT"
+expect "the personal Mac waits for the personal and the work Drive" "$(HOST="$PMAC" bash "$DA")" "$REG_PERSONAL_ACCOUNT $WORKACCT"
 if [ -n "$REG_WORK" ]; then
   out=$(HOST="$REG_WORK" bash "$DA")
-  expect "the work host waits for the work Drive" "$out" "$REG_WORK_ACCOUNT"
+  expect "the work host waits for the work Drive" "$out" "$WORKACCT"
   refuse "the work host does not wait for the personal Drive" "$out" "$REG_PERSONAL_ACCOUNT"
 else skip "the work host's Drive: the registry declares no host of role work"; fi
-expect "a third Mac waits for its own account and the work one" "$(HOST=NewMac bash "$DA")" "$NEWACCT $REG_WORK_ACCOUNT"
-expect "without HOST the LocalHostName decides" "$(LHN="$PMAC" bash "$DA")" "$REG_PERSONAL_ACCOUNT $REG_WORK_ACCOUNT"
+expect "a third Mac waits for its own account and the work one" "$(HOST=NewMac bash "$DA")" "$NEWACCT $WORKACCT"
+expect "without HOST the LocalHostName decides" "$(LHN="$PMAC" bash "$DA")" "$REG_PERSONAL_ACCOUNT $WORKACCT"
 out=$(LHN=Someones-MacBook-Pro bash "$DA")
-expect "an undeclared Mac is told to expect the work Drive" "$out" "$REG_WORK_ACCOUNT"
+expect "an undeclared Mac is told to expect the work Drive" "$out" "$WORKACCT"
 refuse "an undeclared Mac is not told to expect a personal Drive" "$out" "$REG_PERSONAL_ACCOUNT"
 refuse "... nor the account a third Mac was declared with" "$out" "$NEWACCT"
 

@@ -19,7 +19,14 @@
 # a label, and a toggle nobody turns on is off. A host may still set any of
 # them explicitly in its own folder. The git-owner sides further down are
 # keyed by label too: repos.json's `sides` says which scopes make up which.
-{ lib, config, ... }: let
+# `reposFile`, when the caller passes it, is the repository manifest this
+# evaluation reads (2026-12-13): flake.nix passes the caller's own (mkFleet's
+# `reposFile`), so a flake built on this one is not tied to the file beside
+# the fleet's tree. Read off the argument set rather than declared with a
+# default, because a module argument's default is not used by the module
+# system; catalogue.nix, which evaluates this module alone, gets the default.
+{ lib, config, ... }@args: let
+  reposFile = args.reposFile or ../../repos.json;
   cfg = config.sc;
   toggle = default: description: lib.mkOption {
     type = lib.types.bool;
@@ -45,7 +52,7 @@
   # side decides only which Drive a repository's unpushed work may go to.
   # A scope no side names is not read: a host's own repository says nothing
   # about its owner's side.
-  repoManifest = lib.importJSON ../../repos.json;
+  repoManifest = lib.importJSON reposFile;
   repoScopes = repoManifest.repos;
   # Which scopes make up which side: repos.json's own `sides`, a side's label
   # to the scopes whose repositories are that side's. Nothing is derived from
@@ -113,6 +120,24 @@ in {
         what names it elsewhere (an MCP server's `role`, a repos.json scope).
       '';
     };
+    acceptShippedRole = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Set to true only after reading the role module this flake ships under
+        the label your host carries (hosts/roles/personal.nix or work.nix).
+        Those two files describe the maintainer's own Macs, not a sensible
+        starting point: each turns on dozens of toggles as defaults, among
+        them passwordless sudo for an hour after one dialog, auto-approval of
+        agent actions, Remote Login, root installs of apps, and a push of
+        this Mac's builds to the maintainer's binary cache. While this is
+        false a host with such a label builds with a warning that says so.
+        It changes nothing else. The ways to settle it are to read the file
+        and set this, or to copy the file under a label of your own (and
+        delete its `warnings`), which is the better start. A label with no
+        role module here is only a label and never warns.
+      '';
+    };
     features = {
       icloudFiling = toggle false ''
         iCloud Drive is part of this Mac's filing: its Documents tree is a
@@ -129,13 +154,22 @@ in {
         variable is set.
       '';
       devenvCache = toggle false ''
-        The devenv binary cache as a substituter in the user's nix.conf.
+        The devenv binary cache as a substituter of the Nix daemon.
         Nothing in this repository uses devenv; a Mac whose own repositories
-        do (hosts/common/home/nix-conf.nix says which and why) turns it on.
+        do (hosts/common/cache.nix says which and why) turns it on.
         Off, every path no cache has costs one narinfo round fewer.
       '';
+      nixTrustedUser = toggle false ''
+        The primary user is a trusted user of the Nix daemon, so a flake's own
+        `nixConfig` caches and per-command `--option` settings are honoured
+        for them (devenv and some repositories' dev shells ask for it). Nix
+        documents this as equivalent to root access: any program running as
+        that user can have the daemon run a command as root, with no password
+        and no prompt. Off, the daemon takes its settings from this flake
+        alone, and nothing in this flake needs more.
+      '';
       icloudMirror = toggle false
-        "The one-way iCloud -> Drive document mirror: its command and its daily agent. Only for a Mac whose Drive is the owner's own: it must never write into a corporate Drive. Rendered as `SC_ICLOUD_MIRROR`, the first of the script's refusals (scripts/icloud-drive-mirror.sh); the others hold whatever this says: a Mac that declares `mdmEnrollment` (the two together also fail the build), the declared work account, and the account of the mount the destination is in.";
+        "The one-way iCloud -> Drive document mirror: its command and its daily agent. Only for a Mac whose Drive is the owner's own: it must never write into a corporate Drive. It needs a `workAccount` in the owner file (the work account it must never write into is what its refusals compare with; with none declared the build fails). Rendered as `SC_ICLOUD_MIRROR`, the first of the script's refusals (scripts/icloud-drive-mirror.sh); the others hold whatever this says: a Mac that declares `mdmEnrollment` (the two together also fail the build), the declared work account, and the account of the mount the destination is in.";
       mdmEnrollment = toggle false ''
         This Mac is meant to be enrolled in device management: paths.env
         carries `SC_MDM_PROFILE`, the enrolment profile's place in iCloud, and
@@ -224,27 +258,42 @@ in {
         which is the one thing the tool's own `agy mcp add` does not do
         (measured 2026-09-20: it writes 0644).
       '';
+      sudoTouchId = toggle false ''
+        This flake manages sudo's PAM stack (hosts/common/sudo.nix): it writes
+        /etc/pam.d/sudo_local with Touch ID (`pam_tid`) and `pam_reattach`
+        (which puts a tmux or zellij pane's sudo back into the login session,
+        so Touch ID can reach it), and a check at every switch refuses to link
+        the file when one of its modules does not load. Off, nothing here
+        touches sudo: no sudo_local, no PAM module built or named, and sudo
+        keeps whatever the Mac had (the password, or your own sudo_local).
+
+        It is off unless a role or host turns it on because a module that
+        will not load fails every sudo on the Mac ("unable to initialize
+        PAM"), which is why the switch tests them first. If a macOS update
+        ever breaks one, setting this false is the way through.
+        `watchIdSudo` is the Apple Watch line of the same file and needs
+        this.
+      '';
       watchIdSudo = toggle false ''
         Apple Watch as the FIRST sudo authenticator, before Touch ID and the
-        password (hosts/common/sudo.nix, issue #197). Docked with the lid
-        shut, the lid's sensor is out of reach and the Watch is the biometric
-        left. Off unless a role or host turns it on (both shipped roles do, at the
-        owner's request of 2026-10-21); off, sudo keeps Touch ID and the
-        password.
+        password (hosts/common/sudo.nix; it needs `sudoTouchId`, which owns the
+        file). Docked with the lid shut, the lid's sensor is out of reach and
+        the Watch is the biometric left. Off unless a role or host turns it on
+        (both shipped roles do); off, sudo keeps Touch ID and the password.
+        Off alone is not the way past a Watch module that fails to build:
+        its load check also serves `sudoTouchId`'s own, so set both false.
 
-        It was off on both from 2026-09-20 (the watchid-off fix branch of that day).
-        On macOS 27.2 beta 26B5086k, LocalAuthentication's Watch policy
-        failed for every client that is not Apple's own: the prompt reached
-        the Watch, then coreauthd ended it with Code=-1 "AppleWatch
+        It was off on both of the author's Macs from 2026-09-20 to
+        2026-10-21. On macOS 27.2 beta 26B5086k, LocalAuthentication's Watch
+        policy failed for every client that is not Apple's own: the prompt
+        reached the Watch, then coreauthd ended it with Code=-1 "AppleWatch
         authentication failed" about two seconds later, before a double-click
         could land. Nine attempts, from sudo and from the user's own session,
         ad-hoc and Development-signed, lid open and shut; the Passwords app's
         own approvals worked throughout. The cost is a dead prompt on the
-        wrist and then the password, never a hang and never a lockout. The
-        work Mac runs 26B118 (the release) on 2026-10-21. Whether the release
-        fixed it is decided per host by the live test in the description of
-        the PR that closes #197, before merge; a host that still fails it sets
-        this false in its own default.nix.
+        wrist and then the password, never a hang and never a lockout.
+        Whether a given macOS build still does this is a per-host question:
+        a Mac that fails it sets this false in its own default.nix.
 
         On a company-managed Mac this puts a non-Apple PAM module into the auth stack
         of a company-managed machine: helpers/pam_watchid_local.m, under 300
@@ -314,8 +363,10 @@ in {
         permissions), the personal second identity (~/.claude-personal), the
         shared agents and rules, the session helpers in ~/.local/bin
         (claude-launch, claude-session, title and guard hooks) and the
-        conversation archive hook. Off, nothing of Claude Code is installed
-        or configured.
+        conversation archive hook. The program itself is installed by
+        toolsUpdate; with that off, install Claude Code yourself (`pending`
+        says so while it is missing). Off, nothing of Claude Code is
+        installed or configured.
       '';
       claudeHive = toggle false ''
         The agent memory hive: Claude's rules, agents, commands, plans and
@@ -339,15 +390,16 @@ in {
         Language toolchains and developer tools from nixpkgs: Node, Go, Lua,
         Ruby, Rust, JDK 17 (and JAVA_HOME), Maven, the Nix language servers,
         lazygit, fastlane and the iOS/Android device tools (libimobiledevice,
-        ifuse, scrcpy).
+        ifuse, scrcpy). With `toolsUpdate` on as well, pymobiledevice3 is
+        installed from PyPI as a uv tool, at its newest release.
       '';
       modernCli = toggle true ''
         Modern replacements for the classic command-line tools: ripgrep, fd,
         eza, bat, delta, fzf, zoxide and btop.
       '';
       cloudClis = toggle false ''
-        Cloud and cluster command-line tools: kubectl, k9s, kubectx and
-        terraform from nixpkgs, the Google Cloud CLI, the AWS CLI (with an
+        Cloud and cluster command-line tools: kubectl, k9s and kubectx from
+        nixpkgs (terraform is the separate `terraform` toggle), the Google Cloud CLI, the AWS CLI (with an
         ~/.aws/config whose credentials come from secrets) and HashiCorp's
         vault, which tools-update keeps at the vendors' latest releases.
       '';
@@ -377,7 +429,9 @@ in {
       nixGc = toggle true ''
         Nix store housekeeping as root: a daily sweep that retires old
         generations and collects garbage, and a five-minute low-disk check
-        that frees space before the disk fills.
+        that frees space before the disk fills. On by default, so the
+        `minimal` preset includes it: these are root daemons that delete store
+        generations (older rollbacks are gone once they run).
       '';
       menubarApps = toggle false ''
         Two small menu bar apps built from their public sources: Usage Meter
@@ -386,10 +440,10 @@ in {
         Stay Awake needs for `pmset disablesleep`.
       '';
       safariBridge = toggle false ''
-        Claude for Safari: the browser extension's local bridge (a resident
-        agent), its Xcode build by tools-update, and the commands agents use
-        to read and drive Safari tabs (claude-tab, safari-open,
-        agent-screen). Needs Xcode.
+        Claude for Safari (needs Xcode): the browser extension's local
+        bridge (a resident agent), its Xcode build by tools-update, and the
+        commands agents use to read and drive Safari tabs (claude-tab,
+        safari-open, agent-screen).
       '';
       terminalProfile = toggle false ''
         A dark Terminal.app profile ("Warp Dark") set as the default, with
@@ -495,8 +549,9 @@ in {
       '';
       wblock = toggle false ''
         wBlock, the Safari content blocker, built from its newest stable
-        source tag and signed with this Mac's development identity. Needs
-        Xcode and a signing identity.
+        source tag and signed with this Mac's development identity (needs
+        Xcode and a signing identity). The first build fetches a Rust
+        toolchain for its engine.
       '';
       safariAutomation = toggle false ''
         Lets other processes drive Safari: "Allow remote automation"
@@ -667,8 +722,9 @@ in {
         type = lib.types.enum [ "flat" "by-project" ];
         default = "flat";
         description = ''
-          How the archive-conversation hook lays out "[02] Work/[04] Artifacts &
-          Reports" in both clouds (2026-09-08). "flat": every published artifact
+          How the archive-conversation hook lays out the artifacts folder
+          (`SC_ARTIFACTS_DIR`, "Artifacts & Reports" under the host's own
+          Claude area) in both clouds (2026-09-08). "flat": every published artifact
           lands at the folder's root as "<Title> (<YYYY-MM-DD>).html" with a
           "<Title> (<YYYY-MM-DD>).txt" viewer link beside it, the convention the
           root already carried by hand, and artifacts-reconcile flattens what an
@@ -722,7 +778,7 @@ in {
         default = false;
         description = ''
           Whether the same weekly agent, after the inbox sweep, APPLIES
-          `filing-system --tidy` to each root (issue #201: zip or flatten every
+          `filing-system --tidy` to each root (zip or flatten every
           folder below Area/Topic, normalise dated names, drop sha256-proved
           duplicates) or only logs its plan. Off by default because the tidy
           removes files and folders (each only after its replacement or twin
@@ -978,6 +1034,27 @@ in {
       type = lib.types.ints.between 0 23;
       default = 4;
       description = "Saturday hour of the weekly installer pre-fetch. The default suits a Mac that is awake at night on power; a role or host whose Macs are not sets a daytime hour.";
+    };
+
+    relock.push = toggle false ''
+      After a relock, nix-switch pushes the lock commit to origin's main
+      (scripts/relock-commit.sh reads it as SC_RELOCK_PUSH in paths.env). Off,
+      the commit stays local and `pending` names it. Pushing is what lets a
+      second Mac read the lock this one activated, and it publishes a commit
+      without asking, so it is a choice: the maintainer's own host folders turn
+      it on.
+    '';
+
+    locale.lang = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "[A-Za-z_]+([.][A-Za-z0-9-]+)?(@[A-Za-z0-9]+)?");
+      default = null;
+      example = "en_US.UTF-8";
+      description = ''
+        The LANG of every shell this Mac's user starts (home.sessionVariables,
+        which reaches the non-login shell mosh-server runs in and so needs a
+        UTF-8 locale). Null leaves the system's own default alone. The
+        maintainer's own host folders set theirs.
+      '';
     };
   };
 

@@ -223,9 +223,12 @@ if command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1; then
   # deployed command linked into the store.
   mkdir -p "$T/copy" "$T/home/.local/bin" "$T/home/Github"
   cp "$RB" "$T/copy/resilience-backup"
-  ln -sfn "$(cd "$(dirname "$RB")/.." && pwd)" "$T/home/Github/system-config"
+  ln -sfn "$(cd "$(dirname "$RB")/.." && pwd)" "$T/home/clone"
   ln -sfn "$(dirname "$RB")/sync-credentials.sh" "$T/home/.local/bin/sync-credentials"
-  out="$(HOME="$T/home" SC_PATHS_ENV="$T/paths.env" RESILIENCE_DIR="$DEST_ROOT" bash "$T/copy/resilience-backup" 2>&1)"
+  # The copy has no lib beside it; the declared checkout (SC_SYSTEM_REPO, as
+  # paths.env carries it on a real Mac) is where it finds scripts/lib. A clone
+  # at a fixed place under HOME is no longer guessed.
+  out="$(HOME="$T/home" SC_SYSTEM_REPO="$T/home/clone" SC_PATHS_ENV="$T/paths.env" RESILIENCE_DIR="$DEST_ROOT" bash "$T/copy/resilience-backup" 2>&1)"
   case "$out" in *"credentials:  uncaptured boto"*) ok "the deployed copy still checks, through ~/.local/bin/sync-credentials" ;; *) bad "the deployed copy still checks, through ~/.local/bin/sync-credentials (got: $out)" ;; esac
   unset AGE_KEY_FILE SECRETS_ENC enc_before
 else

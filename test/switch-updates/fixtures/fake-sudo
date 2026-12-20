@@ -7,6 +7,19 @@
 #   ok              every stage succeeds; the tools stamp is touched the way
 #                   activation's own toolsUpdate entry would
 #   int             a Ctrl-C mid-activation
+#
+# Root's own copy of the block (nix-switch installs one under /var/root and
+# compares its SHA-256 with the digest it took when it wrote the block, since
+# 2026-12-12): the install is a copy into the suite's scratch HOME and the
+# digest is that copy's, so an unchanged block passes the comparison exactly
+# as a real one does and nothing is written outside the scratch tree.
+case " $* " in
+  *" /usr/bin/install "*)
+    for a in "$@"; do src="${dst:-}"; dst="$a"; done
+    mkdir -p "$HOME/.cache/system-config" && cp "$src" "$HOME/.cache/system-config/fake-root-block"
+    exit $? ;;
+  *" /usr/bin/shasum "*) /usr/bin/shasum -a 256 "$HOME/.cache/system-config/fake-root-block"; exit $? ;;
+esac
 case " $* " in *" /bin/bash "*) ;; *) exit 0 ;; esac
 case "${FAKE_ROOT:-fail}" in
   ok)

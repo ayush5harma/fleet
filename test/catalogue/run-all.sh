@@ -102,3 +102,8 @@ for n, a in sorted(A.items()):
 print(f"catalogue: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
 PY
+rc=$?
+# What a flake built on this one gets by default (2026-12-13): its own file.
+bash "$W/test/catalogue/adopter.sh"; st=$?
+if [ "$st" -eq 77 ]; then [ "$rc" -ne 0 ] || rc=77; elif [ "$st" -ne 0 ]; then rc=1; fi
+exit "$rc"

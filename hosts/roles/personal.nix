@@ -4,7 +4,27 @@
 # this: an ordinary module every host with the label imports. The shared
 # modules know no label; they read the options a role sets. Everything is a
 # default, so a host's own folder still decides for itself.
-{ lib, ... }: {
+{ lib, config, ... }: {
+  # This file describes the maintainer's own Mac, and it is shipped under a
+  # label any host may type (2026-12-20). Typing "personal" must not quietly
+  # turn on what follows, so the build says so until the host has read it and
+  # set sc.acceptShippedRole. Copying the file under a label of your own
+  # (and deleting this block) is the better start.
+  warnings = lib.optional (!config.sc.acceptShippedRole) ''
+    The host "${config.networking.hostName}" carries the shipped role "personal"
+    (hosts/roles/personal.nix), which describes the maintainer's own Mac and
+    turns on, as defaults: a passwordless sudo session for Claude Code (one
+    administrator dialog, then an hour), auto-approval of Claude Code's
+    actions, Remote Login (sshd) and a firewall hole for mosh, root
+    installs and removal of apps from the app manifest, the iCloud to Drive
+    mirror, Messages backup and filing that move your data, unattended Codex
+    and agy CLIs, SSH key sync, file-deleting migrations, a Tailscale daemon,
+    a push of your builds to the fleet binary cache (sc.cache.push), and
+    the maintainer's own MCP servers (hosts/roles/personal.mcp-registry.json).
+    Read hosts/roles/personal.nix, then set sc.acceptShippedRole = true in
+    the host's folder, or copy the file under a role label of your own and
+    delete its `warnings`.
+  '';
   sc = {
     # What this role's Macs build that the fleet cache lacks goes up to it
     # after each switch, so the next Mac like them fetches it (2026-12-05).
@@ -34,6 +54,7 @@
       audioRoute = lib.mkDefault true;
       filing = lib.mkDefault true;
       backups = lib.mkDefault true;
+      sudoTouchId = lib.mkDefault true;
       watchIdSudo = lib.mkDefault true;
       appInstallers = lib.mkDefault true;
       remoteShell = lib.mkDefault true;

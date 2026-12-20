@@ -21,10 +21,13 @@
 let
   # The toggles older than the catalogue, each rendered (or acted on) through
   # a line or a module of its own, and fleet, which is SC_FLEET.
+  # appInstallers left this list on 2026-12-12: it had no line of its own, so
+  # `pending` and the first-run status report could not tell a Mac that
+  # installs no vendor apps and asked it for an Xcode sign-in.
   ownLine = [
     "icloudFiling" "safariIosExport" "devenvCache" "icloudMirror" "mdmEnrollment"
     "messagesBackup" "codexCli" "antigravityCli" "watchIdSudo" "tailscale"
-    "appInstallers" "remoteShell" "fleet"
+    "remoteShell" "fleet"
   ];
   featuresOff = lib.attrNames (lib.filterAttrs (name: on: !on && !(lib.elem name ownLine)) config.sc.features);
 in
@@ -85,6 +88,10 @@ in
     # to sign in agy accounts or to run a fleet doctor it does not have; an
     # absent line (a paths.env older than this change) reads as off.
     SC_FLEET='${if config.sc.fleet.enable then "1" else "0"}'
+
+    # Whether nix-switch pushes its relock commit to origin's main
+    # (sc.relock.push; scripts/relock-commit.sh). Absent reads as off.
+    SC_RELOCK_PUSH='${if config.sc.relock.push then "1" else "0"}'
 
     # This host's OWN Google account: hive, conversation archive, artifacts.
     SC_DRIVE_ACCOUNT='${paths.driveAccount}'

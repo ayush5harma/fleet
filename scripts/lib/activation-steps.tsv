@@ -20,6 +20,7 @@ mcp-config	optional	Claude, Codex and agy MCP config were not regenerated; the p
 fetch-installers	optional	some vendor installers were not fetched (network or iCloud); cached ones still install
 xcode-signin	optional	the Xcode Apple sign-in offer failed
 install-apps	essential	install-apps.sh reported a failure (see its output for the app); activation.complete was withheld, so bootstrap runs the switch again
+remote-login-release	optional	Remote Login (SSH) was not turned off after sc.features.remoteShell went off, or the release could not read its state; the next switch retries (System Settings > General > Sharing > Remote Login turns it off by hand)
 retire-logi	optional	the Logi Options+ updater daemon, plists or support folder were not removed; the next switch retries
 pending-report	optional	pending-setup.sh did not run
 activation-stamp	optional	the activation.complete stamp was not written (this one shows only in the switch output: it runs after the record is handed over)

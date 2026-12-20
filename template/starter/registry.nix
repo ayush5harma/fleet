@@ -3,8 +3,8 @@
 # field; its checks name a missing or malformed one.
 {
   my-mac = {
-    role = "mac";                 # a label of your own; with no hosts/roles/mac.nix
-                                  # this Mac gets fleet's safe minimal base and the
+    role = "mac";                 # a label of your own; with no roles/mac.nix in
+                                  # this flake the Mac gets fleet's safe minimal base and the
                                   # toggles its own default.nix turns on (fleet's
                                   # "personal" and "work" are its author's two Macs)
     system = "aarch64-darwin";    # Apple Silicon

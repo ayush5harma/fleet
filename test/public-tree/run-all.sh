@@ -243,7 +243,7 @@ NIXBIN="$(command -v nix 2>/dev/null || echo /nix/var/nix/profiles/default/bin/n
 if [ ! -x "$NIXBIN" ]; then
   bad "no nix to run the registry read with"
 else
-  fresh; mkdir -p "$R/scripts/lib"; cp "$W/scripts/lib/public-tree-words.nix" "$R/scripts/lib/"
+  fresh; mkdir -p "$R/scripts/lib"; cp "$W/scripts/lib/public-tree-words.nix" "$W/scripts/lib/public-tree-words-for.nix" "$R/scripts/lib/"
   cat > "$R/hosts/registry.nix" <<'NIX'
 { Wyvern = { role = "personal"; system = "aarch64-darwin"; user = "drakemaster";
              claudeAccount = "drake.keeper@example.test"; personalAccount = "dk@example.test"; }; }
@@ -547,6 +547,30 @@ run --tree "$T/nonexistent" --expect-zero
 is     "a missing tree exits 3"           "$rc" "3"
 fresh; printf 'Wyvern\n' >> "$R/scripts/a.sh"; run --expect-zero
 is     "without --tree it reads the checkout, and expects zero there too" "$rc" "1"
+
+echo "================ 29. a word cut by a line continuation, or written in another case (2026-12-13)"
+fresh; printf 'echo Wy\\\nvern\n' >> "$R/scripts/a.sh"
+run --list
+is     "a word split by backslash and a line end is found"  "$out" "1${TAB}scripts/a.sh"
+fresh; printf 'echo Wy\\\r\nvern\n' >> "$R/scripts/a.sh"
+run --list
+is     "and with a CRLF line end"                           "$out" "1${TAB}scripts/a.sh"
+fresh; printf 'echo DRAKE\\\nMASTER and wyvern\n' >> "$R/scripts/a.sh"
+run --list
+is     "another case, split, counts beside a whole one"     "$out" "2${TAB}scripts/a.sh"
+fresh; printf 'echo Wy \\\n vern\necho wy\\vern\n' >> "$R/scripts/a.sh"
+run --list
+is     "a space beside the cut, or a backslash inside a line, is no word" "$out" ""
+fresh; printf 'WYVERN\nwyvern\nWyVeRn\n' >> "$R/scripts/a.sh"
+run --list
+is     "case alone never hides a word"                      "$out" "3${TAB}scripts/a.sh"
+fresh; printf 'x\\\ny\n' >> "$R/scripts/a.sh"
+run --expect-zero
+is     "an unrelated continuation changes nothing"          "$rc" "0"
+
+echo "================ 31. the shared word definition (words.sh)"
+bash "$W/test/public-tree/words.sh"; wrc=$?
+case "$wrc" in 0) ok "words.sh passed" ;; 77) ok "words.sh skipped (no nix)" ;; *) bad "words.sh failed ($wrc)" ;; esac
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

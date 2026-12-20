@@ -91,7 +91,10 @@ SHARED_GEMINI="config/mcp_config.json config/skills.json config/hooks.json confi
 SHARED_DOT=".gitconfig .ssh .config .local/bin"
 
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$REAL_HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$_LIBDIR/proc.sh"
 unset _LIBDIR
@@ -415,7 +418,7 @@ cmd_init() {
   local name="" override="" quiet=0 home rel f want
   while [ $# -gt 0 ]; do
     case "$1" in
-      --home) [ $# -ge 2 ] || die "init: --home needs a folder"; override="$2"; shift ;;
+      --home) [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || die "init: --home needs a folder"; override="$2"; shift ;;
       --quiet) quiet=1 ;;
       -*) die "init: unknown option $1" ;;
       *) [ -z "$name" ] && name="$1" || die "init: one name only" ;;

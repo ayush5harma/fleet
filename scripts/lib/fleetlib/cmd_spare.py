@@ -193,11 +193,14 @@ def queue_next_upkeep(conn):
         if conn.execute("SELECT 1 FROM spare_queue WHERE upkeep_id = ? AND status IN ('queued', 'starting', 'running')",
                         (entry["id"],)).fetchone():
             continue
+        repo = entry.get("repo") or common.paths_env().get("SC_SYSTEM_REPO")
+        if not repo:
+            continue  # an entry names its repo, or paths.env declares the checkout
         with conn:
             cursor = conn.execute(
                 "INSERT INTO spare_queue (added_at, repo, name, prompt, model, effort, mode, source, upkeep_id) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, 'upkeep', ?)",
-                (now, common.expand(entry.get("repo") or "~/Github/system-config"), "upkeep-" + slug(entry["id"]),
+                (now, common.expand(repo), "upkeep-" + slug(entry["id"]),
                  entry["prompt"], None, None, "auto", entry["id"]))
             conn.execute(
                 "INSERT INTO spare_upkeep (upkeep_id, last_queued_at) VALUES (?, ?) "

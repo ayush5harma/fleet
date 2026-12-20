@@ -105,7 +105,7 @@ fetch() {   # fetch <dest|ALL> [--live]
 requests() { wc -l < "$REQLOG" | tr -d ' '; }
 
 if [ ! -s "$T/src/One.dmg" ]; then
-  echo "SKIP: could not build a scratch dmg on this host"; exit 0
+  echo "SKIP: could not build a scratch dmg on this host"; exit 77
 fi
 
 echo "================ 1. dry run on a stub: says it would download, requests nothing"

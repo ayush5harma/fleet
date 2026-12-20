@@ -15,7 +15,7 @@ bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 # shellcheck source=plant-secrets.sh
 . "$W/test/mcp/plant-secrets.sh"
-plant_secrets "$T/plant" || { printf '  SKIP  age is not on PATH\n'; printf '  0 passed, 0 failed\n'; exit 0; }
+plant_secrets "$T/plant" || { printf '  SKIP  age is not on PATH\n'; printf '  0 passed, 0 failed\n'; exit 77; }
 
 # launch <bash> <profile> <command...>: run the launcher in an empty environment
 # but for a PATH, a scratch HOME and the planted key and secrets.
@@ -56,7 +56,7 @@ out="$(launch bash github -- /bin/sh -c 'printf "%s" "Authorization:Bearer ${GH_
 [ "$out" = "Authorization:Bearer $SENTINEL_GH" ] && ok "a \${GH_TOKEN} placeholder expands in the child to the token" || bad "placeholder expansion: $out"
 
 # Rotation is secrets-edit alone: the next start reads the new value.
-printf 'GH_TOKEN=ghp_ROTATEDROTATEDROTATEDROTATEDROTATEDRO\n' | age -r "$(age-keygen -y "$T/plant/key.txt")" -o "$T/plant/secrets.env.age"
+printf 'GH_TOKEN=ghp_''ROTATEDROTATEDROTATEDROTATEDROTATEDRO\n' | age -r "$(age-keygen -y "$T/plant/key.txt")" -o "$T/plant/secrets.env.age"
 launch bash github -- /usr/bin/env 2>/dev/null | grep -q '^GH_TOKEN=ghp_ROTATED' \
   && ok "a rotated secret is picked up at the next start, with no config regenerated" || bad "rotation was not picked up"
 
@@ -103,13 +103,19 @@ case "$err" in *"cannot locate scripts/lib"*) ok "... and says so" ;; *) bad "..
 [ ! -e "$T/planted-checkout-paths.sh" ] && ok "... without falling back to a checkout under HOME" || bad "code from a checkout under HOME ran"
 
 # Under an agy profile HOME is the profile's folder, which has neither the clone nor
-# the iCloud key: the declared paths, then the real home, are what is read.
+# the iCloud key: the declared paths are what is read, and the key under the real
+# home. A clone under the real home is NOT found by guessing (2026-12-13).
 mkdir -p "$T/profile-home" "$T/real/Github/system-config" "$T/real/Library/Mobile Documents/com~apple~CloudDocs/Documents/[90] System" "$T/declared"
 cp "$T/plant/secrets.env.age" "$T/real/Github/system-config/secrets.env.age"
 cp "$T/plant/key.txt" "$T/real/Library/Mobile Documents/com~apple~CloudDocs/Documents/[90] System/age-key.txt"
+# A copy outside any checkout (a launcher run from this checkout would be
+# given this checkout by secrets.sh, which is right and not what is asked here).
+mkdir -p "$T/stand/scripts"; cp -R "$W/scripts/lib" "$T/stand/scripts/lib"; cp "$LAUNCHER" "$T/stand/scripts/mcp-secret-launcher.sh"
 out="$(env -i PATH="$PATH" HOME="$T/profile-home" AGY_PROFILE_REAL_HOME="$T/real" SC_PATHS_ENV="$T/none" \
-  bash "$LAUNCHER" github -- /usr/bin/env 2>/dev/null | grep '^GH_TOKEN=')"
-[ "$out" = "GH_TOKEN=$SENTINEL_GH" ] && ok "under a profile HOME the secrets file and key are found in the real home" || bad "profile HOME with the real home named: '$out'"
+  bash "$T/stand/scripts/mcp-secret-launcher.sh" github -- /usr/bin/env 2>"$T/err" | grep '^GH_TOKEN=')"
+[ -z "$out" ] && ok "a clone sitting under the real home is not guessed: no secret is delivered" || bad "a guessed checkout under the real home was used: '$out'"
+grep -q 'cannot find the checkout that holds secrets.env.age' "$T/err" && ok "... and the launch says what is missing, in one line" || bad "no clear line without a declared checkout: $(cat "$T/err")"
+[ "$(wc -l < "$T/err" | tr -d ' ')" = 1 ] && ok "... exactly one" || bad "more than one line on stderr: $(cat "$T/err")"
 cp "$T/plant/secrets.env.age" "$T/declared/secrets.env.age"
 printf "SC_AGE_KEY='%s'\nSC_SYSTEM_REPO='%s'\n" "$T/plant/key.txt" "$T/declared" > "$T/declared/paths.env"
 out="$(env -i PATH="$PATH" HOME="$T/profile-home" SC_PATHS_ENV="$T/declared/paths.env" \

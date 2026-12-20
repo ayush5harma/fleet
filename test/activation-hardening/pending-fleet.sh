@@ -25,7 +25,9 @@ printf '#!/bin/sh\nexit 0\n' > "$T/bin/fleet"
 printf '#!/bin/sh\n[ "$1 $2" = "list --json" ] && cat "%s/agy.json"\n' "$T" > "$T/bin/agy-profile"
 chmod +x "$T/bin/fleet" "$T/bin/agy-profile"
 PATHS="$T/paths.env"
-paths() { printf "SC_FLEET='%s'\nSC_ANTIGRAVITY_CLI='%s'\nSC_HOST='TestMac'\nSC_ROLE='work'\n" "$1" "${2:-1}" > "$PATHS"; }
+# SC_SYSTEM_REPO names the scratch clone section 4 builds: the report reads the
+# declared checkout, never a guessed path under HOME.
+paths() { printf "SC_FLEET='%s'\nSC_ANTIGRAVITY_CLI='%s'\nSC_HOST='TestMac'\nSC_ROLE='work'\nSC_SYSTEM_REPO='%s'\n" "$1" "${2:-1}" "$H/Github/system-config" > "$PATHS"; }
 pend() { HOME="$H" SC_PATHS_ENV="$PATHS" PATH="$T/bin:$PATH" bash "$W/scripts/pending-setup.sh" 2>&1; }
 now() { /bin/date +%s; }
 doctor() {  # doctor <at> <checks json>

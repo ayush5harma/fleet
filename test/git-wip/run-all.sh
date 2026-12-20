@@ -505,15 +505,15 @@ echo "================ 23. the deny list =================================="
 # must reach neither Drive nor the log.
 # Round 2 (M3) added the fleet's own credential files -- the CRED_FILES rows
 # of scripts/lib/credential-files.sh (.boto, .npmrc, .vault-token, anything
-# under .bssh/) -- common secret names, and credentials that sit in a known
+# under .workssh/) -- common secret names, and credentials that sit in a known
 # directory under an ordinary name (.docker/config.json, .kube/config,
 # .ssh/config); the key-file table's .git-credentials, *.jks and *.ovpn are
 # held through it rather than retyped. ALLOW proves the directory entries do
 # not reach past their directory.
 DENY=".env .env.local .env.production .envrc secrets.env terraform.tfstate terraform.tfstate.backup prod.tfvars prod.tfvars.json credentials.json client_secret_123.apps.json token.json svc-service_account.json .aws/credentials .pgpass .netrc server.pem server.key cert.p12 release.keystore id_rsa id_ed25519"
-DENY="$DENY .boto .vault-token vault-token .bssh/id .bssh/vault-token .npmrc secrets.yaml secrets.yml secrets.json .secrets secret.txt api.secret application_default_credentials.json gcloud/application_default_credentials.json .config/gcloud/credentials.db .docker/config.json .kube/config kubeconfig-prod .git-credentials .htpasswd release.jks vpn.ovpn service-account-prod.json a/b/secrets.yaml .ssh/config .gnupg/pubring.kbx"
+DENY="$DENY .boto .vault-token vault-token .workssh/id .workssh/vault-token .npmrc secrets.yaml secrets.yml secrets.json .secrets secret.txt api.secret application_default_credentials.json gcloud/application_default_credentials.json .config/gcloud/credentials.db .docker/config.json .kube/config kubeconfig-prod .git-credentials .htpasswd release.jks vpn.ovpn service-account-prod.json a/b/secrets.yaml .ssh/config .gnupg/pubring.kbx"
 ALLOW=".env.example .env.sample secrets.env.age app.py .docker/Dockerfile kube/config secretary.md"
-NOTES_DENY=".env.local credentials.json .aws/credentials .boto .bssh/id a/b/secrets.yaml gcloud/application_default_credentials.json .docker/config.json"
+NOTES_DENY=".env.local credentials.json .aws/credentials .boto .workssh/id a/b/secrets.yaml gcloud/application_default_credentials.json .docker/config.json"
 MARK="MARKER-23-DO-NOT-COPY"
 mkdir -p "$R2/wrk/vendor"
 for f in $DENY; do mkdir -p "$(dirname "$R2/wrk/$f")"; printf '%s\n' "$MARK" > "$R2/wrk/$f"; done
@@ -558,7 +558,7 @@ is "23. no denied file's bytes are in any Drive file" "$leak" "0"
 LOGF="$HOME/.cache/system-config/git-wip-backup.log"
 # shellcheck disable=SC2086
 contains "23. the log counts the held files"              "$(cat "$LOGF")" "wrk untracked: held $(printf '%s\n' $DENY | wc -l | tr -d ' ') secret-looking file(s) off Drive: "
-for x in .aws/credentials .bssh/id .boto .docker/config.json .kube/config a/b/secrets.yaml; do
+for x in .aws/credentials .workssh/id .boto .docker/config.json .kube/config a/b/secrets.yaml; do
   contains "23. ... by name: $x"                          "$(grep 'wrk untracked: held' "$LOGF" | tail -1)" "$x"
 done
 contains "23. the run's total is logged"                  "$(cat "$LOGF")" "secret-looking file(s) or stash(es) held off Drive (names in held.tsv)"
@@ -703,7 +703,7 @@ printf 'file|lab-key|.labdir/key|600|0\nfile|lab-rc|.labrc|600|1\n' > "$T/lab-ta
 contains "25c. a declared file's name is in the deny list"        "$(dl "$T/lab-table")" "|.labrc)"
 contains "25c. a declared file in a folder puts the folder in it" "$(dl "$T/lab-table")" '\.labdir)/'
 lacks    "25c. a name no table declares is not built in"          "$(dl "$T/lab-table")" "labdir2"
-contains "25c. the suite's own table puts its folder there"       "$(dl "$T/cred-table")" '\.bssh)/'
+contains "25c. the suite's own table puts its folder there"       "$(dl "$T/cred-table")" '\.workssh)/'
 # What a tar would carry. held <table> <path>: yes when the path is kept out.
 held() { (cd "$W" && SC_CRED_TABLE="$1" /bin/bash -c '. scripts/lib/credentials.sh; . scripts/lib/git-wip.sh; if _gw_secret_path "$1"; then printf yes; else printf no; fi' _ "$2"); }
 # Until 2026-12-03 these two came from the typed credential rows, so every

@@ -9,6 +9,7 @@ import json
 import os
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -23,6 +24,9 @@ SUMMARY = "start or reuse a running setup (dev server, simulator, database) afte
 # live process counts as up, or a second session asking a moment after the
 # first would start a duplicate. Tunable as `setup_start_grace_s`.
 START_GRACE_S = 60
+
+# How long a `fleet up` waits for another session's start of the same repository.
+UP_BUSY_S = 20
 
 MIGRATIONS = [(1, [
     "CREATE TABLE setups (name TEXT NOT NULL, repo TEXT NOT NULL, port INTEGER, pid INTEGER NOT NULL, "
@@ -168,43 +172,74 @@ def up(argv):
     where = os.path.realpath(common.expand(repo or os.getcwd()))
     top, key = repo_info(where)
     repo, cwd = key or where, top or where
-    conn = connect()
-    row = conn.execute("SELECT * FROM setups WHERE name = ? AND repo = ?", (name, repo)).fetchone()
-    if row:
-        state = state_of(row)
-        if state:
-            return report(view(row, state), False, as_json)
-        # Alive but never bound its port: it is wedged, and a second copy must not pile onto it.
-        if is_ours(row):
-            stop(row["pid"])
-        with conn:
-            conn.execute("DELETE FROM setups WHERE name = ? AND repo = ?", (name, repo))
-    logs = common.ensure_dir(os.path.join(common.state_dir(), "setups"))
-    log = os.path.join(logs, "%s-%d.log" % ("".join(c if c.isalnum() else "_" for c in name), int(common.now())))
     try:
-        with open(log, "ab") as handle:
-            child = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=handle, stderr=handle,
-                                     start_new_session=True)
-    except OSError as error:
-        sys.stderr.write("fleet: could not start %s: %s\n" % (command[0], error))
+        conn = connect()
+        # A start can wait on another session's (up to a wedged server's stop).
+        conn.execute("PRAGMA busy_timeout=%d" % (UP_BUSY_S * 1000))
+        return start_or_reuse(conn, name, port, repo, cwd, command, as_json)
+    except sqlite3.Error as error:
+        sys.stderr.write("fleet: the setup list is busy or unreadable (%s); try again\n" % error)
         return 1
-    started = identity(child.pid)
-    if not started:
-        time.sleep(0.1)
+
+
+def start_or_reuse(conn, name, port, repo, cwd, command, as_json):
+    """Return the live setup NAME in REPO, or start CMD for it: exactly one winner.
+
+    The select, the start and the insert are ONE write transaction (2026-12-13,
+    review). They used to be three steps with no lock between them, so two
+    sessions asking at once both found no row and both started a server; the
+    second INSERT then failed with an uncaught IntegrityError and its server
+    kept running on the port, untracked. BEGIN IMMEDIATE takes the write lock
+    before the select, so the second caller waits here and then finds the
+    first one's row, and answers with it exactly as a later call would.
+    """
+    conn.isolation_level = None   # explicit transactions: `with conn` would commit this one early
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        row = conn.execute("SELECT * FROM setups WHERE name = ? AND repo = ?", (name, repo)).fetchone()
+        if row:
+            state = state_of(row)
+            if state:
+                conn.execute("COMMIT")
+                return report(view(row, state), False, as_json)
+            # Alive but never bound its port: it is wedged, and a second copy must not pile onto it.
+            if is_ours(row):
+                stop(row["pid"])
+            conn.execute("DELETE FROM setups WHERE name = ? AND repo = ?", (name, repo))
+        logs = common.ensure_dir(os.path.join(common.state_dir(), "setups"))
+        log = os.path.join(logs, "%s-%d.log" % ("".join(c if c.isalnum() else "_" for c in name), int(common.now())))
+        try:
+            with open(log, "ab") as handle:
+                child = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=handle, stderr=handle,
+                                         start_new_session=True)
+        except OSError as error:
+            sys.stderr.write("fleet: could not start %s: %s\n" % (command[0], error))
+            return 1
         started = identity(child.pid)
-    if not started:
-        # is_ours() never trusts a row with no identity, so recording this one would
-        # leave it running with the next `fleet up` starting a second copy. It is our
-        # own unreaped child, so stopping it cannot hit a reused pid.
-        stop(child.pid)
-        sys.stderr.write("fleet: could not read the start time of %s, so it cannot be tracked; stopped it\n" % command[0])
-        return 1
-    with conn:
-        conn.execute("INSERT INTO setups (name, repo, port, pid, cmd, cwd, log, started_at, identity) "
-                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                     (name, repo, port, child.pid, json.dumps(command), cwd, log, common.now(), started))
-    row = conn.execute("SELECT * FROM setups WHERE name = ? AND repo = ?", (name, repo)).fetchone()
-    return report(view(row, "starting" if port else "up"), True, as_json)
+        if not started:
+            time.sleep(0.1)
+            started = identity(child.pid)
+        if not started:
+            # is_ours() never trusts a row with no identity, so recording this one would
+            # leave it running with the next `fleet up` starting a second copy. It is our
+            # own unreaped child, so stopping it cannot hit a reused pid.
+            stop(child.pid)
+            sys.stderr.write("fleet: could not read the start time of %s, so it cannot be tracked; stopped it\n" % command[0])
+            return 1
+        try:
+            conn.execute("INSERT INTO setups (name, repo, port, pid, cmd, cwd, log, started_at, identity) "
+                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         (name, repo, port, child.pid, json.dumps(command), cwd, log, common.now(), started))
+        except sqlite3.Error:
+            # Untracked, it would run on for ever: it is ours and unreaped, so stop it.
+            stop(child.pid)
+            raise
+        row = conn.execute("SELECT * FROM setups WHERE name = ? AND repo = ?", (name, repo)).fetchone()
+        conn.execute("COMMIT")
+        return report(view(row, "starting" if port else "up"), True, as_json)
+    finally:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
 
 
 def report(setup, started, as_json):

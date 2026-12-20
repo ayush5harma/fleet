@@ -107,6 +107,14 @@ echo "== the two declared Macs: the rows they always had, held on the work role 
 . "$W/test/lib/cred-table.sh"
 cred_table_fixture "$T/fx-held" 1; cred_table_fixture "$T/fx-unheld" 0
 want_held="$(grep -v '^#' "$T/fx-held" | tr '\n' ' ')"; want_unheld="$(grep -v '^#' "$T/fx-unheld" | tr '\n' ' ')"
+# tool_neutral <table on one line>: the name of the table's one directory row
+# (".<tool>") written as TOOL wherever it stands.
+tool_neutral() {
+  local t="$1" d
+  d="$(printf '%s' "$t" | tr ' ' '\n' | sed -n 's/^dir|\.\([A-Za-z0-9_-]*\)|.*/\1/p' | head -n 1)"
+  [ -z "$d" ] || t="${t//$d/TOOL}"
+  printf '%s' "$t"
+}
 i=0
 for h in $REG_HOSTS; do
   i=$((i + 1))
@@ -121,7 +129,12 @@ for h in $REG_HOSTS; do
   fi
   got="$(table "$W" "$h")"
   if [ "$r" = work ]; then want="$want_held"; what="every row held, TablePro on"; else want="$want_unheld"; what="every name known, none held, TablePro off"; fi
-  # Compared by digest: a host's declaration is private to its tree.
+  # Compared by digest: a host's declaration is private to its tree. The
+  # fixture names an invented tool where the declaration names a real one
+  # (2026-12-20: the real name left the public files), so both sides are read
+  # with the tool's name, taken from each table's own `dir` row, replaced by
+  # one word. Rows, order, modes and held flags are still pinned.
+  got="$(tool_neutral "$got")"; want="$(tool_neutral "$want")"
   if [ -n "$got" ] && [ "$(printf '%s' "$got" | shasum -a 256)" = "$(printf '%s' "$want" | shasum -a 256)" ]; then pass "declared Mac $i (role $r): $what"
   else fail "declared Mac $i (role $r): its table is not the expected one ($(printf '%s' "$got" | tr ' ' '\n' | grep -c '^file') file rows)"; fi
   is "declared Mac $i: no failed assertion about its credentials" "$(broken "$W" "$h")" "[]"

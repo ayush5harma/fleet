@@ -14,7 +14,7 @@ BS="$W/scripts/bootstrap.sh"
 # One hand-over case passes the work Mac's own name with no step declared, to
 # show that no host's name decides anything; the name comes from the registry.
 # shellcheck disable=SC1091
-. "$W/test/lib/hosts.sh" || { echo "SKIP: the host registry cannot be read (nix and jq are needed)"; exit 0; }
+. "$W/test/lib/hosts.sh" || { echo "SKIP: the host registry cannot be read (nix and jq are needed)"; exit 77; }
 # The app's bundle id is the owner's label prefix and its name: computed from
 # the declaration, so a wrong id in bootstrap.sh shows as rows it cannot find.
 AS_ID="$REG_LABEL_PREFIX.agentic-screens"

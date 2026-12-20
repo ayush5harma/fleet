@@ -55,7 +55,10 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")")" && pwd)"
 _LIBDIR="$SCRIPT_DIR/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck source=lib/proc.sh
 . "$_LIBDIR/proc.sh"
 # shellcheck source=lib/claude-bin.sh
@@ -63,7 +66,7 @@ _LIBDIR="$SCRIPT_DIR/lib"
 unset _LIBDIR
 
 RANKING="${MODEL_BRAIN_FILE:-$SCRIPT_DIR/../model-brain.json}"
-[ -r "$RANKING" ] || RANKING="$HOME/Github/system-config/model-brain.json"
+[ -r "$RANKING" ] || [ -z "${SC_SYSTEM_REPO:-}" ] || RANKING="$SC_SYSTEM_REPO/model-brain.json"
 CACHE_DIR="${MODEL_BRAIN_CACHE_DIR:-$HOME/.cache/system-config/model-brain}"
 TTL="${MODEL_BRAIN_TTL:-86400}"
 UNVERIFIED_TTL="${MODEL_BRAIN_UNVERIFIED_TTL:-3600}"

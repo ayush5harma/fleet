@@ -15,7 +15,11 @@
 # `scriptsDir` (specialArgs, flake.nix) is the whole scripts/ tree as one store
 # path, so those scripts can source siblings like lib/secrets.sh.
 # `bootstrapScript` (flake.nix) is scripts/bootstrap.sh with its host list
-# rendered from hosts/registry.nix: the copy published to iCloud below.
+# rendered from hosts/registry.nix: the copy published to iCloud below. That
+# step is Nix-conditional on sc.features.bootstrapCopy (2026-12-13): the render
+# refuses a registry whose hosts have different users, and a shell `false &&`
+# still interpolated the script, so such a registry failed every host to
+# evaluate whatever the toggle said. With the toggle off it is never forced.
 #
 # A step that can fail is `act_run <name> <command>`, written through
 # activation-steps.nix so its name is checked against the step table at
@@ -136,7 +140,9 @@ in {
     # needs neither the root-mkdir fallback nor the chown repair those had.
     #
     # Unhide ~/Library (Jeff Su "First 18 Things"); chflags is idempotent.
-    ${actRun "unhide-library"} chflags nohidden "${userHome}/Library"
+    # -h: this runs as root on a path the user owns, so a ~/Library that is a
+    # symbolic link has its own flag changed, never its target's (2026-12-20).
+    ${actRun "unhide-library"} chflags -h nohidden "${userHome}/Library"
 
     # Silence Nix's "search path entry .../per-user/root/channels does not exist"
     # warning on `sudo darwin-rebuild switch`: a pure-flakes setup has no
@@ -245,23 +251,25 @@ in {
     # Nix store file (mode 444), cp gave the first copy that mode, every later cp
     # then failed with EACCES and the published bootstrapper silently froze at
     # its 2026-08-31 version (found by the 2026-09-05 review).
-    if ${lib.optionalString (!config.sc.features.bootstrapCopy) "false && "}[ -d "${icloud}" ]; then
+    ${lib.optionalString config.sc.features.bootstrapCopy ''
+    if [ -d "${icloud}" ]; then
       ${actRun "bootstrap-publish"} act_publish_bootstrap "${paths.bootstrapCopy}" "${bootstrapScript}"
-    fi
+    fi''}
 
     # `launchctl asuser`: this script reads the age key, and an evicted key is
     # requested from iCloud's per-user XPC services (cloud_fetch_bytes,
     # scripts/lib/fs.sh), which a plain `sudo -u` from root's switch context
     # does not reach; same precedent as the wallpaper call in defaults.nix.
     # Applied by precedent: not yet seen from a real switch.
-    echo "Generating MCP configs..."
+    ${lib.optionalString config.sc.features.mcpConfigs ''echo "Generating MCP configs..."''}
     #
     # MODEL_BRAIN_FLEET names the `fleet` wrapper by store path: the generator
     # asks model-brain for Codex's and agy's models, model-brain asks `fleet
     # rank`, and this PATH has no python3 and no ~/.local/bin to find it on.
     ${lib.optionalString (!config.sc.features.mcpConfigs) "# sc.features.mcpConfigs is off: "}${actRun "mcp-config"} launchctl asuser "$(id -u ${user})" sudo -H -u ${user} ${lib.optionalString config.sc.fleet.enable "env MODEL_BRAIN_FLEET=${fleetBin}/bin/fleet "}bash ${scriptsDir}/generate-mcp-config.sh "${hostname}" "${config.sc.role}" "${config.sc.mcp.registryFile}"
 
-    # sc.features.appInstallers (on unless a host turns it off): the vendor
+    # sc.features.appInstallers (off unless a role or host turns it on; both
+    # shipped roles do, and the `everything` preset): the vendor
     # apps of app-sources.json, with the Xcode sign-in offer and the App Store.
     ${lib.optionalString config.sc.features.appInstallers ''
     # ── App installers: fetched from upstream, installed, deleted ─────────────

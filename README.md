@@ -17,7 +17,8 @@ What it gives you:
 - **Roles as free labels.** A Mac declares a role, any name you like. When
   `hosts/roles/<role>.nix` exists, every Mac with that label imports it; a
   label with no module is legal and turns nothing on. `personal` and `work`
-  ship as examples.
+  ship, and they are the maintainer's own two setups, not defaults to copy
+  (see "Adding a machine").
 - **Capability toggles.** Shared modules never test a hostname or a role
   name. They read toggles (`sc.features.*` and friends in
   [`hosts/common/sc.nix`](hosts/common/sc.nix)), which a role module sets as
@@ -52,6 +53,31 @@ you are expected to read and trim them.
 - **Apple silicon** (`aarch64-darwin`). The bootstrapper refuses Intel Macs.
 - **[Determinate Nix](https://determinate.systems/nix/)**, with its daemon.
   The flake pins nixpkgs, nix-darwin and Home Manager in `flake.lock`.
+- **A binary cache, only if you name one.** `sc.cache.substituters` defaults
+  to empty: nothing trusts the project's public Cachix
+  cache (`ayush5harma-fleet.cachix.org`) unless a host opts in, because a
+  cache is a signing key your Nix daemon accepts for any store path, and
+  naming one is trusting whoever can push to it. To opt in, set the option in
+  your host file; the entry to give it is the `url` and `publicKey` of
+  `hosts/common/fleet-cache.nix`, and the starter's `hosts/my-mac/default.nix`
+  carries the line commented out. The starter's `darwin-rebuild` app names on
+  its own command line only the caches your hosts declare, so with none it
+  adds none; `sudo FLEET_NO_CACHE=1 nix run .#darwin-rebuild -- switch --flake
+  .#<hostname>` runs it without even those. Every Mac does trust
+  nix-community's cache (`nix-community.cachix.org`) by default;
+  `sc.cache.community = [ ];` trusts none. Pushing to the cache is a separate
+  option, `sc.cache.push.enable`: off unless a role turns it on, and the
+  shipped `personal` role does (it needs a Cachix token in `secrets.env.age`).
+  What it pushes is filtered: nothing whose licence forbids redistribution,
+  and nothing that names a person or a Mac.
+- **Public inputs.** `flake.nix` has fourteen inputs. Twelve come from
+  GitHub (four of them repositories under `ayush5harma`) and two from
+  FlakeHub (`determinate`, `flake-schemas`); none needs a login, and
+  `flake.lock` pins each. A starter names this repository in
+  `inputs.fleet.url`; the lock pins the revision and `nix flake update fleet`
+  moves it. To name a branch or commit yourself, write it into that URL in
+  Nix's usual flake-reference form. The bootstrapper's `BOOTSTRAP_FLEET`
+  (default `github:ayush5harma/fleet`) sets that line in the flake it writes.
 - **macOS 27** is what it is built and used on. Earlier releases are not
   tested.
 - An administrator account whose short name is the `user` your registry
@@ -59,6 +85,27 @@ you are expected to read and trim them.
 - For the full fresh-Mac path: iCloud Drive signed in (it carries the age key
   and an SSH key to a new Mac), and a Google Drive account per Mac if you
   want the Drive-backed features.
+
+## Before you run it
+
+The one-command route below changes more than a flake. This is what it does
+to the Mac, taken from the bootstrapper's own code. To remove it again, see
+[Undoing it](#undoing-it).
+
+| Question | Answer |
+| --- | --- |
+| Which Macs | Apple silicon only: on an Intel Mac it stops with "fleet manages Apple Silicon Macs". macOS 27 is what it is built and used on; earlier releases are not tested. |
+| The disk | Determinate's installer adds an APFS volume named "Nix Store", writes `nix` into `/etc/synthetic.conf` and adds a mount line to `/etc/fstab`. The bootstrapper runs it with `--no-confirm`, so it does not ask first. Nothing in this repository erases a disk or resizes a volume, but the installer is Determinate's: read its documentation for what the volume does. |
+| A restart | Only when `/nix` cannot be created on this boot. Then it asks `Restart now? [Y/n]`, and Return means yes. Yes runs `fdesetup authrestart` when FileVault is on (it asks for your password) and `shutdown -r now` otherwise. Save your work first. The run exits with status 75: run the same command after the restart. |
+| Full Disk Access | Unless you set `BOOTSTRAP_PRESET`, `BOOTSTRAP_ENABLE`, `BOOTSTRAP_DISABLE` or `BOOTSTRAP_SKIP_APPS`, it asks `Grant it now? [Y/n]`. Yes (or Return) opens the Full Disk Access pane and waits (30 minutes by default) for you to turn your terminal on; macOS then quits that terminal, window and all: reopen it and run the same command. No goes on without it: the switch still runs, and `pending` later lists the defaults macOS protects. With one of those variables set it does not ask and goes on without it. |
+| Rosetta | Asked, because installing it accepts Apple's licence for you. An unattended run skips it unless `BOOTSTRAP_ROSETTA=1`. |
+| Homebrew | Not installed, changed or removed: nothing under `scripts/` or `hosts/` installs Homebrew packages or uses nix-darwin's `homebrew` module. An app you installed with it sits in `/Applications` like any other. With `appInstallers` on, an app the manifest does not name is listed at every switch and left alone, unless you set `unmanaged` mode `uninstall` (see "Pick single pieces"). |
+| A Nix you already have | The bootstrapper accepts any `nix` already on the Mac and skips Determinate's installer. Nothing checks which Nix it is. The flake expects Determinate's daemon and sets `nix.enable = false`; what happens over another install is not tested. |
+| Time and size | The repository records no first-switch time and no total size, and the bootstrapper prints the switch's wall time when it ends. One comment in `hosts/common/cache.nix` records a measurement of 2026-12-05 on the maintainer's Macs: a first switch built about 180 derivations locally, 8.0 GB of them, 7.9 GB of that the Android SDK (only with `androidSdk` on). With `appInstallers` on, the Xcode beta adds about 30 GB. |
+| What you get if you just press Return | The `recommended` preset: `claudeCode`, `skillPacks`, `fleet`, `claudeRouter`, `devToolchains`, `modernCli`, `nixGc`, `macosDefaults`, `macosDock`, `macosTrackpad`, `macosScreenshots`, `finderDefaults`, `windowShortcuts`, `terminalProfile`, `networkTuning` and `safariSettings`. It sets Claude Code up but does not install the program (`toolsUpdate` is marked CAUTION, so it is not in the preset). `minimal` is `modernCli` and `nixGc`. |
+| `recommended`, in effect | On top of what every Mac gets ([below](#what-every-mac-gets-whatever-you-choose)): macOS preferences change (dark mode, a black wallpaper, the "More Space" display scaling, Power Nap off, no Time Machine prompt for new disks, TextEdit in plain text, a Dock, trackpad and screenshot setup, keyboard shortcuts for window tiling); the widgets placed on the Finder desktop are cleared; a dark Terminal profile becomes the default; Safari's settings change (tabs, Develop menu, remote automation for `safaridriver`) and a weekly launchd agent keeps a per-site user agent current; `networkTuning` installs a boot-time root daemon that sets larger TCP buffers; `fleet` brings four small background launchd agents; and `devToolchains` puts Node, Go, Ruby, Rust, a JDK, Maven and more in the Nix profile (several gigabytes). Each of these is one toggle you can turn off in the chooser or in the choices block. |
+| The typed `yes` | A feature marked CAUTION is turned on at the interactive chooser only when you type `yes`. An unattended run (`BOOTSTRAP_PRESET=everything`, or `BOOTSTRAP_ENABLE`) does not ask: it prints the caution and goes on. |
+| Try it in a VM first | `scripts/fresh-mac-vm.sh` boots a throwaway macOS guest with `tart` (taken from this flake), downloads Apple's restore image and runs the bootstrapper in it. It needs an Apple-silicon macOS 27 host, takes the identity of a Mac declared in `hosts/registry.nix`, and has one manual step in the guest (a Full Disk Access checkbox). It is the maintainer's proof of the owner route, so expect to adapt it for the starter route. |
 
 ## A fresh Mac in one command
 
@@ -69,19 +116,28 @@ curl -fsSLo bootstrap.sh https://raw.githubusercontent.com/ayush5harma/fleet/mai
 bash bootstrap.sh --init
 ```
 
+Read the script before the second line: it asks for your password along the
+way. That address follows the `main` branch. To run exactly what you read on
+another day, put a commit id in place of `main` and name the same commit as
+the flake (`BOOTSTRAP_FLEET=github:ayush5harma/fleet/<commit> bash
+bootstrap.sh --init`). There are no tagged releases yet.
+
 It installs the Command Line Tools and Determinate Nix (a version-tagged
 installer checked against a pinned SHA-256), asks before installing Rosetta,
 then runs **fleet-init**: a checklist of every feature fleet has, grouped,
 each with its description, its default and what it requires, plus the
 presets `minimal`, `recommended` and `everything` and the vendor apps you can
-skip. A feature that moves your files or opens access says so and is turned
-on only when you type `yes`. Your choice is written to a flake of your own in
+skip. A feature that moves your files or opens access says so, and at the
+interactive chooser it is turned on only when you type `yes`. Return at the
+chooser takes `recommended`. Your choice is written to a flake of your own in
 `~/Github/my-macs` (this Mac in its registry, the choices in
-`hosts/<hostname>/default.nix`), locked, and switched once. Nothing outside
-what you chose is turned on.
+`hosts/<hostname>/default.nix`), locked, and switched once. Beyond what you
+chose, a switch does the things listed in
+[What every Mac gets, whatever you choose](#what-every-mac-gets-whatever-you-choose).
 
 Unattended, the same run takes its choice from the environment and needs no
-terminal:
+terminal. It does not ask for the typed `yes`: the variables you pass are the
+confirmation, and the run prints each caution and goes on.
 
 ```sh
 BOOTSTRAP_PRESET=minimal BOOTSTRAP_ENABLE=tailscale BOOTSTRAP_SKIP_APPS=Zoom bash bootstrap.sh --init
@@ -117,6 +173,11 @@ your `flake.lock` pins. The scripts, shared modules and MCP registry stay
 fleet's at that revision; `nix flake update fleet` moves them. Your own
 `roles/<role>.nix`, `app-sources.json` and `hosts/<hostname>/app-sources.json`
 are read too (a role file replaces fleet's role of the same name).
+A starter also gets the upkeep commands (`nix-switch`, `nix-check`,
+`tools-update`, `clone-repos`) in `~/.local/bin`, installed where they cannot
+work: they expect the clone they run from to be fleet itself, as
+[`template/starter/README.md`](template/starter/README.md) says. Switch with
+the `darwin-rebuild` line above.
 
 **B. Fork it.** Fork this repository, then edit `hosts/registry.nix` and
 `hosts/owner.nix`, which in the published repository are the examples
@@ -132,29 +193,45 @@ from to be the flake itself.
 to a first switch, command by command.
 [`docs/index.html`](docs/index.html) is the illustrated guide: the architecture,
 every toggle you can choose or skip, customisation, the cache and the agents.
+It is rendered at <https://ayush5harma.github.io/fleet/>.
 
 ## Layout
 
-| Path | What lives there |
-| --- | --- |
-| `flake.nix` | Reads the registry and the owner file, validates them, computes each Mac's paths once and passes them to the modules; exposes `lib.mkFleet`, `darwinModules`, `homeModules`, `templates.default` and the checks. |
-| `hosts/registry.nix`, `hosts/owner.nix` | Which Macs exist (role, system, user, Google accounts) and what is true of the owner on every Mac (launchd label prefix, time zone, clone path and remote, git identity). |
-| `hosts/common/` | The shared system modules (`default.nix` and its imports) and the Home Manager modules under `hosts/common/home/`. |
-| `hosts/common/sc.nix` | Every toggle and option the shared modules read. |
-| `hosts/roles/` | One module per role label, setting toggles as defaults, plus a role's own MCP servers. |
-| `hosts/<name>/` | Optional per-Mac overrides (`default.nix`, `home.nix`, `app-sources.json`). |
-| `scripts/` | The commands the flake installs (`nix-switch`, `bootstrap.sh`, `tools-update.sh`, the secrets helpers, `fleet`) and their libraries under `scripts/lib/`. |
-| `app-sources.json` | Vendor apps every Mac installs; a Mac's own list is `hosts/<name>/app-sources.json`. |
-| `mcp-registry.json` | The MCP servers, which task words attach each one, and whether it may run unattended. |
-| `claude-settings.base.json`, `codex-config.base.toml`, `agy-settings.base.json` | The settings floors the flake renders for each agent CLI. |
-| `template/` | The starter flake (`template/starter/`) and the example registry, owner and host files. |
-| `test/` | Offline test suites, one folder per area, each with a `run-all.sh`. |
-| `docs/` | This documentation. |
+Every entry at the root of the repository, and when you would touch it. On
+the starter route you edit your own flake, not these: "safe to ignore" means
+that for a starter, "fork" means that you need a fork.
+
+| Path | What lives there | You would touch this when... |
+| --- | --- | --- |
+| `flake.nix`, `flake.lock` | Reads the registry and the owner file, validates them, computes each Mac's paths once and passes them to the modules; exposes `lib.mkFleet`, `darwinModules`, `homeModules`, `templates.default` and the checks. The lock pins every input. | You add an input or an output (fork). A plain `nix-switch`, or `nix flake update`, moves the lock. |
+| `hosts/registry.nix`, `hosts/owner.nix` | Which Macs exist (role, system, user, Google accounts) and what is true of the owner on every Mac (launchd label prefix, time zone, clone path and remote, git identity). | These are the first files you edit in a fork. A starter keeps its own `registry.nix` and `owner.nix` at its root. |
+| `hosts/common/` | The shared system modules (`default.nix` and its imports) and the Home Manager modules under `hosts/common/home/`. | You change what every Mac gets (fork). Safe to ignore on the starter route. |
+| `hosts/common/sc.nix` | Every toggle and option the shared modules read. | You want to know what a toggle does, or change its default. |
+| `hosts/roles/` | One module per role label, setting toggles as defaults, plus a role's own MCP servers. | You write a role of your own (a starter has `roles/` at its root). |
+| `hosts/<name>/` | Optional per-Mac overrides (`default.nix`, `home.nix`, `app-sources.json`). | One Mac needs something the others do not. |
+| `scripts/` | The commands the flake installs (`nix-switch`, `bootstrap.sh`, `tools-update.sh`, the secrets helpers, `fleet`) and their libraries under `scripts/lib/`. | You change what a command does. Otherwise safe to ignore. |
+| `app-sources.json` | The vendor apps a Mac with `sc.features.appInstallers` on installs (off unless a role or host turns it on; both shipped roles do); a Mac's own list is `hosts/<name>/app-sources.json`. | You change the shared app list (fork), or want to see what `appInstallers` would install. |
+| `mcp-registry.json`, `mcp-package-floors.json` | The MCP servers, which task words attach each one and whether it may run unattended; and the oldest version of each npx or uvx package the generated MCP configs may name. | You add or drop an MCP server for every Mac, or raise a version floor (fork). A starter adds servers through `sc.mcp.registryLayers`. |
+| `claude-settings.base.json`, `codex-config.base.toml`, `agy-settings.base.json` | The settings floors the flake renders for each agent CLI. | You change a setting every switch re-applies (fork). A hand edit of a key a floor names is overwritten at the next switch, and the whole of Codex's file is. |
+| `claude-compaction.md`, `claude-skills-keep.json`, `claude-theme.warp-dark.json` | The summary format Claude Code is given when it compacts, the skill, command and agent names kept when the ECC pack is filtered, and Claude Code's custom theme. | You want other compaction instructions, another kept list or other colours (fork). Safe to ignore with `claudeCode` off. |
+| `claude-rules/`, `agent-rules/` | Rule files copied into `~/.claude/rules`; and the instructions every agent CLI shares, rendered once for Claude Code, Codex and agy. | You change what the agents are told (fork). Safe to ignore with the agent toggles off. |
+| `agents/`, `codex-agents/`, `codex-instructions.md` | Subagent definitions for Claude Code and for Codex, and Codex's own instructions file. | Same. |
+| `fleet-policy.json`, `fleet-roles.json`, `fleet-ranking.seed.json`, `fleet-upkeep.json`, `model-brain.json` | The numbers and rules behind `fleet`: quota policy, the roles it routes, dated benchmark scores, standing work for spare allowance, and which model each agent CLI thinks with. | You tune routing (fork). Safe to ignore with `fleet` off. |
+| `helpers/`, `overlays/` | The small C and Objective-C programs the flake builds (a TCC "disclaim" launcher, a Keychain writer, an audio router, display scaling and the Apple Watch PAM module) and the nixpkgs overlay that builds them. | You change one of those programs. Otherwise safe to ignore. |
+| `checks/` | Helpers behind `nix flake check`: the MCP registry's schema and the check that every deployed script finds its libraries. | You add a flake check. |
+| `template/` | The starter flake (`template/starter/`) and the example registry, owner and host files. | You change what a new user starts from. |
+| `test/` | Offline test suites, one folder per area. Most folders have a `run-all.sh`; a few hold single scripts, which [CONTRIBUTING.md](CONTRIBUTING.md) and the CI workflow name. | You change a script ([CONTRIBUTING.md](CONTRIBUTING.md) says which suite). |
+| `docs/` | The quickstart and secrets guides, and `index.html`, the illustrated guide. | You read them, or a change alters documented behaviour. |
+| `.github/` | The CI workflows (`ci.yml`, `cache.yml` and `starter-e2e.yml`), the issue templates and the pull request template. | You want CI on a fork, or change what an issue or a pull request asks for. |
+| `CLAUDE.md`, `AGENTS.md`, `.claude/settings.json` | Instructions and permission rules for a coding agent working in this repository. | You use Claude Code, Codex or agy on a fork. Safe to ignore otherwise. |
+| `repos.json` | The repositories `clone-repos` keeps checked out on a Mac; the published file is the example from `template/repos.json`. | You want it to clone your own (fork). |
+| `secrets.env.example` | The template of the encrypted secrets file that `secrets-init` creates. | You set up secrets ([docs/secrets.md](docs/secrets.md)). |
+| `public-tree.json`, `public-tree.baseline` | Only in the maintainer's private repository, not in this one: the leak check that decides which paths stay private and what the export that produces this public tree may contain. | Never, here. |
+| `README.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `LICENSE`, `.gitignore` | This file, how to contribute, how to behave, how to report a problem, the licence, and git's ignore list. | You send a change or report a problem. |
 
 ## Roles and toggles
 
-A role module is a few lines of defaults. The shipped `personal` role, for
-example:
+A role module is a list of defaults. The shipped `personal` role, abridged:
 
 ```nix
 { lib, ... }: {
@@ -188,9 +265,11 @@ presets it belongs to; `fleet-init` reads the same catalogue.
 | `sc.features.codexCli`, `sc.features.antigravityCli` | Install and configure Codex and agy (with their MCP blocks, session routes and settings floors). |
 | `sc.features.safariIosExport` | Hand the iOS build of the Safari extension over through iCloud. |
 | `sc.features.devenvCache` | The devenv binary cache as a substituter. |
+| `sc.features.nixTrustedUser` | Your user as a trusted user of the Nix daemon. Root-equivalent, so off unless a tool you use needs it; the shipped `work` role turns it on. |
 | `sc.features.tailscale` | nixpkgs' `tailscaled` as a root daemon, so a phone reaches the Mac on a fixed tailnet address. |
 | `sc.features.remoteShell` | Remote Login asserted on and hardened to keys only, plus the firewall allowance Mosh needs, and the tmux server started at login so a phone session finds Claude Code signed in. Both shipped roles turn it on. |
-| `sc.features.watchIdSudo` | Apple Watch as the first `sudo` authenticator, before Touch ID and the password. Both shipped roles turn it on. |
+| `sc.features.sudoTouchId` | Manage sudo's PAM stack: Touch ID and `pam_reattach` through `/etc/pam.d/sudo_local`, with a load check at every switch. Off by default; both shipped roles turn it on. |
+| `sc.features.watchIdSudo` | Apple Watch as the first `sudo` authenticator, before Touch ID and the password. Requires `sudoTouchId`; both shipped roles turn both on. |
 | `sc.features.terminalProfile` | A dark Terminal.app profile ("Warp Dark") set as the default, with the JetBrains Mono Nerd Font it renders in, and Option sent as Meta. In the `recommended` preset. |
 | `sc.features.terminalTmux` | A new Terminal.app window opens into tmux, with the Option-key splits and pane keys (see "Terminal and tmux" below); a Claude Code session in a pane keeps one privacy identity. Its keys need Option as Meta, so it wants `terminalProfile` or your own profile set that way (the build warns otherwise). In the `everything` preset and both shipped roles, not in `recommended`: inside a pane a command you type answers to tmux for macOS privacy, not to Terminal, so a `nix-switch` typed there runs without Terminal's Full Disk Access (detach with prefix then `d` for a plain shell that has it). |
 | `sc.features.claudeCode` | Claude Code set up: the settings floor, hooks, status line, the second identity, shared agents and rules, the session helpers. |
@@ -202,7 +281,7 @@ presets it belongs to; `fleet-init` reads the same catalogue.
 | `sc.resilience.destination` | Where the weekly resilience snapshot lands (`icloud` or `drive`). |
 | `sc.credentials.*` | Local-only credential files kept inside the encrypted secrets file (see [secrets](docs/secrets.md)). |
 | `sc.mcp.registryLayers` | Extra MCP registry files folded over `mcp-registry.json` for a role or a Mac. |
-| `sc.installerRefreshHour` | The hour of the daily installer refresh. |
+| `sc.installerRefreshHour` | The hour (default 4) of the weekly, Saturday installer pre-fetch. |
 
 ## Adding a machine
 
@@ -215,7 +294,7 @@ first, from a Mac that already runs the flake.
 
    ```nix
    NewMac = {
-     role = "personal";                    # a label of your own; hosts/roles/<role>.nix says what it turns on
+     role = "mac";                         # a label of your own; with no hosts/roles/mac.nix the Mac gets the minimal base
      system = "aarch64-darwin";
      user = "you";                         # the admin account's short name, the same on every host
      claudeAccount = "you@example.com";    # the Google account that owns this Mac's hive, archive and artifacts
@@ -223,7 +302,43 @@ first, from a Mac that already runs the flake.
    };
    ```
 
+   `personalAccount`, and the owner file's `workAccount`, may be left out: a
+   Mac with no such account gets no Drive path for it and nothing that needs
+   one. A host that wants a locale other than the system's sets
+   `sc.locale.lang` (unset by default; `en_US.UTF-8` where `remoteShell` is on), and a flake built on `mkFleet` names
+   its own repository list with `reposFile`.
+
+   The example uses `mac`, the label the starter uses, because the two roles
+   that ship are the maintainer's own choices, not defaults. `personal` turns
+   on 48 toggles and `work` 44, beyond the two that are on by default
+   (`modernCli` and `nixGc`). Both turn on remote login over SSH
+   (`remoteShell`), a passwordless sudo grant for a Claude Code session after
+   one administrator dialog (`claudeSudoSession`), tool calls approved without
+   a prompt (`claudeAutoApprove`), Touch ID and the Apple Watch for sudo
+   (`sudoTouchId`, `watchIdSudo`),
+   and the clean-ups that delete files (`migrations`, `diskCleanup`);
+   `personal` adds, among others, `messagesBackup`, `icloudMirror`,
+   `icloudFiling` and `tailscale`. Of the 24 toggles `fleet-init` marks
+   CAUTION (`antigravityCli`, `appInstallers`, `backups`, `claudeAutoApprove`,
+   `claudeHive`, `claudeSudoSession`, `diskCleanup`, `downloadsSweep`,
+   `filing`, `icloudFiling`, `icloudMirror`, `mcpConfigs`, `messagesBackup`,
+   `migrations`, `nixTrustedUser`, `remoteShell`, `safariAutomation`,
+   `safariBridge`, `sshKeySync`, `sudoTouchId`, `tailscale`, `toolsUpdate`,
+   `watchIdSudo`,
+   `wblock`), `personal` turns on 23 (all but `nixTrustedUser`) and `work`
+   19 (not `antigravityCli`, `icloudFiling`, `icloudMirror`,
+   `messagesBackup` or `tailscale`). Read the role file before you give a Mac
+   its label. A host that takes a shipped role as it stands gets a build
+   warning that names the role and what it turns on, until its own module
+   sets `sc.acceptShippedRole = true;`.
+
    `nix flake check` names a missing, unknown or malformed field.
+
+   Every host in one registry must share one `user` unless the published
+   bootstrap copy is off: the copy checks a single short name before it knows
+   the host, so a registry with different users fails to evaluate until each
+   host sets `sc.features.bootstrapCopy = false` (both shipped roles turn it
+   on).
 2. Optional: `hosts/<name>/default.nix` and `home.nix` for what only this Mac
    needs, importing `../common/default.nix` and `../common/home.nix` (see
    [`template/hosts/example/`](template/hosts/example/)). For a role label of your own, write
@@ -245,19 +360,33 @@ first, from a Mac that already runs the flake.
 
 | Command | Effect |
 | --- | --- |
-| `nix-switch` | Update flake inputs and Determinate Nix, build and activate this Mac, refresh tools kept outside Nix and the app installers, then commit a working `flake.lock` update when the checkout is clean. |
+| `nix-switch` | Update flake inputs and Determinate Nix, build and activate this Mac, refresh tools kept outside Nix and the app installers, then relock and commit the lock (`flake.lock` alone) when the checkout is clean. It pushes that commit to origin's `main` only when the host sets `sc.relock.push = true` (default `false`) and otherwise leaves it as a local commit that `pending` names. `nix-switch` has no push flag and takes the setting from the host alone; `bash scripts/relock-commit.sh --push` pushes one by hand. |
 | `nix-switch --no-update` | Rebuild exactly what `flake.lock` pins. Use while testing a local change. `--dry-run` prints every step's decision and stops. |
 | `pending` | The steps a person must still take on this Mac: sign-ins, privacy grants, keys. It also runs at the end of a switch. |
 | `health` | A disk, memory-pressure and swap snapshot. |
 | `nix-check` | Evaluate every host and build the lint and leak checks; run it before a commit. |
 | `aliases` | List every alias and helper the flake installs. |
 
+On the starter route (a flake of your own that keeps fleet as an input),
+`nix-switch` and `nix-check` are not the commands. `nix-switch` needs a clone
+of fleet itself: in a starter it stops with
+`nix-switch: <clone>/scripts/lib/nix-gc.sh is missing`. `nix-check` builds `checks.aarch64-darwin.lint` and `.public-tree`,
+which a starter does not export. A starter uses these instead:
+
+| Command, run in your flake | Effect |
+| --- | --- |
+| `sudo nix run .#darwin-rebuild -- switch --flake .#<hostname>` | Build and activate, with the nix-darwin revision your `flake.lock` pins. The same line is the first switch and every later one. |
+| `nix eval .#darwinConfigurations.<hostname>.system.drvPath` | Evaluate the configuration without building it; an error names the file and the field. |
+| `nix run .#darwin-rebuild -- build --flake .#<hostname>` | Preview: build without activating, no `sudo`. The result is `./result`. |
+| `nvd diff /run/current-system ./result` | After that build, what the switch would change. `nvd` is installed by the first switch, so this works from the second preview on. |
+| `nix flake update fleet` | Move fleet, and everything it pins, to its newest revision. Then switch. |
+
 A build is pure: it can fail without changing the running generation.
 Activation applies many idempotent steps, reports failures, and can be run
 again. The full output of a switch is saved in
 `~/.cache/system-config/nix-switch.log`. Disk upkeep (Nix garbage collection,
-allowlisted cache cleanup) runs daily; [storage and switch](docs/storage-and-switch.md)
-has the retention policy.
+allowlisted cache cleanup) runs daily: the `nixGc` and `diskCleanup` rows of
+the [docs page](docs/index.html) say what each keeps and removes.
 
 ### What comes from where
 
@@ -271,6 +400,87 @@ has the retention policy.
 
 A new script referenced by the flake must be staged with `git add` before
 building: a git flake copies tracked files only.
+
+## Undoing it
+
+This repository has no uninstaller and no test of one. What follows is read
+from the code: the commands that exist, and a list of what a switch puts on
+the Mac, so that you can check what is left.
+
+### Roll back one switch
+
+```sh
+sudo darwin-rebuild --list-generations
+sudo darwin-rebuild --rollback                # back to the previous generation
+sudo darwin-rebuild --switch-generation <N>
+```
+
+Rolling back the system also restores that generation's Home Manager files.
+Tools installed outside Nix and vendor apps are not part of a generation and
+stay where they are. Daily upkeep keeps the two newest system generations, so
+a rollback reaches one switch back. The `nix-gc` alias is
+`sudo -H nix-collect-garbage -d`, which deletes every old generation, the two
+newest included: after it there is nothing to roll back to. A failed build changes nothing: fix the error and run the same command.
+For a lasting change, revert the commit in your own flake and switch again.
+
+### Turn one piece off
+
+Set its toggle to `false` in `hosts/<hostname>/default.nix` (or run
+`fleet-init` again, which rewrites only its own marked block) and switch. The
+module stops acting at the next switch. It does not take back what it already
+wrote. Each toggle's description in
+[`hosts/common/sc.nix`](hosts/common/sc.nix) says what it does when off.
+Five of them, read from the modules and not run:
+
+| Toggle | What stays after you turn it off |
+| --- | --- |
+| `appInstallers` | The switch installs no app and leaves `/Applications` alone, so the apps already installed stay. `sc.apps.skip` is the same for one app: a skipped app is never uninstalled. |
+| `toolsUpdate` | Nothing is installed outside Nix any more. What it installed before (Claude Code, tools in `~/.local/bin`) stays, no longer updated. |
+| `claudeCode` | Nothing of Claude Code is installed or configured any more. The `~/.claude/settings.json` the switch merged is a plain file, and the agents and rules it copied stay in `~/.claude`. |
+| `mcpConfigs` | The switch skips its MCP step, so the config files it wrote stay in place. |
+| `migrations` | Stops the one-time clean-ups. The files they already deleted are gone. |
+
+The things in
+[What every Mac gets, whatever you choose](#what-every-mac-gets-whatever-you-choose)
+have no toggle.
+
+### Remove the whole thing
+
+1. If `sc.features.remoteShell` was on, turn Remote Login off first: set it to
+   `false` and switch once, or turn Remote Login off in System Settings >
+   General > Sharing. The key-only sshd drop-in goes with the configuration,
+   but only a switch with the toggle off turns sshd itself off, so without
+   this step sshd stays on with Apple's defaults, password logins included.
+2. Take back what you want from the files a switch moved aside: Home
+   Manager's `<name>.bak` beside each file it took over (for example
+   `~/.zshrc.bak`), and the `<file>.pre-switch.<epoch>` copies that
+   `scripts/etc-preflight.sh` makes of `/etc` files nix-darwin would refuse
+   to replace (it keeps three per file).
+3. Look at `/etc/pam.d/sudo_local`. Where `sudoTouchId` is on a switch
+   writes it, and it names modules
+   in `/nix/store`. When a module cannot load, every `sudo` fails with
+   "unable to initialize PAM". If the file is still there after nix-darwin is
+   gone, remove it with the administrator dialog, which does not go through
+   sudo (the line is in the comment at the top of `hosts/common/sudo.nix`):
+   `osascript -e 'do shell script "/bin/rm -f /etc/pam.d/sudo_local" with administrator privileges'`.
+4. Uninstall nix-darwin, then uninstall Determinate Nix, each with its own
+   uninstaller (the nix-darwin README and the Determinate documentation
+   describe them). This repository names neither command.
+5. Delete what neither tool knows about:
+   - the launchd jobs the flake declared, named `<labelPrefix>.<name>` after
+     `labelPrefix` in your `owner.nix`: root daemons in
+     `/Library/LaunchDaemons` and agents in `~/Library/LaunchAgents`
+     (`launchctl list` shows the loaded ones);
+   - `/etc/system-config`, `/var/db/system-config`, `/var/db/nix-app-installer`
+     and `/Library/Logs/system-config`;
+   - in your home folder, `~/.cache/system-config`, `~/.config/system-config`,
+     `~/.local/state/nix-app-installer` and the programs in `~/.local/bin`
+     (Home Manager and `tools-update` both put files there);
+   - the vendor apps in `/Applications` that the app installer put there;
+     neither uninstaller touches them;
+   - what Determinate's installer wrote, if its uninstaller leaves it: the
+     "Nix Store" APFS volume, the `nix` line in `/etc/synthetic.conf` and the
+     mount line in `/etc/fstab`.
 
 ## Terminal and tmux
 
@@ -336,21 +546,115 @@ Full Disk Access does not cover them.
 
 ### Pick single pieces
 
-Each piece below works alone; turn on only what it needs in your own flake
-(`fleet-init` writes the same toggles).
+Each piece below works alone. Turn on only what it needs in your own flake
+(`fleet-init` writes the same toggles). Notes on the last two columns follow
+the table.
 
-- **Terminal and tmux.** `terminalTmux`, plus `terminalProfile` for the
-  profile that sends Option as Meta (or that setting in a profile of your own).
-  `remoteShell` is not needed; with it on, the tmux server also starts at
-  login.
-- **The Claude Code identity in a pane.** `claudeCode` with `claudeRouter`
-  (the launchers it lives in), used inside tmux. It does not need `fleet`.
-  Without `terminalTmux` there is nothing to change: a plain window keeps
-  Terminal's own grants.
-- **Per-session MCP routing.** `claudeCode`, `claudeRouter`, `fleet` and
-  `mcpConfigs` (the generated catalogs the routing narrows). Without
-  `mcpConfigs` the launcher never narrows: a session starts with whatever you
-  configured.
+| Piece | Toggles to set | What else must be on | What rides along that you might not expect | Starter flake or fork |
+| --- | --- | --- | --- | --- |
+| Terminal into tmux, with the split keys | `terminalTmux`, `terminalProfile` | Nothing else. `terminalProfile` also sets Option as Meta, which the tmux pane keys need; without it, set that in your own Terminal profile. | `terminalProfile` makes the dark "Warp Dark" profile the Terminal default and installs the JetBrains Mono Nerd Font. For macOS privacy a command typed in a pane answers to tmux, not Terminal, so a `nix-switch` typed there runs without Terminal's Full Disk Access (see the section above). `touch ~/.config/system-config/no-terminal-tmux` turns it off on one Mac without a switch. | Starter |
+| App installer | `appInstallers` | Nothing else. The switch offers the Xcode Apple sign-in, and the App Store entry needs an App Store sign-in; `pending` names either while it is missing. | Your `app-sources.json` is added to the shipped apps, not instead of them (note 1). It installs as root, and an app that leaves the manifest goes to the Trash. A weekly `installer-refresh` agent pre-fetches the same set. | Starter: `app-sources.json` at its root, `hosts/<name>/app-sources.json` for one Mac |
+| Claude Code, with one stable macOS privacy identity | `claudeCode`, `claudeRouter`; `toolsUpdate` for the program itself | Nothing else. Without `toolsUpdate`, install Claude Code yourself: `pending` says so while it is missing. `fleet` is optional. | The settings floor, a second profile directory and the agents and rules it copies (note 2). In a tmux pane, a session started by the launchers answers to the one "Claude Code" entry in System Settings (see "Terminal and tmux"). | Starter works; changing the floor needs a fork, because the base files are fleet's |
+| MCP registry | `mcpConfigs` | Nothing. Codex and agy get files only with `codexCli` or `antigravityCli`. | The generator owns the agent CLIs' MCP files and rewrites them at every switch (note 3). | Starter can add servers with `sc.mcp.registryLayers`; the shipped registry is fleet's |
+| Per-session MCP routing | `claudeCode`, `claudeRouter`, `fleet`, `mcpConfigs` | `mcpConfigs` supplies the generated catalogs the routing narrows. Without it the launcher never narrows: a session starts with whatever you configured. | `fleet` brings its command and four launchd agents (`fleet-quota`, `fleet-spare`, `fleet-inventory`, `fleet-rank`). | Starter |
+
+1. **The app list.** The shipped `app-sources.json` holds nine apps: `Gemini`,
+   `GoogleDrive`, `NetBird`, `Zoom`, `IINA`, `JumpDesktopConnect`, `TablePro`,
+   `AppleConfigurator` and `Xcode_27_beta`. Your own file layers over it and
+   can add an app, change a field or, with `null`, remove one. To skip a
+   shipped app by name, set `sc.apps.skip = [ "Zoom" ];` (the file stem, the
+   file name or the full key): a skipped app is never fetched, installed,
+   updated or uninstalled, and a copy already on the Mac is left alone. An app
+   in `/Applications` that the flake did not install is only reported at every
+   switch, by default. Set `"mode": "uninstall"` under `unmanaged.<hostname>`
+   in `hosts/<hostname>/app-sources.json` and it is moved to the Trash, with
+   its library state beside it, instead; that waits 24 hours after the first
+   report, and it skips Apple's apps, App Store and Jamf installs, iOS apps
+   and anything in the `leave` list. The Xcode beta is about 30 GB installed.
+   The switch does not run Xcode's licence acceptance or first-launch tasks as
+   root (root never executes anything from a bundle an administrator can
+   replace): when they are not done it prints the one line to run yourself,
+   `sudo xcode-select -s <Xcode.app>/Contents/Developer && sudo xcodebuild
+   -license accept && sudo xcodebuild -runFirstLaunch`.
+2. **What `claudeCode` writes.** The settings floor, merged into
+   `~/.claude/settings.json` from `claude-settings.base.json`: 96 deny rules
+   and 15 hook commands in 7 events (counted from the file). One of them, `claude-guard`, refuses a Bash command that names a credential store (`~/.aws/credentials`, an SSH private key, `~/.netrc` and the like), even in passing; it is a string match, not a sandbox ([SECURITY.md](SECURITY.md)). A key the floor
+   names is reset by the next switch, so change it in the base file. The
+   rules in `claude-rules/` and `agent-rules/` are copied into
+   `~/.claude/rules` when that folder exists, and the agents into
+   `~/.claude/agents`; otherwise the switch warns and copies nothing. A second
+   profile, `~/.claude-personal`, shares `settings.json` and the other
+   shared files with `~/.claude` by link. With `claudeRouter`, `claude` starts
+   the launcher `claude-launch`. With `fleet` on it picks the login
+   (`--login auto`); with `fleet` off it starts with
+   `CLAUDE_CONFIG_DIR=~/.claude-personal`. The `claudeAutoApprove` toggle,
+   not this one, makes `auto` Claude Code's default permission mode.
+3. **What the MCP generator does to files.** The shipped
+   `mcp-registry.json` is the base; its server ids are `claude-safari`,
+   `safari-cleanroom`, `apple`, `apple-events`, `atlassian`, `GitHub`,
+   `prometheus`, `context7` and `computer-use`. A layer adds servers and
+   cannot redeclare an id: a repeated id fails the build.
+   To decline one, shipped or a layer's, name its id:
+   `sc.mcp.skip = [ "apple" "atlassian" ];` leaves it out of every agent's
+   configuration at the next switch, and an id that names no server fails
+   the build.
+   Every switch (and `mcp-refresh`) writes `~/.claude/.mcp.json`, sets the
+   `mcpServers` key of `~/.claude.json` and of `~/.claude-personal/.claude.json`
+   to the registry's servers, and writes a per-server catalogue under
+   `~/.config/system-config/mcp`. A server you added to those files yourself,
+   for example with `claude mcp add`, is replaced. Servers that start disabled
+   are listed in each project's `disabledMcpServers`. With `codexCli` on it
+   writes the whole of `~/.codex/config.toml`; with `antigravityCli` on it
+   writes `~/.gemini/config/mcp_config.json`. It deletes
+   `~/.gemini/antigravity-cli/mcp.json`, `~/.copilot/mcp-config.json` and
+   `~/.config/github-copilot/intellij/mcp.json` whether or not it wrote them;
+   `~/.gemini/config/mcp_config.json` and its catalogue when
+   `antigravityCli` is off; `~/.codex/config.toml` when `codexCli` is off, but
+   only if its first line names `generate-mcp-config.sh`; and
+   `~/.config/zed/settings.json`, only when it has the shape this script
+   generated. No generated file carries a credential: servers that need one
+   start through a launcher that reads `secrets.env.age` when they start.
+
+## What every Mac gets, whatever you choose
+
+Importing the default modules (`darwinModules.default` and
+`homeModules.default`, which a starter's host files do) always does these, and
+no toggle controls them. Import single named modules from `darwinModules`
+and `homeModules` instead and you get fewer. `scripts/lib/activation-steps.tsv` lists the steps of
+a switch and what a failure of each means.
+
+| What | Where it lands | Turn it off or change it |
+| --- | --- | --- |
+| zsh: Home Manager writes `~/.zshrc` with completion, autosuggestions and syntax highlighting. A file already there is moved to `~/.zshrc.bak`; any other file Home Manager takes over gets a `.bak` the same way, and a second collision overwrites the old `.bak`. nix-darwin's zsh module manages `/etc/zshrc`. | `hosts/common/home/shell.nix`, `flake.nix` (`backupFileExtension`) | Not optional. |
+| fzf, zoxide and direnv (with nix-direnv) hooks in the shell | `hosts/common/home/shell.nix` | Not optional. |
+| `EDITOR` and `VISUAL` set to `nvim` (neovim is installed), `PAGER=less`, `NIXPKGS_ALLOW_UNFREE=1`, `PMG_DISABLE_TELEMETRY=true`; per user also `LANG` from `sc.locale.lang` (unset unless a host names one; `en_US.UTF-8` by default where `remoteShell` is on, because mosh needs a UTF-8 locale), `KUBECONFIG`, `FZF_*` and `CLICOLOR` | `hosts/common/shell.nix`, `hosts/common/home/shell.nix` | No toggle. Set the same option in your host file with `lib.mkForce`. |
+| A git configuration (your name and email from `owner.nix`; delta as pager where `modernCli` is on) and an `~/.ssh/config` | `hosts/common/home/git.nix`, `hosts/common/home/ssh.nix` | See their rows in the table. |
+| Nix settings: `nix.enable = false` (Determinate runs the daemon); in `/etc/nix/nix.custom.conf`, `trusted-users = root` (your user too only with `nixTrustedUser`), `min-free = 0`, `keep-outputs`, `keep-derivations`, `max-substitution-jobs`, a bigger download buffer and `fallback = true`; `~/.config/nix/nix.conf` is replaced by a file with no settings | `hosts/common/default.nix`, `hosts/common/home/nix-conf.nix` | Not optional, except `sc.features.nixTrustedUser`. |
+| nix-community's cache as a substituter (the project's own cache only where a host names it in `sc.cache.substituters`, which defaults to empty) | `/etc/nix/nix.custom.conf` | `sc.cache.community = [ ];` trusts none. |
+| The time zone from `owner.nix`; the hostname, which is the registry key, so the first switch renames the Mac | `hosts/common/default.nix` | Not optional: set `timeZone` in `owner.nix` and rename the registry key. |
+| Core packages: curl, wget, aria2, git, git-lfs, gh, jq, yq, tree, tmux, shellcheck, statix, deadnix, nix-output-monitor and nvd. Core scripts in `~/.local/bin`, which is put on `PATH`. `/etc/system-config/paths.env`. `~/Library` is unhidden. | `hosts/common/packages.nix`, `hosts/common/home/scripts.nix`, `hosts/common/paths-env.nix`, `hosts/common/activation.nix` | Not optional. |
+| Five steps of every switch, none behind a toggle (none of them stops a switch when it fails; `scripts/lib/activation-steps.tsv` says what a failure means): as root, the removal of `__pycache__` files a `sudo` run left in your uv tool environments (it deletes caches and never changes an owner); as root, a Full Disk Access check, which opens that System Settings pane once, on the first miss, and points at `grant-fda`; as you, `restore-secrets` (decrypts `secrets.env.age` with the age key from iCloud and writes `~/.kube/config`; a key that is not there yet is left to `pending`) and `sync-credentials` (restores the local-only credentials this Mac's host declares); and the queued `--sidecars` Drive job, which writes nothing until a viewer is deployed for the account. A switch is also stopped, before anything changes, by a key that exists but does not decrypt. | `hosts/common/activation.nix`, `hosts/common/home/activation.nix` | Not optional. |
+| Two root launchd daemons, `<labelPrefix>.nix-housekeeping` (daily Nix garbage collection) and `<labelPrefix>.nix-lowdisk-gc` (a low-disk check every five minutes). Their log and state folders, `/Library/Logs/system-config` and `/var/db/system-config`, exist either way. | `hosts/common/nix-gc.nix` | `sc.features.nixGc = false`. Default on. |
+| The modern command-line set: ripgrep, fd, eza, bat, delta, fzf, zoxide, btop | `hosts/common/packages.nix` | `sc.features.modernCli = false`. Default on. |
+
+Git and SSH in detail. `~/.gitconfig` gets your name and email from
+`owner.nix`, `init.defaultBranch = main`, `pull.rebase = false`, `nvim` as the
+editor and, where `modernCli` is on, `delta` as the pager, and `gh` is set to the SSH protocol.
+`~/.ssh/config` gets one default block: add keys to the agent and use the
+keychain. Neither names a key unless you do: with `sshKey = "~/.ssh/id_ed25519";`
+in `owner.nix`, SSH offers that key (`IdentityFile`) and commits are signed
+with its public half (`~/.ssh/id_ed25519.pub`); without it SSH keeps its own
+default keys and commits are not signed. None of this is a toggle; an
+existing `~/.gitconfig` or `~/.ssh/config` is moved to `.bak` like `~/.zshrc`.
+
+The Nix daemon's settings (`/etc/nix/nix.custom.conf`) are the flake's too:
+the caches above, a larger download buffer, `fallback = true`. Your user is
+not a trusted user of the daemon unless you turn `sc.features.nixTrustedUser`
+on, because Nix documents that as equivalent to root access; turn it on only
+if a tool you use needs a flake's own `nixConfig` caches honoured.
+
+`nixGc` and `modernCli` are the only toggles on by default. A Mac with no
+role module gets just those two, which is the `minimal` preset.
 
 ## Agent tooling
 
@@ -375,10 +679,9 @@ running dev servers. You mostly meet it through the launchers:
 | `fleet up NAME -- CMD...` | Start a dev server or simulator once and let every session reuse it. |
 | `fleet help` | Every subcommand with a one-line summary. |
 
-[Agent productivity](docs/agent-productivity.md) explains the modes,
-selected skills and validation limits, and the phone and tablet route
-(`claude-session`, `codex-session`, `agy-session` over Mosh and tmux).
-`bash test/fleet/run-all.sh` runs fleet's offline suite.
+`claude-session`, `codex-session` and `agy-session` start a session over Mosh
+and tmux from a phone or tablet ("Terminal and tmux" below). `bash
+test/fleet/run-all.sh` runs fleet's offline suite.
 
 ## Secrets
 
@@ -403,7 +706,8 @@ home. [CONTRIBUTING.md](CONTRIBUTING.md) lists what to run for a change.
 
 ## Contributing and security
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). Issue
+See [CONTRIBUTING.md](CONTRIBUTING.md), the [code of
+conduct](CODE_OF_CONDUCT.md) and [SECURITY.md](SECURITY.md). Issue
 and pull request numbers in code comments (for example "issue #301") refer to
 the private repository fleet is developed in, not to this repository's
 tracker.

@@ -220,8 +220,7 @@ def claude_binary():
     if forced:
         return forced if os.access(forced, os.X_OK) else None
     found = None
-    library = next((p for p in (CLAUDE_BIN_LIB, common.expand("~/Github/system-config/scripts/lib/claude-bin.sh"))
-                    if os.path.isfile(p)), None)
+    library = CLAUDE_BIN_LIB if os.path.isfile(CLAUDE_BIN_LIB) else None
     if library:
         status, out, _ = common.run(["/bin/bash", "-c", '. "$1" && sc_claude_bin', "bash", library], timeout=20)
         lines = out.strip().splitlines() if status == 0 else []

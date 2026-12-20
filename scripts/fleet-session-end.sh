@@ -53,7 +53,10 @@ fi
 # ── Worker ───────────────────────────────────────────────────────────────────
 here="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")"
 _libdir="$here/lib"
-[ -d "$_libdir" ] || _libdir="$HOME/Github/system-config/scripts/lib"
+[ -d "$_libdir" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _libdir="$_sc_r/scripts/lib"; }
+[ -d "$_libdir" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck source=lib/proc.sh
 . "$_libdir/proc.sh" 2>/dev/null || exit 0
 # shellcheck source=lib/log.sh

@@ -32,8 +32,12 @@ run() {
     bash "$ARM" --label "$4" "$1" "$2" >"$T/out" 2>"$T/err"
 }
 
+# With no router answering (these stand-ins have none) the Claude delegate
+# starts with an empty strict MCP list (2026-12-13): the scratch file's path
+# is masked, the flags around it are part of what is asserted.
+argv() { sed -E 's# --mcp-config [^ ]*/mcp\.empty$# --mcp-config <empty>#' "$T/claude.argv"; }
 run claude explore 'private Claude prompt' 'locate code'
-is "$(cat "$T/claude.argv")" '-p --model sonnet --effort low --permission-mode plan --permission-prompts none' 'Claude explore selects Sonnet in plan mode'
+is "$(argv)" '-p --model sonnet --effort low --permission-mode plan --permission-prompts none --strict-mcp-config --mcp-config <empty>' 'Claude explore selects Sonnet in plan mode, with no MCP server it was not given'
 is "$(cat "$T/claude.stdin")" 'private Claude prompt' 'Claude receives the prompt only on stdin'
 grep -Fq 'provider=claude model=sonnet role=explore task=locate code' "$T/err" && pass 'Claude banner names provider, model, role and task' || fail 'Claude banner is visible'
 ! grep -Fq 'private Claude prompt' "$T/claude.argv" "$T/err" && pass 'Claude prompt is absent from argv and banner' || fail 'Claude prompt leaked'
@@ -59,7 +63,7 @@ is "$(cat "$T/fm-task.stdin")" 'private fm prompt' 'fm-task receives the prompt 
 jq '.claude.tiers.explore.model = "claude-sonnet-9"' "$ROOT/model-brain.json" > "$T/ranking.json"
 printf 'x' | PATH="$T/bin:$PATH" AGENT_ARM_TEST_DIR="$T" MODEL_BRAIN_FILE="$T/ranking.json" \
   bash "$ARM" --label ranked claude explore >/dev/null 2>&1
-is "$(cat "$T/claude.argv")" '-p --model claude-sonnet-9 --effort low --permission-mode plan --permission-prompts none' 'the explore tier is read from model-brain.json'
+is "$(argv)" '-p --model claude-sonnet-9 --effort low --permission-mode plan --permission-prompts none --strict-mcp-config --mcp-config <empty>' 'the explore tier is read from model-brain.json'
 
 PATH="$T/bin:$PATH" AGENT_ARM_TEST_DIR="$T" bash "$ARM" --list >"$T/list"
 grep -q $'codex\tavailable\texplore=gpt-5.6-luna implement=gpt-5.6-terra review=gpt-6-luna trivial=gpt-6-luna' "$T/list" && pass 'list exposes exact available arm routing' || fail 'list omits model routing'

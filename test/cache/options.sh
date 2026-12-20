@@ -40,22 +40,42 @@ echo "(the tree's key: $([ "$KEYED" = true ] && echo real || echo the placeholde
 
 echo "================ 1. the placeholder adds nothing ================"
 is "no active substituter"                 "$(j .placeholder.active)" 0
-is "nix.custom.conf has no extra-substituters" "$(j .placeholder.customHasSubst)" false
+is "nix.custom.conf does not name the cache" "$(j .placeholder.customHasSubst)" false
+is "... nor carry the placeholder key"     "$(j .placeholder.customHasKey)" false
 is "no push file without push.enable"      "$(j .placeholder.pushEnv)" false
 is "nor when a role's default is turned off" "$(j .noPushEnv)" false
 
-echo "================ 2. the tree's own key ================"
+echo "================ 2. the default, and a host that names the fleet's cache ================"
+# Since 2026-12-13 no cache is trusted until a host names it, so a host of the
+# tree may or may not (the owner's do, the published example does not): the
+# default is read from the option itself, and the state of a host that opts in
+# is built here, so both hold in either tree. The default is written out by
+# hand: read from a host it would agree with whatever that host said.
+is "the option's default is no cache at all" "$(j '.defaultSubstituters | length')" 0
 if [ "$KEYED" = true ]; then
-  is "the fleet cache is the active substituter" "$(j '.asIs.active | join(" ")')" "$URL"
-  is "its URL and key are in nix.custom.conf" "$(j .asIs.hasFleetSubst)" true
+  is "opted in: the fleet cache is the active substituter" "$(j '.optedIn.active | join(" ")')" "$URL"
+  is "opted in: its URL and key are in nix.custom.conf" "$(j .optedIn.hasFleetSubst)" true
 else
-  is "no active substituter"               "$(j '.asIs.active | length')" 0
-  is "nix.custom.conf has no extra-substituters" "$(j .asIs.customHasSubst)" false
+  is "opted in with a placeholder key: no active substituter" "$(j '.optedIn.active | length')" 0
+  is "... and nix.custom.conf does not name the cache" "$(j .optedIn.customHasSubst)" false
 fi
 
 echo "================ 3. a well-formed key reaches the daemon's config ================"
 is "the URL and the key"                   "$(j .filled.hasSubst)" true
 is "beside the existing settings"          "$(j .filled.keepsTrustedUsers)" true
+
+echo "================ 3b. the user is a trusted user only where the toggle says so ================"
+# A trusted user can have the daemon run a program as root, so the settings
+# the user's nix.conf once carried are the daemon's and the trust is a toggle.
+is "off: trusted-users is root alone"      "$(j .trust.offLine)" true
+is "on: the primary user is added"         "$(j .trust.onLine)" true
+is "off: nix-community is still a substituter, daemon-side" "$(j .trust.offCommunity)" true
+is "... with its key"                      "$(j .trust.offCommunityKey)" true
+is "off: no devenv cache without its toggle" "$(j .trust.offDevenv)" false
+is "devenvCache on: its URL and key, daemon-side" "$(j .trust.onDevenv)" true
+is "the buffer, fallback and substitute settings are the daemon's" "$(j .trust.daemonHasFallback)" true
+is "the user's nix.conf carries no setting" "$(j .trust.userConfHasNoSetting)" true
+is "no cache declared at all: no extra-substituters line" "$(j .trust.noneHasSubst)" false
 
 echo "================ 4. a malformed key is refused at evaluation ================"
 case "$(j '.bad[0] // ""')" in
@@ -91,16 +111,27 @@ echo "================ 6. the darwin-rebuild app and the first switch, both stat
 # A scratch copy of the tree (the two secret-bearing files left out) in the
 # state the tree does not carry: the placeholder if its key is real, else a
 # well-formed stand-in key.
-C="$T/copy"; mkdir -p "$C"
-(cd "$W" && git ls-files -z -- . ':!secrets.env.age' ':!app-sources.custom.json' | xargs -0 tar -cf - 2>/dev/null) | tar -xf - -C "$C"
+# Both copies get a module every host imports that names the fleet's cache
+# (mkForce, so a host that already does is not counted twice): the question
+# and the wrapper read what a tree's hosts declare, and a tree whose hosts
+# declare none (the published example's) has nothing to wrap or ask.
+copy_tree() {
+  mkdir -p "$1"
+  (cd "$W" && git ls-files -z -- . ':!secrets.env.age' ':!app-sources.custom.json' | xargs -0 tar -cf - 2>/dev/null) | tar -xf - -C "$1"
+  printf '%s\n' '{ lib, ... }: { sc.cache.substituters = lib.mkForce [ { inherit (import ./fleet-cache.nix) url publicKey; } ]; }' > "$1/hosts/common/test-optin.nix"
+  sed -i '' 's#^  imports = \[#  imports = [ ./test-optin.nix#' "$1/hosts/common/default.nix"
+  grep -q 'test-optin.nix' "$1/hosts/common/default.nix" || { bad "the scratch copy could not import its opt-in module"; echo "options: $PASS passed, $FAIL failed"; exit 1; }
+}
+A="$T/copy-asis"; C="$T/copy"; copy_tree "$A"; copy_tree "$C"
 if [ "$KEYED" = true ]; then
   sed -i '' -E 's#^([[:space:]]*publicKey = "[^"]*-1:)[^"]*"#\1PLACEHOLDER"#' "$C/hosts/common/fleet-cache.nix"
-  KEYED_DIR="$W" PLACE_DIR="$C" K="$KEY"
+  KEYED_DIR="$A" PLACE_DIR="$C" K="$KEY"
 else
   K="ayush5harma-fleet.cachix.org-1:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfG="
   sed -i '' -E "s#^([[:space:]]*publicKey = \")[^\"]*\"#\\1$K\"#" "$C/hosts/common/fleet-cache.nix"
-  KEYED_DIR="$C" PLACE_DIR="$W"
+  KEYED_DIR="$C" PLACE_DIR="$A"
 fi
+(cd "$A" && git init -q && git add -A) >/dev/null 2>&1
 (cd "$C" && git init -q && git add -A) >/dev/null 2>&1
 copy_key="$(nix eval --raw --file "$C/hosts/common/fleet-cache.nix" publicKey 2>/dev/null)"
 [ "$copy_key" != "$KEY" ] && ok "the scratch copy carries the other state" || bad "the scratch copy's key did not change"
@@ -112,10 +143,20 @@ question() {
 }
 
 wrapper="$(program "$KEYED_DIR")"
-if [ -n "$wrapper" ] && grep -qF -- "--option extra-substituters $URL --option extra-trusted-public-keys $K" "$wrapper"; then
+# The key ends in "=", which the wrapper's shell quoting wraps in single quotes
+# (the values come through lib.escapeShellArg since 2026-12-13): either form.
+if [ -n "$wrapper" ] && { grep -qF -- "--option extra-substituters $URL --option extra-trusted-public-keys $K" "$wrapper" \
+     || grep -qF -- "--option extra-substituters $URL --option extra-trusted-public-keys '$K'" "$wrapper"; }; then
   ok "with a real key the app wraps darwin-rebuild with the cache options"
 else
   bad "the wrapper does not name the cache (program: ${wrapper:-none})"
+fi
+# The wrapper is read, not run: it execs darwin-rebuild. The opt-out must be
+# the plain program with the caller's arguments and come before the cache line.
+if [ -n "$wrapper" ] && awk '/FLEET_NO_CACHE/ && /exec \/nix\/store\/.*-darwin-rebuild\/bin\/darwin-rebuild "\$@"; fi$/ { seen = NR } /--option extra-substituters/ { cache = NR } END { exit !(seen && cache && seen < cache) }' "$wrapper"; then
+  ok "FLEET_NO_CACHE runs darwin-rebuild without the cache options"
+else
+  bad "the wrapper has no way to run without the cache"
 fi
 grep -q 'exec /nix/store/.*-darwin-rebuild/bin/darwin-rebuild "\$@"' "${wrapper:-/dev/null}" \
   && ok "and passes the caller's arguments first" || bad "the wrapper does not exec darwin-rebuild with \$@"

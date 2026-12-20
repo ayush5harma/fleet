@@ -11,6 +11,9 @@
 # account, the system profile or a real switch. Both ASSERT and exit non-zero
 # on a failure, so this runner's exit status is theirs.
 #
+#   relock-push-default.sh  pushing is off by default (2026-12-13): on only with
+#                      SC_RELOCK_PUSH=1 (paths.env or the environment) or
+#                      --push, and --no-push beats both
 #   relock-commit.sh   the whole decision table of scripts/relock-commit.sh:
 #                      lock unchanged / changed, tree clean / dirty / with a
 #                      STAGED second file / with untracked files, branch main
@@ -31,6 +34,15 @@
 #   output-layer.sh    the output layer (#199): fake terminal vs pipe, the summary,
 #                      the step policy, offline fallback (F8), red failures (F9),
 #                      the activation marker (F21)
+#   root-block-owned.sh  root executes only a root-owned copy of the switch's
+#                      root script, compared with a digest taken from memory:
+#                      a block changed before or during the copy is refused
+#                      and removed, on the terminal path and the dialog path
+#   build-out-memory.sh   the built closure's path is captured in memory, never
+#                         read back from a file the user can rewrite
+#   min-free-override.sh  the client-side `min-free = 0` is sent only while
+#                      the daemon's own file lacks it (an untrusted Nix user's
+#                      daemon ignores it with a warning on every call)
 #   switch-steps.sh    which flag combinations make nix-switch run the
 #                      external-tools step (the 24h cache came OFF that path),
 #                      that a FAILED BUILD restores flake.lock and names the
@@ -59,7 +71,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 # Determinate daemon's own bin and /usr/bin, the way a login shell here does.
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-SUITES="relock-commit.sh self-sync.sh switch-steps.sh render-contract.sh output-layer.sh checkout-guard.sh"
+SUITES="relock-commit.sh relock-push-default.sh self-sync.sh switch-steps.sh render-contract.sh root-block-owned.sh build-out-memory.sh min-free-override.sh output-layer.sh checkout-guard.sh"
 LOGDIR="$(mktemp -d)"
 rc=0
 

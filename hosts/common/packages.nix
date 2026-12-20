@@ -51,11 +51,14 @@ in {
     ] ++ [
       age             # Encryption for secrets.env.age
     ] ++ lib.optionals on.devToolchains [
-      fastlane        # iOS signing via `fastlane match` (realmobile-certificates)
-                      # — needed on both hosts, e.g. localdev cert replacement
+      fastlane        # iOS signing via `fastlane match` (a certificates
+                      # repository): wherever iOS builds are signed
       # pymobiledevice3: tools-update.sh (latest PyPI wheels via uv, onto
       # ~/.local/bin) since 2026-10-07, not a source build here.
-    ] ++ [
+    ] ++ lib.optionals on.appInstallers [
+      # Both belong to the app installers (activation.nix runs install-apps and
+      # xcode-signin only under appInstallers); gated 2026-12-20, a host with
+      # the toggle off got an App Store CLI and an Xcode downloader for nothing.
       xcodes                # authenticated Xcode downloads through Apple's sign-in
                             # gate (fetch-installers' `xcodes` resolver); sign in
                             # once: xcodes download --latest-prerelease
@@ -106,20 +109,23 @@ in {
       # callers cope with a missing helper (claude-launch starts the session
       # the plain way, claude-auth --restore says it is not installed).
       disclaim-exec     # claude-launch: a session answers to ClaudeCode.app, not to tmux
-    ] ++ [
+    ] ++ lib.optionals (on.safariBridge || on.messagesBackup) [
       # ffmpeg/ffprobe, on BOTH hosts: the claude-safari bridge extracts keyframes
       # from a dropped video with it and that panel runs on both machines —
       # without it it degrades to "video saved, no frames". personal-Mac-only until
-      # 2026-09-01.
+      # 2026-09-01. The Messages export's media conversion shells out to it too
+      # (the other owner), so it follows either toggle (gated 2026-12-20).
       ffmpeg
+    ] ++ lib.optionals on.remoteShell [
       mosh            # roaming-friendly remote shell — the iPhone -> tmux path
                       # (Blink/Termius over NetBird) survives cellular/Wi-Fi hops
+    ] ++ [
       gitleaks        # secret scanner, from Nix rather than a corp-installed binary
       # NOTE: mysides (Finder sidebar CLI) is NOT here — the nixpkgs build is
       # x86_64-only ("Bad CPU type" on Apple Silicon without Rosetta); sidebar
       # pins go through LSSharedFileList via pyobjc instead.
     ];
-    custom = [
+    custom = lib.optionals on.mcpConfigs [
       # elasticsearch-core-mcp-server is gone (2026-10-07). It was compiled
       # from the former esmcp input on every Mac (a Rust build plus an
       # elasticsearch-rs git checkout, the "elasticsearch-9.0.0-alpha.1"

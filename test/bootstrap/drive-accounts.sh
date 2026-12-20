@@ -24,7 +24,7 @@ check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 # The real bootstrap.sh is driven here, so the names and accounts are the
 # registry's own.
 # shellcheck disable=SC1091
-. "$W/test/lib/hosts.sh" || { echo "SKIP: the host registry cannot be read (nix and jq are needed)"; exit 0; }
+. "$W/test/lib/hosts.sh" || { echo "SKIP: the host registry cannot be read (nix and jq are needed)"; exit 77; }
 WORK="$REG_WORK_ACCOUNT"
 PERS="$REG_PERSONAL_ACCOUNT"
 H="$T/home"; BIN="$H/.local/bin"; mkdir -p "$BIN"

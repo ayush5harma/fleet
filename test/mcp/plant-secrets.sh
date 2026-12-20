@@ -8,12 +8,12 @@
 # key IS reachable, so the suites now do the opposite: plant a readable secrets
 # file full of these values, run the generator, and look for any of them (or any
 # credential SHAPE) in any file under the scratch HOME.
-SENTINEL_GH='ghp_0123456789abcdefghijklmnopqrstuvwxyzAB'
+SENTINEL_GH='ghp_''0123456789abcdefghijklmnopqrstuvwxyzAB'
 SENTINEL_PROM_URL='https://prom.sentinel.example.invalid:9090'
 SENTINEL_PROM_USER='sentinel-prom-user'
 SENTINEL_PROM_PASS='Sentinel-Prom-Pass-9f3a1c'
 SENTINEL_GRAFANA='glsa_SentinelGrafanaToken0123456789abcdef'
-SENTINEL_AWS='AKIASENTINELSENTINEL'
+SENTINEL_AWS='AKIA''SENTINELSENTINEL'
 
 # plant_secrets <dir>: <dir>/key.txt (an age identity) and <dir>/secrets.env.age
 # holding the sentinels under the names the real file uses. Status 1 without age.

@@ -21,7 +21,21 @@ artifact_sanitize() {
   local s
   s="$(printf '%s' "$1" | tr '\n\r\t' '   ' \
       | LC_ALL=C sed -E 's#[/:\\|]+#-#g; s/[[:cntrl:]]//g; s/[[:space:]]+/ /g; s/^ //; s/ $//')"
-  s="${s:0:90}"
+  # Cut on a CHARACTER boundary whatever the caller's locale (2026-12-13).
+  # `${s:0:90}` counts bytes in a C locale (launchd, hooks) and could cut a
+  # multi-byte character in half, a name the file system refuses. A fixed UTF-8
+  # locale for `cut` and `wc` makes it 90 characters everywhere, and a second
+  # cap of 200 bytes keeps the name, with its date and a collision suffix, under
+  # the 255 bytes APFS allows when the characters are 3 or 4 bytes each.
+  # /usr/bin/cut and /usr/bin/wc by path: under the activation PATH the bare
+  # names are GNU's, and GNU `cut -c` counts bytes whatever the locale.
+  local n
+  s="$(printf '%s' "$s" | LC_ALL=en_US.UTF-8 /usr/bin/cut -c1-90)"
+  while [ "$(printf '%s' "$s" | LC_ALL=C /usr/bin/wc -c | tr -d ' ')" -gt 200 ]; do
+    n="$(printf '%s' "$s" | LC_ALL=en_US.UTF-8 /usr/bin/wc -m | tr -d ' ')"
+    [ "$n" -gt 1 ] || break
+    s="$(printf '%s' "$s" | LC_ALL=en_US.UTF-8 /usr/bin/cut -c1-$((n - 1)))"
+  done
   printf '%s' "$s" | sed -E 's/[ .]+$//'
 }
 

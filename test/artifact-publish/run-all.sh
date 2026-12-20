@@ -139,5 +139,12 @@ else
   ok "a symlink in the destination ancestry is refused"
 fi
 
+# the title cut, under the C locale launchd and hooks run in (2026-12-13)
+if bash "$W/test/artifact-publish/sanitize-locale.sh" >"$T/locale.out" 2>&1; then
+  ok "artifact_sanitize cuts on a character boundary in every locale"
+else
+  bad "artifact_sanitize locale cases: $(grep '^FAIL' "$T/locale.out" | head -3 | tr '\n' ';')"
+fi
+
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

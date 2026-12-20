@@ -36,7 +36,7 @@ URLS=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --background) BACKGROUND=1; shift ;;
-    --profile)    PROFILE="${2:-}"; shift 2 ;;
+    --profile)    [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "safari-open: --profile needs a value" >&2; exit 2; }; PROFILE="${2:-}"; shift 2 ;;
     --help|-h)    awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
     --*)          echo "safari-open: unknown flag: $1" >&2; exit 2 ;;
     *)            URLS+=("$1"); shift ;;
@@ -60,8 +60,11 @@ fi
 have_window() { [ "$(osascript -e 'tell application "Safari" to count of windows' 2>/dev/null || echo 0)" -gt 0 ]; }
 if ! have_window; then
   if [ -n "$PROFILE" ]; then
-    osascript -e 'tell application "Safari" to activate' \
-      -e "tell application \"System Events\" to tell process \"Safari\" to click menu item \"New $PROFILE Window\" of menu \"File\" of menu bar item \"File\" of menu bar 1" >/dev/null 2>&1 \
+    # The profile name is an argument, not AppleScript source (2026-12-13): a
+    # quote in it would end the string and run as script.
+    osascript -e 'on run argv' -e 'tell application "Safari" to activate' \
+      -e 'tell application "System Events" to tell process "Safari" to click menu item ("New " & (item 1 of argv) & " Window") of menu "File" of menu bar item "File" of menu bar 1' \
+      -e 'end run' "$PROFILE" >/dev/null 2>&1 \
       || echo "safari-open: no \"New $PROFILE Window\" menu entry — using Safari's default window" >&2
   fi
   have_window || osascript -e 'tell application "Safari" to make new document' >/dev/null 2>&1

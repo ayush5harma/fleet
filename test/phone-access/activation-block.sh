@@ -38,7 +38,7 @@ if ! nix "${NIX_SUB}al" --raw \
      > "$T/post.txt" 2>"$T/eval.err"; then
   echo "  SKIP  could not evaluate .#darwinConfigurations.$HOST — pass a host name from hosts/registry.nix"
   sed 's/^/        /' "$T/eval.err" | tail -3
-  exit 0
+  exit 77
 fi
 
 # From the Remote Login banner to the end of the firewall case statement. The

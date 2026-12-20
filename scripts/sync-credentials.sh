@@ -90,7 +90,7 @@ case "${1:-}" in
   --check)        MODE=check;   shift ;;
   --capture)      MODE=capture; shift ;;
   --purge-icloud) MODE=purge;   shift ;;
-  --force)   FORCE=${2:-}; [ -n "$FORCE" ] || { usage; exit 2; }; shift 2 ;;
+  --force)   FORCE=${2:-}; [ -n "$FORCE" ] && [ "${FORCE#--}" = "$FORCE" ] || { echo "sync-credentials: --force needs a value" >&2; usage; exit 2; }; shift 2 ;;
   -h|--help) sed -n '5,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
   -*)        usage; exit 2 ;;
 esac

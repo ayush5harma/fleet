@@ -16,7 +16,7 @@ bad()  { FAIL=$((FAIL + 1)); printf '  FAIL  %s\n' "$1"; }
 is()   { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$2')"; fi; }
 says() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 -- no '$3' in: $(printf '%s' "$2" | tail -4)" ;; esac; }
 saysnt(){ case "$2" in *"$3"*) bad "$1 -- '$3' is in: $(printf '%s' "$2" | tail -4)" ;; *) ok "$1" ;; esac; }
-command -v nix >/dev/null 2>&1 || { echo "SKIP no nix (the prefix is read from hosts/owner.nix with it)"; exit 0; }
+command -v nix >/dev/null 2>&1 || { echo "SKIP no nix (the prefix is read from hosts/owner.nix with it)"; exit 77; }
 
 # Nothing of the Mac the suite runs on reaches a run.
 unset SC_HOST SC_USERNAME SC_LABEL_PREFIX FRESH_MAC_VM_GUEST_HOST FRESH_MAC_VM_GUEST_USER \
@@ -81,8 +81,13 @@ ready() {
   printf '192.0.2.10\n' > "$S/vm.ip"
   printf "GUEST_PASSWORD='pw'\nBOOTSTRAP_REF='main'\nICLOUD_MODE='seeded'\n" > "$S/seed.env"
 }
+# The address the guest clones is the checkout's declared repoUrl or this
+# override (2026-12-13); the scratch owner files here declare none, so every
+# run names one, except the check that proves the run stops without it
+# (GUEST_CLONE_URL set and empty).
 vm() {
   out="$(PATH="$T/bin:$PATH" FRESH_MAC_VM_STATE="$S" FRESH_MAC_VM_LOG="$S/log" FRESH_MAC_VM_REPO="$R" \
+         FRESH_MAC_VM_CLONE_URL="${GUEST_CLONE_URL-https://git.example/lab/fleet.git}" \
          SC_PATHS_ENV="$P" SSH_ARGS="$SSH_ARGS" SSH_STDIN="$SSH_STDIN" TART_CALLS="$TART_CALLS" \
          bash "$SUT" "$@" </dev/null 2>&1)"; rc=$?
 }
@@ -176,6 +181,10 @@ world 7 "$DECLARED" -; ready; vm bootstrap
 is   "no label prefix: bootstrap fails"       "$([ "$rc" -ne 0 ] && echo failed)" "failed"
 says "... saying which agents it could not keep off the clouds" "$out" "label prefix"
 is   "... before any connection: the guest's switch would register them" "$(grep -c . "$SSH_ARGS")" "0"
+world 7 "$DECLARED" "$OWNER"; ready; GUEST_CLONE_URL="" vm bootstrap
+is   "no clone address: bootstrap fails"      "$([ "$rc" -ne 0 ] && echo failed)" "failed"
+says "... naming the override and the owner file's repoUrl" "$out" "set FRESH_MAC_VM_CLONE_URL, or declare repoUrl"
+is   "... before any connection"              "$(grep -c . "$SSH_ARGS")" "0"
 
 echo "================ 8. a value that is not a name never reaches the guest's shell"
 # All four are pasted into commands the guest runs, the first two as root.

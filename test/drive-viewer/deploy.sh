@@ -22,7 +22,7 @@ bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$2')"; fi; }
 has() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 (no '$3' in: $(printf '%s' "$2" | tr '\n' '|' | cut -c1-600))" ;; esac; }
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
-command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1 || { printf '  SKIP  age is not on PATH\n'; exit 0; }
+command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1 || { printf '  SKIP  age is not on PATH\n'; exit 77; }
 
 # Obvious fakes, of the accepted shape.
 SIGNKEY="FAKEsigningKEYforTESTSonly0123456789abcdefgh"

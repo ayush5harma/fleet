@@ -18,7 +18,7 @@
 # signature made with this Mac's local identity (below), which the sandbox
 # cannot reach. A flake input also freezes at the locked commit until the next
 # relock, where the rule here is that the newest commit is what gets built on
-# every switch. So the repository (REPO below; public since 2026-12-03) is
+# every switch. So the repository (REPO below, <owner>/agentic-screens; public since 2026-12-03) is
 # fetched here with plain git, and a failed fetch costs this tool only. The pin
 # file's single line is the commit a Mac builds before it has ever had an
 # answer about the newest one.
@@ -53,7 +53,10 @@ set -uo pipefail
 
 _SCRIPTDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")"
 _LIBDIR="$_SCRIPTDIR/lib"
-[ -f "$_LIBDIR/proc.sh" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -f "$_LIBDIR/proc.sh" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -f "$_LIBDIR/proc.sh" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$_LIBDIR/proc.sh"
 # shellcheck disable=SC1091
@@ -66,7 +69,7 @@ BIN_DIR="${AS_BIN_DIR:-$HOME/.local/bin}"
 SHARE_DIR="${AS_SHARE_DIR:-$HOME/.local/share/system-config/agentic-screens}"
 STATE_DIR="${AS_STATE_DIR:-$HOME/.local/state/system-config/agentic-screens}"
 PIN_FILE="${AS_PIN_FILE:-$_SCRIPTDIR/agentic-screens.pin}"
-REPO="${AS_REPO:-ayush5harma/agentic-screens}"
+REPO="${AS_REPO:-}"   # resolved below, once skip() exists
 REMOTE="${AS_REMOTE:-https://github.com}"
 GIT="${AS_GIT:-git}"
 XCRUN="${AS_XCRUN:-/usr/bin/xcrun}"
@@ -83,6 +86,29 @@ result() {
 }
 skip() { say "Agentic Screens: $1 -- skipped"; result skipped "$1"; exit 75; }
 die()  { say "Agentic Screens: $1"; result failed "$1"; exit 1; }
+
+# The repository (2026-12-13): AS_REPO, else <owner>/agentic-screens, where
+# <owner> is the owner part of the repoUrl the checkout's own owner file
+# (hosts/owner.nix, beside this script's tree, else SC_SYSTEM_REPO's) declares:
+# the tool lives with the repository that declares it. No account is written
+# here; with no owner file to read, the build is skipped (75), not guessed.
+if [ -z "$REPO" ]; then
+  _as_root="${SC_SYSTEM_REPO:-}"
+  [ -n "$_as_root" ] || _as_root="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _as_url=""
+  for _as_f in "$_SCRIPTDIR/../hosts/owner.nix" "${_as_root:+$_as_root/hosts/owner.nix}"; do
+    [ -n "$_as_f" ] && [ -f "$_as_f" ] || continue
+    _as_url="$(sed -nE 's/^[[:space:]]*repoUrl[[:space:]]*=[[:space:]]*"([^"]*)".*/\1/p' "$_as_f" 2>/dev/null | head -n 1)"
+    [ -z "$_as_url" ] || break
+  done
+  _as_owner="$(printf '%s' "$_as_url" | sed -E 's#/+$##; s#\.git$##' | awk -F'[:/]+' 'NF >= 3 { print $(NF - 1) }')"
+  [ -n "$_as_owner" ] || skip "no repository to build from (set AS_REPO, or declare repoUrl in hosts/owner.nix)"
+  REPO="$_as_owner/agentic-screens"
+  # Derived, not declared: whoever adopts this configuration has a repoUrl of
+  # their own and usually no repository of that name under it (2026-12-20).
+  REPO_GUESSED=1
+  unset _as_root _as_url _as_f _as_owner
+fi
 
 work=""
 trap '[ -z "$work" ] || rm -rf "$work"' EXIT
@@ -203,6 +229,12 @@ if [ "${fetch_failed:-0}" = 1 ]; then
   # remembered) is a skip: the installed build keeps working and the next run
   # tries again. Only a Mac with nothing installed reports a failure.
   [ ! -d "$APP" ] || skip "could not fetch $REPO at ${pin:0:7}; the installed app stays (log: $LOG)"
+  # A repository nobody named: a failure here would mark every switch of a Mac
+  # whose owner has no such repository, for a step they cannot fix by retrying.
+  # It is a skip that says what to set; a repository named in AS_REPO still
+  # fails, because that one was asked for.
+  [ "${REPO_GUESSED:-0}" != 1 ] \
+    || skip "could not fetch $REPO at ${pin:0:7}, a repository derived from this checkout's repoUrl; set AS_REPO to the one that holds Agentic Screens (log: $LOG)"
   die "could not fetch $REPO at ${pin:0:7} (log: $LOG)"
 fi
 [ "$("${PGIT[@]}" -C "$work/src" rev-parse HEAD 2>/dev/null)" = "$pin" ] || die "the checkout is not at ${pin:0:7}"

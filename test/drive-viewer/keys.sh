@@ -14,7 +14,7 @@ ok()  { PASS=$((PASS+1)); printf '  PASS  %s\n' "$1"; }
 bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$2')"; fi; }
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
-command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1 || { printf '  SKIP  age is not on PATH\n'; exit 0; }
+command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1 || { printf '  SKIP  age is not on PATH\n'; exit 77; }
 
 export HOME="$T/home"; mkdir -p "$HOME"
 export SC_PATHS_ENV="$T/paths.env"; : > "$SC_PATHS_ENV"

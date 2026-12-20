@@ -5,6 +5,7 @@
 #   fleet-init [--dir DIR] [--host NAME] [--preset minimal|recommended|everything]
 #              [--enable a,b] [--disable c,d] [--skip-apps x,y] [--yes]
 #              [--catalogue FILE] [--fleet FLAKEREF] [--email ADDR] [--name NAME]
+#              [--account ADDR]
 #
 # The menu is fleet's catalogue (`nix eval --json <fleet>#fleetCatalogue`, or
 # --catalogue FILE): every `sc.features.<name>` toggle with its description,
@@ -23,9 +24,24 @@
 # and a re-run rewrites only those lines. A re-run with no --preset starts
 # from what that block says, so hand edits there are kept.
 #
-# --fleet FLAKEREF is the `fleet` input a NEW flake points at (default: what
-# the template says, github:ayush5harma/fleet); the end-to-end job passes the
-# commit under test.
+# --fleet FLAKEREF is the `fleet` input a NEW flake points at (default: the
+# address in the starter template's own `inputs.fleet.url`; no address is
+# written in this script); the end-to-end job passes the commit under test.
+#
+# A NEW flake gets values this script cannot know, and it says which, from
+# where, and which you must check before the first switch (2026-12-20):
+#   --email ADDR    your git commit address (default: `git config --global
+#                   user.email`, then <user>@example.com); owner.nix git.email.
+#   --name NAME     your git name (default: the account's full name).
+#   --account ADDR  the Google account whose Drive holds this Mac's data:
+#                   registry.nix claudeAccount and personalAccount. Default:
+#                   the --email address, except a GitHub no-reply address
+#                   (never a Google account) or the invented one, which leave
+#                   the placeholder you@example.com for you to replace.
+#   labelPrefix     "local.<user>", invented: it names every launchd job, and
+#                   changing it later leaves the old jobs loaded.
+#   repoUrl         the placeholder https://github.com/you/my-macs.git: set it
+#                   to where this flake lives before another Mac clones it.
 #
 # Runs on the stock /bin/bash 3.2 a fresh Mac has: no associative arrays, no
 # ${x,,}, no mapfile. Needs jq (macOS 15 and later ship /usr/bin/jq; `nix run
@@ -55,10 +71,17 @@ self_path() {
 FLEET_SRC="$(cd "$(dirname "$(self_path)")/.." 2>/dev/null && pwd)"
 
 DIR="" HOST="" PRESET="" ENABLE="" DISABLE="" SKIP_APPS="" YES=0
-CATALOGUE="${FLEET_INIT_CATALOGUE:-}" FLEET_REF="" EMAIL="" FULLNAME=""
+CATALOGUE="${FLEET_INIT_CATALOGUE:-}" FLEET_REF="" EMAIL="" FULLNAME="" ACCOUNT=""
+# Where each value written into a new flake came from, said at the end.
+EMAIL_SRC="" NAME_SRC="" ACCOUNT_SRC=""
 TEMPLATE="${FLEET_INIT_TEMPLATE:-$FLEET_SRC/template/starter}"
+# The flake a NEW flake takes `fleet` from, when --fleet does not say: the one
+# the starter template names (2026-12-13), never an address typed here.
+template_fleet_ref() {
+  sed -nE 's/^[[:space:]]*inputs\.fleet\.url[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$TEMPLATE/flake.nix" 2>/dev/null | head -n 1
+}
 
-need_arg() { [ "$#" -ge 2 ] && [ -n "$2" ] || usage_die "$1 needs a value"; }
+need_arg() { [ "$#" -ge 2 ] && [ -n "$2" ] && [ "${2#--}" = "$2" ] || usage_die "$1 needs a value"; }
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --dir)       need_arg "$@"; DIR=$2; shift 2 ;;
@@ -71,6 +94,7 @@ while [ "$#" -gt 0 ]; do
     --fleet)     need_arg "$@"; FLEET_REF=$2; shift 2 ;;
     --email)     need_arg "$@"; EMAIL=$2; shift 2 ;;
     --name)      need_arg "$@"; FULLNAME=$2; shift 2 ;;
+    --account)   need_arg "$@"; ACCOUNT=$2; shift 2 ;;
     --dir=*)       DIR=${1#*=}; shift ;;
     --host=*)      HOST=${1#*=}; shift ;;
     --preset=*)    PRESET=${1#*=}; shift ;;
@@ -81,6 +105,7 @@ while [ "$#" -gt 0 ]; do
     --fleet=*)     FLEET_REF=${1#*=}; shift ;;
     --email=*)     EMAIL=${1#*=}; shift ;;
     --name=*)      FULLNAME=${1#*=}; shift ;;
+    --account=*)   ACCOUNT=${1#*=}; shift ;;
     -y|--yes)    YES=1; shift ;;
     -h|--help)   awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$(self_path)"; exit 0 ;;
     *) usage_die "unknown argument: $1 (try --help)" ;;
@@ -94,7 +119,7 @@ ROLE=${ROLE:-personal}
 
 JQ=$(command -v jq 2>/dev/null || true)
 [ -n "$JQ" ] || { [ -x /usr/bin/jq ] && JQ=/usr/bin/jq; }
-[ -n "$JQ" ] || die "needs jq (macOS 15 ships /usr/bin/jq; or: nix run github:ayush5harma/fleet#init)"
+[ -n "$JQ" ] || die "needs jq (macOS 15 ships /usr/bin/jq; or: nix run ${FLEET_REF:-$(template_fleet_ref)}#init)"
 
 # ── The host name ────────────────────────────────────────────────────────────
 # The registry key is the Mac's hostname (letters, digits, hyphens; flake.nix
@@ -134,7 +159,10 @@ trap 'rm -rf "$TMPD"' EXIT
 if [ -z "$CATALOGUE" ]; then
   CATALOGUE="$TMPD/catalogue.json"
   src="path:$FLEET_SRC"
-  [ -f "$FLEET_SRC/flake.nix" ] || src="${FLEET_REF:-github:ayush5harma/fleet}"
+  if [ ! -f "$FLEET_SRC/flake.nix" ]; then
+    src="${FLEET_REF:-$(template_fleet_ref)}"
+    [ -n "$src" ] || die "no catalogue and no fleet flake to read it from: pass --fleet FLAKEREF or --catalogue FILE"
+  fi
   command -v nix >/dev/null 2>&1 || die "no catalogue: pass --catalogue FILE, or install Nix so it can be read from $src"
   nix --extra-experimental-features 'nix-command flakes' eval --json "$src#fleetCatalogue" >"$CATALOGUE" \
     || die "could not read the catalogue from $src#fleetCatalogue"
@@ -443,15 +471,42 @@ interactive() {
 
 # ── Creating a flake from the template ───────────────────────────────────────
 dir_empty() { [ ! -e "$1" ] || [ -z "$(ls -A "$1" 2>/dev/null)" ]; }
+# The default address and name, and where each came from (DEF_*_SRC), for the
+# review list at the end. Not command substitutions: a subshell could not set
+# the source.
 default_email() {
-  local e; e=$(git config --global user.email 2>/dev/null || true)
-  [ -n "$e" ] || e="$(id -un | tr -c 'A-Za-z0-9._-' '-' | sed 's/-$//')@example.com"
-  printf '%s' "$e"
+  DEF_EMAIL=$(git config --global user.email 2>/dev/null || true)
+  DEF_EMAIL_SRC="git config --global user.email"
+  if [ -z "$DEF_EMAIL" ]; then
+    DEF_EMAIL="$(id -un | tr -c 'A-Za-z0-9._-' '-' | sed 's/-$//')@example.com"
+    DEF_EMAIL_SRC="an address invented from your user name, since no git email is set"; EMAIL_INVENTED=1
+  fi
 }
 default_name() {
-  local n; n=$(id -F 2>/dev/null || true)
-  [ -n "$n" ] || n=$(id -un)
-  printf '%s' "$n"
+  DEF_NAME=$(id -F 2>/dev/null || true)
+  DEF_NAME_SRC="the account's full name"
+  if [ -z "$DEF_NAME" ]; then DEF_NAME=$(id -un); DEF_NAME_SRC="your user name"; fi
+}
+# The Google account written into registry.nix. A git address is not one: a
+# GitHub no-reply address (what git config often holds) is not a Google
+# account, so it is never copied there (found 2026-12-20: both fields became
+# the user's no-reply address). Left as the placeholder, said so.
+PLACEHOLDER_ACCOUNT=you@example.com
+choose_account() {
+  if [ -n "$ACCOUNT" ]; then ACCOUNT_SRC="--account"; return 0; fi
+  case "$EMAIL" in
+    *@users.noreply.github.com|*@noreply.github.com)
+      ACCOUNT=$PLACEHOLDER_ACCOUNT
+      ACCOUNT_SRC="PLACEHOLDER: $EMAIL is a GitHub no-reply address, not a Google account" ;;
+    *)
+      if [ "${EMAIL_INVENTED:-0}" = 1 ] && [ "$EMAIL_SRC" = "$DEF_EMAIL_SRC" ]; then
+        ACCOUNT=$PLACEHOLDER_ACCOUNT
+        ACCOUNT_SRC="PLACEHOLDER: no email was given and none is set in git"
+      else
+        ACCOUNT=$EMAIL
+        ACCOUNT_SRC="copied from the git address ($EMAIL_SRC); it is only right if that is also your Google account"
+      fi ;;
+  esac
 }
 # The legacy tz name macOS's systemsetup knows; Etc/UTC and the like are not
 # among them and stop the switch (template/starter/owner.nix), so a runner
@@ -472,8 +527,8 @@ registry_entry() {
     role = "$ROLE";
     system = "aarch64-darwin";
     user = "$(id -un)";
-    claudeAccount = "$(nix_str "$EMAIL")";
-    personalAccount = "$(nix_str "$EMAIL")";
+    claudeAccount = "$(nix_str "$ACCOUNT")";     # REVIEW: the Google account whose Drive holds this Mac's data
+    personalAccount = "$(nix_str "$ACCOUNT")";   # REVIEW: your personal Google account
   };
 EOF
 }
@@ -496,11 +551,11 @@ create_flake() {
 # What is true of you on every Mac. Written by fleet-init; fleet's
 # hosts/owner.nix documents each field.
 {
-  labelPrefix = "$(label_prefix)";     # reverse DNS; prefixes every launchd job
-  workAccount = "work@example.com";    # your employer's Google account, if any
+  labelPrefix = "$(label_prefix)";     # invented by fleet-init; prefixes every launchd job, so choose it now and keep it
+  # workAccount = "you@employer.example";  # your employer's Google account, if any
   timeZone    = "$(local_tz)";
   repoDir     = "$rd";
-  repoUrl     = "https://github.com/you/my-macs.git";
+  repoUrl     = "https://github.com/you/my-macs.git";  # PLACEHOLDER: the remote this flake will live at
   git = {
     name  = "$(nix_str "$FULLNAME")";
     email = "$(nix_str "$EMAIL")";
@@ -596,13 +651,26 @@ elif [ ! -f "$DIR/flake.nix" ]; then
   die "$DIR is neither empty nor a flake: pass --dir with an empty directory, or your own flake"
 fi
 if [ "$NEW" = 1 ] || ! grep -qE "^[[:space:]]*\"?$HOST\"?[[:space:]]*=" "$DIR/registry.nix" "$DIR/hosts/registry.nix" 2>/dev/null; then
+  default_email; default_name
+  [ -z "$EMAIL" ] || EMAIL_SRC="--email"
+  [ -z "$FULLNAME" ] || NAME_SRC="--name"
   if [ "$YES" = 0 ]; then
-    if [ -z "$EMAIL" ]; then printf 'Your email (git and the registry) [%s]: ' "$(default_email)"; IFS= read -r EMAIL || exit 1; fi
-    if [ -z "$FULLNAME" ]; then printf 'Your name (git) [%s]: ' "$(default_name)"; IFS= read -r FULLNAME || exit 1; fi
+    if [ -z "$EMAIL" ]; then
+      printf 'Your email (the git commit address; also copied into registry.nix as your Google account unless it is a GitHub no-reply address) [%s]: ' "$DEF_EMAIL"
+      IFS= read -r EMAIL || exit 1
+      [ -z "$EMAIL" ] || EMAIL_SRC="typed at the prompt"
+    fi
+    if [ -z "$FULLNAME" ]; then
+      printf 'Your name (git) [%s]: ' "$DEF_NAME"
+      IFS= read -r FULLNAME || exit 1
+      [ -z "$FULLNAME" ] || NAME_SRC="typed at the prompt"
+    fi
   fi
-  [ -n "$EMAIL" ] || EMAIL=$(default_email)
-  [ -n "$FULLNAME" ] || FULLNAME=$(default_name)
+  if [ -z "$EMAIL" ]; then EMAIL=$DEF_EMAIL; EMAIL_SRC=$DEF_EMAIL_SRC; fi
+  if [ -z "$FULLNAME" ]; then FULLNAME=$DEF_NAME; NAME_SRC=$DEF_NAME_SRC; fi
   case "$EMAIL" in *@*.*|*@*) ;; *) usage_die "'$EMAIL' is not an email address" ;; esac
+  choose_account
+  case "$ACCOUNT" in *@*.*|*@*) ;; *) usage_die "'$ACCOUNT' is not an email address (--account)" ;; esac
 fi
 
 [ "$YES" = 1 ] || interactive
@@ -645,9 +713,29 @@ fi
 
 # The switch runs the darwin-rebuild of the fleet THIS flake's lock pins
 # (the starter re-exports fleet's apps), not whatever fleet's main is today.
+# What was filled in on the user's behalf, from where, and what to check
+# (2026-12-20): a flake written without this list looked finished and was not.
+review_notes() {
+  say ""
+  say "Review before the first switch. fleet-init filled these in; it verified none of them:"
+  say "  registry.nix  claudeAccount, personalAccount = $ACCOUNT"
+  say "                $ACCOUNT_SRC"
+  say "                (the Google account whose Drive holds this Mac's data; only the Drive-backed features read it)"
+  if [ "$NEW" = 1 ]; then
+    say "  owner.nix     git.email = $EMAIL (from $EMAIL_SRC), git.name = $FULLNAME (from $NAME_SRC)"
+    say "  owner.nix     labelPrefix = $(label_prefix): invented from your user name. It names every launchd job"
+    say "                this flake declares and is meant to be kept for good; change it now if you want another."
+    say "  owner.nix     repoUrl = https://github.com/you/my-macs.git is a PLACEHOLDER. Set it to the remote this flake"
+    say "                will live at before another Mac bootstraps from it."
+    say "  owner.nix     timeZone = $(local_tz) (from this Mac), repoDir = $(repo_dir) (from --dir)"
+  fi
+  say "  Edit them in $DIR before the switch; nothing else in the flake needs a value from you."
+}
+if [ "$NEW" = 1 ] || [ -n "$EMAIL_SRC" ]; then review_notes; fi
+
 say ""
 say "Next: the first switch builds exactly this (sudo asks for your password):"
-if grep -q 'inherit (fleet) apps' "$DIR/flake.nix" 2>/dev/null; then
+if grep -Eq 'inherit \(fleet\) apps|^[[:space:]]*apps = .*fleet\.apps' "$DIR/flake.nix" 2>/dev/null; then
   say "  sudo nix run $DIR#darwin-rebuild -- switch --flake $DIR#$HOST"
 else
   say "  sudo nix run --inputs-from $DIR fleet#darwin-rebuild -- switch --flake $DIR#$HOST"

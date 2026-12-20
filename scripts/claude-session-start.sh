@@ -21,13 +21,19 @@
 #     line never precedes a compaction that is about to happen anyway.
 # Silent otherwise. Never fails the session (always exit 0).
 input="$(cat 2>/dev/null || true)"
+# The checkout, when the lib is not beside the script: the environment, then
+# paths.env, never a guess (2026-12-13). With neither, one line on stderr (stdout
+# is session context) and the hook still ends 0.
+_sc_r="${SC_SYSTEM_REPO:-}"
+[ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
 for _lib in \
   "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/lib/paths.sh" \
-  "$HOME/Github/system-config/scripts/lib/paths.sh"; do
+  "${_sc_r:+$_sc_r/scripts/lib/paths.sh}"; do
   # shellcheck disable=SC1090
-  [ -f "$_lib" ] && { . "$_lib"; break; }
+  [ -n "$_lib" ] && [ -f "$_lib" ] && { . "$_lib"; break; }
 done
-unset _lib
+unset _lib _sc_r
+command -v sc_load_paths >/dev/null 2>&1 || { echo "claude-session-start: no scripts/lib beside it and no checkout known (SC_SYSTEM_REPO is not set in the environment or paths.env)" >&2; exit 0; }
 sc_load_paths
 hive="${CLAUDE_HIVE_DIR:-${SC_HIVE_DIR:-}}"
 if [ -n "$hive" ] && [ ! -d "$hive" ]; then

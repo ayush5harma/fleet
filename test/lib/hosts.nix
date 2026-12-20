@@ -23,11 +23,14 @@ in {
   # with no host of role personal (the public tree's stand-in is role "mac")
   # still has one: the first host's (null for a hand-written test registry
   # whose entries leave it out).
-  personalAccount = if personal != null then of personal "personalAccount"
+  personalAccount = if personal != null then registry.${personal}.personalAccount or null
     else if names == [ ] then null
     else registry.${builtins.head names}.personalAccount or null;
   workHostAccount = of work "claudeAccount";
-  inherit (owner) workAccount labelPrefix repoDir;
+  # An owner file may leave the work account out (2026-12-13; the public
+  # tree's stand-in does): null here, an empty REG_WORK_ACCOUNT in the shell.
+  workAccount = owner.workAccount or null;
+  inherit (owner) labelPrefix repoDir;
   # Who the declared remote belongs to ("host:OWNER/name.git" or a URL ending
   # "/OWNER/name"): what a test compares a script's default repository with.
   repoOwner       = let m = builtins.match ".*[:/]([^/:]+)/[^/]+" owner.repoUrl; in if m == null then null else builtins.head m;

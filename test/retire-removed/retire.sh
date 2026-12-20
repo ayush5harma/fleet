@@ -100,8 +100,9 @@ gone "its agent log"                  "$H/.cache/system-config/window-fill.launc
 gone "the Moshi hook binaries"        "$H/.local/share/moshi-hook"
 gone "the Moshi config"               "$H/.config/moshi"
 gone "the Moshi agent log"            "$H/.cache/system-config/moshi-hook.launchd.log"
-gone "the twg binary"                 "$H/.local/bin/twg"
-gone "the twg login"                  "$H/.config/twg"
+there "the twg binary stays: nothing proves the flake installed it" "$H/.local/bin/twg"
+there "the twg login stays: it is the user's own"                 "$H/.config/twg/auth.conf"
+is "one line names each twg path and says it was left" "$(printf '%s\n' "$out" | grep -c '^  left ~/\.\(local/bin\|config\)/twg in place')" "2"
 there "an unrelated file beside them" "$H/.local/share/system-config/keep-me.txt"
 gone "the old agent-screen session state"  "$H/.local/state/system-config/agent-screen"
 gone "its single-run file"                 "$H/.local/state/system-config/agent-screen.json"
@@ -124,7 +125,8 @@ echo "================ 2. a second run is silent and changes nothing ===========
 before="$(cd "$H" && find . -type f | sort | xargs cksum)"
 : >"$T/state1/launchctl.calls"; rm -f "$T/state1/tccutil.calls"
 out="$(run 1 env)"
-is "no output" "$out" ""
+# What stays, twg, is named again at each run; nothing else is said.
+is "no output but the two twg lines" "$(printf '%s\n' "$out" | grep -vc '^  left ~/\.\(local/bin\|config\)/twg in place')" "0"
 is "no tccutil call" "$([ -e "$T/state1/tccutil.calls" ] && echo called || echo none)" "none"
 is "the tree is unchanged" "$(cd "$H" && find . -type f | sort | xargs cksum)" "$before"
 
@@ -141,7 +143,7 @@ out="$(run 4 env STUB_BOOTOUT_FAIL=1)"
 there "the Moshi binaries stay" "$T/home4/.local/share/moshi-hook/moshi-hook"
 there "the Moshi config stays" "$T/home4/.config/moshi/config.toml"
 case "$out" in *"could not boot out $MH_LABEL"*) ok "and it says why" ;; *) bad "no reason given: $out" ;; esac
-gone "twg is still removed" "$T/home4/.local/bin/twg"
+there "twg is left whatever launchd says" "$T/home4/.local/bin/twg"
 
 echo "================ 5. hooks files that are not Moshi's to rewrite ================"
 populate 5
@@ -159,13 +161,13 @@ is "a file holding only Moshi's entries ends empty, not deleted" "$(jq -c . "$T/
 echo "================ 6. the real launchd and privacy tools are not reached from a scratch HOME ================"
 populate 7
 out="$(HOME="$T/home7" STUB_STATE="$T/state7" bash "$RETIRE" 2>&1)"
-gone "files still go" "$T/home7/.local/bin/twg"
+gone "files still go" "$T/home7/.local/share/moshi-hook"
 is "and nothing is printed about launchd or privacy" "$(printf '%s\n' "$out" | grep -c 'stopped the\|boot out\|Accessibility')" "0"
 
 echo "================ 7. tools-update runs it on every pass with migrations on ================"
 # Since round 3 of issue #301 the removals are sc.features.migrations: on in
 # both roles, off for a Mac with no role, whose files they would delete.
-if grep -q '^sc_feature_off migrations || bash "\$_SCRIPTDIR/retire-removed-tools.sh"' "$W/scripts/tools-update.sh"; then
+if grep -q '^tu_migrations_on && { bash "\$_SCRIPTDIR/retire-removed-tools.sh"' "$W/scripts/tools-update.sh"; then
   ok "tools-update.sh calls retire-removed-tools.sh whenever sc.features.migrations is on"
 else
   bad "tools-update.sh does not call retire-removed-tools.sh behind sc.features.migrations"
@@ -190,7 +192,7 @@ out="$(HOME="$T/home8" STUB_STATE="$T/state8" SC_LAUNCHCTL="$T/launchctl" SC_TCC
 is "the moshi-hook entries go from the Codex hooks under that PATH" "$(grep -c moshi-hook "$T/home8/.codex/hooks.json")" "0"
 is "the other hooks stay" "$(grep -c agent-worktree-lifecycle "$T/home8/.codex/hooks.json")" "2"
 is "agy's moshi-hook key goes" "$(grep -c moshi-hook "$T/home8/.gemini/config/hooks.json")" "0"
-gone "files go" "$T/home8/.local/bin/twg"
+gone "files go" "$T/home8/.local/share/moshi-hook"
 case "$out" in *"not found"*) bad "a command was not found: $out" ;; *) ok "no command-not-found noise" ;; esac
 
 echo "================ 9. home-manager's Codex hooks step retires first ================"
@@ -228,7 +230,7 @@ there "the Moshi config stays" "$T/home11/.config/moshi/config.toml"
 is "launchd was asked about neither agent" "$(cat "$T/state11/launchctl.calls" 2>/dev/null | grep -c 'window-fill\|moshi-hook')" "0"
 is "no Accessibility row was reset" "$([ -e "$T/state11/tccutil.calls" ] && echo called || echo none)" "none"
 is "it says what is missing, once" "$(printf '%s\n' "$out" | grep -c 'SC_LABEL_PREFIX')" "1"
-gone "what is keyed to no label still goes: twg" "$T/home11/.local/bin/twg"
+there "twg is left with no prefix too" "$T/home11/.local/bin/twg"
 gone "... and the old agent-screen state" "$T/home11/.local/state/system-config/agent-screen"
 H="$T/home12"; S="$T/state12"; rm -rf "$H" "$S"; mkdir -p "$H" "$S"
 out="$(run 12 env -u SC_LABEL_PREFIX SC_PATHS_ENV="$T/absent.env")"

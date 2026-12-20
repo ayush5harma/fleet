@@ -21,7 +21,8 @@ export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)
 unset CLAUDE_SESSION_TITLE CLAUDE_SESSION_TITLE_INNER CLAUDE_SESSION_TITLE_MODEL \
   CLAUDE_SESSION_TITLE_STATE CLAUDE_SESSION_TITLE_CLAUDE_BIN CLAUDE_SESSION_TITLE_TIMEOUT \
   CLAUDE_SESSION_LAUNCH_NAME CLAUDE_SESSION_JIRA CLAUDE_SESSION_JIRA_PROJECTS \
-  CLAUDE_SESSION_JIRA_DEFAULT_PROJECT CLAUDE_ARCHIVE_SKIP
+  CLAUDE_SESSION_JIRA_DEFAULT_PROJECT CLAUDE_ARCHIVE_SKIP \
+  CLAUDE_SESSION_TITLE_HEADLESS CLAUDE_CODE_ENTRYPOINT CLAUDE_SESSION_TITLE_PLACEHOLDER_RE
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -55,7 +56,7 @@ new_session() {   # sets SID, STATE, TP; fresh state dir and empty transcript
   mkdir -p "$STATE"; : > "$TP"; : > "$FAKE_LOG"; rm -f "$FAKE_STDIN"
   CWD="$TMP"; unset CLAUDE_SESSION_LAUNCH_NAME CLAUDE_SESSION_JIRA CLAUDE_SESSION_JIRA_PROJECTS \
     CLAUDE_SESSION_JIRA_DEFAULT_PROJECT CLAUDE_SESSION_TITLE CLAUDE_SESSION_TITLE_INNER \
-    FAKE_CLAUDE_SLEEP FAKE_CLAUDE_OUT FAKE_CLAUDE_DELAY
+    FAKE_CLAUDE_SLEEP FAKE_CLAUDE_OUT FAKE_CLAUDE_DELAY CLAUDE_SESSION_TITLE_HEADLESS CLAUDE_CODE_ENTRYPOINT CLAUDE_SESSION_TITLE_PLACEHOLDER_RE
   export CLAUDE_SESSION_TITLE_EVERY=8
 }
 user_rec()   { jq -nc --arg t "$1" '{type:"user",message:{role:"user",content:$t}}' >> "$TP"; }
@@ -308,6 +309,106 @@ new_session; aged_gen_lock 150
 T_TIMEOUT=200 hook prompt "a title is due"; sleep 1
 check "a job lock younger than timeout+60 s still counts as running" "$(fake_calls)" "0"
 rmdir "$STATE/$SID.gen" 2>/dev/null
+
+# ---- the title job starts after the state is saved and unlocked --------------
+# `prompt` used to start the detached `generate` inside the locked section,
+# before save_state. A fast job read the previous state, found no prompt and
+# quit with "empty seed" (PR #274). Timing alone does not reproduce it, so two
+# shims on PATH widen the window: a slow jq holds up the state write, and a
+# nohup shim records what the state and its lock looked like at the instant
+# the job was started (the job is a background child, so it runs at once).
+mkdir -p "$TMP/shim"
+REAL_NOHUP="$(command -v nohup)"; REAL_JQ="$(command -v jq)"
+cat > "$TMP/shim/jq" <<SHIM
+#!/bin/bash
+case " \$* " in *" lastPrompt "*) sleep 1.5 ;; esac   # only save_state passes --arg lastPrompt
+exec "$REAL_JQ" "\$@"
+SHIM
+cat > "$TMP/shim/nohup" <<SHIM
+#!/bin/bash
+case " \$* " in *" generate "*)
+  { printf 'count=%s lastPrompt=%s ' "\$("$REAL_JQ" -r '.count' "\$CLAUDE_SESSION_TITLE_STATE"/*.json 2>/dev/null)" "\$("$REAL_JQ" -r '.lastPrompt' "\$CLAUDE_SESSION_TITLE_STATE"/*.json 2>/dev/null)"
+    ls -d "\$CLAUDE_SESSION_TITLE_STATE"/*.lock >/dev/null 2>&1 && echo lock=held || echo lock=free; } >> "$TMP/spawn.log" ;;
+esac
+exec "$REAL_NOHUP" "\$@"
+SHIM
+chmod +x "$TMP/shim/jq" "$TMP/shim/nohup"
+new_session; : > "$TMP/spawn.log"
+EXTRA_PATH="$TMP/shim" hook prompt "wire up the exporter"; settle 1
+check "the job is started with the state already saved and unlocked" "$(cat "$TMP/spawn.log")" "count=1 lastPrompt=wire up the exporter lock=free"
+check "and it finds its seed: a title is pending" "$(sget .pending)" "Fake Canned Title"
+
+# ---- sessions that predate the hooks: the placeholder RE ----------------------
+# The launcher exports CLAUDE_SESSION_LAUNCH_NAME only when it assigns a name,
+# so a session launched before the hooks existed (or resumed without it) has a
+# repo@branch title that is on no applied list and used to be taken for the
+# owner's for good (PR #274). The RE under test is the one claude.nix deploys,
+# read from the module so the two cannot drift.
+FLEET_RE="$(sed -n 's/^ *CLAUDE_SESSION_TITLE_PLACEHOLDER_RE = "\(.*\)";$/\1/p' "$HERE/../../hosts/common/home/claude.nix")"
+[ -n "$FLEET_RE" ] && ok "claude.nix declares CLAUDE_SESSION_TITLE_PLACEHOLDER_RE" || bad "claude.nix declares no CLAUDE_SESSION_TITLE_PLACEHOLDER_RE"
+new_session; export CLAUDE_SESSION_TITLE_PLACEHOLDER_RE="$FLEET_RE"
+title_rec "system-config@main"
+hook prompt "tidy up the flake"; settle 1
+check "RE: a launcher-form title is automatic, a job starts" "$(fake_calls)" "1"
+check "RE: not recorded as the owner's" "$(sget .userNamed)" "false"
+for ph in "system-config@main-3" "repo@feat/a-branch" "repo@feat/x/y-12"; do
+  new_session; export CLAUDE_SESSION_TITLE_PLACEHOLDER_RE="$FLEET_RE"; title_rec "$ph"
+  hook prompt "tidy up the flake"; settle 1
+  check "RE: [$ph] is automatic" "$(fake_calls)/$(sget .userNamed)" "1/false"
+done
+for own in "My Release Notes" "fix-the-dock" "Github" "john@example.com is stuck"; do
+  new_session; export CLAUDE_SESSION_TITLE_PLACEHOLDER_RE="$FLEET_RE"; title_rec "$own"
+  hook prompt "tidy up the flake"
+  check "RE: [$own] is not matched, so it is the owner's" "$(fake_calls)/$(sget .userNamed)" "0/true"
+done
+new_session; title_rec "system-config@main"      # no RE set: the old behaviour
+hook prompt "tidy up the flake"
+check "no RE and no launch name: an unknown title is the owner's" "$(sget .userNamed)" "true"
+
+# userNamed is re-derived from the current title, not trusted from the state
+# file: a true written by an older build must not stick to an automatic title.
+new_session; export CLAUDE_SESSION_TITLE_PLACEHOLDER_RE="$FLEET_RE"; title_rec "system-config@main"
+echo '{"userNamed":true,"count":2,"lastTitledAt":-1}' > "$STATE/$SID.json"
+hook prompt "tidy up the flake"; settle 1
+check "a stored userNamed=true is cleared when the title is automatic by the RE" "$(sget .userNamed)/$(fake_calls)" "false/1"
+new_session; export CLAUDE_SESSION_LAUNCH_NAME="repo@main"; title_rec "repo@main"
+echo '{"userNamed":true,"count":2,"lastTitledAt":-1}' > "$STATE/$SID.json"
+hook prompt "tidy up the flake"; settle 1
+check "cleared when the title is the launch name" "$(sget .userNamed)" "false"
+new_session; title_rec "Applied Earlier"; printf 'Applied Earlier\n' > "$STATE/applied-titles.txt"
+echo '{"userNamed":true,"count":2,"lastTitledAt":-1}' > "$STATE/$SID.json"
+hook prompt "tidy up the flake"; settle 1
+check "cleared when the title is on the applied list" "$(sget .userNamed)" "false"
+new_session; export CLAUDE_SESSION_TITLE_PLACEHOLDER_RE="$FLEET_RE"; title_rec "My Own Name"
+echo '{"userNamed":true,"count":2,"lastTitledAt":-1}' > "$STATE/$SID.json"
+hook prompt "tidy up the flake"
+check "a stored true is kept while the title is still the owner's" "$(sget .userNamed)/$(fake_calls)" "true/0"
+title_rec "Another Owner Name"
+hook prompt "and again"
+check "a different owner title is still the owner's" "$(sget .userNamed)/$(fake_calls)" "true/0"
+unset CLAUDE_SESSION_TITLE_PLACEHOLDER_RE
+
+# ---- print mode is not a conversation ---------------------------------------
+# Measured 2026-11-16 on 2.1.325 (PR #274): hooks see CLAUDE_CODE_ENTRYPOINT=sdk-cli
+# in `claude -p` and cli in the interactive TUI; claude-rs sessions are sdk-ts.
+# Every `claude -p` the fleet's scripts run would otherwise cost a Haiku call
+# and put a title into a transcript nobody resumes.
+new_session; export CLAUDE_CODE_ENTRYPOINT=sdk-cli
+user_rec "do a thing"
+hook prompt "the archive titler's nested call"; hook start; hook end
+wait_for 20 all_idle
+check "sdk-cli: nothing printed" "$OUT" ""
+[ ! -e "$STATE/$SID.json" ] && ok "sdk-cli: no state written" || bad "sdk-cli wrote state"
+check "sdk-cli: no model call and no title" "$(fake_calls)/$(titles_in_tp)" "0/0"
+export CLAUDE_SESSION_TITLE_HEADLESS=1
+hook prompt "now with the opt-in"; settle 1
+check "sdk-cli with CLAUDE_SESSION_TITLE_HEADLESS=1 is titled" "$(sget .count)/$(fake_calls)" "1/1"
+for ep in cli sdk-ts ""; do
+  new_session; export CLAUDE_CODE_ENTRYPOINT="$ep"; [ -n "$ep" ] || unset CLAUDE_CODE_ENTRYPOINT
+  hook prompt "a real conversation"; settle 1
+  check "entrypoint [${ep:-unset}] is titled" "$(sget .count)/$(fake_calls)" "1/1"
+done
+unset CLAUDE_CODE_ENTRYPOINT CLAUDE_SESSION_TITLE_HEADLESS
 
 # ---- recursion guard and the off switch ------------------------------------
 new_session

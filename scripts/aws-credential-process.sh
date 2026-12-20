@@ -19,12 +19,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # When deployed via Home Manager, the symlink target's parent contains lib/.
 # When run from the repo, scripts/lib/ is alongside us. Try both.
+# Neither is a guess: the checkout is the environment's SC_SYSTEM_REPO, then
+# paths.env's (2026-12-13); with neither, the one line below.
+_sc_r="${SC_SYSTEM_REPO:-}"
+[ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
 for candidate in \
   "$SCRIPT_DIR/lib/secrets.sh" \
   "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/lib/secrets.sh" \
-  "$HOME/Github/system-config/scripts/lib/secrets.sh"
+  "${_sc_r:+$_sc_r/scripts/lib/secrets.sh}"
 do
-  if [ -f "$candidate" ]; then
+  if [ -n "$candidate" ] && [ -f "$candidate" ]; then
     # shellcheck disable=SC1090
     . "$candidate"
     break
@@ -32,14 +36,14 @@ do
 done
 
 if ! declare -F secrets_load >/dev/null 2>&1; then
-  echo "ERROR: aws-credential-process: cannot locate scripts/lib/secrets.sh" >&2
+  echo "ERROR: aws-credential-process: cannot locate scripts/lib/secrets.sh (set SC_SYSTEM_REPO or run it from the checkout)" >&2
   exit 1
 fi
 
 if ! secrets_load; then
   cat >&2 <<EOF
 ERROR: aws-credential-process: failed to load secrets from $SECRETS_ENC
-  Bootstrap with:  bash "$HOME/Github/system-config/scripts/secrets-init.sh"
+  Bootstrap with:  secrets-init
   Or edit directly: secrets-edit
 EOF
   exit 1

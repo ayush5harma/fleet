@@ -30,14 +30,22 @@
 #
 # WHAT IT DOES NOT COVER. The deny floor: deny rules are enforced in EVERY
 # mode, bypass included, and a denied call is refused outright rather than
-# turned into a dialog -- so the age key, ~/.netrc, the SSH keys, the AWS
-# credentials, force push, a hard reset, `gh repo delete` and the `rm -rf`
-# shapes added alongside this hook stay refused, and the hook never even sees
-# them (measured with the real binary: with a deny rule matching the command,
-# this hook's stdin log stayed EMPTY and the call was refused -- deny
-# short-circuits ahead of PermissionRequest). Nor the dialogs that are not
-# permission requests: an MCP server's own elicitation and AskUserQuestion
-# still stop the session.
+# turned into a dialog, and the hook never even sees it (measured with the
+# real binary: with a deny rule matching the command, this hook's stdin log
+# stayed EMPTY and the call was refused -- deny short-circuits ahead of
+# PermissionRequest). What the floor holds is narrower than a list of
+# credentials: its `Read(...)` rules bind the Read tool only (the age key,
+# ~/.netrc, ~/.ssh/id_*, ~/.aws/credentials, ~/.mcp-auth, the gh, codex, kube
+# and Claude credential files), NOT a Bash command that reads the same file
+# (`cat ~/.aws/credentials` is not a Read). For Bash it has patterns for the
+# age key, `.netrc`, `.mcp-auth`, the agy token and the keychain's
+# find-*-password calls, plus the force-push, hard-reset, `--no-verify`,
+# `gh repo delete` and `rm -rf` shapes, and nothing for the SSH keys, the AWS
+# credentials or the gh/kube/codex/Claude files. claude-guard, registered on the
+# Bash matcher, covers the plain and quote-split spellings of those: a string
+# match, not a sandbox (see its comment). Nor does this hook cover the dialogs
+# that are not permission requests: an MCP server's own elicitation and
+# AskUserQuestion still stop the session.
 #
 # THE OUTPUT SHAPE is `decision` as an OBJECT: {"behavior":"allow"}. Measured
 # against the binary on 2026-09-20, because the hooks REFERENCE page describes

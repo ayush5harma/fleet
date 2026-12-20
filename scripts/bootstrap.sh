@@ -9,10 +9,13 @@
 #      folder are in Documents/[90] System since the same day; `ic_pick` below
 #      still finds them at the iCloud root on a Mac whose iCloud has not taken
 #      a migrating switch yet.
-# Activation publishes a current copy of this file there on every switch,
-# because the GitHub repo is PRIVATE — a fresh machine cannot curl it, but
-# iCloud is signed in before anything else exists and already carries the age
-# key and SSH keys, so it is the trusted channel for the bootstrapper too.
+# Activation publishes a current copy of this file there on every switch
+# (sc.features.bootstrapCopy), for a configuration kept in a PRIVATE
+# repository: a fresh machine cannot curl it from there, but iCloud is signed
+# in before anything else exists and already carries the age key and SSH
+# keys, so it is the trusted channel for the bootstrapper too. A public
+# repository's copy can simply be downloaded (README, "A fresh Mac in one
+# command").
 #
 # ONE RUN (2026-09-13). The hand-over comes first: every GUI sign-in a switch
 # consumes is listed once and waited for -- the Apple Account with iCloud
@@ -132,8 +135,8 @@ REF="${BOOTSTRAP_REF:-}"
 #                        so the clone and SC_SYSTEM_REPO cannot name two places.
 # BEGIN host registry
 KNOWN_HOSTS="example"
-HOST_DRIVE_ACCOUNTS="example=you@example.com,work@example.com"
-DRIVE_WORK_ACCOUNT="work@example.com"
+HOST_DRIVE_ACCOUNTS="example=you@example.com"
+DRIVE_WORK_ACCOUNT=""
 HOST_EXTRA_STEPS=""
 EXPECTED_USER="you"
 REPO_DIR="Github/fleet"
@@ -254,10 +257,13 @@ drive_mounts_ok() {
   return 0
 }
 drive_ok()    {
-  if [ -r /etc/system-config/paths.env ]; then
-    # shellcheck disable=SC1091
-    . /etc/system-config/paths.env
-    [ -d "${SC_MY_DRIVE:-/nonexistent}" ] && [ -d "${SC_WORK_MY_DRIVE:-/nonexistent}" ]
+  if [ -r "$STATUS_PATHS_ENV" ]; then
+    # shellcheck disable=SC1090,SC1091
+    . "$STATUS_PATHS_ENV"
+    # The work drive only where the owner declared a work account
+    # (owner.nix's workAccount is optional since 2026-12-13).
+    [ -d "${SC_MY_DRIVE:-/nonexistent}" ] \
+      && { [ -z "${SC_WORK_ACCOUNT:-}" ] || [ -d "${SC_WORK_MY_DRIVE:-/nonexistent}" ]; }
   else
     drive_mounts_ok
   fi
@@ -267,6 +273,30 @@ claude_p_ok() { command -v jq >/dev/null 2>&1 && jq -e '.oauthAccount' "$HOME/.c
 claude_w_ok() { command -v jq >/dev/null 2>&1 && jq -e '.oauthAccount' "$HOME/.claude.json" >/dev/null 2>&1; }
 gcloud_ok()   { command -v gcloud >/dev/null 2>&1 && [ -n "$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null)" ]; }
 netbird_ok()  { command -v netbird >/dev/null 2>&1 && netbird status 2>/dev/null | grep -qi 'Management: Connected'; }
+# What this Mac's last switch declared, for --status: a line for a tool the Mac
+# never turned on is noise (a review of the public tree, 2026-12-12: gcloud,
+# two Claude logins, NetBird and an Xcode sign-in were listed on every Mac).
+# paths.env names the toggles that are off (SC_FEATURES_OFF) and the manifest
+# entries the Mac skips (SC_APPS_SKIP). Before a first switch there is no
+# file, nothing is known and everything is listed, as it always was. Read with
+# sed, never sourced here: each value is a list of names. BOOTSTRAP_PATHS_ENV
+# and BOOTSTRAP_NETBIRD_APP exist for test/bootstrap/status-gates.sh and
+# nothing sets them.
+STATUS_PATHS_ENV="${BOOTSTRAP_PATHS_ENV:-/etc/system-config/paths.env}"
+NETBIRD_APP="${BOOTSTRAP_NETBIRD_APP:-/Applications/NetBird.app}"
+declared()    { sed -n "s/^$1='\(.*\)'\$/\1/p" "$STATUS_PATHS_ENV" 2>/dev/null; }
+feat_off()    { case " $(declared SC_FEATURES_OFF) " in *" $1 "*) return 0 ;; esac; return 1; }
+# app_skipped <stem> <file>: sc.apps.skip takes a stem, a file or a full key.
+app_skipped() { case " $(declared SC_APPS_SKIP) " in *" $1 "*|*" $2 "*|*" common/$2 "*) return 0 ;; esac; return 1; }
+# The Drive mount is asked for only where something this Mac turned on writes
+# to it; the registry names an account on every Mac, so that alone says nothing.
+drive_wanted() {
+  [ -r "$STATUS_PATHS_ENV" ] || return 0
+  ! feat_off claudeHive || ! feat_off filing || ! feat_off downloadsSweep \
+    || [ "$(declared SC_MESSAGES_BACKUP)" = 1 ] || [ "$(declared SC_ICLOUD_MIRROR)" = 1 ] \
+    || [ "$(declared SC_RESILIENCE_DEST)" = drive ] \
+    || [ -n "$(declared SC_DOCUMENTS_TARGET)$(declared SC_DESKTOP_TARGET)" ]
+}
 # Agent screens: agent-screen gives each agent run a Safari window on a
 # virtual display of its own (the owner's agentic-screens, built into
 # /Applications/AgenticScreens.app by tools-update), and a fresh Mac has to
@@ -1677,6 +1707,22 @@ step_new_fda() {
     todo "not granted: the switch leaves the defaults macOS protects for later (pending lists them)"
     return 0
   fi
+  # On a person's own Mac this is asked, never assumed (a newcomer's review,
+  # 2026-12-12: the step could only be waited out or killed). Granting it
+  # makes macOS quit this terminal, and the switch runs without it, so "no"
+  # is a real answer. Return keeps what the step always did.
+  if [ -t 0 ]; then
+    say ""
+    say "  Full Disk Access lets the first switch write the settings macOS protects."
+    say "  Granting it makes macOS quit this terminal; run the same command again and"
+    say "  it resumes. Without it the switch still runs and leaves those settings for"
+    say "  later (pending lists them)."
+    if ! ask "  Grant it now?"; then
+      hdr "Full Disk Access for this terminal"
+      todo "not granted: the switch leaves the defaults macOS protects for later (pending lists them)"
+      return 0
+    fi
+  fi
   step_fda
 }
 # Installing Rosetta accepts Apple's licence on the person's behalf, so on
@@ -1755,12 +1801,26 @@ print_status() {
   [ -d "$REPO/.git" ] && ok "repo at $REPO"       || todo "repo clone"
   managed     && ok "a switch completed (activation stamp)" \
               || todo "first switch (no activation stamp for the current generation yet: bash $REPO/scripts/bootstrap.sh --switch)"
-  drive_ok    && ok "Google Drive mounted"        || todo "Google Drive sign-in"
+  # From here a line appears only for what this Mac's last switch declared
+  # (feat_off, app_skipped and drive_wanted above); before a first switch
+  # nothing is known and every line is printed.
+  if drive_wanted; then
+    drive_ok  && ok "Google Drive mounted"        || todo "Google Drive sign-in"
+  fi
   gh_ok       && ok "GitHub CLI auth"             || todo "gh auth login"
-  claude_p_ok && ok "Claude personal identity"    || todo "claude login (personal)"
-  claude_w_ok && ok "Claude work identity"        || todo "claude-extended login (work)"
-  gcloud_ok   && ok "gcloud account"              || todo "gcloud-setup"
-  netbird_ok  && ok "NetBird connected"           || todo "netbird up"
+  # Two Claude identities exist only where claude-launch fronts `claude`.
+  if ! feat_off claudeCode && ! feat_off claudeRouter; then
+    claude_p_ok && ok "Claude personal identity"  || todo "claude login (personal)"
+    claude_w_ok && ok "Claude work identity"      || todo "claude-extended login (work)"
+  fi
+  if ! feat_off cloudClis; then
+    gcloud_ok && ok "gcloud account"              || todo "gcloud-setup"
+  fi
+  # NetBird is a manifest entry, not a toggle: asked for where the app is, or
+  # where the Mac installs vendor apps and does not skip it.
+  if [ -d "$NETBIRD_APP" ] || { ! feat_off appInstallers && ! app_skipped NetBird NetBird.pkg; }; then
+    netbird_ok && ok "NetBird connected"          || todo "netbird up"
+  fi
   if [ -d "/Applications/Microsoft Word.app" ]; then
     office_ok && ok "Microsoft 365 activated"        || todo "open -a 'Microsoft Word' and sign in"
   fi
@@ -1774,8 +1834,12 @@ print_status() {
     elif [ -f "$(mdm_profile_path)" ]; then todo "MDM enrollment profile: open \"$(mdm_profile_path)\", then System Settings > General > Device Management"
     else todo "MDM enrollment profile not found beside bootstrap.sh in iCloud ($MDM_PROFILE_NAME)"; fi
   fi
-  xcodes_ok   && ok "xcodes Apple ID session"     || todo "xcode-signin"
-  appstore_ok && ok "App Store entries installed"  || todo "open -a 'App Store' and sign in (mas)"
+  if ! feat_off appInstallers; then
+    if ! app_skipped Xcode_27_beta Xcode_27_beta.xip; then
+      xcodes_ok && ok "xcodes Apple ID session"   || todo "xcode-signin"
+    fi
+    appstore_ok && ok "App Store entries installed" || todo "open -a 'App Store' and sign in (mas)"
+  fi
   if tailscale_host; then
     tailscale_ok && ok "Tailscale personal tailnet running" || todo "sudo tailscale up --accept-dns=false"
   fi

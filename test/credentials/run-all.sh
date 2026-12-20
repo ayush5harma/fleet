@@ -7,10 +7,15 @@
 # or written and no network is needed.
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
-rc=0
+# Exit 77 = the suite could not run here (a tool it needs is missing): shown as
+# SKIPPED, not a failure, and the runner then exits 77 unless something failed.
+rc=0 skipped=0
 for s in table.sh restore.sh pending.sh; do
   printf '=== %-12s ' "$s"
-  if out=$(bash "$s" 2>&1); then printf 'GREEN  (%s)\n' "$(printf '%s\n' "$out" | tail -1)"
+  out=$(bash "$s" 2>&1); st=$?
+  if [ "$st" -eq 0 ]; then printf 'GREEN  (%s)\n' "$(printf '%s\n' "$out" | tail -1)"
+  elif [ "$st" -eq 77 ]; then skipped=1; printf 'SKIPPED  (%s)\n' "$(printf '%s\n' "$out" | grep -m1 SKIP | sed 's/^[[:space:]]*//')"
   else rc=1; printf 'RED\n%s\n' "$out" | sed 's/^/    /'; fi
 done
+[ "$rc" -ne 0 ] || [ "$skipped" -eq 0 ] || rc=77
 exit "$rc"

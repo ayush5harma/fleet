@@ -38,7 +38,7 @@ bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 
 mkdir -p "$T/bin" "$T/cs" "$T/home" "$T/root/versions"
 export HOME="$T/home" CLAUDE_TCC_ROOT="$T/root" CLAUDE_TCC_DB="$T/no-tcc.db" CLAUDE_TCC_NO_OPEN=1
-skip() { echo "  SKIP  $1"; echo "0 passed, 0 failed (skipped)"; exit 0; }
+skip() { echo "  SKIP  $1"; echo "0 passed, 0 failed (skipped)"; exit 77; }
 FIXTURE=""
 IFS=: read -r -a _dirs <<<"$PATH"
 for d in "${_dirs[@]}"; do

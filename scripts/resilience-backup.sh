@@ -83,7 +83,10 @@ set -uo pipefail
 
 # Resolve scripts/lib/*.sh — same probe order as scripts/lib/secrets.sh.
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$_LIBDIR/paths.sh"
 # shellcheck disable=SC1091
@@ -112,7 +115,16 @@ case "${1:-}" in
   # scripts/messages-backup.sh gates itself on the declared host feature.
   --messages)
     _MB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/messages-backup.sh"
-    [ -f "$_MB" ] || _MB="$HOME/Github/system-config/scripts/messages-backup.sh"
+    if [ ! -f "$_MB" ]; then
+      # The checkout: the environment, then paths.env, which sc_load_paths has
+      # not read yet at this point (2026-12-13); the old probe built
+      # "/scripts/messages-backup.sh" when neither named one and exec'd that.
+      _sc_r="${SC_SYSTEM_REPO:-}"
+      [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+      [ -n "$_sc_r" ] || { echo "resilience-backup: cannot find messages-backup.sh (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
+      _MB="$_sc_r/scripts/messages-backup.sh"
+      [ -f "$_MB" ] || { echo "resilience-backup: cannot find messages-backup.sh at $_MB" >&2; exit 1; }
+    fi
     exec bash "$_MB" ;;
   -h|--help)   printf '%s\n' "$USAGE"; exit 0 ;;
   "")          ;;
@@ -127,6 +139,17 @@ sc_load_paths
 HOST="$(sc_host)"
 ICLOUD="$HOME/Library/Mobile Documents/com~apple~CloudDocs"
 KEEP="${RESILIENCE_KEEP:-8}"
+# An integer of at least 1, checked before the log is made or anything is
+# written (2026-12-13): 0 made the retention below delete every snapshot,
+# the one this run had just written included, and a word made `$((KEEP + 1))`
+# fail inside a subshell that hid it. 10# keeps a leading zero decimal ("08").
+case "$KEEP" in
+  ''|*[!0-9]*) echo "resilience-backup: RESILIENCE_KEEP must be an integer of at least 1 (got '$KEEP')" >&2; exit 2 ;;
+esac
+if [ "${#KEEP}" -gt 6 ] || [ "$((10#$KEEP))" -lt 1 ]; then
+  echo "resilience-backup: RESILIENCE_KEEP must be an integer of at least 1 (got '$KEEP')" >&2; exit 2
+fi
+KEEP="$((10#$KEEP))"
 LOG="$HOME/.cache/system-config/resilience-backup.log"
 log_init "$LOG"
 
@@ -231,7 +254,13 @@ HIVE="${SC_HIVE_DIR:-}"
 
 # The repo's working copy (canonical remote: private GitHub); the retired
 # cloud copies are no longer probed (2026-09-19).
-SYSTEM_REPO="${SC_SYSTEM_REPO:-$HOME/Github/system-config}"
+SYSTEM_REPO="${SC_SYSTEM_REPO:-}"
+if [ -z "$SYSTEM_REPO" ]; then
+  # Run from the checkout itself: its parent holds flake.nix.
+  _sr="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/.." 2>/dev/null && pwd)" || _sr=""
+  [ -f "$_sr/flake.nix" ] && SYSTEM_REPO="$_sr"
+  unset _sr
+fi
 
 # The historical Plans history remains LOCAL after Apple Notes became the
 # Master Plan on 2026-10-16. The bundle preserves that history off this Mac.
@@ -528,7 +557,8 @@ bundle_repo() {
   rm -f "$STAGE/$name.bundle"
 }
 if [ "$HIVE_ONLY" -eq 0 ]; then
-  bundle_repo system-config repo "$SYSTEM_REPO"
+  if [ -n "$SYSTEM_REPO" ]; then bundle_repo system-config repo "$SYSTEM_REPO"
+  else log "  skip system-config: no checkout declared (SC_SYSTEM_REPO is not set)"; fi
   bundle_repo plans bare "$PLANS_GIT_DIR"
 fi
 
@@ -1104,7 +1134,7 @@ tar_state claude-settings  "$HOME" .claude/settings.json .claude/skills
 # Not run under --hive-only: the switch calls messages-backup directly, and
 # running it twice per switch would be one wasted walk of the Attachments tree.
 _MB_SCRIPT="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/messages-backup.sh"
-[ -f "$_MB_SCRIPT" ] || _MB_SCRIPT="$HOME/Github/system-config/scripts/messages-backup.sh"
+[ -f "$_MB_SCRIPT" ] || [ -z "${SC_SYSTEM_REPO:-}" ] || _MB_SCRIPT="$SC_SYSTEM_REPO/scripts/messages-backup.sh"
 if [ -f "$_MB_SCRIPT" ]; then
   if bash "$_MB_SCRIPT" >/dev/null 2>&1; then
     log "  messages: see ~/.cache/system-config/messages-backup.log"

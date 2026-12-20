@@ -11,7 +11,7 @@
 set -u
 # shellcheck source=test/host-registry/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-command -v nix >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || { echo "SKIP nix and jq are needed"; echo "all passed"; exit 0; }
+command -v nix >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || { echo "SKIP nix and jq are needed"; echo "all passed"; exit 77; }
 
 LIB="$(nixpkgs_lib)" || exit 1
 BASE="$T/base.json"
@@ -349,6 +349,32 @@ else
   jq '.servers += [{"id":"schema-probe","kind":"nonsense","command":"c"}]' "$target" > "$T/probe.json" && cp "$T/probe.json" "$target"
   out=$(nix eval --raw "path:$S#checks.aarch64-darwin.mcp-registry.drvPath" 2>&1)
   expect "a layer's bad server fails checks.mcp-registry" "$out" 'schema-probe'
+fi
+
+echo "== sc.mcp.skip: a Mac declines a server, the shared file's included"
+# A layer only adds, so until 2026-12-12 the shipped servers could not be
+# turned down without a fork. Through the real flake, the option forced by
+# extendModules so no host file is edited.
+skipped() {
+  nix eval --json "$W#darwinConfigurations.\"$REG_ANY\"" --apply "
+    c: let m = (c.extendModules { modules = [ ({ lib, ... }: { sc.mcp.skip = lib.mkForce [ $1 ]; }) ]; }).config.sc.mcp; in {
+      ids = map (s: s.id) m.registry.servers;
+      file = map (s: s.id) (builtins.fromJSON (builtins.readFile m.registryFile)).servers;
+      policy = m.registry ? policy;
+    }" 2>"$T/skip.err" || grep -E '^[[:space:]]*error: ' "$T/skip.err" | tail -1
+}
+all=$(skipped '')
+first=$(jq -r '.ids[0]' <<<"$all" 2>/dev/null)
+if [ -z "$first" ] || [ "$first" = null ]; then
+  fail "could not evaluate the registry of a declared host: $(tail -1 <<<"$all")"
+else
+  got=$(skipped "\"$first\"")
+  is "the skipped server is gone from the value" "$(jq -r --arg f "$first" '.ids | index($f) | tostring' <<<"$got")" "null"
+  is "and from the file the scripts read"       "$(jq -r --arg f "$first" '.file | index($f) | tostring' <<<"$got")" "null"
+  is "every other server stays, in order"       "$(jq -c '.ids' <<<"$got")" "$(jq -c '.ids[1:]' <<<"$all")"
+  is "the rest of the registry stays"           "$(jq -r '.policy' <<<"$got")" "true"
+  out=$(skipped '"no-such-server"')
+  expect "an id that names no server fails the build, by name" "$out" 'sc.mcp.skip: no server with the id no-such-server'
 fi
 
 finish

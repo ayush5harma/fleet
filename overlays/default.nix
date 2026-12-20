@@ -190,8 +190,11 @@ final: prev: {
     # them again, so it tests the bytes that ship (review round 4, L2). A
     # failure fails the whole system build on the Mac that builds it, so that
     # Mac keeps the generation it has, which is the safe outcome; the way
-    # through is `sc.features.watchIdSudo = false` for that host
-    # (hosts/common/sudo.nix). A module that stops loading later (a macOS
+    # through is `sc.features.sudoTouchId = false` and
+    # `sc.features.watchIdSudo = false` for that host
+    # (hosts/common/sudo.nix; `watchIdSudo = false` alone keeps this module
+    # in the closure, because the activation guard's load check is built from
+    # it, 2026-12-20). A module that stops loading later (a macOS
     # update after the build) is the activation guard's to catch.
     doInstallCheck = true;
     installCheckPhase = ''

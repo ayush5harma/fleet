@@ -12,12 +12,19 @@
 #                        (home/fleet.nix), which `fleet` reads
 #
 # A layer is a file in the host's own or a private folder; this module never
-# names one. See ./mcp-registry-layers.nix for what a layer may say.
+# names one. See ./mcp-registry-layers.nix for what a layer may say. A layer
+# only adds; sc.mcp.skip is how a Mac declines a server, the shared file's
+# included (a newcomer's review, 2026-12-12: the shipped servers could not be
+# turned down without a fork).
 { lib, config, pkgs, ... }:
 let
   shared = ../../mcp-registry.json;
   cfg = config.sc.mcp;
   merge = import ./mcp-registry-layers.nix { inherit lib; };
+  folded = merge (builtins.fromJSON (builtins.readFile shared)) cfg.registryLayers;
+  # A skipped id that names no server is a typo, and a typo here would leave
+  # a server the owner meant to drop attached to every agent: refuse it.
+  unknown = lib.filter (id: !(lib.any (s: s.id == id) folded.servers)) cfg.skip;
 in {
   options.sc.mcp = {
     registryLayers = lib.mkOption {
@@ -32,6 +39,17 @@ in {
         `"signals": { "<id>": { "patterns": [ ... ] } }` (keywords, patterns,
         repos), appended behind the server's own. A file that cannot be read
         as a layer fails the build.
+      '';
+    };
+    skip = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "apple" "atlassian" ];
+      description = ''
+        Servers of the registry this Mac does not take, by id: the shared
+        mcp-registry.json's or a layer's. A skipped server is left out of
+        every agent's MCP configuration at the next switch, as if it had
+        never been listed. An id that names no server fails the build.
       '';
     };
     registry = lib.mkOption {
@@ -49,9 +67,11 @@ in {
   };
 
   config.sc.mcp = {
-    registry = merge (builtins.fromJSON (builtins.readFile shared)) cfg.registryLayers;
-    # With no layer the scripts read the committed file itself, key order
-    # and all. With one, the file is the fold's result as Nix writes JSON:
+    registry =
+      if unknown != [ ] then throw "sc.mcp.skip: no server with the id ${lib.concatStringsSep ", " unknown} (the registry has: ${lib.concatMapStringsSep ", " (s: s.id) folded.servers})"
+      else folded // { servers = lib.filter (s: !(lib.elem s.id cfg.skip)) folded.servers; };
+    # With no layer and nothing skipped the scripts read the committed file
+    # itself, key order and all. Otherwise the file is the fold's result as Nix writes JSON:
     # keys sorted at every depth. The generator copies a server's `env`
     # block into each client's entry as it finds it, so on a host with a
     # layer a multi-key `env` is emitted in sorted order whatever order its
@@ -59,7 +79,7 @@ in {
     # multi-key `env` is already sorted, which is why every generated file
     # was identical for both Macs when this was measured (2026-12-03).
     registryFile =
-      if cfg.registryLayers == [ ] then shared
+      if cfg.registryLayers == [ ] && cfg.skip == [ ] then shared
       else pkgs.writeText "mcp-registry.json" (builtins.toJSON cfg.registry + "\n");
   };
 }

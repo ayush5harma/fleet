@@ -44,7 +44,11 @@ declared_env "$W" "$T/paths-w.env"
 # The real checkout is the repo under test for the dry-run half: --dry-run
 # stops before `nix flake update`, the build, the root block, tools-update and
 # the lock commit, so running it against this worktree changes nothing.
-plan() { (cd "$W" && HOME="$T/home" SC_PATHS_ENV="$T/paths-w.env" bash "$NS" --dry-run "$@" 2>&1); }
+# SC_CACHE_PUSH_ENV names a file that does not exist: the cache push is a step
+# only on a Mac that turned it on, and read from the Mac's own /etc this suite
+# counted ten steps there and nine everywhere else (red on the personal Mac,
+# 2026-12-20). test/cache holds the step's own cases.
+plan() { (cd "$W" && HOME="$T/home" SC_PATHS_ENV="$T/paths-w.env" SC_CACHE_PUSH_ENV="$T/no-cache-push.env" bash "$NS" --dry-run "$@" 2>&1); }
 
 echo "================ 1. the plain switch runs the tools step ================="
 out="$(plan)"

@@ -24,6 +24,16 @@
 # Idempotent: a file is copied only when absent or different, so a settled
 # machine prints nothing.
 #
+# WHAT THE CLOUD FOLDER IS TRUSTED FOR, said plainly (audit finding 9): whoever
+# can write that folder can log in to this Mac over SSH wherever Remote Login is
+# on (every key it holds in a *.pub is authorised, see compose_authorized_keys),
+# can plant a private key or a `known_hosts` here, and can REPLACE this Mac's
+# `known_hosts` (restored as is, by design: it is how a fresh Mac knows its
+# hosts). Only the key itself is taken from an authorised line -- `<type>
+# <base64> [comment]`; a line with options, cert-authority, a marker or a
+# certificate type is refused and never installed -- so the folder can add a
+# login, but not a forced command, a CA or a restriction-free option.
+#
 # iCloud can hand back an EVICTED file (dataless stub, zero local bytes), and
 # reading one blocks with no timeout -- on a fresh Mac that is the normal
 # state of a folder nobody has opened yet. Bytes are tested by metadata only
@@ -46,7 +56,10 @@ export PATH="/usr/bin:/bin:/usr/sbin:$PATH"
 
 # Resolve scripts/lib/*.sh — same probe order as scripts/lib/secrets.sh.
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
-[ -d "$_LIBDIR" ] || _LIBDIR="$HOME/Github/system-config/scripts/lib"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+  [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+  _LIBDIR="$_sc_r/scripts/lib"; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$_LIBDIR/fs.sh"
 # shellcheck disable=SC1091
@@ -96,8 +109,11 @@ wanted() {   # wanted <path>: a regular file we restore
   [ -f "$1" ] || return 1
   # `authorized_keys` is COMPOSED below, not copied: this script now owns that
   # file, and a hand-made copy in iCloud would fight the composition on every
-  # switch (whichever ran last would win, silently).
-  case "$n" in .*|config|authorized_keys) return 1 ;; esac
+  # switch (whichever ran last would win, silently). `authorized_keys2` is the
+  # legacy second file sshd may still read, and a copy of it would be an
+  # unvetted route round the line check in compose_authorized_keys (audit
+  # finding 9): never restored either.
+  case "$n" in .*|config|authorized_keys|authorized_keys2) return 1 ;; esac
   # sshd RUNS ~/.ssh/rc at every login and reads ~/.ssh/environment: neither
   # is key material, and a copy from a synced folder would be code on every
   # Mac it reaches (security review r3, M6).
@@ -183,15 +199,42 @@ compose_authorized_keys() {
       warned=1
       continue
     fi
-    # A file in this folder that is not a public key would otherwise become a
-    # line sshd ignores at best and refuses to parse at worst.
-    if ! /usr/bin/ssh-keygen -l -f "$f" >/dev/null 2>&1; then
-      echo "  WARNING: $(basename "$f") is not a valid public key — skipped"
-      warned=1
-      continue
-    fi
-    grep -v '^[[:space:]]*$' "$f" >> "$tmp"
-    n=$((n + 1))
+    # ONLY THE KEY is taken from a line (security audit finding 9). The folder is
+    # writable by anything that syncs into it, and a line copied whole carries
+    # its options with it: command="...", from=, permitopen=, environment=,
+    # cert-authority, a @marker. ssh-keygen -l accepts those, so it cannot be
+    # the gate. A line is installed only when its FIRST field is a plain key type
+    # (not a certificate) and its second is base64, and what is written is
+    # `<type> <base64> [comment]` rebuilt from those fields; anything else is
+    # refused with the file's name (never the line's content) and not installed.
+    keys_in_file=0
+    while IFS= read -r line || [ -n "$line" ]; do
+      line="${line%$'\r'}"
+      # read splits on whitespace without globbing, so a comment word like `*`
+      # cannot expand into file names.
+      read -r ktype kb64 krest <<<"$line"
+      [ -n "$ktype" ] || continue
+      case "$ktype" in '#'*) continue ;; esac
+      case "$ktype" in
+        ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|sk-ssh-ed25519@openssh.com|sk-ecdsa-sha2-nistp256@openssh.com) ;;
+        *) echo "  WARNING: $(basename "$f") is not a valid public key on one line (only the plain '<type> <base64> [comment]' form is installed; options, cert-authority, markers and certificates are refused) — that line not installed"
+           warned=1; continue ;;
+      esac
+      case "$kb64" in
+        ''|*[!A-Za-z0-9+/=]*)
+          echo "  WARNING: $(basename "$f") is not a valid public key on one line (the key is not base64) — that line not installed"
+          warned=1; continue ;;
+      esac
+      kline="$ktype $kb64${krest:+ $krest}"
+      if ! printf '%s\n' "$kline" > "$tmp.chk" || ! /usr/bin/ssh-keygen -l -f "$tmp.chk" >/dev/null 2>&1; then
+        echo "  WARNING: $(basename "$f") is not a valid public key on one line — that line not installed"
+        warned=1; continue
+      fi
+      printf '%s\n' "$kline" >> "$tmp"
+      keys_in_file=$((keys_in_file + 1))
+    done < "$f"
+    rm -f "$tmp.chk"
+    n=$((n + keys_in_file))
   done
 
   if [ "$n" -eq 0 ]; then
@@ -330,7 +373,9 @@ for f in "$SRC"/*; do
       echo "  WARNING: could not back up $n before replacing it — left as it is"
       warned=1; continue
     fi
-    if cp "$f" "$target"; then
+    # Created under umask 077: a private key copied first and narrowed after
+    # was readable by the umask's mode in between (2026-12-20).
+    if ( umask 077; cp "$f" "$target" ); then
       chmod "$(mode_for "$n")" "$target"
       echo "  Restored $n from iCloud"; restored=$((restored + 1))
     else

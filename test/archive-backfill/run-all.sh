@@ -63,14 +63,19 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 LOGDIR="$(mktemp -d)"
-rc=0
+# Exit 77 = the suite could not run here (a tool it needs is missing): shown as
+# SKIPPED, not a failure, and the runner then exits 77 unless something failed.
+rc=0 skipped=0
 
 # run_suite <suite> <label> [AB_BASH]: one suite, its verdict on one line.
 run_suite() {
   printf '=== %-20s %-10s ' "$1" "$2"
-  if AB_BASH="${3:-}" bash "$1" > "$LOGDIR/$1.$2.out" 2>&1; then
+  AB_BASH="${3:-}" bash "$1" > "$LOGDIR/$1.$2.out" 2>&1; st=$?
+  if [ "$st" -eq 0 ]; then
     printf 'GREEN  (%s)\n' "$(tail -1 "$LOGDIR/$1.$2.out")"
     grep '^  TIME' "$LOGDIR/$1.$2.out" | sed 's/^  /    /'
+  elif [ "$st" -eq 77 ]; then
+    skipped=1; printf 'SKIPPED  (%s)\n' "$(grep -m1 SKIP "$LOGDIR/$1.$2.out" | sed 's/^[[:space:]]*//')"
   else
     rc=1; printf 'RED\n'; sed 's/^/    /' "$LOGDIR/$1.$2.out"
   fi
@@ -87,4 +92,5 @@ done
 run_suite activation-gate.sh nix
 
 rm -rf "$LOGDIR"
+[ "$rc" -ne 0 ] || [ "$skipped" -eq 0 ] || rc=77
 exit "$rc"

@@ -32,9 +32,9 @@
 #    role: "pkg_team_id" (an embedded pkg), "run_team_id" (a vendor installer
 #    app that is RUN), "install_team_id" (the Parallels product app). A "run"
 #    entry needs a team: a sha256 alone does not authenticate an app that was
-#    extracted where the user can touch it. .xip (Xcode; xip verifies Apple's
-#    signature itself), .mas (the App Store) and .ipa (installed AS THE USER)
-#    are outside this rule.
+#    extracted where the user can touch it. .xip (Xcode; the expanded bundle
+#    is checked against Apple's own requirement by install_xip), .mas (the
+#    App Store) and .ipa (installed AS THE USER) are outside this rule.
 #
 # 2. ROOT ACTS ONLY ON ROOT-OWNED BYTES (H1). The installer cache
 #    (~/.cache/system-config/installers) is the user's. Before root reads an
@@ -45,7 +45,11 @@
 #    (activation) stages every kind above; a user-shell run stages what it
 #    hands to sudo (a pkg, and a pinned-only image whose embedded pkg would be
 #    trusted by its hash alone); an embedded pkg on an image the user mounted
-#    is staged on its own before it is verified.
+#    is staged on its own before it is verified. The .xip is not staged here
+#    but by install_xip itself (xip_stage, since 2026-12-13): its four-byte
+#    look and its expander run on a root-owned copy only, made by a
+#    copy-on-write clone where the volume allows it, which trust_copy_in
+#    below deliberately never is.
 #
 # The tools are parameters with production defaults so the suites can stub
 # them (test/installer-trust); nothing sets them in production, and swapping

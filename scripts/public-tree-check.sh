@@ -51,6 +51,7 @@
 # (review of PR #303). A file with a NUL in its first 8,000 bytes is binary
 # and only its path is read; a symlink is read as the text of its target
 # path, never as the file it points at.
+# A word cut by a line continuation (a backslash and a line end) is found whole.
 #
 # --tree DIR scans DIR instead of this checkout, with this checkout's
 # manifest and registry: it is how scripts/public-export.sh proves the tree
@@ -87,7 +88,7 @@ while [ $# -gt 0 ]; do
     # `shift 2` with one argument left shifts nothing, and the loop then never
     # ends: a value is checked for before it is taken.
     --root|--words|--accept|--tree)
-      [ $# -ge 2 ] || { echo "public-tree-check: $1 needs a value" >&2; usage >&2; exit 3; }
+      [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || { echo "public-tree-check: $1 needs a value" >&2; usage >&2; exit 3; }
       case "$1" in
         --root)   ROOT="$2" ;;
         --words)  WORDS_FILE="$2" ;;
@@ -332,6 +333,12 @@ while (my $p = <$l>) {
     local $/; $text = <$fh>; close $fh; $text = '' unless defined $text;
     $text = '' if index(substr($text, 0, 8000), "\0") >= 0;
   }
+  # A word split by a line continuation (a backslash at the end of a line, as
+  # in shell, Python and Nix strings) is the word: the backslash and the line
+  # end are taken out before matching, so "Wy\<newline>vern" is found
+  # (2026-12-13). A word that stood whole on a line is still there afterwards,
+  # so nothing that matched before stops matching.
+  $text =~ s/\\\r?\n//g;
   my $hay = lc($text) . "\n" . lc($p);
   # Where an allowed name stands, every occurrence of it, overlapping ones too.
   my @spans;
