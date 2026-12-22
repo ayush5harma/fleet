@@ -62,12 +62,11 @@ set -euo pipefail
 
 repo="$PWD"; name=""; model="opus"; effort=""; mode="auto"
 model_given=0; effort_given=0; when_spare=0; over=0
-# `-l` lists the fleet, and it is a process this fleet starts: it goes through
-# Anthropic's ClaudeCode.app like every other one, so no version-named path is
-# ever what TCC records (2026-09-20, PR #64 review). The dispatch itself does
-# NOT need this -- `claude --bg` re-execs itself through the bundle, which is
-# the comment further down -- and `sc_claude_bin` answers a bare `claude` on
-# any failure, so `-l` can never stop working because of it.
+# `-l` lists the fleet, and it is a process this fleet starts: it runs out of
+# the bundle like every other one, so no version-named path is ever what TCC
+# records (2026-09-20, PR #64 review). So does the dispatch, further down.
+# `sc_claude_bin` answers a bare `claude` on any failure, so neither can stop
+# working because of it.
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
 [ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
   [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
@@ -83,9 +82,6 @@ sc_claude_bin() { printf 'claude\n'; }   # replaced by the library below
 [ -r "$_LIBDIR/claude-mcp-off.sh" ] && . "$_LIBDIR/claude-mcp-off.sh"
 # shellcheck source=lib/fleet-ask.sh
 [ -r "$_LIBDIR/fleet-ask.sh" ] && . "$_LIBDIR/fleet-ask.sh"
-# run_bounded: the wall-clock bound for the best-effort bundle refresh below.
-# shellcheck source=lib/proc.sh
-[ -r "$_LIBDIR/proc.sh" ] && . "$_LIBDIR/proc.sh"
 unset _LIBDIR
 
 # --when-spare and --over are long options, which getopts does not read: take
@@ -228,37 +224,14 @@ if [ "$mode" = "auto" ] && [ "$model" = "haiku" ]; then
   echo "note: auto mode is unavailable on haiku (measured); the session will fall back to manual mode and wait on prompts in \`claude agents\`" >&2
 fi
 cd "$repo"
-# `claude --bg` re-execs itself through ~/.local/share/claude/ClaudeCode.app and
-# disclaims TCC responsibility, so a background session is identified by bundle
-# id (com.anthropic.claude-code) rather than by its versioned path -- which is
-# what makes its privacy grants outlive updates. That relink only happens if the
-# bundle can be materialised, so refresh it first: belt and braces for the case
-# where Claude Code auto-updated since the last switch.
-#
-# BEST EFFORT AND BOUNDED (2026-12-13, review). Under `set -e` a failing refresh
-# (the hardlink fails, or the bundle's requirement does not name the team: both
-# return 1) used to end this script with no message after routing and before
-# anything started, and `fleet spare run` then marked the item failed for good.
-# The codesign call under it has hung before, so it is bounded too
-# (SC_CLAUDE_TASK_TCC_TIMEOUT seconds, default 10). A failure is one warning
-# line; the dispatch goes on, as `claude --bg` re-execs through the bundle
-# whatever state the link is in.
-_tcc=()
-if declare -F _sc_claude_tcc_cmd >/dev/null 2>&1 && _sc_claude_tcc_cmd 2>/dev/null; then
-  _tcc=("${_SC_TCC_CMD[@]}")
-elif command -v claude-tcc >/dev/null 2>&1; then
-  _tcc=(claude-tcc)
-fi
-if [ "${#_tcc[@]}" -gt 0 ]; then
-  _trc=0
-  if declare -F run_bounded >/dev/null 2>&1; then
-    run_bounded "${SC_CLAUDE_TASK_TCC_TIMEOUT:-10}" "${_tcc[@]}" refresh || _trc=$?
-  else
-    "${_tcc[@]}" refresh >/dev/null 2>&1 || _trc=$?
-  fi
-  [ "$_trc" -eq 0 ] || echo "claude-task: claude-tcc refresh failed (status $_trc); dispatching anyway" >&2
-fi
-unset _tcc _trc
+# THE DISPATCH RUNS WHAT EVERY OTHER LAUNCH RUNS (2026-12-22). `claude --bg`
+# started by its bare name runs from versions/<x.y.z> and re-execs through
+# Anthropic's ClaudeCode.app, moving that bundle's hardlink on the way, which
+# takes the privacy grants from sessions already running out of it
+# (claude-tcc's header). `sc_claude_bin` is bounded and answers `claude` on any
+# failure. NOT MEASURED on a real Mac: a background session whose executable
+# is neither under versions/ nor in Anthropic's bundle.
+claude_bin="$(sc_claude_bin)"
 # missing-only: create the project entry with the off servers disabled if
 # Claude has none for this repo yet, and never undo a choice made in /mcp.
 { command -v sc_claude_mcp_off_reset >/dev/null 2>&1 && sc_claude_mcp_off_reset "$repo" missing-only; } || true
@@ -280,7 +253,7 @@ $task"
 # the work half done and nobody there to restart it. A spend limit or used-up
 # credits still end it. Read from the reference for 2.1.353 (it needs 2.1.186);
 # NOT observed: no capacity error was provoked to watch it.
-out="$(CLAUDE_SESSION_MODEL="$model" CLAUDE_CODE_RETRY_WATCHDOG=1 claude "${args[@]}" "$prompt" 2>&1)" || { printf '%s\n' "$out" >&2; exit 1; }
+out="$(CLAUDE_SESSION_MODEL="$model" CLAUDE_CODE_RETRY_WATCHDOG=1 "$claude_bin" "${args[@]}" "$prompt" 2>&1)" || { printf '%s\n' "$out" >&2; exit 1; }
 printf '%s\n' "$out"
 # The session id, from the line that carries it (2026-12-13, review). Taking the
 # last 6+ character token of the whole output matched any word ("background",
