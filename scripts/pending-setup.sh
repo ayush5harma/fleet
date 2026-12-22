@@ -1614,7 +1614,7 @@ fi
 # and nothing sets them.
 as_app="${PENDING_AGENTIC_SCREENS_APP:-/Applications/AgenticScreens.app}"
 as_result="${PENDING_AGENTIC_SCREENS_RESULT:-$HOME/.local/state/system-config/agentic-screens/last-result}"
-as_tcc="${PENDING_TCC_DB:-/Library/Application Support/com.apple.TCC/TCC.db}"
+as_tcc="${PENDING_TCC_DB:-$DA_TCC_DB}"
 as_grants_missing=0
 # agent-screen, and the app behind it, belong to sc.features.safariBridge.
 if ! feat_on safariBridge; then
@@ -1629,7 +1629,9 @@ elif [ ! -d "$as_app" ]; then
       item "Agent screens (AgenticScreens.app) have not been built on this Mac yet" \
            "tools-update    # builds it from the newest commit; needs Xcode (Swift 6) and git" ;;
   esac
-elif [ -r "$as_tcc" ]; then
+# A database that does not answer is a grant nobody can read, not a missing
+# one: `test -r` asks the file mode, which macOS's privacy refusal is not in.
+elif /usr/bin/sqlite3 -readonly "$as_tcc" "SELECT 1 FROM access LIMIT 1;" >/dev/null 2>&1; then
   as_id="$(/usr/bin/defaults read "$as_app/Contents/Info" CFBundleIdentifier 2>/dev/null)"
   as_missing=""
   if [ -n "$as_id" ]; then
