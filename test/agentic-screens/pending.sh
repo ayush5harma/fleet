@@ -70,6 +70,11 @@ check "never asked (no rows): the item names both" 'grep -q "no Screen Recording
 check "the item says macOS never asks" 'grep -q "macOS never asks" <<<"$out"'
 out=$(pend "$APP" "$T/absent/TCC.db")
 check "database unreadable: no item (unknown is not a step)" '! grants_item "$out"'
+# A terminal allowed only some folders: the file is there and its mode says
+# readable, and the read itself fails. A file that is not a database stands in.
+printf 'refused\n' > "$T/refused.db"
+out=$(pend "$APP" "$T/refused.db")
+check "database there but not answering: no item either" '! grants_item "$out"'
 
 echo "2. the app is not installed"
 db

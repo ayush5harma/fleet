@@ -58,6 +58,10 @@ _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BAS
 # claude-launch.
 # shellcheck disable=SC1091
 . "$_LIBDIR/claude-auth.sh"
+# da_report: the protected folders the enabled features need and what macOS
+# answers for them, from the same table the switch and grant-fda read.
+# shellcheck disable=SC1091
+. "$_LIBDIR/disk-access.sh"
 unset _LIBDIR
 
 sc_seed_path
@@ -103,30 +107,26 @@ feat_on() {
   item "This is the '$(id -un)' account, but the flake declares '$SC_USERNAME' — every path it computes is built from that name" \
        "run as $SC_USERNAME (or change 'username' in flake.nix and switch)"
 
-# ── Full Disk Access ─────────────────────────────────────────────────────────
-# Several later steps misbehave quietly without it, so it goes first. A live
-# probe (read one byte of a file TCC gates), not the `fda-prompted` stamp,
-# which only records that the pane was popped once. macOS 27 moved the USER
-# TCC database into a SIP-protected container, so a database read is always
-# false there (measured 2026-09-07 on the personal Mac: this fired from a session that
-# could read ~/Library/Mail) -- probe real gated content instead, files
-# before directories (a read is stronger than a listing), and treat "no probe
-# path on this Mac" as UNKNOWN, never a false accusation.
-fda_state() {
-  local p
-  for p in "$HOME/Library/Safari/Bookmarks.plist" "$HOME/Library/Messages/chat.db"; do
-    [ -f "$p" ] || continue
-    head -c 1 "$p" >/dev/null 2>&1 && { echo granted; return; }
-    echo denied; return
-  done
-  if [ -d "$HOME/Library/Mail" ]; then
-    ls "$HOME/Library/Mail" >/dev/null 2>&1 && { echo granted; return; }
-    echo denied; return
-  fi
-  echo unknown
-}
-[ "$(fda_state)" = "denied" ] && \
-  item "Full Disk Access not granted to this terminal (macOS cannot grant it headlessly)" "grant-fda"
+# ── Protected folders ────────────────────────────────────────────────────────
+# Several later steps misbehave quietly when macOS refuses them a folder, so
+# it goes first. Each needed folder is asked (lib/disk-access.sh), not "is
+# Full Disk Access on": since macOS 27.3 a grant can be limited to chosen
+# folders (reported), and nothing is said when everything needed is readable.
+# Where nobody can answer a prompt (a hook, or the run at the end of a switch,
+# which sets DA_ATTENDED=0) the folders macOS may ask about are not opened and
+# are listed as that. A folder is named by its label: these lines are logged,
+# and a cloud folder's path holds the account's address.
+_da="$(da_report)"
+_da_held=""
+while IFS="$(printf '\t')" read -r state label skipped _; do
+  case "$state" in
+    refused) item "macOS refuses this terminal $label -- skipped: $skipped" "grant-fda" ;;
+    unanswered) item "macOS did not answer for $label (a privacy prompt may be waiting); the folders after it were not asked about" "grant-fda --check" ;;
+    unchecked) _da_held="${_da_held:+$_da_held, }$label" ;;
+  esac
+done <<< "$_da"
+[ -z "$_da_held" ] || item "Protected folders not checked from here: $_da_held" "grant-fda --check    # in a terminal"
+unset _da _da_held state label skipped
 
 # ── Claude Code itself ───────────────────────────────────────────────────────
 # sc.features.claudeCode sets Claude Code up (settings, hooks, the launcher);
@@ -154,8 +154,10 @@ fi
 # ── Claude Code's privacy grants ─────────────────────────────────────────────
 # `claude-tcc` keeps launches on Anthropic's
 # signed bundle identity so a grant covers every later version, and what remains
-# is the one click per service SIP will never let a script do. Reads the SYSTEM
-# database (-rw-r--r-- root:wheel), so this costs no FDA of its own.
+# is the one click per service SIP will never let a script do. Read from the
+# SYSTEM database, which macOS refuses to a terminal without the whole of Full
+# Disk Access whatever its mode says (measured 2026-09-12, scripts/lib/
+# disk-access.sh): claude-tcc then reports no grants, and nothing is listed.
 # ONE LINE PER KIND (2026-09-07: was a line per grant plus a line per stale
 # row, six of ten items on a healthy Mac). Grants macOS 27 cannot read back
 # are not listed: a step nobody can verify is not a step.
@@ -1623,7 +1625,7 @@ fi
 # and nothing sets them.
 as_app="${PENDING_AGENTIC_SCREENS_APP:-/Applications/AgenticScreens.app}"
 as_result="${PENDING_AGENTIC_SCREENS_RESULT:-$HOME/.local/state/system-config/agentic-screens/last-result}"
-as_tcc="${PENDING_TCC_DB:-/Library/Application Support/com.apple.TCC/TCC.db}"
+as_tcc="${PENDING_TCC_DB:-$DA_TCC_DB}"
 as_grants_missing=0
 # agent-screen, and the app behind it, belong to sc.features.safariBridge.
 if ! feat_on safariBridge; then
@@ -1638,7 +1640,9 @@ elif [ ! -d "$as_app" ]; then
       item "Agent screens (AgenticScreens.app) have not been built on this Mac yet" \
            "tools-update    # builds it from the newest commit; needs Xcode (Swift 6) and git" ;;
   esac
-elif [ -r "$as_tcc" ]; then
+# A database that does not answer is a grant nobody can read, not a missing
+# one: `test -r` asks the file mode, which macOS's privacy refusal is not in.
+elif /usr/bin/sqlite3 -readonly "$as_tcc" "SELECT 1 FROM access LIMIT 1;" >/dev/null 2>&1; then
   as_id="$(/usr/bin/defaults read "$as_app/Contents/Info" CFBundleIdentifier 2>/dev/null)"
   as_missing=""
   if [ -n "$as_id" ]; then

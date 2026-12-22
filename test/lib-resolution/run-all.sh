@@ -62,7 +62,7 @@ claude-safari-ios-export.sh:_SCRIPTDIR claude-sudo-session.sh claude-task.sh
 claude-team.sh clone-repos.sh codex-session.sh downloads-to-drive.sh drive-offload.sh
 drive-viewer-deploy.sh drive-viewer-keys.sh erase-readiness.sh fetch-installers.sh
 filing-sweep.sh filing-system.sh fleet-session-end.sh:_libdir fm-task.sh
-fresh-mac-vm.sh generate-mcp-config.sh git-wip-backup.sh google-photos-mcp-install.sh
+fresh-mac-vm.sh generate-mcp-config.sh git-wip-backup.sh google-photos-mcp-install.sh grant-fda.sh
 html-sidecars.sh icloud-drive-mirror.sh install-apps.sh mail-quick-actions.sh mcp-auth-warm.sh
 messages-backup.sh model-brain.sh pending-setup.sh relock-commit.sh resilience-backup.sh
 secrets-doctor.sh secrets-edit.sh secrets-init.sh selective-vpn.sh self-sync.sh

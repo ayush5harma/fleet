@@ -220,22 +220,14 @@ in {
     ${actRun "nix-daemon-kickstart"} act_nixconf_kickstart
 
 
-    # ── Full Disk Access ──────────────────────────────────────────────────────
-    # FDA is a per-app TCC grant (Terminal / iTerm / IDE) several steps
-    # below need, and macOS does NOT allow granting it programmatically (the
-    # toggle is deliberate manual consent) — so detect it, pop the pane once on
-    # the first miss in the user's GUI session, point at `grant-fda`, stay
-    # non-interactive. The probe reads a TCC-GATED FILE, never the user's TCC
-    # database, which macOS 27 moved out of ~/Library/Application Support/
-    # com.apple.TCC into a SIP-protected container: the old
-    # `head -c 1 "$tcc_db"` test is false on EVERY macOS 27 Mac and warned on
-    # every single switch, including where the terminal demonstrably had FDA
-    # (measured 2026-09-07 on the personal Mac, which could read ~/Library/Mail while
-    # being told it could not). Files before directories, a read being
-    # the stronger test than a listing; three states, not two: granted / denied /
-    # UNKNOWN, and unknown (no probe path exists) must take NEITHER branch.
-    # The probe, the three states and the once-only stamp are act_fda_check in
-    # lib/activation-root.sh.
+    # ── Protected folders ─────────────────────────────────────────────────────
+    # Several steps below read or write places macOS protects per app (Terminal
+    # / iTerm / IDE), and no grant can be given programmatically. So ask about
+    # the ones the enabled features need that macOS refuses without a dialog,
+    # say which are refused and what that costs, open the pane once, and stay
+    # non-interactive; the ones it may ask about are counted, not opened. The
+    # table and the probes are scripts/lib/disk-access.sh; the once-only stamp
+    # is act_fda_check in lib/activation-root.sh.
     ${actRun "fda-check"} act_fda_check
 
     # ── Publish the fresh-Mac bootstrapper to iCloud ──────────────────────────
@@ -385,7 +377,9 @@ in {
       . ${scriptsDir}/lib/activation-root.sh
       act_root_env ${rootEnv}
       act_publish_root
-      ${actRun "pending-report"} sudo -H -u ${user} bash ${scriptsDir}/pending-setup.sh
+      # DA_ATTENDED=0: `sudo` leaves the terminal on stdin, and a switch must not
+      # raise a macOS prompt (scripts/lib/disk-access.sh).
+      ${actRun "pending-report"} sudo -H -u ${user} env DA_ATTENDED=0 bash ${scriptsDir}/pending-setup.sh
       act_publish_root
 
       # ── The activation completion stamp ────────────────────────────────────
