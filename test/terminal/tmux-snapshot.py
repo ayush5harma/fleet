@@ -715,7 +715,7 @@ def running():
     snap("save")
     check("an idle shell: nothing was running", note(0) == "", note(0))
     check("a program in the foreground: its command line", note(1) == "sleep 3011", note(1))
-    check("Claude Code with no record of its session: `claude --continue`", note(2) == "claude --continue", note(2))
+    check("Claude Code with no record of its session: its command line", note(2).endswith("claude 3013"), note(2))
     check("a pane whose own process is the program: its command line", note(3) == "/bin/sleep 3017", note(3))
     for d in (".claude", ".claude-personal"):
         rec = os.path.join(HOME, d, "sessions", pid + ".json")
@@ -727,7 +727,7 @@ def running():
     write(os.path.join(HOME, ".claude/sessions", pid + ".json"), json.dumps({"pid": int(pid), "sessionId": "x; rm -rf /"}))
     shutil.rmtree(os.path.join(ROOT, ID))
     snap("save")
-    check("a record that holds no session id: `claude --continue`", note(2) == "claude --continue", note(2))
+    check("a record that holds no session id: its command line", note(2).endswith("claude 3013"), note(2))
     kill_server()
     rc, out, err = snap("restore", ID)
     new = restored_line(out)[0]

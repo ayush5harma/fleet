@@ -63,6 +63,8 @@ PRUNE_DAYS=14
 NONE=4
 case "$0" in /*) SELF="$0" ;; *) SELF="$PWD/$0" ;; esac
 TAB=$'\t'
+SESSION_ID='^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$'
+IDLE_SHELL='^-?([^ ]*/)?(ba|z|fi|da|k|c|tc)?sh( -[^ ]*)*$'   # given only flags
 # The order every `read` of a record follows. `=` keeps an empty window name a
 # field: `read` folds tabs that touch into one.
 printf -v RECORD '%s\t' '#{window_activity}' '#{session_name}' '#{window_index}' '#{window_active}' \
@@ -99,50 +101,29 @@ trim_text() {   # stdin: trailing spaces and blank lines off, the last lines
 claude_session_of() {
   local d id
   for d in "$HOME/.claude" "${CLAUDE_PERSONAL_CONFIG_DIR:-$HOME/.claude-personal}"; do
-    [ -f "$d/sessions/$1.json" ] || continue
-    id="$(jq -r '.sessionId // empty' "$d/sessions/$1.json" 2>/dev/null)" || continue
-    case "$id" in *[!0123456789abcdefABCDEF-]*) continue ;; esac
-    case "$id" in ????????-????-????-????-????????????) printf '%s' "$id"; return 0 ;; esac
+    id="$(jq -r '.sessionId // empty' "$d/sessions/$1.json" 2>/dev/null)"
+    [[ ! $id =~ $SESSION_ID ]] || { printf '%s' "$id"; return 0; }
   done
   return 1
 }
 
-# A shell given nothing but flags: what a pane runs when nothing is running.
-bare_shell() {
-  local first rest
-  read -r first rest <<<"$1"
-  first="${first##*/}"
-  case "${first#-}" in sh | bash | zsh | fish | dash | ksh | tcsh | csh | nu) ;; *) return 1 ;; esac
-  case " $rest" in *" "[!\ -]*) return 1 ;; esac
-}
-
 # Prints the command line of the pane's foreground job, unless that is its own
-# idle shell; 2 when the pane is still printing its restored text.
+# idle shell, or, for Claude Code, the command that resumes its conversation;
+# 2 when the pane is still printing its restored text.
 running_in() {   # <pane pid> <pane tty>
-  local rows pid cmd leader="" leader_pid="" claude="" note="" id
-  # The foreground process group of the pane's tty, its leader first. A UTF-8
-  # locale for ps: without one it writes non-ASCII arguments as M-x escapes.
-  rows="$(LC_ALL=en_US.UTF-8 ps -ww -o pid=,pgid=,tpgid=,command= -t "${2#/dev/}" 2>/dev/null |
-    LC_ALL=C awk -v pane="$1" '
-      { n++; pid[n] = $1; grp[n] = $2; if ($1 == pane) fg = $3
-        c = $0; sub(/^ *[0-9]+ +[0-9]+ +-?[0-9]+ +/, "", c); cmd[n] = c }
-      END { for (i = 1; i <= n; i++) if (grp[i] == fg && pid[i] == fg) print pid[i], cmd[i]
-            for (i = 1; i <= n; i++) if (grp[i] == fg && pid[i] != fg) print pid[i], cmd[i] }')" || return 0
-  [ -n "$rows" ] || return 0
-  read -r leader_pid leader <<<"$rows"
-  case "$leader" in *tmux-snapshot*" replay "*) return 2 ;; esac
-  [ "$leader_pid" != "$1" ] || ! bare_shell "$leader" || return 0
-  while read -r pid cmd; do
-    case "$cmd" in
-      *claude*) if id="$(claude_session_of "$pid")"; then note="claude --resume $id"; break; fi ;;
-    esac
-    cmd="${cmd%% *}"
-    [ "${cmd##*/}" != claude ] || claude=1
+  local rows pid cmd leader note="" id
+  # `+` in stat is the tty's foreground job, sorted leader first. A UTF-8
+  # locale: without one ps writes non-ASCII arguments as M-x escapes.
+  rows="$(LC_ALL=en_US.UTF-8 ps -ww -o stat=,pid=,pgid=,command= -t "${2#/dev/}" 2>/dev/null |
+    LC_ALL=C awk '$1 ~ /\+/ { k = $2 != $3; p = $2; sub(/^ *[^ ]+ +[0-9]+ +[0-9]+ +/, ""); print k, p, $0 }' |
+    sort -n)" || return 0
+  read -r _ pid leader <<<"$rows"
+  case "$leader" in '') return 0 ;; *tmux-snapshot*" replay "*) return 2 ;; esac
+  [[ $pid != "$1" || ! $leader =~ $IDLE_SHELL ]] || return 0
+  while read -r _ pid cmd; do
+    case "$cmd" in *claude*) if id="$(claude_session_of "$pid")"; then note="claude --resume $id"; break; fi ;; esac
   done <<<"$rows"
-  if [ -z "$note" ]; then
-    if [ -n "$claude" ]; then note="claude --continue"; else note="$leader"; fi
-  fi
-  note="$(printf '%s' "$note" | LC_ALL=C tr -d '\000-\037\177')"
+  note="$(printf '%s' "${note:-$leader}" | LC_ALL=C tr -d '\000-\037\177')"
   printf '%s' "${note:0:1000}"
 }
 
