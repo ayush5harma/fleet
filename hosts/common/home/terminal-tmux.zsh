@@ -46,6 +46,21 @@
 # its window every time. Why the real windows lost it both times is not
 # established, and the server's clean-up does not depend on the answer.
 #
+# A RESTORED WINDOW GETS ITS PANES BACK (2026-12-22). After a restart plain
+# Terminal brought each window back with its text and directory; with tmux in
+# between, the server is gone, so each got an empty new session: splits,
+# windows, directories and scrollback were lost. Terminal gives a restored
+# window the TERM_SESSION_ID it had before (/etc/zshrc_Apple_Terminal, "Resume
+# Support"), so the session is tagged with it, a job saves the tagged sessions
+# every minute, and `tmux-snapshot restore` builds this window's again before
+# anything else is tried (scripts/tmux-snapshot.sh). Terminal keeps deciding
+# which windows come back; a window opened for a command has a new id and no
+# snapshot, so the rule above and its reasons stand: nothing that existed
+# before this window is attached. A restored `main` is made as `main` only
+# when there is none, and not while a session carries the id already. Programs
+# are not started again. `touch ~/.config/system-config/no-tmux-restore` turns
+# saving and restoring off.
+#
 # WHY A SHELL HOOK AND NOT THE PROFILE'S STARTUP COMMAND. A profile that runs
 # tmux as its command has no shell underneath: a tmux that fails to start
 # (a broken tmux.conf, a store path mid-switch) closes every new window, and
@@ -80,13 +95,26 @@ _sc_terminal_tmux() {
   export SC_TERMINAL_TMUX_SEEN=1
 
   local id own=0 hup="" started=$SECONDS rc
-  if ! id="$(command tmux new-session -d -s main -P -F '#{session_id}' 2>/dev/null)" || [[ -z $id ]]; then
+  # The id Terminal gives this window, and gives it again when it restores the
+  # window; also a directory name in tmux-snapshot, hence what it may hold.
+  local term=${TERM_SESSION_ID:-} restored=""
+  [[ ${#term} -le 80 && $term != (.|..) && $term != *[^A-Za-z0-9:._-]* ]] || term=""
+  if [[ -n $term && ! -e ${XDG_CONFIG_HOME:-$HOME/.config}/system-config/no-tmux-restore ]] &&
+    (( $+commands[tmux-snapshot] )); then
+    restored="$(command tmux-snapshot restore "$term")" || restored=""
+  fi
+  if [[ $restored == '$'<->' '(main|own) ]]; then
+    id=${restored% *}
+    [[ $restored != *' own' ]] || own=1
+  elif ! id="$(command tmux new-session -d -s main -P -F '#{session_id}' 2>/dev/null)" || [[ -z $id ]]; then
     own=1
     if ! id="$(command tmux new-session -d -P -F '#{session_id}' 2>/dev/null)" || [[ -z $id ]]; then
       print -u2 -- "terminal: tmux could not make a session; this is a plain shell"
       return 0
     fi
   fi
+  # What `tmux-snapshot save` keeps: the sessions of Terminal windows, by id.
+  [[ -z $term ]] || command tmux set-option -t "$id" @sc-term-id "$term" 2>/dev/null
 
   # A closed window is cleaned up by the tmux SERVER, which the window cannot
   # take down with it. The session carries this window's tty and this

@@ -1,0 +1,730 @@
+#!/usr/bin/env python3
+"""Terminal windows get their tmux panes back (scripts/tmux-snapshot.sh and the
+restore step of hosts/common/home/terminal-tmux.zsh).
+
+    python3 test/terminal/tmux-snapshot.py
+
+Offline, on a private tmux server: its socket is under a scratch TMUX_TMPDIR,
+`tmux` on PATH is a shim that forces that socket with no config, TMUX is
+dropped from the environment, and HOME, XDG_STATE_HOME and XDG_CONFIG_HOME are
+scratch directories. Nothing here can reach a session of the person running it.
+
+A restart is stood in for by `kill-server`. A real Terminal restart, and that
+Terminal hands a restored window its TERM_SESSION_ID again, are not tested.
+"""
+import glob
+import json
+import os
+import pty
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+WT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HOOK = os.path.join(WT, "hosts/common/home/terminal-tmux.zsh")
+SCRIPT = os.path.join(WT, "scripts/tmux-snapshot.sh")
+ZSH = "/bin/zsh"
+REAL_TMUX = shutil.which("tmux") or "/run/current-system/sw/bin/tmux"
+BASE = os.path.realpath(tempfile.mkdtemp(prefix="tsnap."))
+SOCKET = "ts-%d" % os.getpid()
+BIN = os.path.join(BASE, "bin")
+HOME = os.path.join(BASE, "home")
+STATE = os.path.join(BASE, "state")
+ROOT = os.path.join(STATE, "system-config/tmux-windows")
+CONFIG = os.path.join(HOME, ".config")
+OPTOUT = os.path.join(CONFIG, "system-config/no-tmux-restore")
+ID = "0F1E2D3C-1111-4222-8333-ABCDEF012345"
+UUID = "1a2b3c4d-5e6f-4a1b-8c2d-0123456789ab"
+
+os.environ.pop("TMUX", None)
+os.environ.pop("TMUX_PANE", None)
+ENV = {
+    "PATH": BIN + ":/usr/bin:/bin",
+    "HOME": HOME,
+    "TMUX_TMPDIR": BASE,
+    "XDG_STATE_HOME": STATE,
+    "XDG_CONFIG_HOME": CONFIG,
+    "SHELL": "/bin/sh",
+    "TERM": "xterm-256color",
+}
+
+failures = []
+children = []
+
+
+class Hung(Exception):
+    pass
+
+
+def on_alarm(signum, frame):
+    raise Hung("a case did not return within the time limit")
+
+
+signal.signal(signal.SIGALRM, on_alarm)
+signal.alarm(240)
+
+
+def check(label, ok, detail=""):
+    print(("  PASS  " if ok else "  FAIL  ") + label + (("   -- " + str(detail)) if detail and not ok else ""))
+    if not ok:
+        failures.append(label)
+
+
+def write(path, body, mode=0o644):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(body)
+    os.chmod(path, mode)
+
+
+def read(path):
+    try:
+        with open(path, errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def tmux(*args):
+    r = subprocess.run([os.path.join(BIN, "tmux"), "-u"] + list(args), capture_output=True, text=True, env=ENV)
+    return r.stdout.rstrip("\n")
+
+
+def kill_server():
+    tmux("kill-server")
+    wait_for(lambda: subprocess.run([os.path.join(BIN, "tmux"), "ls"], capture_output=True, env=ENV).returncode != 0, 5.0)
+
+
+def sessions():
+    """{session id: (name, @sc-term-id)}; {} when the server is not up."""
+    out = {}
+    for line in tmux("list-sessions", "-F", "#{session_id}\t#{session_name}\t#{@sc-term-id}").splitlines():
+        sid, name, key = line.split("\t")
+        out[sid] = (name, key)
+    return out
+
+
+def snap(*args, bash="/bin/bash", **env):
+    """Run the script, by default under macOS's own bash 3.2."""
+    e = dict(ENV, **env)
+    r = subprocess.run([bash, os.path.join(BIN, "tmux-snapshot")] + list(args),
+                       capture_output=True, text=True, env=e, timeout=30)
+    return r.returncode, r.stdout, r.stderr
+
+
+def wait_for(pred, timeout=10.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        for w in children:
+            w.pump(0.02)
+        if pred():
+            return True
+        time.sleep(0.05)
+    return pred()
+
+
+def pane_ids(target):
+    return tmux("list-panes", "-s", "-t", target, "-F", "#{pane_id}").split()
+
+
+def show(pane):
+    return tmux("capture-pane", "-p", "-J", "-S", "-", "-t", pane)
+
+
+def say(pane, line, expect):
+    tmux("send-keys", "-t", pane, "-l", line)
+    tmux("send-keys", "-t", pane, "Enter")
+    return wait_for(lambda: expect in show(pane).split("\n") or any(l.endswith(expect) for l in show(pane).split("\n")))
+
+
+def per_window(sid):
+    return [tmux("list-panes", "-t", w, "-F", "#{pane_id}").count("%") for w in
+            tmux("list-windows", "-t", sid, "-F", "#{window_id}").split()]
+
+
+def shape(sid):
+    """What a restore has to give back, in one comparable value."""
+    windows = []
+    for line in tmux("list-windows", "-t", sid, "-F",
+                     "#{window_index}\t#{window_name}\t#{window_active}\t#{window_zoomed_flag}\t#{automatic-rename}\t#{window_id}").splitlines():
+        idx, name, active, zoomed, auto, wid = line.split("\t")
+        panes = []
+        for p in tmux("list-panes", "-t", wid, "-F",
+                      "#{pane_index}\t#{pane_active}\t#{pane_width}x#{pane_height}+#{pane_left}+#{pane_top}\t#{pane_current_path}").splitlines():
+            panes.append(tuple(p.split("\t")))
+        windows.append((idx, name if auto == "0" else "(automatic)", active, zoomed, auto, tuple(panes)))
+    return windows
+
+
+def marks(sid):
+    """For each pane in order, the MARK- lines it shows."""
+    return [[l for l in show(p).split("\n") if l.startswith("MARK-")] for p in pane_ids(sid)]
+
+
+def tree(path):
+    out = {}
+    for d, _, files in os.walk(path):
+        for f in files:
+            out[os.path.relpath(os.path.join(d, f), path)] = read(os.path.join(d, f))
+    return out
+
+
+DIRS = ["plain", "with space", "hash #H ##x #{session_id}", "percent %H", "semi;", "café"]
+
+
+def build(key=ID, name="main"):
+    """A session with two split windows, one of them zoomed, and a gap in the
+    window numbers; every pane in a directory of its own with a line of its own."""
+    dirs = [os.path.join(BASE, "work", d) for d in DIRS]
+    for d in dirs:
+        os.makedirs(d, exist_ok=True)
+    args = ["new-session", "-d", "-x", "150", "-y", "40", "-P", "-F", "#{session_id}"]
+    if name:
+        args += ["-s", name]
+    sid = tmux(*args)
+    first = pane_ids(sid)[0]
+    w1 = tmux("display-message", "-p", "-t", first, "#{window_id}")
+    b = tmux("split-window", "-d", "-h", "-l", "50", "-t", first, "-P", "-F", "#{pane_id}")
+    c = tmux("split-window", "-d", "-v", "-l", "8", "-t", first, "-P", "-F", "#{pane_id}")
+    d = tmux("split-window", "-d", "-v", "-l", "25", "-t", b, "-P", "-F", "#{pane_id}")
+    tmux("rename-window", "-t", w1, "edit ##1")
+    w2 = tmux("new-window", "-d", "-t", sid + ":5", "-P", "-F", "#{window_id}")
+    e = tmux("list-panes", "-t", w2, "-F", "#{pane_id}")
+    f = tmux("split-window", "-d", "-v", "-t", e, "-P", "-F", "#{pane_id}")
+    order = pane_ids(sid)
+    for n, (pane, path) in enumerate(zip(order, dirs)):
+        # As escapes: the pane's sh has no locale and drops non-ASCII typing.
+        quoted = "$'" + "".join(chr(b) if 32 <= b < 127 and chr(b) not in "'\\" else "\\x%02x" % b
+                               for b in path.encode()) + "'"
+        say(pane, "cd %s && printf 'MARK-''%d\\n'" % (quoted, n), "MARK-%d" % n)
+    tmux("select-pane", "-t", order[2])
+    tmux("select-pane", "-t", f)
+    tmux("resize-pane", "-Z", "-t", f)
+    tmux("select-window", "-t", w2)
+    if key is not None:
+        tmux("set-option", "-t", sid, "@sc-term-id", key)
+    # A fixture that did not take is a test of less than it says.
+    if not (wait_for(lambda: [p[3] for w in shape(sid) for p in w[5]] == dirs, 5.0)
+            and marks(sid) == [["MARK-%d" % n] for n in range(len(dirs))]):
+        check("the fixture: every pane in its directory with its line", False, (shape(sid), marks(sid)))
+    return sid
+
+
+def clone(key, new):
+    shutil.rmtree(os.path.join(ROOT, new), ignore_errors=True)
+    shutil.copytree(os.path.join(ROOT, key), os.path.join(ROOT, new))
+
+
+def wrapper(name, body):
+    """A TMUX_BIN that stands between the script and the private server."""
+    path = os.path.join(BASE, name)
+    write(path, "#!/bin/bash\nreal='%s'\n%s\n" % (os.path.join(BIN, "tmux"), body), 0o755)
+    return path
+
+
+def restored_line(out):
+    parts = out.split()
+    if out.count("\n") == 1 and len(parts) == 2 and parts[0].startswith("$") and parts[1] in ("main", "own"):
+        return parts[0], parts[1]
+    return None, None
+
+
+def round_trip():
+    print("================ save, restart, restore ===================================")
+    sid = build()
+    other = tmux("new-session", "-d", "-s", "untagged", "-P", "-F", "#{session_id}")
+    before, texts = shape(sid), marks(sid)
+    check("the fixture: four panes in one window, two in the other", per_window(sid) == [4, 2], per_window(sid))
+    rc, out, err = snap("save")
+    check("save succeeds and is silent", rc == 0 and out == "" and err == "", (rc, out, err))
+    check("only the tagged session is written", sorted(os.listdir(ROOT)) == [ID], os.listdir(ROOT))
+    modes = {oct(os.stat(ROOT).st_mode & 0o777)}
+    fmodes = set()
+    for d, _, files in os.walk(os.path.join(ROOT, ID)):
+        modes.add(oct(os.stat(d).st_mode & 0o777))
+        fmodes.update(oct(os.stat(os.path.join(d, f)).st_mode & 0o777) for f in files)
+    check("directories are 0700 and files 0600", modes == {"0o700"} and fmodes == {"0o600"}, (modes, fmodes))
+    tmux("kill-session", "-t", other)
+    kill_server()
+
+    rc, out, err = snap("restore", ID)
+    new, kind = restored_line(out)
+    check("restore prints the session id and `main`", rc == 0 and kind == "main", (rc, out, err))
+    if not new:
+        return
+    check("the session is called main and tagged with the id", sessions() == {new: ("main", ID)}, sessions())
+    wait_for(lambda: shape(new) == before, 8.0)
+    after = shape(new)
+    check("the same windows, by number, name, active and zoom flag",
+          [w[:5] for w in after] == [w[:5] for w in before], ([w[:5] for w in before], [w[:5] for w in after]))
+    check("the same panes: order, active pane and geometry",
+          [[p[:3] for p in w[5]] for w in after] == [[p[:3] for p in w[5]] for w in before],
+          ([w[5] for w in before], [w[5] for w in after]))
+    check("the same directories, with spaces, #, %, ; and non-ASCII in them",
+          [p[3] for w in after for p in w[5]] == [p[3] for w in before for p in w[5]],
+          [p[3] for w in after for p in w[5]])
+    check("each pane shows its own saved text", wait_for(lambda: marks(new) == texts) and len(texts) == 6,
+          (texts, marks(new)))
+    check("and the line that says when it was taken", all("-- snapshot of 2" in show(p) for p in pane_ids(new)))
+    check("an idle shell leaves no `was running`", not any("was running" in show(p) for p in pane_ids(new)))
+    pane = pane_ids(new)[0]
+    check("a restored pane ends in a shell", say(pane, "echo ALIVE-$((40+2))", "ALIVE-42"), show(pane))
+    pid = tmux("display-message", "-p", "-t", pane, "#{pane_pid}")
+    cmd = subprocess.run(["ps", "-o", "command=", "-p", pid], capture_output=True, text=True).stdout.strip()
+    check("which is a login shell, as any pane's is", cmd.startswith("-"), cmd)
+    check("the saved size is not left as the session's default", tmux("show-options", "-t", new, "default-size") == "",
+          tmux("show-options", "-t", new, "default-size"))
+    rc, out, err = snap("save")
+    check("the restored session is saved again, with its text",
+          rc == 0 and "MARK-0" in read(os.path.join(ROOT, ID, "w00000/p00000/text")), tree(os.path.join(ROOT, ID)).keys())
+    kill_server()
+
+    newer = "/run/current-system/sw/bin/bash"
+    if os.access(newer, os.X_OK):
+        rc, out, err = snap("restore", ID, bash=newer)
+        check("restore under a newer bash too", restored_line(out)[1] == "main", (rc, out, err))
+        rc, out, err = snap("save", bash=newer)
+        check("and save", rc == 0 and err == "", (rc, err))
+        kill_server()
+
+
+def refusals():
+    print("================ when restore must not, or cannot ==========================")
+    # `main` exists: the snapshot of a `main` comes back as a session of its own.
+    keep = tmux("new-session", "-d", "-s", "main", "-P", "-F", "#{session_id}")
+    rc, out, err = snap("restore", ID)
+    new, kind = restored_line(out)
+    check("with a `main` already there: restored as `own`, and `main` left alone",
+          kind == "own" and sessions().get(keep) == ("main", "") and len(pane_ids(keep)) == 1, (out, err, sessions()))
+    had = sessions()
+    rc, out, err = snap("restore", ID)
+    check("a live session with the same id: no restore, nothing printed",
+          rc != 0 and out == "" and sessions() == had, (rc, out, sessions()))
+    tmux("set-option", "-t", new, "@sc-term-id", "SOMEBODY-ELSE")
+    rc, out, err = snap("restore", ID)
+    check("control: the same live session under another id does not stop it", restored_line(out)[1] == "own", (rc, out, err))
+    kill_server()
+
+    for label, bad in (("empty", ""), ("a dot", "."), ("two dots", ".."), ("a slash", "a/b"),
+                       ("a space", "a b"), ("81 characters", "x" * 81), ("a newline", "a\nb")):
+        rc, out, err = snap("restore", bad)
+        check("an id with %s is refused and starts no server" % label,
+              rc != 0 and out == "" and tmux("ls") == "", (rc, out, sessions()))
+    clone(ID, "x" * 80)
+    rc, out, err = snap("restore", "x" * 80)
+    check("control: 80 characters are accepted", restored_line(out)[1] == "main", (rc, out, err))
+    kill_server()
+
+    rc, out, err = snap("restore", "NO-SNAPSHOT")
+    check("no snapshot: silent, and no server started", rc != 0 and out == "" and err == "" and tmux("ls") == "",
+          (rc, out, err))
+
+    bystander = tmux("new-session", "-d", "-s", "bystander", "-P", "-F", "#{session_id}")
+    had = sessions()
+    layout = "w00005/layout"
+    cases = [
+        ("a layout tmux refuses", lambda d: write(os.path.join(d, layout), '{"V":2,"L":{\n')),
+        ("a layout with fewer panes than were saved",
+         lambda d: write(os.path.join(d, layout), '{"V":2,"L":{"t":"p","w":150,"h":40,"x":0,"y":0,"i":0}}\n')),
+        ("a pane's directory missing", lambda d: shutil.rmtree(os.path.join(d, "w00000/p00002"))),
+        ("a pane's text missing", lambda d: os.remove(os.path.join(d, "w00000/p00001/text"))),
+        ("a window's size unreadable", lambda d: write(os.path.join(d, "w00000/width"), "wide\n")),
+    ]
+    for n, (label, damage) in enumerate(cases):
+        key = "DAMAGED-%d" % n
+        clone(ID, key)
+        rc, out, err = snap("restore", key)
+        new = restored_line(out)[0]
+        check("control: an undamaged copy restores (%s)" % label, new is not None, (rc, out, err))
+        tmux("kill-session", "-t", new or "none")
+        damage(os.path.join(ROOT, key))
+        rc, out, err = snap("restore", key)
+        check("%s: non-zero, nothing printed, nothing half-built" % label,
+              rc != 0 and out == "" and sessions() == had, (rc, out, sessions()))
+        check("and a copy is kept from the next save", os.path.isdir(os.path.join(ROOT, "+failed." + key)) and key in err,
+              (err, os.listdir(ROOT)))
+
+    fails = wrapper("tmux-nosplit", 'for a; do [ "$a" = split-window ] && exit 1; done\nexec "$real" "$@"')
+    rc, out, err = snap("restore", ID, TMUX_BIN=fails)
+    check("a split that fails: non-zero, nothing printed, nothing half-built",
+          rc != 0 and out == "" and sessions() == had, (rc, out, sessions()))
+    passes = wrapper("tmux-pass", 'exec "$real" "$@"')
+    rc, out, err = snap("restore", ID, TMUX_BIN=passes)
+    check("control: the same stand-in without the failure restores", restored_line(out)[1] == "main", (rc, out, err))
+    check("the bystander is untouched", sessions().get(bystander) == ("bystander", "") and len(pane_ids(bystander)) == 1)
+    kill_server()
+
+
+def save_safety():
+    print("================ save never makes a snapshot worse ========================")
+    rc, out, err = snap("save")
+    check("no server: succeeds, silently, and starts none",
+          rc == 0 and out == "" and err == "" and tmux("ls") == "", (rc, out, err))
+    sid = build()
+    snap("save")
+    good = tree(os.path.join(ROOT, ID))
+    pane = pane_ids(sid)[0]
+    say(pane, "printf 'MARK-''LATER\\n'", "MARK-LATER")
+
+    # The window is closed after the last capture: everything was read, and the
+    # session is gone by the time the snapshot would be swapped in.
+    count = os.path.join(BASE, "captures")
+    body = ('n=%s\n"$real" "$@"; rc=$?\ncase " $* " in *" capture-pane "*) echo x >>"$n"\n'
+            '  [ "$(wc -l <"$n")" -ne "$AT" ] || "$real" kill-session -t "$SID" ;; esac\nexit $rc' % count)
+    closing = wrapper("tmux-closing", body)
+    for label, at in (("after the last capture", 6), ("after the first capture", 1)):
+        if sid not in sessions():
+            kill_server()
+            sid = build()
+            say(pane_ids(sid)[0], "printf 'MARK-''LATER\\n'", "MARK-LATER")
+        if os.path.exists(count):
+            os.remove(count)
+        rc, out, err = snap("save", TMUX_BIN=closing, AT=str(at), SID=sid)
+        check("the session closes %s: it was indeed closed" % label, sid not in sessions(), sessions())
+        check("and the previous snapshot is intact", tree(os.path.join(ROOT, ID)) == good,
+              sorted(tree(os.path.join(ROOT, ID))))
+        check("with no leftover beside it", sorted(os.listdir(ROOT)) == [ID] or "+" not in "".join(os.listdir(ROOT)),
+              os.listdir(ROOT))
+    kill_server()
+    sid = build()
+    say(pane_ids(sid)[0], "printf 'MARK-''LATER\\n'", "MARK-LATER")
+    if os.path.exists(count):
+        os.remove(count)
+    snap("save", TMUX_BIN=closing, AT="999", SID=sid)
+    check("control: the same save with nothing closed replaces the snapshot",
+          "MARK-LATER" in read(os.path.join(ROOT, ID, "w00000/p00000/text")))
+
+    # A pane whose replay has not finished printing has nothing to save yet.
+    kill_server()
+    good = tree(os.path.join(ROOT, ID))
+    fifo = os.path.join(BASE, "fifo")
+    os.mkfifo(fifo)
+    sid = tmux("new-session", "-d", "-P", "-F", "#{session_id}", "--",
+               os.path.join(BIN, "tmux-snapshot"), "replay", fifo, "/nonexistent")
+    tmux("set-option", "-t", sid, "@sc-term-id", ID)
+    time.sleep(0.5)
+    rc, out, err = snap("save")
+    check("a pane still replaying: the previous snapshot is kept, silently",
+          rc == 0 and err == "" and tree(os.path.join(ROOT, ID)) == good, (rc, err))
+    with open(fifo, "w") as f:
+        f.write("MARK-FIFO\n")
+    wait_for(lambda: "MARK-FIFO" in show(sid))
+    time.sleep(0.5)
+    snap("save")
+    check("control: once it has printed, the pane is saved",
+          "MARK-FIFO" in read(os.path.join(ROOT, ID, "w00000/p00000/text")), tree(os.path.join(ROOT, ID)))
+
+    # Two sessions under one id (a window restored while its `main` lives on).
+    kill_server()
+    old = tmux("new-session", "-d", "-s", "main", "-P", "-F", "#{session_id}")
+    new = tmux("new-session", "-d", "-s", "zz", "-P", "-F", "#{session_id}")
+    for s in (old, new):
+        tmux("set-option", "-t", s, "@sc-term-id", ID)
+    say(pane_ids(old)[0], "printf 'MARK-''OLD\\n'", "MARK-OLD")
+    say(pane_ids(new)[0], "printf 'MARK-''NEW\\n'", "MARK-NEW")
+    snap("save")
+    text = read(os.path.join(ROOT, ID, "w00000/p00000/text"))
+    check("two sessions under one id: the older one keeps the snapshot", "MARK-OLD" in text and "MARK-NEW" not in text, text)
+    tmux("kill-session", "-t", old)
+    snap("save")
+    text = read(os.path.join(ROOT, ID, "w00000/p00000/text"))
+    check("and the other takes it over once that one has ended", "MARK-NEW" in text and "MARK-OLD" not in text, text)
+
+    write(OPTOUT, "")
+    good = tree(os.path.join(ROOT, ID))
+    say(pane_ids(new)[0], "printf 'MARK-''OPTOUT\\n'", "MARK-OPTOUT")
+    snap("save")
+    check("the opt-out file: nothing is written", tree(os.path.join(ROOT, ID)) == good)
+    os.remove(OPTOUT)
+    snap("save")
+    check("control: without it, it is", tree(os.path.join(ROOT, ID)) != good)
+
+    for name, days in (("OLD-WINDOW", 15), ("RECENT-WINDOW", 13)):
+        clone(ID, name)
+        then = time.time() - days * 86400
+        os.utime(os.path.join(ROOT, name), (then, then))
+    snap("save")
+    check("a snapshot not written for 15 days is pruned", not os.path.exists(os.path.join(ROOT, "OLD-WINDOW")), os.listdir(ROOT))
+    check("control: one of 13 days stays", os.path.isdir(os.path.join(ROOT, "RECENT-WINDOW")), os.listdir(ROOT))
+
+    pane = pane_ids(new)[0]
+    say(pane, "i=0; while [ $i -lt 40 ]; do echo row-$i; i=$((i+1)); done; printf 'MARK-''END\\n'; clear() { :; }", "MARK-END")
+    snap("save", TMUX_SNAPSHOT_LINES="5")
+    lines = read(os.path.join(ROOT, ID, "w00000/p00000/text")).split("\n")
+    check("the line limit keeps the last lines only", len(lines) == 6 and lines[-1] == "" and "row-39" in lines
+          and "row-30" not in lines, lines)
+    check("with the trailing blank lines of the screen trimmed", lines[-2].strip() != "", lines)
+    kill_server()
+
+
+def running():
+    print("================ what was running in a pane ================================")
+    fake = os.path.join(BASE, "fake")
+    os.makedirs(fake, exist_ok=True)
+    os.symlink("/bin/sleep", os.path.join(fake, "claude"))
+    sid = tmux("new-session", "-d", "-x", "200", "-y", "50", "-P", "-F", "#{session_id}")
+    tmux("set-option", "-t", sid, "@sc-term-id", ID)
+    idle = pane_ids(sid)[0]
+    prog = tmux("split-window", "-d", "-t", idle, "-P", "-F", "#{pane_id}")
+    cl = tmux("split-window", "-d", "-t", prog, "-P", "-F", "#{pane_id}")
+    own = tmux("split-window", "-d", "-t", cl, "-P", "-F", "#{pane_id}", "--", "/bin/sleep", "3017")
+    tmux("send-keys", "-t", prog, "sleep 3011", "Enter")
+    tmux("send-keys", "-t", cl, fake + "/claude 3013", "Enter")
+
+    def fg(pane):
+        tty = tmux("display-message", "-p", "-t", pane, "#{pane_tty}")[len("/dev/"):]
+        out = subprocess.run(["ps", "-o", "pid=,command=", "-t", tty], capture_output=True, text=True).stdout
+        return [l.split(None, 1) for l in out.splitlines()]
+
+    wait_for(lambda: any(c.endswith("claude 3013") for _, c in fg(cl)) and any(c == "sleep 3011" for _, c in fg(prog)))
+    pid = next(p for p, c in fg(cl) if c.endswith("claude 3013"))
+
+    def note(n):
+        lines = read(os.path.join(ROOT, ID, "w00000/p%05d/note" % n)).split("\n")
+        return lines[1] if len(lines) > 1 else ""
+
+    snap("save")
+    check("an idle shell: nothing was running", note(0) == "", note(0))
+    check("a program in the foreground: its command line", note(1) == "sleep 3011", note(1))
+    check("Claude Code with no record of its session: `claude --continue`", note(2) == "claude --continue", note(2))
+    check("a pane whose own process is the program: its command line", note(3) == "/bin/sleep 3017", note(3))
+    for d in (".claude", ".claude-personal"):
+        rec = os.path.join(HOME, d, "sessions", pid + ".json")
+        write(rec, json.dumps({"pid": int(pid), "sessionId": UUID}))
+        snap("save")
+        check("with its record under ~/%s: the exact resume command" % d, note(2) == "claude --resume " + UUID, note(2))
+        os.remove(rec)
+    write(os.path.join(HOME, ".claude/sessions", pid + ".json"), json.dumps({"pid": int(pid), "sessionId": "x; rm -rf /"}))
+    snap("save")
+    check("a record that holds no session id: `claude --continue`", note(2) == "claude --continue", note(2))
+    kill_server()
+    rc, out, err = snap("restore", ID)
+    new = restored_line(out)[0]
+    check("restore shows what was running",
+          new is not None and wait_for(lambda: "was running: sleep 3011" in show(pane_ids(new)[1])), (out, err))
+    check("and runs none of it", new is not None and "3011" not in subprocess.run(
+        ["ps", "-axo", "command="], capture_output=True, text=True).stdout.replace("was running: sleep 3011", ""))
+    kill_server()
+
+
+class Window:
+    """One Terminal window: an interactive zsh on a pty with the hook sourced."""
+
+    def __init__(self, argv=None, start=True, **env):
+        base = dict(ENV, TERM_PROGRAM="Apple_Terminal")
+        for k, v in env.items():
+            if v is None:
+                base.pop(k, None)
+            else:
+                base[k] = v
+        self.out = b""
+        self.open = True
+        self.status = None
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            os.chdir(HOME)
+            if argv:
+                os.execve(argv[0], argv, base)
+            os.execve(ZSH, ["zsh", "-f", "-i"], base)
+        # A later window must not inherit this one's master: its shell, on the
+        # way out, would wait for a tty that nobody can drain any more.
+        os.set_inheritable(self.fd, False)
+        children.append(self)
+        if argv:
+            return
+        end = time.time() + 8.0
+        while time.time() < end:
+            before = len(self.out)
+            self.pump(0.3)
+            if self.out and len(self.out) == before:
+                break
+        if start:
+            self.start()
+
+    def start(self):
+        os.write(self.fd, ('source %s; print -r -- "SHELL-""READY"\n' % HOOK).encode())
+
+    def pump(self, seconds=0.2):
+        if not self.open:
+            return
+        end = time.time() + seconds
+        while time.time() < end:
+            r, _, _ = select.select([self.fd], [], [], 0.02)
+            if not r:
+                continue
+            try:
+                chunk = os.read(self.fd, 65536)
+            except OSError:
+                return
+            if not chunk:
+                return
+            self.out += chunk
+
+    def reap(self, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            try:
+                if os.waitpid(self.pid, os.WNOHANG)[0]:
+                    return True
+            except OSError:
+                return True
+            time.sleep(0.05)
+        return False
+
+    def close(self):
+        if self.open:
+            os.close(self.fd)
+            self.open = False
+        # Bounded both ways: a suite that hangs reads as one still running.
+        if self.status is None:
+            if not self.reap(3.0):
+                os.kill(self.pid, signal.SIGKILL)
+                self.reap(3.0)
+            self.status = 0
+
+
+def attached():
+    return tmux("list-clients", "-F", "#{session_id}").split()
+
+
+def option(sid, name):
+    return tmux("display-message", "-p", "-t", sid, "#{%s}" % name)
+
+
+def window(**env):
+    """A window that has landed in a session: (window, session id)."""
+    had = set(attached())
+    w = Window(**env)
+    wait_for(lambda: len(set(attached()) - had) == 1)
+    return w, (sorted(set(attached()) - had) or [""])[0]
+
+
+def hook():
+    print("================ a restored window gets its panes back =====================")
+    sid = build()
+    before = shape(sid)
+    snap("save")
+    clone(ID, "SECOND-ID")
+    kill_server()
+
+    w, got = window(TERM_SESSION_ID=ID)
+    check("the window whose id has a snapshot lands in the restored `main`",
+          sessions() == {got: ("main", ID)} and len(pane_ids(got)) == 6, sessions())
+    check("`main` is not watched for the window's close", option(got, "@sc-window-tty") == "")
+    check("with the saved directories", [p[3] for x in shape(got) for p in x[5]] == [p[3] for x in before for p in x[5]])
+
+    x, second = window(TERM_SESSION_ID="SECOND-ID")
+    check("another window's snapshot comes back beside it, as its own session",
+          sessions().get(second, ("", ""))[1] == "SECOND-ID" and sessions()[second][0] != "main" and len(pane_ids(second)) == 6,
+          sessions())
+    check("which is watched as any window's own session is", option(second, "@sc-window-tty") != "")
+    time.sleep(2.2)
+    x.close()
+    check("and ends when its window is closed", wait_for(lambda: second not in sessions()), sessions())
+
+    y, again = window(TERM_SESSION_ID=ID)
+    check("an id a live session carries: a new, single-pane session, not an attach",
+          again != got and len(pane_ids(again)) == 1 and sessions()[again][1] == ID, sessions())
+    y.close()
+    w.close()
+    kill_server()
+
+    for label, env, key in (("no snapshot for its id", {"TERM_SESSION_ID": "FRESH-ID"}, "FRESH-ID"),
+                            ("an unacceptable id", {"TERM_SESSION_ID": "a/b"}, ""),
+                            ("an id of two dots", {"TERM_SESSION_ID": ".."}, ""),
+                            ("no id at all", {}, "")):
+        w, got = window(**env)
+        check("%s: `main`, one pane, as before" % label,
+              sessions() == {got: ("main", key)} and len(pane_ids(got)) == 1, sessions())
+        w.close()
+        kill_server()
+
+    write(OPTOUT, "")
+    w, got = window(TERM_SESSION_ID=ID)
+    check("the opt-out file: no restore", sessions() == {got: ("main", ID)} and len(pane_ids(got)) == 1, sessions())
+    w.close()
+    os.remove(OPTOUT)
+    kill_server()
+
+    # A restart reopens every window at once, onto a server that is not there.
+    keys = ["AT-ONCE-%d" % n for n in range(3)]
+    for key in keys:
+        clone(ID, key)
+    trio = [Window(start=False, TERM_SESSION_ID=key) for key in keys]
+    for w in trio:
+        w.start()
+    wait_for(lambda: len(set(attached())) == 3, 20.0)
+    got = sessions()
+    check("three restored windows at once: each its own panes, and one of them `main`",
+          sorted(v[1] for v in got.values()) == keys and [v[0] for v in got.values()].count("main") == 1
+          and [len(pane_ids(s)) for s in got] == [6, 6, 6] and len(set(attached())) == 3, got)
+    for w in trio:
+        w.close()
+    kill_server()
+
+    clone(ID, "BROKEN-ID")
+    write(os.path.join(ROOT, "BROKEN-ID/w00005/layout"), "{\n")
+    w, got = window(TERM_SESSION_ID="BROKEN-ID")
+    check("a snapshot that cannot be rebuilt: `main`, one pane, and nothing half-built",
+          sessions() == {got: ("main", "BROKEN-ID")} and len(pane_ids(got)) == 1, sessions())
+    w.close()
+    kill_server()
+
+
+def replay_alone():
+    print("================ replay always ends in a shell ==============================")
+    unreadable = os.path.join(BASE, "unreadable")
+    write(unreadable, "secret\n", 0o000)
+    for label, a, b in (("no files", "/nonexistent", "/nonexistent"), ("unreadable files", unreadable, unreadable),
+                        ("directories", BASE, BASE)):
+        w = Window(argv=[os.path.join(BIN, "tmux-snapshot"), "replay", a, b])
+        time.sleep(0.3)
+        os.write(w.fd, b"echo ALIVE-$((1+1))\n")
+        check("%s: a shell all the same" % label, wait_for(lambda: b"ALIVE-2" in w.out, 5.0), w.out[-300:])
+        w.close()
+    w = Window(argv=[os.path.join(BIN, "tmux-snapshot"), "replay", "/nonexistent", "/nonexistent"],
+               SHELL="/nonexistent/shell")
+    time.sleep(0.5)
+    os.write(w.fd, b"echo ALIVE-$((1+1))\n")
+    check("a SHELL that is not there: a shell all the same", wait_for(lambda: b"ALIVE-2" in w.out, 8.0), w.out[-300:])
+    w.close()
+
+
+def main():
+    os.makedirs(HOME)
+    write(os.path.join(BIN, "tmux"),
+          '#!/bin/sh\nexec "%s" -L "%s" -f /dev/null "$@"\n' % (REAL_TMUX, SOCKET), 0o755)
+    os.symlink(SCRIPT, os.path.join(BIN, "tmux-snapshot"))
+    if not os.access(REAL_TMUX, os.X_OK):
+        print("  SKIP  tmux is not installed")
+        sys.exit(77)
+    round_trip()
+    refusals()
+    shutil.rmtree(ROOT, ignore_errors=True)
+    save_safety()
+    shutil.rmtree(ROOT, ignore_errors=True)
+    running()
+    shutil.rmtree(ROOT, ignore_errors=True)
+    hook()
+    replay_alone()
+
+
+try:
+    main()
+except Hung as e:
+    check(str(e), False)
+finally:
+    signal.alarm(0)
+    for w in children:
+        w.close()
+    subprocess.run([REAL_TMUX, "-L", SOCKET, "kill-server"], capture_output=True, env=ENV)
+    for f in glob.glob(os.path.join(BASE, "unreadable")):
+        os.chmod(f, 0o600)
+    shutil.rmtree(BASE, ignore_errors=True)
+
+print("\n%d failed" % len(failures))
+sys.exit(1 if failures else 0)

@@ -22,6 +22,8 @@
     ".local/bin/aws-credential-process" = on.cloudClis;
     ".aws/config" = on.cloudClis;
     ".local/bin/mail-mailboxes" = on.mailRules;
+    # Its agent is services.nix's; the Terminal hook looks for it on PATH.
+    ".local/bin/tmux-snapshot" = on.terminalTmux;
     ".local/bin/filing-system" = on.filing;
     ".local/bin/downloads-to-drive" = on.filing;
     ".local/bin/claude-tab" = on.safariBridge;
@@ -96,6 +98,9 @@ in {
     ".local/bin/codex-session"          = { source = "${scriptsDir}/codex-session.sh"; executable = true; };
     ".local/bin/claude-session"         = { source = "${scriptsDir}/claude-session.sh"; executable = true; };
     ".local/bin/tmux-gui-server"        = { source = "${scriptsDir}/tmux-gui-server.sh"; executable = true; };
+    # What a Terminal window's tmux session held, saved and built again after
+    # the server has gone (terminal-tmux.zsh).
+    ".local/bin/tmux-snapshot"          = { source = "${scriptsDir}/tmux-snapshot.sh"; executable = true; };
     ".local/bin/agy-session"            = { source = "${scriptsDir}/agy-session.sh"; executable = true; };
     ".local/bin/agy-session-run"        = { source = "${scriptsDir}/agy-session-run.sh"; executable = true; };
     ".local/bin/claude-statusline"      = { source = "${scriptsDir}/claude-statusline.sh"; executable = true; };

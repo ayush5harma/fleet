@@ -19,7 +19,11 @@
 #      ptys): the first window makes `main`, every other one gets its own
 #      session and never attaches one that exists (typed-ahead text stays in
 #      the new window), and every way tmux can end leaves a prompt or a closed
-#      window; then that the flake puts the hook last in ~/.zshrc.
+#      window; then that the flake puts the hook last in ~/.zshrc;
+#   8. scripts/tmux-snapshot.sh and the hook's restore step, in
+#      tmux-snapshot.py: a window's panes come back after the server has gone,
+#      nothing is half-built or overwritten when they cannot, and the flake
+#      deploys the command and its every-minute agent with the toggle.
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 T="$(mktemp -d)"; trap 'tmux -L "terminal-test-$$" kill-server 2>/dev/null; rm -rf "$T"' EXIT
@@ -198,12 +202,15 @@ fi
 
 if [ -x /bin/zsh ]; then
   /bin/zsh -n "$ROOT/hosts/common/home/terminal-tmux.zsh" && ok "terminal-tmux.zsh parses" || bad "terminal-tmux.zsh does not parse"
-  tt="$(python3 -I "$ROOT/test/terminal/terminal-tmux.py" 2>&1)"; tt_rc=$?
-  printf '%s\n' "$tt" | grep -v '^$' | grep -v ' failed$'
-  pass=$((pass + $(printf '%s\n' "$tt" | grep -c '^  PASS  ')))
-  fail=$((fail + $(printf '%s\n' "$tt" | grep -c '^  FAIL  ')))
-  # A run that died without printing a FAIL line (the alarm, a traceback).
-  if [ "$tt_rc" -ne 0 ] && ! printf '%s\n' "$tt" | grep -q '^  FAIL  '; then bad "terminal-tmux.py exited $tt_rc"; fi
+  /bin/bash -n "$ROOT/scripts/tmux-snapshot.sh" && ok "tmux-snapshot.sh parses under /bin/bash" || bad "tmux-snapshot.sh does not parse under /bin/bash"
+  for suite in terminal-tmux tmux-snapshot; do
+    tt="$(python3 -I "$ROOT/test/terminal/$suite.py" 2>&1)"; tt_rc=$?
+    printf '%s\n' "$tt" | grep -v '^$' | grep -v ' failed$'
+    pass=$((pass + $(printf '%s\n' "$tt" | grep -c '^  PASS  ')))
+    fail=$((fail + $(printf '%s\n' "$tt" | grep -c '^  FAIL  ')))
+    # A run that died without printing a FAIL line (the alarm, a traceback).
+    if [ "$tt_rc" -ne 0 ] && ! printf '%s\n' "$tt" | grep -q '^  FAIL  '; then bad "$suite.py exited $tt_rc"; fi
+  done
   # The wiring: with the toggle on the hook is the LAST thing ~/.zshrc does
   # (it runs tmux in the foreground, so anything after it would wait for the
   # detach); with it off, it is not there at all.
@@ -218,6 +225,16 @@ if [ -x /bin/zsh ]; then
       is "toggle on: the hook is the last line of the generated zsh init" "$last" "unfunction _sc_terminal_tmux 2>/dev/null"
     else
       saysnt "toggle off: the generated zsh init has no hook" "$init" "_sc_terminal_tmux"
+    fi
+    hm="$cfg.home-manager.users.\"$REG_USER\""
+    agent="$(nix eval --json "$hm.launchd.agents" --apply 'a: if a ? tmux-snapshot then let c = a.tmux-snapshot.config; in [ a.tmux-snapshot.enable c.Label c.StartInterval c.StandardOutPath (builtins.elemAt c.ProgramArguments 1) ] else false' 2>/dev/null)"
+    deployed="$(nix eval "$hm.home.file" --apply 'f: f ? ".local/bin/tmux-snapshot"' 2>/dev/null)"
+    if [ "$on" = true ]; then
+      is "toggle on: the agent saves every minute, under the owner's label prefix" "$agent" "[true,\"$REG_LABEL_PREFIX.tmux-snapshot\",60,\"/dev/null\",\"save\"]"
+      is "toggle on: the command is deployed" "$deployed" "true"
+    else
+      is "toggle off: no snapshot agent" "$agent" "false"
+      is "toggle off: the command is not deployed" "$deployed" "false"
     fi
   else
     echo "  SKIP  nix or the host registry is not available: the generated zsh init was not evaluated"
