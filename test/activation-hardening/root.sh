@@ -183,7 +183,7 @@ printf "SC_MESSAGES_BACKUP='1'\n" >> "$T/paths.env"
 DB="$H/Library/Messages/chat.db"
 mkdir -p "${DB%/*}"; printf 'x' > "$DB"; chmod 000 "$DB"
 out="$(rootblock 0 0)"
-says "a refusal is reported"                 "$out" "macOS refuses this terminal"
+says "a refusal is reported"                 "$out" "macOS refuses Messages -- skipped:"
 is "the pane was opened"                     "$(calls gui)" "1"
 is "the stamp is under the root state dir"   "$(exists "$RS/fda-prompted")" "yes"
 rootblock 0 0 >/dev/null

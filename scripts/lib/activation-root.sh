@@ -72,17 +72,17 @@ _act_gui_as_user() {
 # act_fda_check: a privacy grant is per app and macOS allows no programmatic
 # one, so ask -- as the user, about each location this Mac's enabled features
 # need (lib/disk-access.sh) -- and say which are refused and what that costs.
-# DA_ATTENDED=0: a switch is root's child, so folders macOS may raise a dialog
-# for are not opened here; `pending`, at the end of the same switch, lists them
-# as not checked. The pane is opened once, on the first refusal; "once" is the
-# root-owned stamp, and it is cleared when nothing is refused so a later revoke
-# prompts again. The step keeps its name from when it asked for all of Full
-# Disk Access.
+# DA_ATTENDED=0: a switch is root's child, so what macOS refuses silently is
+# read and what it may raise a dialog for is not; one plain line, outside the
+# summary's warnings, says how many were held back. The pane is opened once, on
+# the first refusal; "once" is the root-owned stamp, and it is cleared when
+# nothing is refused so a later revoke prompts again. The step keeps its name
+# from when it asked for all of Full Disk Access.
 act_fda_check() {
-  local stamp="$ACT_ROOT_STATE/fda-prompted" out tag folders skipped opened="" refused=0
+  local stamp="$ACT_ROOT_STATE/fda-prompted" out tag line opened="" refused=0 held=0
   act_migrate_user_stamp fda-prompted flag
   out="$(_act_as_user /usr/bin/env DA_ATTENDED=0 /bin/bash "$ACT_DISK_ACCESS" report)" || return 1
-  while IFS="$(printf '\t')" read -r tag folders skipped; do
+  while IFS="$(printf '\t')" read -r tag _ _ line; do
     case "$tag" in
       refused)
         refused=1
@@ -94,16 +94,20 @@ act_fda_check() {
           fi
           : > "$stamp" 2>/dev/null || true
         fi
-        echo "  WARNING: macOS refuses this terminal $folders -- skipped: $skipped."
-        # A pane answers to the tmux binary for macOS privacy, never to the
-        # terminal around it, so the terminal's grant does not reach a switch
-        # typed there (21 warnings from this one cause, 2026-12-10). Said every
-        # time: the root block cannot tell whether a pane started it.
-        echo "    grant-fda shows what to allow, then re-run nix-switch; in a tmux pane the terminal's grant does not apply (prefix, d, and use the plain shell).$opened" ;;
-      unanswered)
-        echo "  WARNING: macOS did not answer for $folders; nothing after it was checked (grant-fda --check)." ;;
+        echo "  $line" ;;
+      unanswered) echo "  $line" ;;
+      unchecked) held=$((held + 1)) ;;
     esac
   done <<< "$out"
+  # A pane answers to the tmux binary for macOS privacy, never to the terminal
+  # around it, so the terminal's grant does not reach a switch typed there (21
+  # warnings from this one cause, 2026-12-10). Said on every refusal: the root
+  # block cannot tell whether a pane started it.
+  [ "$refused" -eq 0 ] ||
+    echo "    grant-fda shows what to allow, then re-run nix-switch; in a tmux pane the terminal's grant does not apply (prefix, d, and use the plain shell).$opened"
+  # Unindented and without the words the summary counts (nix-switch.sh).
+  [ "$held" -eq 0 ] ||
+    echo "Protected folders not checked from this switch: $held. \`grant-fda --check\` in a terminal lists them."
   [ "$refused" -eq 1 ] || rm -f "$stamp" 2>/dev/null || true
   return 0
 }

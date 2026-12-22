@@ -12,7 +12,8 @@
 #   bash test/disk-access/consumers.sh
 #   DA_SCRIPTS=<copy of scripts/> runs it against a copy (mutation checks).
 # The ACT_* variables are read by the sourced libs.
-# The literal ~ in the expected strings is what the report prints.
+# Warnings name a folder by the table's label; only the grant-fda guide prints
+# paths.
 # shellcheck disable=SC2034,SC1090,SC2088
 set -u
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -72,19 +73,46 @@ world; penv "" 1
 : > "$RS/fda-prompted"
 is "everything readable, no whole grant: silent" "$(fda)" ""
 is "and the once-only stamp is cleared" "$([ -e "$RS/fda-prompted" ] && echo yes || echo no)" "no"
-rm -f "$SAFARI/Data/Library/Preferences/com.apple.Safari.plist"
-mkfifo "$SAFARI/Data/Library/Preferences/com.apple.Safari.plist"
-is "a switch does not open another app's container" "$(fda)" ""
-chmod 000 "$MSG/chat.db"
+# Safari is refused without a dialog, so a switch asks: the old probe warned.
+chmod 000 "$SAFARI"
 out="$(fda)"
-says "control: a refused location is named" "$out" "macOS refuses this terminal ~/Library/Messages --"
-says "with the step it costs" "$out" "the Messages backup is not made"
-saysnt "and nothing it did not ask" "$out" "Safari"
+says "a switch with no grant says Safari's settings are skipped" "$out" "WARNING: macOS refuses Safari -- skipped: Safari settings are not applied."
 is "two lines" "$(printf '%s\n' "$out" | grep -c .)" "2"
 is "the pane is opened once" "$(opened)" "1"
 says "at the Full Disk Access pane" "$(cat "$T/opened")" "Privacy_AllFiles"
 says "and names what the link is reported to open" "$out" "opened Privacy & Security"
 fda >/dev/null; is "not again" "$(opened)" "1"
+saysnt "nothing held back here" "$out" "not checked"
+world; penv "" 1; chmod 000 "$MSG/chat.db"
+out="$(fda)"
+says "a refused location is named by its label" "$out" "macOS refuses Messages -- skipped: the Messages backup is not made."
+saysnt "and nothing readable is" "$out" "Safari"
+saysnt "never by its path" "$out" "$H"
+
+# What macOS can ask about is not opened by a switch: one plain line.
+ASK_ON="macosDefaults claudeCode claudeHive filing backups bootstrapCopy sshKeySync safariBridge wblock downloadsSweep"
+WDIR="$H/Library/Containers/com.apple.notificationcenterui/Data/Library/Preferences"
+world; penv "$ASK_ON"; mkdir -p "$WDIR"; chmod 000 "$WDIR"
+out="$(fda)"
+is "a held-back folder: one line" "$out" 'Protected folders not checked from this switch: 1. `grant-fda --check` in a terminal lists them.'
+is "no pane for it" "$(opened)" "0"
+# What the summary makes of each line: nix-switch.sh's render_line, lifted.
+render() {
+  local line="$1"
+  ( eval "$(awk '/^render_line\(\) \{/ { p = 1 } p { print } p && /^}/ { exit }' "$S/nix-switch.sh")"
+    VERBOSE=0; LIVE=0; D=""; R=""; RD=""; Y=""
+    out() { echo shown; }; warn_note() { echo counted; }; track_line() { :; }; stage_line() { :; }
+    render_line "$line" 3>/dev/null )
+}
+is "it is shown and not counted as a warning" "$(render "$out")" "shown"
+mkdir -p "$(dirname "$TCC")"; echo x > "$TCC"
+is "with the whole grant: nothing" "$(fda)" ""
+world; penv "$ASK_ON" 1; mkdir -p "$WDIR"; chmod 000 "$SAFARI"
+out="$(fda)"
+is "a refusal and a held-back folder: three lines" "$(printf '%s\n' "$out" | grep -c .)" "3"
+is "the refusal is counted" "$(render "$(printf '%s\n' "$out" | grep WARNING)")" "counted
+shown"
+says "control: render reaches the warning" "$out" "WARNING"
 says "activation tells pending that nobody can answer" \
   "$(grep 'actRun "pending-report"' "$W/hosts/common/activation.nix")" "env DA_ATTENDED=0 bash"
 
@@ -103,17 +131,27 @@ saysnt "decoys refused, nothing needed: no access item" "$out" "macOS refuses"
 saysnt "and no Full Disk Access item" "$out" "Full Disk Access not granted"
 world; penv; chmod 000 "$SAFARI"
 out="$(pend)"
-says "control: refused Safari container, an item" "$out" "macOS refuses this terminal ~/Library/Containers/com.apple.Safari"
+says "control: refused Safari container, an item" "$out" "macOS refuses this terminal Safari -- skipped:"
 says "naming the skipped step" "$out" "Safari settings"
 says "with grant-fda as the remedy" "$out" '$ grant-fda'
+saysnt "not by its path" "$out" "Library/Containers/com.apple.Safari"
 world; penv
 out="$(pend)"
 saysnt "all readable, no whole grant: no item" "$out" "macOS refuses"
 saysnt "and nothing left unchecked" "$out" "not checked"
+# The cloud folder's path holds the account's address, and these lines are logged.
+world; penv "finderDefaults claudeHive filing backups bootstrapCopy sshKeySync safariBridge wblock downloadsSweep"
+CLOUD="$T/GoogleDrive-owner@example.com/My Drive"; mkdir -p "$CLOUD"
+printf "SC_MY_DRIVE='%s'\n" "$CLOUD" >> "$ENVF"; chmod 000 "$CLOUD"
+out="$(pend | grep 'refuses')"
+says "a refused cloud folder is named by its label" "$out" "macOS refuses this terminal Google Drive -- skipped:"
+saysnt "never by its path" "$out" "owner@example.com"
+chmod 755 "$CLOUD"
+world; penv "macosDefaults claudeCode claudeHive filing backups bootstrapCopy sshKeySync safariBridge wblock downloadsSweep"
 chmod 000 "$SAFARI"
 out="$(pend DA_ATTENDED=0)"
-says "unattended: listed as not checked" "$out" "Protected folders not checked from here: ~/Library/Containers/com.apple.Safari"
-saysnt "unattended: not called refused" "$out" "macOS refuses"
+says "unattended: what macOS can ask about is listed as not checked" "$out" "Protected folders not checked from here: desktop widgets"
+says "unattended: a silent refusal is still found" "$out" "macOS refuses this terminal Safari"
 
 echo "================ 3. bootstrap =============================================="
 BS="$S/bootstrap.sh"
@@ -152,7 +190,8 @@ chmod 000 "$SAFARI"
 saysnt "control: one refused does not pass" "$(gate "$ENVF")" "PASSED-THE-GATE"
 world; penv "finderDefaults claudeCode claudeHive filing backups bootstrapCopy sshKeySync safariBridge wblock"
 saysnt "a Mac that writes Reduce Motion still needs the whole grant" "$(gate "$ENVF")" "PASSED-THE-GATE"
-world; penv
+world; penv "macosDefaults claudeCode claudeHive filing backups bootstrapCopy sshKeySync safariBridge wblock downloadsSweep"
+says "control: attended, the same world passes" "$(gate "$ENVF")" "PASSED-THE-GATE"
 saysnt "unattended: unopened folders are not ready" "$(gate "$ENVF" BOOTSTRAP_UNATTENDED=1)" "PASSED-THE-GATE"
 # The wait asks only for the whole grant: the folders were asked once before it.
 sed -i.bak 's/HANDOVER_WAIT=0/HANDOVER_WAIT=6/' "$GATE"
@@ -205,24 +244,59 @@ says "Reduce Motion needs the whole grant" "$out" "Reduce Motion needs the whole
 says "names the terminal" "$out" "Terminal"
 says "opens the pane" "$(cat "$T/opened")" "Privacy_AllFiles"
 rm -f "$T/opened"
+# 0 proved, 1 refused, 2 could not be told. Reduce Motion (macosDefaults is on
+# here) is the last kind without the whole grant.
 out="$(gf --check)"; rc=$?
-is "--check: nothing refused exits 0" "$rc" "0"
-says "--check: a line per location" "$out" "readable"
-says "--check: Reduce Motion cannot be told" "$out" "cannot tell"
+is "--check: something cannot be told exits 2" "$rc" "2"
+says "--check: a line per location" "$out" "readable    Safari"
+says "--check: Reduce Motion cannot be told" "$out" "cannot tell Reduce Motion"
 says "--check: and needs the whole grant, as --status says" "$out" "Reduce Motion needs the whole grant"
+says "--check: and says which and why" "$out" "Could not be told: Reduce Motion"
 is "--check opens nothing" "$(opened)" "0"
 chmod 000 "$SAFARI"
 out="$(gf --check)"; rc=$?
 is "--check: something refused exits 1" "$rc" "1"
-says "--check: and says which" "$(printf '%s\n' "$out" | grep refused)" "com.apple.Safari"
+says "--check: and says which" "$(printf '%s\n' "$out" | grep '^  refused')" "Safari"
 out="$(DA_ATTENDED=0 gf --check)"; rc=$?
-says "--check with nobody there: not checked" "$(printf '%s\n' "$out" | grep com.apple.Safari)" "not checked"
-is "and not a refusal" "$rc" "0"
+is "--check with nobody there: a silent refusal is still found" "$rc" "1"
+mkdir -p "$(dirname "$TCC")"; echo x > "$TCC"
+out="$(gf --check)"; rc=$?
+is "--check with the whole grant: 0" "$rc" "0"
+says "and says it is held" "$out" "The whole of Full Disk Access is granted"
+saysnt "nothing refused under it" "$out" "refused"
+world; penv "macosDefaults claudeCode claudeHive filing backups bootstrapCopy sshKeySync safariBridge wblock"
+out="$(gf --check)"; rc=$?
+is "--check: everything needed readable or absent exits 0" "$rc" "0"
+out="$(DA_ATTENDED=0 gf --check)"; rc=$?
+is "--check: an unopened folder exits 2" "$rc" "2"
+says "not checked" "$(printf '%s\n' "$out" | grep 'desktop widgets')" "not checked"
+says "and says which and why" "$out" "Could not be told: desktop widgets"
+# A directory where the database should be: an error that is not a refusal.
+world; penv "safariSettings $ALL_OFF" 1; rm -f "$MSG/chat.db"; mkdir "$MSG/chat.db"
+out="$(gf --check)"; rc=$?
+is "--check: an unknown answer exits 2" "$rc" "2"
+says "and says which and why" "$out" "Could not be told: Messages"
+world; penv "macosDefaults finderDefaults claudeCode claudeHive filing backups bootstrapCopy sshKeySync safariBridge wblock" 1
+rm -f "$MSG/chat.db"; mkfifo "$MSG/chat.db"
+out="$(gf --check)"; rc=$?
+is "--check: a hung read exits 2, not 0" "$rc" "2"
+chmod 000 "$SAFARI"
+gf --check >/dev/null; is "--check: and a refusal beside it exits 1" "$?" "1"
+
+# The guide and --check agree under a refused parent.
+world; penv "" 1; chmod 000 "$MSG"
+out="$(gf)"
+saysnt "a child of a refused folder is not 'not there yet'" "$(printf '%s\n' "$out" | grep Attachments)" "skip it"
+saysnt "nor is the folder itself" "$out" "skip it"
+out="$(gf --check)"
+says "--check calls the child refused" "$(printf '%s\n' "$out" | grep 'Messages attachments')" "refused"
+world; penv "" 1; rmdir "$MSG/Attachments"
+says "control: really absent is skipped" "$(gf | grep Attachments)" "not there yet: skip it"
 world; penv "safariSettings $ALL_OFF"
 out="$(gf --check)"; rc=$?
 is "nothing enabled needs anything: exit 0" "$rc" "0"
 says "and it says so" "$out" "no protected folder"
-gf --nonsense >/dev/null; is "an unknown argument is refused" "$?" "2"
+gf --nonsense >/dev/null; is "an unknown argument is refused, and not as 'could not be told'" "$?" "64"
 
 echo "================ 5. the privacy database, only read to report status ========"
 # Without the whole grant macOS refuses the read; a database that does not

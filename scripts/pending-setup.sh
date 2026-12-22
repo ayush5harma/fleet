@@ -113,16 +113,20 @@ feat_on() {
 # Full Disk Access on": since macOS 27.3 a grant can be limited to chosen
 # folders (reported), and nothing is said when everything needed is readable.
 # Where nobody can answer a prompt (a hook, or the run at the end of a switch,
-# which sets DA_ATTENDED=0) some folders are not opened and are listed as that.
+# which sets DA_ATTENDED=0) the folders macOS may ask about are not opened and
+# are listed as that. A folder is named by its label: these lines are logged,
+# and a cloud folder's path holds the account's address.
 _da="$(da_report)"
-while IFS="$(printf '\t')" read -r state folders skipped; do
+_da_held=""
+while IFS="$(printf '\t')" read -r state label skipped _; do
   case "$state" in
-    refused) item "macOS refuses this terminal $folders -- skipped: $skipped" "grant-fda" ;;
-    unanswered) item "macOS did not answer for $folders (a privacy prompt may be waiting); the folders after it were not asked about" "grant-fda --check" ;;
-    unchecked) item "Protected folders not checked from here: $folders" "grant-fda --check    # in a terminal" ;;
+    refused) item "macOS refuses this terminal $label -- skipped: $skipped" "grant-fda" ;;
+    unanswered) item "macOS did not answer for $label (a privacy prompt may be waiting); the folders after it were not asked about" "grant-fda --check" ;;
+    unchecked) _da_held="${_da_held:+$_da_held, }$label" ;;
   esac
 done <<< "$_da"
-unset _da state folders skipped
+[ -z "$_da_held" ] || item "Protected folders not checked from here: $_da_held" "grant-fda --check    # in a terminal"
+unset _da _da_held state label skipped
 
 # ── Claude Code itself ───────────────────────────────────────────────────────
 # sc.features.claudeCode sets Claude Code up (settings, hooks, the launcher);

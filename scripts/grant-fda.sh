@@ -3,9 +3,13 @@
 #
 #   grant-fda           list the folders and why, say how to grant only those,
 #                       open the pane
-#   grant-fda --check   ask macOS about each one; exit 1 when one is refused.
-#                       Run it in a terminal: without one, folders macOS may
-#                       raise a dialog for are not opened.
+#   grant-fda --check   ask macOS about each one. Run it in a terminal:
+#                       without one, the folders macOS may raise a dialog for
+#                       are not opened. Exit 0 every needed one is readable or
+#                       absent; 1 at least one is refused; 2 none is refused
+#                       but one could not be told (no answer, not checked, an
+#                       error that is not a refusal, or Reduce Motion, which
+#                       only the whole grant proves).
 #
 # macOS does NOT allow granting it programmatically — TCC requires a manual,
 # per-app click by design (no script, `defaults`, or self-installed profile can
@@ -19,8 +23,8 @@ check=0
 case "${1:-}" in
   "") ;;
   --check) check=1 ;;
-  -h | --help) echo "usage: grant-fda [--check]"; exit 0 ;;
-  *) echo "usage: grant-fda [--check]" >&2; exit 2 ;;
+  -h | --help) echo "usage: grant-fda [--check]   (--check exits 0 readable, 1 refused, 2 could not be told)"; exit 0 ;;
+  *) echo "usage: grant-fda [--check]" >&2; exit 64 ;;
 esac
 
 # Resolve scripts/lib/*.sh — same probe order as scripts/lib/secrets.sh.
@@ -39,22 +43,33 @@ sc_load_paths
 TAB="$(printf '\t')"
 
 if [ "$check" -eq 1 ]; then
-  refused=0; n=0
-  while IFS="$TAB" read -r state _ folder _ what; do
+  if da_full_grant; then echo "The whole of Full Disk Access is granted to this terminal."; fi
+  out="$(da_survey)"
+  n=0; untold=""
+  # Labels, not paths: a check's output gets pasted and logged. The guide
+  # (no flag) is what prints the paths.
+  while IFS="$TAB" read -r state _ _ label _ what; do
+    [ -n "$state" ] || continue
     n=$((n + 1))
     case "$state" in
       readable) note="" ;;
       absent) note="   (not there yet, so nothing to allow)" ;;
-      refused) note="   ($what)"; refused=1 ;;
+      refused) note="   ($what)" ;;
       unanswered) note="   (no answer: a macOS prompt may be waiting)" ;;
       unknown) note="   (macOS gave another error; not a refusal it can tell)" ;;
       unchecked) state="not checked"; note="   (no terminal to answer a prompt, or an earlier one did not answer)" ;;
       unproven) state="cannot tell"; note="   (Reduce Motion needs the whole grant; no read can prove a folder grant)" ;;
     esac
-    printf '  %-11s %s%s\n' "$state" "$(da_short "$folder")" "$note"
-  done < <(da_survey)
+    case "$state" in readable | absent | refused) ;; *) untold="${untold:+$untold, }$label" ;; esac
+    printf '  %-11s %s%s\n' "$state" "$label" "$note"
+  done <<< "$out"
   [ "$n" -gt 0 ] || echo "  This Mac's enabled features need no protected folder."
-  exit "$refused"
+  _da_verdict <<< "$out"; rc=$?
+  case "$rc" in
+    1) echo "grant-fda lists the folders to allow." ;;
+    2) echo "Could not be told: $untold (each line above says why)." ;;
+  esac
+  exit "$rc"
 fi
 
 # $TERM_PROGRAM (exported by the terminal) tells us which app to enable.
@@ -74,8 +89,8 @@ if [ -z "$rows" ]; then
   echo "This Mac's enabled features need no protected folder."
 else
   echo "Grant $app access to the folders this Mac's enabled features read or write:"
-  while IFS="$TAB" read -r _ _ _ _ folder who what; do
-    gone=""; [ -e "$folder" ] || gone="   (not there yet: skip it)"
+  while IFS="$TAB" read -r _ _ _ _ folder _ who what; do
+    gone=""; ! da_absent "$folder" || gone="   (not there yet: skip it)"
     printf '  %s  for %s; without it: %s%s\n' "$(da_short "$folder")" "$who" "$what" "$gone"
   done <<< "$rows"
   echo

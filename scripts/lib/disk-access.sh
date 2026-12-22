@@ -8,23 +8,46 @@
 # a terminal needs. Nothing here assumes a folder grant works for a location
 # (whether one covers another app's container is unknown): it asks.
 #
-# PROMPTS. Some of these (other apps' containers, Desktop, Documents,
-# Downloads, iCloud Drive, a cloud Drive) are of the kinds macOS normally asks
-# about with a dialog. WHETHER THESE PROBES RAISE ONE ON A MAC THAT DECLINED
-# THE GRANT IS NOT MEASURED. So a terminal holding the whole grant is asked
-# nothing else, those folders are not opened unattended (launchd, a hook, the
-# switch) and are reported as not checked, and the first one that does not
-# answer is the last one asked.
+# TWO KINDS, by what macOS does without the grant (the `ask` column).
+# quiet: the Full-Disk-Access-only places (Safari, Messages and its
+# attachments, Time Machine's preferences, and Reduce Motion, which no read can
+# prove), refused without a dialog. Read from every context, attended or not,
+# as the switch read Safari's bookmarks and the Messages database before this
+# table.
+# asks: another app's container (TextEdit, the Notification Center), Desktop,
+# Documents, Downloads, iCloud Drive and the cloud Drive, which macOS can ask
+# about. Read only when someone is there to answer; unattended (launchd, a
+# hook, the switch) they are reported as not checked.
 #
-# A write is proved by a read (TextEdit, Time Machine, the widgets): that macOS
-# cannot refuse the write where the read succeeds is not measured either.
-# Reduce Motion alone is treated as unprovable.
+# NOT MEASURED: whether a read of an `asks` place raises the dialog on a Mac
+# that declined the grant; that Safari's container, which the old switch never
+# read, is refused without one; and that macOS cannot refuse a write where a
+# read succeeded (TextEdit, Time Machine and the widgets are proved by a read;
+# Reduce Motion alone is treated as unprovable).
+#
+# So a terminal holding the whole grant has its privacy database read and no
+# folder opened, and after a read that does not answer no other is tried: the
+# quiet rows come first, so that a waiting dialog cannot hide them.
+#
+# WHAT A READ SAYS. The reason decides. A link whose target is not there is
+# `absent`; a link into a refused folder, and a child of one, are `refused`,
+# never `absent` (`test -e` says no for both, so nothing here asks it).
+#
+# Known and not in this table: pending-setup.sh reads the Office and OneDrive
+# containers with no row (so before this file); the downloads-sweep agent reads
+# Downloads and Desktop under launchd, which is its own grant and not the
+# terminal's.
 #
 # Sourced, after paths.sh's sc_load_paths, or run:
-#   disk-access.sh report    a line per finding, "tag<TAB>folders<TAB>skipped",
-#                            tag refused, unanswered or unchecked; silent when
-#                            there is nothing to say
-#   disk-access.sh ready     exit 0 when everything needed is proved
+#   disk-access.sh report    a line per finding, "tag<TAB>label<TAB>skipped
+#                            <TAB>warning", tag refused, unanswered or
+#                            unchecked (no warning); silent when there is
+#                            nothing to say
+#   disk-access.sh ready     exit 0 when every needed row is readable or
+#                            absent, 1 when one is refused, 2 when none is and
+#                            one could not be told (unanswered, unchecked,
+#                            unknown, unproven)
+# `grant-fda --check` exits the same way.
 #
 # DA_ATTENDED=1 or 0 says whether someone is there to answer a prompt; unset,
 # it is whether stdin is a terminal. A caller running as root's child must set
@@ -56,7 +79,7 @@ _da_on() {
   return 0
 }
 
-_da_row() { printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$@"; }  # id kind ask probe folder needed-by skipped
+_da_row() { printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$@"; }  # id kind ask probe folder label needed-by skipped
 
 # A cloud folder is shared by several features: each adds itself.
 _da_add() { _da_who="${_da_who:+$_da_who, }$1"; _da_what="${_da_what:+$_da_what, }$2"; }
@@ -83,8 +106,8 @@ _da_viewer() {
 
 # da_rows: the table, only the rows this Mac's enabled features need. `kind` is
 # file or dir (a read answers), or whole (a write no read can predict, so only
-# the whole grant proves it). `ask` is asks (opening it may raise a dialog, so
-# not unattended) or quiet.
+# the whole grant proves it). `ask` is quiet or asks, as above. `label` is what
+# a warning calls the folder: a cloud folder's path holds an account address.
 da_rows() {
   local c="$HOME/Library/Containers" sys="${SC_DA_ROOT:-}/Library/Preferences"
   local msg="${MESSAGES_SOURCE_DIR:-$HOME/Library/Messages}"
@@ -94,35 +117,39 @@ da_rows() {
   local copies="${SC_MESSAGES_BACKUP_DIR:-}"
   local _da_who="" _da_what=""
 
-  _da_on safariSettings && _da_row safari file asks \
+  # quiet: macOS refuses these without asking.
+  _da_on safariSettings && _da_row safari file quiet \
     "$c/com.apple.Safari/Data/Library/Preferences/com.apple.Safari.plist" "$c/com.apple.Safari" \
-    safariSettings "Safari settings are not applied"
+    "Safari" safariSettings "Safari settings are not applied"
+  if [ "${SC_MESSAGES_BACKUP:-0}" = 1 ]; then
+    _da_row messages file quiet "$msg/chat.db" "$msg" "Messages" \
+      messagesBackup "the Messages backup is not made"
+    # A row of its own: a folder grant on Messages is reported to reach the
+    # database and not the attachments.
+    _da_row message-files dir quiet "$msg/Attachments" "$msg/Attachments" "Messages attachments" \
+      messagesBackup "Messages attachments are not copied"
+  fi
   if _da_on macosDefaults; then
-    _da_row textedit dir asks "$c/com.apple.TextEdit/Data/Library/Preferences" "$c/com.apple.TextEdit" \
-      macosDefaults "TextEdit's plain-text settings are not written"
-    _da_row timemachine file quiet "$sys/com.apple.TimeMachine.plist" "$sys" \
+    _da_row timemachine file quiet "$sys/com.apple.TimeMachine.plist" "$sys" "Time Machine preferences" \
       macosDefaults "Time Machine's new-disk prompt is not turned off"
     # nix-darwin writes it under set -e before every other step, so a refusal
     # here ends the switch rather than skipping something.
     _da_row reduce-motion whole quiet "$HOME/Library/Preferences/com.apple.universalaccess.plist" "$HOME/Library/Preferences" \
-      macosDefaults "the switch stops where it writes Reduce Motion"
+      "Reduce Motion" macosDefaults "the switch stops where it writes Reduce Motion"
   fi
+
+  # asks: macOS can raise a dialog for these.
+  _da_on macosDefaults && _da_row textedit dir asks "$c/com.apple.TextEdit/Data/Library/Preferences" \
+    "$c/com.apple.TextEdit" "TextEdit" macosDefaults "TextEdit's plain-text settings are not written"
   _da_on finderDefaults && _da_row widgets dir asks \
     "$c/com.apple.notificationcenterui/Data/Library/Preferences" "$c/com.apple.notificationcenterui" \
-    finderDefaults "desktop widgets are not removed"
-  if [ "${SC_MESSAGES_BACKUP:-0}" = 1 ]; then
-    _da_row messages file quiet "$msg/chat.db" "$msg" messagesBackup "the Messages backup is not made"
-    # A row of its own: a folder grant on Messages is reported to reach the
-    # database and not the attachments.
-    _da_row message-files dir quiet "$msg/Attachments" "$msg/Attachments" \
-      messagesBackup "Messages attachments are not copied"
-  fi
+    "desktop widgets" finderDefaults "desktop widgets are not removed"
 
   # The cloud folders: every job a switch queues that reads or writes one
   # (hosts/common/home/{activation,claude,fleet}.nix, switch-drive-jobs.sh).
   if [ -n "$drive" ]; then
     # --artifacts and --archive-backfill.
-    _da_on claudeCode && _da_add claudeCode "the artifacts folder is not tidied and the conversation archive is not filled"
+    _da_on claudeCode && _da_add claudeCode "artifacts and the conversation archive are left alone"
     _da_on claudeCode claudeHive && _da_add claudeHive "agent memory is not linked"
     _da_on filing && _da_add filing "filing is skipped"
     # resilience-backup --hive-only reads the hive here wherever it writes.
@@ -131,7 +158,7 @@ da_rows() {
     _da_viewer && _da_add sidecars "pages get no viewer link"
     [ "${SC_MESSAGES_BACKUP:-0}" = 1 ] && _da_under "$drive" "$copies/." && _da_add messagesBackup "the Messages copy has nowhere to go"
     _da_under "$drive" "$docs" "$desk" "$gate/." && _da_add finderTree "the Finder tree is not wired"
-    [ -z "$_da_who" ] || _da_row drive dir asks "$drive" "$drive" "$_da_who" "$_da_what"
+    [ -z "$_da_who" ] || _da_row drive dir asks "$drive" "$drive" "Google Drive" "$_da_who" "$_da_what"
   fi
 
   _da_who=""; _da_what=""
@@ -144,22 +171,33 @@ da_rows() {
   [ -n "${SC_SAFARI_EXTENSIONS_DIR:-}" ] && _da_add safariIosExport "the Safari iOS build is not handed over"
   [ -f "${SC_SYSTEM_REPO:-/nonexistent}/secrets.env.age" ] && _da_add secrets "secrets are not restored"
   _da_under "$icloud" "$docs" "$desk" "$gate/." && _da_add finderTree "the Finder tree is not wired"
-  [ -z "$_da_who" ] || _da_row icloud dir asks "$icloud" "$icloud" "$_da_who" "$_da_what"
+  [ -z "$_da_who" ] || _da_row icloud dir asks "$icloud" "$icloud" "iCloud Drive" "$_da_who" "$_da_what"
 
   # The Finder tree (finderTree.enable) moves what is in these into the cloud.
   # Once it has, Desktop and Documents are links and it leaves them alone
   # (hosts/common/finder-tree.nix), so there is nothing left to allow.
-  [ -n "$desk" ] && [ ! -L "$HOME/Desktop" ] && _da_row desktop dir asks "$HOME/Desktop" "$HOME/Desktop" finderTree "Desktop is not moved into the tree"
-  [ -n "$docs" ] && [ ! -L "$HOME/Documents" ] && _da_row documents dir asks "$HOME/Documents" "$HOME/Documents" finderTree "Documents is not moved into the tree"
-  [ -n "$gate" ] && _da_row downloads dir asks "$HOME/Downloads" "$HOME/Downloads" finderTree "the Downloads inbox is not restored"
+  [ -n "$desk" ] && [ ! -L "$HOME/Desktop" ] && _da_row desktop dir asks "$HOME/Desktop" "$HOME/Desktop" \
+    "Desktop" finderTree "Desktop is not moved into the tree"
+  [ -n "$docs" ] && [ ! -L "$HOME/Documents" ] && _da_row documents dir asks "$HOME/Documents" "$HOME/Documents" \
+    "Documents" finderTree "Documents is not moved into the tree"
+  [ -n "$gate" ] && _da_row downloads dir asks "$HOME/Downloads" "$HOME/Downloads" \
+    "Downloads" finderTree "the Downloads inbox is not restored"
   return 0
+}
+
+# _da_reason <error text>: what a failed read or stat means.
+_da_reason() {
+  case "$1" in
+    *"Operation not permitted"* | *"Permission denied"*) echo refused ;;
+    *"No such file or directory"* | *"Not a directory"*) echo absent ;;
+    *) echo unknown ;;
+  esac
 }
 
 # da_probe <file|dir|whole> <path>: readable, refused, absent (never made: an
 # app never opened has no container), unanswered (no answer in time, which a
 # waiting prompt looks like), unknown (any other error: a sick mount is not a
-# privacy refusal) or unproven. One byte or one listing, output discarded. The
-# reason decides, because a refused parent also makes `test -e` say no.
+# privacy refusal) or unproven. One byte or one listing, output discarded.
 da_probe() {
   local err rc
   case "$1" in
@@ -174,12 +212,16 @@ da_probe() {
   case "$rc" in
     0) echo readable ;;
     142) echo unanswered ;;  # 128 + SIGALRM
-    *) case "$err" in
-         *"Operation not permitted"* | *"Permission denied"*) echo refused ;;
-         *"No such file or directory"* | *"Not a directory"*) echo absent ;;
-         *) echo unknown ;;
-       esac ;;
+    *) _da_reason "$err" ;;
   esac
+}
+
+# da_absent <folder>: nothing is there. For the guide, which opens nothing: a
+# stat, and its reason, so that a child of a refused folder is not called gone.
+da_absent() {
+  local err
+  err="$(LC_ALL=C /usr/bin/stat "$1/" 2>&1 >/dev/null)" && return 1
+  [ "$(_da_reason "$err")" = absent ]
 }
 
 _da_attended() {
@@ -204,16 +246,50 @@ _da_state() {  # _da_state <kind> <ask> <probe>: after _da_context
   fi
 }
 
-# da_survey: state, id, folder, needed-by, skipped -- one line per needed row.
-# Nothing is asked after a row that did not answer: each wait is DA_TIMEOUT.
+# da_survey: state, id, folder, label, needed-by, skipped -- one line per
+# needed row. With the whole grant nothing is opened: every row is readable.
+# Nothing is tried after a row that did not answer: each wait is DA_TIMEOUT.
 da_survey() {
-  local id kind ask probe folder who what state stop=0 _da_full _da_can_ask
+  local id kind ask probe folder label who what state stop=0 _da_full _da_can_ask
   _da_context
-  while IFS="$(printf '\t')" read -r id kind ask probe folder who what; do
-    if [ "$stop" = 1 ]; then state=unchecked; else state="$(_da_state "$kind" "$ask" "$probe")"; fi
+  while IFS="$(printf '\t')" read -r id kind ask probe folder label who what; do
+    if [ "$_da_full" = 1 ]; then state=readable
+    elif [ "$stop" = 1 ]; then state=unchecked
+    else state="$(_da_state "$kind" "$ask" "$probe")"
+    fi
     [ "$state" != unanswered ] || stop=1
-    printf '%s\t%s\t%s\t%s\t%s\n' "$state" "$id" "$folder" "$who" "$what"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$state" "$id" "$folder" "$label" "$who" "$what"
   done < <(da_rows)
+}
+
+# _da_verdict: what a whole survey (stdin) amounts to: 0, 1 or 2 as above.
+_da_verdict() {
+  local state rest v=0
+  while IFS="$(printf '\t')" read -r state rest; do
+    case "$state" in
+      readable | absent | "") ;;
+      refused) v=1 ;;
+      *) [ "$v" = 1 ] || v=2 ;;
+    esac
+  done
+  return "$v"
+}
+
+# da_warning <refused|unanswered> <label> <needed-by> <skipped>: one row's line
+# for the switch, whose summary cuts it at 110 columns (lib/switch-ui.sh). A
+# folder several features share has more steps than that holds.
+da_warning() {
+  local line n
+  if [ "$1" = unanswered ]; then
+    printf 'WARNING: no answer from macOS for %s; the rest was not checked (grant-fda --check).' "$2"
+    return 0
+  fi
+  line="WARNING: macOS refuses $2 -- skipped: $4."
+  if [ "${#line}" -gt 110 ]; then
+    n="$(printf '%s' "$3" | awk -F', ' '{ print NF }')"
+    line="WARNING: macOS refuses $2 -- skipped: the steps of $n features (grant-fda lists them)."
+  fi
+  printf '%s' "$line"
 }
 
 da_short() {  # da_short <path>: under HOME written with ~
@@ -223,47 +299,25 @@ da_short() {  # da_short <path>: under HOME written with ~
   esac
 }
 
-_da_list() {  # _da_list <list> <folder>: comma-joined, each folder once
-  case ", $1, " in
-    *", $2, "*) printf '%s' "$1" ;;
-    *) printf '%s%s' "${1:+$1, }" "$2" ;;
-  esac
-}
-
 # da_report: what a switch and `pending` say. Nothing at all, and no probe,
 # for a terminal holding the whole grant.
 da_report() {
-  local out state id folder who what
-  local refused="" refused_what="" waiting="" waiting_what="" unchecked="" unchecked_what=""
+  local out state id folder label who what warning
   da_full_grant && return 0
   out="$(da_survey)"
-  while IFS="$(printf '\t')" read -r state id folder who what; do
+  while IFS="$(printf '\t')" read -r state id folder label who what; do
     case "$state" in
-      refused) refused="$(_da_list "$refused" "$(da_short "$folder")")"; refused_what="${refused_what:+$refused_what; }$what" ;;
-      unanswered) waiting="$(da_short "$folder")"; waiting_what="$what" ;;
-      unchecked) unchecked="$(_da_list "$unchecked" "$(da_short "$folder")")"; unchecked_what="${unchecked_what:+$unchecked_what; }$what" ;;
+      refused | unanswered) warning="$(da_warning "$state" "$label" "$who" "$what")" ;;
+      unchecked) warning="" ;;
+      *) continue ;;
     esac
+    printf '%s\t%s\t%s\t%s\n' "$state" "$label" "$what" "$warning"
   done <<< "$out"
-  [ -z "$refused" ] || printf 'refused\t%s\t%s\n' "$refused" "$refused_what"
-  [ -z "$waiting" ] || printf 'unanswered\t%s\t%s\n' "$waiting" "$waiting_what"
-  [ -z "$unchecked" ] || printf 'unchecked\t%s\t%s\n' "$unchecked" "$unchecked_what"
   return 0
 }
 
-# da_ready: a gate's question, stricter than a report's. The whole grant, or
-# every needed location answering; anything else is a no, at the first one.
-da_ready() {
-  local id kind ask probe folder who what _da_full _da_can_ask
-  _da_context
-  [ "$_da_full" = 0 ] || return 0
-  while IFS="$(printf '\t')" read -r id kind ask probe folder who what; do
-    case "$(_da_state "$kind" "$ask" "$probe")" in
-      readable | absent) ;;
-      *) return 1 ;;
-    esac
-  done < <(da_rows)
-  return 0
-}
+# da_ready: a gate's question, stricter than a report's.
+da_ready() { da_survey | _da_verdict; }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   set -u
@@ -273,6 +327,6 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     survey) da_survey ;;
     report) da_report ;;
     ready) da_ready ;;
-    *) echo "usage: disk-access.sh rows|survey|report|ready" >&2; exit 2 ;;
+    *) echo "usage: disk-access.sh rows|survey|report|ready" >&2; exit 64 ;;
   esac
 fi
