@@ -118,15 +118,16 @@ da_rows() {
 }
 
 # da_probe <file|dir|whole> <path>: readable, refused, absent (never made: an
-# app never opened has no container), unanswered (macOS is waiting for someone
-# to answer a prompt) or unproven. One byte or one listing, output discarded.
-# The reason decides absent from refused, because a refused parent also makes
-# `test -e` say no.
+# app never opened has no container), unanswered (no answer in time, which a
+# waiting prompt looks like), unknown (any other error: a sick mount is not a
+# privacy refusal) or unproven. One byte or one listing, output discarded. The
+# reason decides, because a refused parent also makes `test -e` say no.
 da_probe() {
   local err rc
   case "$1" in
     whole) if da_full_grant; then echo readable; else echo unproven; fi; return 0 ;;
-    dir) set -- /bin/ls "$2" ;;
+    # The slash: without it a link whose target cannot be reached lists itself.
+    dir) set -- /bin/ls "$2/" ;;
     *) set -- /usr/bin/head -c 1 "$2" ;;
   esac
   err="$( { LC_ALL=C /usr/bin/perl -e 'alarm shift; exec {$ARGV[0]} @ARGV or exit 127' \
@@ -136,8 +137,9 @@ da_probe() {
     0) echo readable ;;
     142) echo unanswered ;;  # 128 + SIGALRM
     *) case "$err" in
+         *"Operation not permitted"* | *"Permission denied"*) echo refused ;;
          *"No such file or directory"* | *"Not a directory"*) echo absent ;;
-         *) echo refused ;;
+         *) echo unknown ;;
        esac ;;
   esac
 }

@@ -135,6 +135,24 @@ world; penv; rm -f "$MSG/chat.db"; mkfifo "$MSG/chat.db"
 is "unanswered, not refused" "$(DA_TIMEOUT=1 state messages)" "unanswered"
 is "and not reported as refused" "$(DA_TIMEOUT=1 da refused)" ""
 
+echo "================ 6b. any other error is not a refusal ======================="
+# odd <label> <id>: unknown, reported as nothing, and a no for ready.
+odd() {
+  is "$1: unknown" "$(state "$2")" "unknown"
+  is "$1: nothing reported" "$(da refused)" ""
+  da ready >/dev/null; is "$1: not ready" "$?" "1"
+}
+world; penv "macosDefaults"; rm -f "$MSG/chat.db"; mkdir "$MSG/chat.db"
+odd "a directory where a file was expected" messages
+world; penv "macosDefaults" 0 0; printf "SC_MY_DRIVE='%s/%s'\n" "$T" "$(printf 'x%.0s' $(seq 300))" >> "$ENVF"
+odd "a name too long" drive
+# A link lists itself without the trailing slash, so an unreachable target
+# looked readable.
+world; penv; mkdir -p "$T/far/in"; rm -rf "$DRIVE"; ln -s "$T/far/in" "$DRIVE"; chmod 000 "$T/far"
+is "a link to a target that cannot be reached is refused" "$(state drive)" "refused"
+chmod 755 "$T/far"; is "control: reachable, it is readable" "$(state drive)" "readable"
+rm -rf "$T/far"
+
 echo "================ 7. ready: what a gate may accept ==========================="
 world; penv "macosDefaults"; da ready >/dev/null; is "no whole grant, every location readable: ready" "$?" "0"
 chmod 000 "$SAFARI"; da ready >/dev/null; is "one refused: not ready" "$?" "1"
