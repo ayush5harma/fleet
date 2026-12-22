@@ -23,10 +23,9 @@
 # update. The measurements and the build order are in claude-tcc's header.
 # Anthropic's bundle is still the answer where no per-version one can be made.
 #
-# Five call sites need this answer (claude-launch, claude-team,
-# claude-resume-compact, archive-conversation, mcp-auth-warm), and
-# three copies of "resolve it, bound it, fall back" would have drifted -- the
-# same argument as lib/filing.sh and lib/messages.sh.
+# Every launcher and every headless caller needs this answer, and copies of
+# "resolve it, bound it, fall back" would have drifted -- the same argument as
+# lib/filing.sh and lib/messages.sh.
 #
 # IT NEVER FAILS A LAUNCH, AND NEVER HANGS ONE. Every failure answers `claude`
 # and every caller can use that unchanged: no claude-tcc on this Mac, no

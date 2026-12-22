@@ -754,7 +754,8 @@ cmd_refresh() {
   # `Contents/MacOS/claude.tmp.<pid>` hardlink inside the bundle, and the
   # bound in scripts/lib/claude-bin.sh can deliver exactly that (PR #64
   # review). Nothing else would ever remove one, and each is a second name for
-  # a ~199 MB inode, so every refresh sweeps them first.
+  # an inode of about 340 MB (2.1.355, 2026-12-22; it grows with the binary),
+  # so every refresh sweeps them first.
   #
   # ONLY THE DEAD ONES (2026-12-13, review). Two refreshes race routinely (see
   # the link-then-rename comment below), and a sweep of every `claude.tmp.*`
@@ -790,7 +791,7 @@ cmd_refresh() {
     say "claude-tcc: wrote $APP/Contents/Info.plist"
   fi
 
-  # Hardlink, not copy: the binary is ~199 MB and a hardlink keeps exactly one
+  # Hardlink, not copy: the binary is that large and a hardlink keeps exactly one
   # copy on disk while giving TCC a path inside a bundle. Same volume by
   # construction (both live under $CLAUDE_ROOT). Unlinking a file another
   # process has open is safe on macOS, so this never disturbs a running session.

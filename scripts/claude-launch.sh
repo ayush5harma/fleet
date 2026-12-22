@@ -639,10 +639,11 @@ export CLAUDE_SESSION_MODEL="$session_model"
 # launcher never keeps the owner on an older build.
 #
 # The resolution, the bound and every fallback are `sc_claude_bin` in
-# scripts/lib/claude-bin.sh -- one definition, because seven call sites on
-# this fleet need the same answer (2026-09-20). It never fails a launch and
-# never hangs one: any failure answers a bare `claude`, which is exactly what
-# this line ran before the change, and the call is bounded at 10 s. A missing
+# scripts/lib/claude-bin.sh -- one definition, because every launcher on this
+# fleet needs the same answer (2026-09-20). It never fails a launch and never
+# hangs one: any failure answers a bare `claude`, which is exactly what this
+# line ran before the change, and the call is bounded at 60 s (claude-bin.sh
+# says why that long). A missing
 # library is itself a fallback rather than a broken launch, which is why the
 # source is guarded: this script is the one that must start even on a Mac
 # whose checkout has moved.
