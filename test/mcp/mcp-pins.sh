@@ -91,11 +91,17 @@ check "the configs were regenerated ONCE, for the host given" '[ "$(gens)" = 1 ]
 check "it says what moved" 'grep -q "apple-mcp $APPLE_FLOOR -> $ABOVE_APPLE" <<<"$OUT"'
 run testhost
 check "the same answers again: current, nothing regenerated" '[ "$(gens)" = 1 ] && grep -q "already current" <<<"$OUT"'
+check "and a current run warns about nothing" '! grep -q WARNING <<<"$OUT"'
 
 echo "2. nothing to trust"
 fresh; answer npm-apple-mcp "$ABOVE_APPLE"; run
 check "no answer for the others: they stay at the floor, the one answered moves" \
   '[ "$(rec apple-mcp)" = "$ABOVE_APPLE" ] && [ ! -e "$T/home/.cache/system-config/mcp-pin-mcp-server-apple-events" ] && grep -q "gave no usable version" <<<"$OUT"'
+check "one warning names every package left behind, for the switch summary (2026-12-22)" \
+  '[ "$(grep -c WARNING <<<"$OUT")" = 1 ] && grep -q "WARNING: mcp pins: .*prometheus-mcp-server" <<<"$OUT" && ! grep WARNING <<<"$OUT" | grep -q apple-mcp'
+: > "$T/behind"; TU_BEHIND_FILE="$T/behind" run
+check "under tools-update they are one name in its not-updated line" \
+  '[ "$(cat "$T/behind")" = "mcp pins" ] && ! grep -q WARNING <<<"$OUT"'
 fresh; answer npm-apple-mcp '<html>503</html>'; run
 check "a garbled answer changes nothing" '[ ! -e "$T/home/.cache/system-config/mcp-pin-apple-mcp" ] && [ "$(gens)" = 0 ]'
 fresh; answer npm-apple-mcp "$(bump "$APPLE_FLOOR")-beta.1"; run
@@ -113,7 +119,7 @@ OUT="$(HOME="$T/home" MP_NPM="$T/none" MP_CURL="$T/none" MP_GENERATOR="$BIN/gene
 check "no npm and no curl: exit 0, every package says it stays" '[ "$RC" = 0 ] && [ "$(grep -c "gave no usable version" <<<"$OUT")" = 4 ]'
 fresh; answer npm-apple-mcp "$ABOVE_APPLE"; touch "$STUB/generate-fails"; run
 check "a generator that fails is reported, never fatal, and the version is still recorded" \
-  '[ "$RC" = 0 ] && [ "$(rec apple-mcp)" = "$ABOVE_APPLE" ] && grep -q "regenerating the MCP configs failed" <<<"$OUT"'
+  '[ "$RC" = 0 ] && [ "$(rec apple-mcp)" = "$ABOVE_APPLE" ] && grep -q "WARNING: .*regenerating the MCP configs failed" <<<"$OUT"'
 fresh; answer npm-apple-mcp "$APPLE_FLOOR"; run
 check "the floor itself: recorded for the reader, nothing regenerated" '[ "$(rec apple-mcp)" = "$APPLE_FLOOR" ] && [ "$(gens)" = 0 ]'
 

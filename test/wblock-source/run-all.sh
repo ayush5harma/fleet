@@ -259,6 +259,13 @@ run >/dev/null
 out="$(pend)"
 case "$out" in *"wBlock 3.2.0 source build failed"*) bad "a working build still leaves the pending item" ;; *) ok "a working build clears the pending item" ;; esac
 
+echo "== 9b. no signing identity: skipped (75), and a warning for the switch summary =="
+rm -rf "${T:?}/state" "$T/apps/wBlock.app"; printf '     0 valid identities found\n' >"$T/identities"
+out="$(run)"; rc=$?
+is   "it exits 75"                             "$rc" "75"
+has  "the warning names wBlock and the reason (2026-12-22)" "$out" "WARNING: wBlock source build: no Developer ID"
+identities_both
+
 echo "== 10. upstream's Rust engine is built first, with rustup, when the tree has one =="
 # A second source archive whose tree carries the engine script. The stub
 # engine records its slice selection and PATH, fails while engine.fail exists,

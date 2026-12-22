@@ -83,11 +83,12 @@ in {
       #
       # The sync no longer removes the moshi-hook entries an earlier generation
       # wrote, so retire-removed-tools.sh runs first: it used to run only from
-      # tools-update, which a --no-update switch skips and a 24-hour stamp holds
-      # back, and Codex would keep calling a deleted binary until then. It never
-      # fails the switch. Its PATH is the activation one (store-only: jq, cmp,
-      # grep, mktemp, chmod, mv and rm all resolve there; launchctl, tccutil, stat,
-      # dscl and awk are called by absolute path inside the script).
+      # tools-update, which not every switch runs (a 24-hour stamp holds it
+      # back, on --no-update too), and Codex would keep calling a deleted binary
+      # until then. It never fails the switch. Its PATH is the activation one
+      # (store-only: jq, cmp, grep, mktemp, chmod, mv and rm all resolve there;
+      # launchctl, tccutil, stat, dscl and awk are called by absolute path
+      # inside the script).
       codexHooks = lib.mkIf osConfig.sc.features.codexCli (
         lib.hm.dag.entryAfter [ "linkGeneration" ] ''
           ${lib.optionalString (!osConfig.sc.features.migrations) "# sc.features.migrations is off: "}$DRY_RUN_CMD ${pkgs.bash}/bin/bash ${scriptsDir}/retire-removed-tools.sh || true

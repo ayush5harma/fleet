@@ -232,7 +232,10 @@ print_summary() {
   if [ -s "${SUM_DIR:-/nonexistent}/warnings" ]; then
     nwarn="$(awk '!seen[$0]++' "$SUM_DIR/warnings" | wc -l | tr -d ' ')"
     printf '  %sWarnings (%s)%s\n' "$Y$B" "$nwarn" "$R"
-    awk '!seen[$0]++' "$SUM_DIR/warnings" | head -n 8 | cut -c1-110 | sed "s/^/    ${Y}!${R} /"
+    # tools-update's own two lines (the failed steps, what was not updated) go
+    # first: they are written last, after whatever the switch warned about.
+    awk '!seen[$0]++ { if (/^WARNING: tools-update: /) top = top $0 "\n"; else rest = rest $0 "\n" }
+         END { printf "%s%s", top, rest }' "$SUM_DIR/warnings" | head -n 8 | cut -c1-110 | sed "s/^/    ${Y}!${R} /"
     [ "$nwarn" -gt 8 ] && printf '    %s... and %d more, see the log%s\n' "$D" $((nwarn - 8)) "$R"
   else
     printf '  %sWarnings: none%s\n' "$D" "$R"

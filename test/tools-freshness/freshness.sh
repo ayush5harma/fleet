@@ -63,7 +63,7 @@ printf '%s' "$out" | grep -q '400 days back' \
 printf '%s' "$out" | grep -q 'nix-switch' \
   && ok "the item hands the human nix-switch" \
   || bad "the item names no command"
-printf '%s' "$out" | grep -q 'no-update is what freezes both' \
+printf '%s' "$out" | grep -q 'no-update never moves the lock' \
   && ok "the item names --no-update, the way a fresh stamp and a stale lock happen" \
   || bad "the item does not name the cause"
 

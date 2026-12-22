@@ -83,7 +83,7 @@ has   "it says why" "$T/g1.log" "nothing here signs, so nothing is imported"
 hasnt "no caliper install or upgrade" "$T/g1.uv" "caliper-eval"
 has   "caliper says why" "$T/g1.log" "off (sc.features.skillPacks)"
 hasnt "no xcodes request" "$T/g1.calls" "XcodesOrg/xcodes"
-has   "xcodes says why" "$T/g1.log" "xcodes: off (sc.features.appInstallers)"
+has   "xcodes says why" "$T/g1.log" "off (sc.features.appInstallers) -- skipping xcodes"
 hasnt "no claude-tcc" "$T/g1.calls" "RAN claude-tcc"
 hasnt "no retire script" "$T/g1.calls" "RAN retire-removed-tools"
 
@@ -108,7 +108,7 @@ hasnt "no retire script (deletes on a missing paths.env)" "$T/g3.calls" "RAN ret
 # The line must say that, not call a toggle off that is on (2026-12-20).
 hasnt "caliper is not called off" "$T/g3.log" "off (sc.features.skillPacks)"
 has   "caliper names the missing proof" "$T/g3.log" "sc.features.skillPacks is not known to be on"
-hasnt "xcodes is not called off" "$T/g3.log" "xcodes: off (sc.features.appInstallers)"
+hasnt "xcodes is not called off" "$T/g3.log" "off (sc.features.appInstallers) -- skipping xcodes"
 has   "xcodes names the missing proof" "$T/g3.log" "sc.features.appInstallers is not known to be on"
 
 echo "== G4. claudeCode off: claude-tcc is not refreshed =="

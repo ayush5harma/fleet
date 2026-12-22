@@ -265,7 +265,10 @@ are for route B.
    does until you have them).
 
 From now on, `nix-switch` updates the inputs and rebuilds;
-`nix-switch --no-update` rebuilds exactly what the lock pins.
+`nix-switch --no-update` rebuilds exactly what the lock pins; activation still
+installs the declared apps and refreshes stale tools kept outside Nix. It says
+so when the nixpkgs pin is over 7 days old (`SC_SWITCH_STALE_DAYS`; 0 is off)
+or Determinate Nix has a newer release.
 
 ### Every later Mac: the bootstrapper
 

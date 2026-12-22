@@ -31,7 +31,7 @@ out="$(SC_CACHE_PUSH_ENV="$T/absent.env" plan)"
 saysnt "no Cache step"                 "$out" "Cache"
 says   "the lock is still 9 of 9"      "$out" "[9/9] Lock"
 
-echo "================ 3. --no-update touches nothing external ================"
+echo "================ 3. --no-update pushes nothing =========================="
 out="$(SC_CACHE_PUSH_ENV="$T/cache-push.env" plan --no-update)"
 saysnt "no Cache step on --no-update"  "$out" "Cache"
 

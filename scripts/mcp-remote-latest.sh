@@ -50,20 +50,23 @@ CACHE_DIR="$HOME/.cache/system-config"
 CACHE="$CACHE_DIR/mcp-remote-version"
 
 say() { printf '  %s\n' "$*"; }
+# mcp-remote left where it was: WARNING is what puts the line in nix-switch's
+# summary (2026-12-22).
+warn() { say "WARNING: $*"; }
 is_version() { printf '%s' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; }
 # at_least <a> <b>: a >= b by sort -V (both plain x.y.z, checked by the caller).
 at_least() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; }
 
 floor="$(sed -n 's/^MCP_REMOTE="mcp-remote@\(.*\)"$/\1/p' "$GENERATOR" 2>/dev/null | head -n 1)"
-is_version "$floor" || { say "mcp-remote: no version on the generator's MCP_REMOTE line -- left alone"; exit 0; }
+is_version "$floor" || { warn "mcp-remote: no version on the generator's MCP_REMOTE line -- left alone"; exit 0; }
 
 # What the configs name today: the cached version when a reader would take it.
 current="$floor"
 seen="$(head -n 1 "$CACHE" 2>/dev/null || true)"
 if is_version "$seen" && at_least "$seen" "$floor"; then current="$seen"; fi
 
-command -v "$NPM" >/dev/null 2>&1 || { say "mcp-remote $current: npm is not installed, so the newest release was not asked for"; exit 0; }
-mkdir -p "$CACHE_DIR" || { say "mcp-remote $current: cannot create $CACHE_DIR"; exit 0; }
+command -v "$NPM" >/dev/null 2>&1 || { warn "mcp-remote $current: npm is not installed, so the newest release was not asked for"; exit 0; }
+mkdir -p "$CACHE_DIR" || { warn "mcp-remote $current: cannot create $CACHE_DIR"; exit 0; }
 
 latest=""
 if bounded_capture "${MR_TIMEOUT:-15}" 0.2 "$CACHE.tmp" "$NPM" view mcp-remote version; then
@@ -72,11 +75,17 @@ fi
 rm -f "$CACHE.tmp"
 
 if [ -z "$latest" ]; then
-  say "mcp-remote $current: the registry gave no version, so it stays"
+  # Under tools-update this joins its one "not updated" line.
+  if [ -n "${TU_BEHIND_FILE:-}" ]; then
+    echo mcp-remote >>"$TU_BEHIND_FILE"
+    say "mcp-remote $current: the registry gave no version, so it stays"
+  else
+    warn "mcp-remote $current: the registry gave no version, so it stays"
+  fi
   exit 0
 fi
 if ! at_least "$latest" "$floor"; then
-  say "mcp-remote $current: the registry named $latest, older than the floor $floor -- ignored"
+  warn "mcp-remote $current: the registry named $latest, older than the floor $floor -- ignored"
   exit 0
 fi
 if [ "$latest" = "$current" ]; then
@@ -88,10 +97,10 @@ if [ "$latest" = "$current" ]; then
 fi
 
 printf '%s\n' "$latest" >"$CACHE.new" && mv -f "$CACHE.new" "$CACHE" \
-  || { say "mcp-remote $current: could not write $CACHE"; exit 0; }
+  || { warn "mcp-remote $current: could not write $CACHE"; exit 0; }
 if bash "$GENERATOR" ${host:+"$host"} >"$CACHE_DIR/mcp-remote-latest.log" 2>&1; then
   say "mcp-remote $current -> $latest; the MCP configs were regenerated (a first start may ask for a browser consent; \`pending\` names it)"
 else
-  say "mcp-remote $current -> $latest recorded, but regenerating the MCP configs failed (log: $CACHE_DIR/mcp-remote-latest.log); mcp-refresh retries"
+  warn "mcp-remote $current -> $latest recorded, but regenerating the MCP configs failed (log: $CACHE_DIR/mcp-remote-latest.log); mcp-refresh retries"
 fi
 exit 0

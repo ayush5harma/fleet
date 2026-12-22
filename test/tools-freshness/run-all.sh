@@ -52,6 +52,14 @@
 #                  safariBridge/wblock, caliper skillPacks, xcodes appInstallers,
 #                  claude-tcc claudeCode, and the retire script runs only when
 #                  migrations is on AND a paths.env was read (2026-12-13)
+#   skip-warnings.sh  the real tools-update, whole: what could not be asked
+#                  for is ONE line and the failed steps stay in the summary;
+#                  anything else left as it is is a WARNING of its own; a
+#                  toggle that is off and a deliberate wait are not
+#                  (2026-12-22)
+#   uv-python-patch.sh  `uv python install -U 3.13` runs once, before the
+#                  steps that use that Python, bounded, a failure a name in the
+#                  one line, and a TERM leaves no uv behind (2026-12-22)
 #
 # The codex CHANNEL assertions are deliberately not here. They lived in a
 # `codex-channel.sh` beside this file for one day, while codex was a nixpkgs
@@ -71,7 +79,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 # profile and /usr/bin, the way a login shell here does.
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-ASSERTING="freshness.sh claude-guard.sh gcloud-tarball.sh parallel-group.sh gh-release-bin.sh uv-reclaim.sh uv-reclaim-root.sh failed-steps.sh toggles.sh gates.sh"
+ASSERTING="freshness.sh claude-guard.sh gcloud-tarball.sh parallel-group.sh gh-release-bin.sh uv-reclaim.sh uv-reclaim-root.sh failed-steps.sh toggles.sh gates.sh skip-warnings.sh uv-python-patch.sh"
 LOGDIR="$(mktemp -d)"
 # Exit 77 = the suite could not run here (a tool it needs is missing): shown as
 # SKIPPED, not a failure, and the runner then exits 77 unless something failed.

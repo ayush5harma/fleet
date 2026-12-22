@@ -225,6 +225,10 @@ single_flight_release() {
 # is killed and nothing survives. `run_bounded` and `bounded_capture` must
 # not be allowed to drift apart on this again.
 #
+# A shell FUNCTION is run directly, without a process group of its own: perl
+# can only exec a file, so a suite that stubs a tool as a function would have
+# had the real one run instead (2026-12-22).
+#
 # BOUNDED_PID names the running child (its process group, with perl) for as
 # long as the call lasts and is empty otherwise, so a caller's EXIT trap can
 # kill the group when the CALLER is signalled mid-call: the poll loop only
@@ -237,7 +241,7 @@ bounded_capture() {
   local secs="$1" poll="${2:-1}" out="$3"; shift 3
   local pid n=0 max rc
   max="$(/usr/bin/awk -v s="$secs" -v p="$poll" 'BEGIN { printf "%d", (p > 0 ? s / p : s) }')"
-  if [ -x /usr/bin/perl ]; then
+  if [ -x /usr/bin/perl ] && ! declare -F "$1" >/dev/null; then
     /usr/bin/perl -e 'setpgrp; exec {$ARGV[0]} @ARGV or exit 127' "$@" >"$out" 2>&1 </dev/null &
   else
     "$@" >"$out" 2>&1 </dev/null &

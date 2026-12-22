@@ -201,7 +201,7 @@
   # aliases, so the `aliases` helper lists them from here. Keep in sync.
   helperFns = {
     aliases         = "list every alias and helper this flake defines (this command)";
-    "nix-switch"    = "update inputs + Determinate Nix, build, switch, refresh CLI tools, commit the relocked flake.lock, show what moved (--no-update: rebuild only, touches nothing external; --dry-run: print every step's decision and stop; --gui-auth: root via the macOS dialog)";
+    "nix-switch"    = "update inputs + Determinate Nix, build, switch, refresh CLI tools, commit the relocked flake.lock, show what moved (--no-update: rebuild what flake.lock pins, no update or sync step, while activation still installs declared apps and refreshes stale tools; --dry-run: print every step's decision and stop; --gui-auth: root via the macOS dialog)";
     mkcd            = "mkdir -p <dir>, then cd into it";
   };
 

@@ -22,7 +22,7 @@ says() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 -- no '$3' in: $2" ;; esac; 
 if ! command -v cc >/dev/null 2>&1; then
   echo "  SKIP  no C compiler for the Mach-O fixtures"; exit 77
 fi
-eval "$(sed -n '/^gh_bin_version() {/,/^}/p;/^gh_release_bin() {/,/^}/p' "$W/scripts/tools-update.sh")"
+eval "$(sed -n '/^tu_behind() {/,/^}/p;/^gh_bin_version() {/,/^}/p;/^gh_release_bin() {/,/^}/p' "$W/scripts/tools-update.sh")"
 if declare -F gh_release_bin >/dev/null && declare -F gh_bin_version >/dev/null; then
   ok "lifted gh_release_bin and gh_bin_version out of the real tools-update.sh"
 else

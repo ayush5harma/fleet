@@ -10,10 +10,17 @@
 #                              sync in the background (clone-repos.sh; the
 #                              previous run's report is printed) -> commit the
 #                              relocked flake.lock
-#   nix-switch --no-update     rebuild exactly what the checkout pins and touch
-#                              NOTHING external: no checkout sync, no input update,
-#                              no daemon upgrade, no tools-update, no repo sync, no
-#                              lock commit. The way to iterate on a local change
+#   nix-switch --no-update     rebuild what the checkout pins: no checkout sync,
+#                              input update, daemon upgrade, tools step, repo sync,
+#                              cache push or lock commit. The way to iterate on a
+#                              local change. Not offline: activation still installs
+#                              the declared vendor apps, and still runs tools-update
+#                              when it last ran over 24 hours ago, a side-project
+#                              input moved, or vault or pymobiledevice3 is missing
+#                              (each with its sc.features toggle on). Warns when
+#                              the nixpkgs pin last moved over 7 days ago or
+#                              Determinate Nix has a newer release
+#                              (SC_SWITCH_STALE_DAYS; 0 is off)
 #   nix-switch --gui-auth      authenticate the root steps through the macOS
 #                              administrator dialog instead of sudo -- automatic
 #                              when there is no terminal to type a password into
@@ -185,7 +192,7 @@ export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)
 # applies that, and for a host still on the old setting. The floor and target
 # the daemon used to carry are lib/nix-gc.sh's now. An older checkout runs its
 # own older driver (the re-exec above), so the library is always there.
-for _lib in nix-gc.sh switch-ui.sh proc.sh; do
+for _lib in nix-gc.sh switch-ui.sh switch-stale.sh proc.sh; do
   [ -r "$REPO/scripts/lib/$_lib" ] || { echo "nix-switch: $REPO/scripts/lib/$_lib is missing" >&2; exit 1; }
 done
 unset _lib
@@ -208,6 +215,8 @@ if [ -f "$LOG" ] && [ "$(/usr/bin/stat -f %z "$LOG" 2>/dev/null || echo 0)" -gt 
 # (issue #199) live in the library; the drawing below stays here.
 # shellcheck source=lib/switch-ui.sh
 . "$REPO/scripts/lib/switch-ui.sh"
+# shellcheck source=lib/switch-stale.sh
+. "$REPO/scripts/lib/switch-stale.sh"
 SUM_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nix-switch-sum.XXXXXX")"
 
 # ── Presentation ─────────────────────────────────────────────────────────────
@@ -244,14 +253,14 @@ if [ -n "${SC_SWITCH_SYNCED:-}" ] && [ -n "${SC_SWITCH_T0_EPOCH:-}" ]; then
 fi
 STEP=0
 # The steps #200 added (PR #213), through the seam #199 left for them: Repos on
-# every run (skipped on --no-update, like the tools), Checkout only on an
+# every run (skipped on --no-update, like the tools step), Checkout only on an
 # updating run (like the inputs). --dry-run counts the same list.
 register_step
 [ "$UPDATE" -eq 1 ] && register_step
 # The binary-cache push (sc.cache.push, hosts/common/cache.nix): a step only
-# on a Mac that turned it on, and like the tools and the repos never on
-# --no-update. Read from the generation that is running, so the switch that
-# first turns it on pushes from the next one.
+# on a Mac that turned it on, and like the repos never on --no-update. Read
+# from the generation that is running, so the switch that first turns it on
+# pushes from the next one.
 CACHE_PUSH_ENV="${SC_CACHE_PUSH_ENV:-/etc/system-config/cache-push.env}"
 cache_push_wanted() { [ "$UPDATE" -eq 1 ] && [ -r "$CACHE_PUSH_ENV" ] && [ -r "$REPO/scripts/cache-push.sh" ]; }
 cache_push_wanted && register_step
@@ -454,9 +463,9 @@ render() {
 # whether or not a component moved, and it is left alone rather than
 # re-capped: PR #68 owns the per-tool blocks, and a cap there is its call.
 #
-# Two narrowings keep that honest. `--no-update` skips the step outright --
-# that flag now means "touch nothing external", which is what makes it the one
-# to reach for while iterating on a local change; `--tools` forces it back on.
+# Two narrowings keep that honest. `--no-update` skips this step -- not every
+# tools run: activation's own entry still applies its 24h and moved-input gates
+# then (2026-12-22) -- and `--tools` forces it back on.
 # And when this switch's OWN activation already ran it minutes ago
 # (home-manager's toolsUpdate entry, which keeps its 24h gate because a bare
 # `darwin-rebuild switch` has no wrapper to do any of this), the stamp it
@@ -486,7 +495,7 @@ tools_wanted() {
   if bash "$REPO/scripts/src-inputs-stamp.sh" changed; then src_moved=1; else src_moved=0; fi
   if [ "$TOOLS" -eq 1 ]; then TOOLS_WHY="forced by --tools"; return 0; fi
   if [ "$UPDATE" -eq 0 ]; then
-    TOOLS_WHY="--no-update touches nothing external (nix-switch --tools refreshes them)"
+    TOOLS_WHY="--no-update runs no tools step of its own; activation runs a stale one (nix-switch --tools forces it)"
     return 1
   fi
   local stamp_m
@@ -513,7 +522,7 @@ tools_plan() {
   fi
 }
 repos_plan() {
-  if [ "$UPDATE" -eq 0 ]; then done_line "would skip: --no-update touches nothing external"; return 0; fi
+  if [ "$UPDATE" -eq 0 ]; then done_line "would skip: --no-update syncs no repository"; return 0; fi
   done_line "would start clone-repos in the background: clone what repos.json declares and is missing, fast-forward what is clean and behind"
 }
 lock_plan() {
@@ -840,6 +849,11 @@ if [ "$DRYRUN" -eq 0 ]; then
   # switch of a day (#207); warmed now, it overlaps the GC, update and build.
   # Off the render pipe and bounded: a warm-up never holds the switch.
   [ -r "$REPO/scripts/switch-warm.sh" ] && bash "$REPO/scripts/switch-warm.sh" brain </dev/null >/dev/null 2>&1 &
+  # Said before any step's own warnings: the summary shows the first eight.
+  if [ "$UPDATE" -eq 0 ]; then
+    stale_lock_warning "$REPO"
+    stale_nix_warning
+  fi
 fi
 
 # ── Disk headroom ────────────────────────────────────────────────────────────
@@ -1067,7 +1081,7 @@ fi
 # Everything repos.json declares for this role and host: cloned when missing,
 # fast-forwarded when clean and behind, reported otherwise, never touched when
 # it holds local work (scripts/clone-repos.sh). External, so --no-update skips
-# it like the tools. It runs DETACHED: a fetch per work repository is network
+# it like the tools step. It runs DETACHED: a fetch per work repository is network
 # time the switch has no reason to wait for (40-90 s when it did, PR #213
 # review H1), so this step prints the previous run's report and starts the
 # next; `pending` lists a finished run's failures. Optional in STEP_POLICY: a
@@ -1075,7 +1089,7 @@ fi
 # which also carries the last run's totals.
 banner "Repos"; t=$SECONDS
 if [ "$UPDATE" -eq 0 ]; then
-  done_line "skipped: --no-update touches nothing external"
+  done_line "skipped: --no-update syncs no repository"
 elif [ ! -r "$REPO/scripts/clone-repos.sh" ]; then
   done_line "skipped: this checkout has no scripts/clone-repos.sh"
 else

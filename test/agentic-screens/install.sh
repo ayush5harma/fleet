@@ -199,12 +199,18 @@ check "it tells the owner what to do once" 'grep -q "agent-screen selftest" <<<"
 
 echo "2. the same pin again"
 : > "$STUB/calls"
+# The remote answers with the commit that is installed.
+git -C "$REMOTES/$SLUG" branch -q -f atpin "$PIN1"; git -C "$REMOTES/$SLUG" symbolic-ref HEAD refs/heads/atpin
 run
 check "exit 0, and no second build" '[ "$RC" = 0 ] && [ "$(builds)" = 1 ]'
+check "a current run warns about nothing" '! grep -q WARNING <<<"$OUT"'
 check "no clone, no codesign" '! cloned && ! calls | grep -qE "^codesign --force"'
 check "says it is current" 'grep -q "already current" <<<"$OUT"'
 rm -f "$T/home/.local/bin/agentic-screens"; run
 check "a missing link is restored without a build" '[ -L "$T/home/.local/bin/agentic-screens" ] && [ "$(builds)" = 1 ]'
+# Back to a remote that answers nothing, with no newest commit remembered, so
+# the pin file decides again.
+remote_head off; rm -f "$ST/latest"
 
 echo "3. the pin moves"
 printf '%s\n' "$PIN2" > "$T/pin"
@@ -214,6 +220,8 @@ check "the shim moved with it" 'grep -q "shim v2" "$T/home/.local/share/system-c
 printf '%s\n' "$PIN1" > "$T/pin"; touch "$STUB/session-running"; run
 check "a running session: skipped (75), the installed app untouched, no build" \
   '[ "$RC" = 75 ] && [ "$(builds)" = 2 ] && [ "$(cat "$ST/installed")" = "$PIN2" ] && [ "$(result_status)" = skipped ]'
+check "a wait for a running session says why and is not a warning (2026-12-22)" \
+  'grep -q "session is running" <<<"$OUT" && ! grep -q "WARNING: .*session is running" <<<"$OUT"'
 rm -f "$STUB/session-running"
 
 echo "4. no toolchain"
@@ -243,6 +251,7 @@ echo "7. signing"
 fresh; touch "$T/home/defer"; run
 check "deferred during a first switch: 75, no clone, no codesign, nothing installed" \
   '[ "$RC" = 75 ] && ! cloned && ! calls | grep -q "^codesign" && [ ! -d "$APP" ]'
+check "and it is by design, so not a warning" '! grep -q WARNING <<<"$OUT"'
 fresh; rm -f "$STUB/identity"; touch "$STUB/import-fails"; run
 check "no identity can be made: 75, nothing installed (never an ad-hoc app)" '[ "$RC" = 75 ] && [ ! -d "$APP" ] && grep -q "no local signing identity" <<<"$OUT"'
 fresh; run; touch "$STUB/sign-fails"; printf '%s\n' "$PIN2" > "$T/pin"; run
@@ -266,6 +275,11 @@ check "the same answer again: current, no second build" '[ "$RC" = 0 ] && [ "$(b
 remote_head off; run
 check "no answer (the remote has no HEAD): stays on the newest commit it saw, never rebuilds the older pin" \
   '[ "$RC" = 0 ] && [ "$(builds)" = 1 ] && [ "$(cat "$ST/installed")" = "$PIN2" ] && grep -q "already current" <<<"$OUT"'
+check "and an installed app that was not checked is a warning, whatever answered nothing" \
+  'grep -q "WARNING: Agentic Screens: newest commit not asked for (offline?)" <<<"$OUT"'
+: > "$T/behind"; TU_BEHIND_FILE="$T/behind" run
+check "under tools-update it is a name in the one not-updated line, not a warning of its own" \
+  '[ "$(cat "$T/behind")" = agentic-screens ] && grep -q "newest commit not asked for" <<<"$OUT" && ! grep -q WARNING <<<"$OUT"'
 printf '<html>rate limited</html>\n' > "$STUB/ls-remote-says"; run
 check "an answer that is not a commit changes nothing" '[ "$RC" = 0 ] && [ "$(builds)" = 1 ] && [ "$(cat "$ST/latest")" = "$PIN2" ]'
 # Every shape below has a 40-hex somewhere or 40 hex digits in it, and none is
@@ -303,6 +317,7 @@ fresh; remote_head on; run
 REMOTE_URL="file://$T/nowhere"; run
 check "a remembered newest commit is kept: current, no build, the answer untouched" \
   '[ "$RC" = 0 ] && [ "$(builds)" = 1 ] && [ "$(cat "$ST/installed")" = "$PIN2" ] && [ "$(cat "$ST/latest")" = "$PIN2" ] && grep -q "already current" <<<"$OUT"'
+check "and it warns that the newest commit could not be asked for" 'grep -q "WARNING: Agentic Screens: newest commit not asked for (offline?)" <<<"$OUT"'
 printf '%s\n' "$PIN1" > "$T/pin"; run
 check "and the older pin file is not rebuilt over it" '[ "$RC" = 0 ] && [ "$(builds)" = 1 ] && [ "$(cat "$ST/installed")" = "$PIN2" ]'
 fresh; run
@@ -385,6 +400,7 @@ if command -v nix >/dev/null 2>&1 || [ -x /nix/var/nix/profiles/default/bin/nix 
   fresh; REMOTE_URL="file://$T/nowhere"; run
   check "a derived repository that cannot be fetched, nothing installed: skipped (75), AS_REPO named, no build" \
     '[ "$RC" = 75 ] && [ "$(result_status)" = skipped ] && grep -q "set AS_REPO" <<<"$OUT" && [ ! -d "$APP" ] && [ "$(builds)" = 0 ]'
+  check "and it warns on no switch of a Mac that has no such repository" '! grep -q WARNING <<<"$OUT"'
   DEFAULT_REPO=
 else
   echo "  SKIP  the default repository (nix is needed to read the declared owner)"

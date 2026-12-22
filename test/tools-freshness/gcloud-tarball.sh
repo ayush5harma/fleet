@@ -22,6 +22,7 @@ says()  { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 -- no '$3' in: $2" ;; esac;
 saysnt(){ case "$2" in *"$3"*) bad "$1 -- '$3' is in: $2" ;; *) ok "$1" ;; esac; }
 
 awk '/^_tu_gcloud\(\) \{/,/^\}/' "$W/scripts/tools-update.sh" >"$T/fn.sh"
+awk '/^tu_behind\(\) \{/,/^\}/' "$W/scripts/tools-update.sh" >"$T/behind.sh"
 grep -q 'google-cloud-cli-\$gcloud_latest-darwin-arm.tar.gz' "$T/fn.sh" \
   && ok "lifted _tu_gcloud out of the real tools-update.sh" \
   || { bad "could not lift _tu_gcloud"; printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"; exit 1; }
@@ -57,6 +58,8 @@ drive() {
     download_parallel() { echo "URL=$2" >>"$T/urls"; cp "$TARBALL" "$3"; }
     # shellcheck disable=SC1091
     . "$T/fn.sh"
+    # shellcheck disable=SC1090,SC1091
+    . "$T/behind.sh"
     _tu_gcloud; echo "RC=$?"
     cat "$T/urls" "$T/ran"
   ) 2>&1

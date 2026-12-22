@@ -173,7 +173,7 @@ fi
 [ -n "$team" ] || team=$(printf '%s\n' "$identity_line" | sed -nE 's/.*\(([A-Z0-9]{10})\)".*/\1/p')
 unset identities identity_line
 if [ -z "$identity" ] || [ -z "$team" ]; then
-  echo "wBlock source build: no Developer ID Application or Apple Development identity" >&2
+  echo "  WARNING: wBlock source build: no Developer ID Application or Apple Development identity" >&2
   echo "  add the Apple account in Xcode > Settings > Accounts, then run tools-update" >&2
   # 75 (EX_TEMPFAIL): a prerequisite only the owner can supply, not a failed
   # build; tools-update counts it as skipped so a fresh Mac's switch is not
