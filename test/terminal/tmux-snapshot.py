@@ -384,6 +384,17 @@ def locked():
     check("and the next save leaves one snapshot, in its place",
           sorted(os.listdir(ROOT)) == sorted(["+lock", ID]), os.listdir(ROOT))
 
+    # A failure that stays: the agent's log gets it once an hour.
+    fails = wrapper("tmux-nocapture", 'for a; do [ "$a" = capture-pane ] && exit 1; done\nexec "$real" "$@"')
+    said = []
+    for n in range(3):
+        say(pane_ids(new)[0], "printf 'MARK-''%d\\n'" % n, "MARK-%d" % n)
+        said.append(snap("save", TMUX_BIN=fails)[2])
+    check("a save that keeps failing says so once", "could not read session" in said[0] and said[1:] == ["", ""], said)
+    stamp = ROOT + ".said"
+    then = time.time() - 61 * 60
+    os.utime(stamp, (then, then))
+    check("and again after an hour", "could not read session" in snap("save", TMUX_BIN=fails)[2])
     kill_server()
 
 

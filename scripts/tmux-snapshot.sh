@@ -226,6 +226,15 @@ cmd_save() {
   [ "$rc" -eq 75 ] || return "$rc"
 }
 
+# A save's stderr is the agent's log, which nothing rotates: the same words
+# once an hour at most.
+once_an_hour() {   # <text>
+  local seen="$ROOT.said"
+  [ -n "$1" ] || return 0
+  [ "$1" != "$(cat "$seen" 2>/dev/null)" ] || [ -z "$(find "$seen" -mmin -60 2>/dev/null)" ] || return 0
+  printf '%s\n' "$1" | (umask 077; tee "$seen") >&2
+}
+
 # ── restore ──────────────────────────────────────────────────────────────────
 
 # A value tmux will take as it is: `#` would be expanded as a format, and a
@@ -333,7 +342,11 @@ cmd_replay() {
 }
 
 case "${1:-}" in
-  save)    cmd_save ;;
+  save)
+    said="$(cmd_save 2>&1 >/dev/null)"
+    rc=$?
+    once_an_hour "$said"
+    exit "$rc" ;;
   save-locked) save_all ;;
   restore) cmd_restore "${2:-}" ;;
   replay)  cmd_replay "${2:-}" ;;
