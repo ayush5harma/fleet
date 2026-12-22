@@ -225,6 +225,14 @@ printf '#!/bin/sh\necho "Bundle Title"\n' > "$TMP/bundle/claude"; chmod +x "$TMP
 echo "$TMP/bundle/claude" > "$TCC_ANSWER"
 new_session; user_rec "do a thing"; gen
 check "with none configured, the executable claude-tcc answers is used" "$(sget .pending)" "Bundle Title"
+# Deployed, the script is one file with no lib/ beside it: the library comes
+# from the checkout paths.env names.
+mkdir -p "$TMP/deployed"; cp "$SCRIPT" "$TMP/deployed/claude-session-title"
+printf "SC_SYSTEM_REPO='%s'\n" "$(cd "$HERE/../.." && pwd)" > "$TMP/paths.env"
+new_session; user_rec "do a thing"
+SC_SYSTEM_REPO="" SC_PATHS_ENV="$TMP/paths.env" CLAUDE_SESSION_TITLE_STATE="$STATE" PATH="$TMP/bin:$PATH" \
+  "$SH" "$TMP/deployed/claude-session-title" generate "$SID" "$TP"
+check "a lone copy of the script finds it through paths.env" "$(sget .pending)" "Bundle Title"
 rm -f "$TCC_ANSWER"
 # no claude anywhere: PATH holds only the tools the script needs
 mkdir -p "$TMP/nobin"
