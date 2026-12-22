@@ -54,6 +54,8 @@ penv() {
   } > "$ENVF"
 }
 da() { env HOME="$H" SC_PATHS_ENV="$ENVF" SC_DA_ROOT="$ROOT" DA_TIMEOUT="${DA_TIMEOUT:-10}" /bin/bash "$LIB" "$@" 2>&1; }
+# Not `sed -i`: its argument differs between the BSD and GNU sed a runner may have.
+no_icloud_filing() { grep -v SC_ICLOUD_FILING "$ENVF" > "$ENVF.new"; mv "$ENVF.new" "$ENVF"; }
 ids() { da rows | cut -f1 | tr '\n' ' '; }
 state() { da survey | awk -F'\t' -v i="$1" '$2 == i { print $1 }'; }
 
@@ -62,14 +64,14 @@ world; penv "" 1 1
 is "everything on: every location" "$(ids)" \
   "safari textedit timemachine reduce-motion widgets messages message-files drive icloud desktop documents downloads "
 penv "safariSettings macosDefaults finderDefaults claudeCode claudeHive filing backups bootstrapCopy sshKeySync safariBridge wblock" 0 0
-sed -i '' "/SC_ICLOUD_FILING/d" "$ENVF"
+no_icloud_filing
 is "everything off: nothing at all" "$(ids)" ""
 row() { da rows | awk -F'\t' -v i="$1" '$1 == i'; }
 penv "claudeCode claudeHive backups bootstrapCopy sshKeySync safariBridge wblock" 0 0
 says "filing alone wants the Drive, and says for what" "$(row drive)" "filing"
 saysnt "and not for a feature that is off" "$(row drive)" "claudeHive"
 penv "claudeCode claudeHive filing bootstrapCopy sshKeySync safariBridge wblock" 0 0
-sed -i '' "/SC_ICLOUD_FILING/d" "$ENVF"
+no_icloud_filing
 says "backups to Drive want the Drive" "$(row drive)" "backups"
 is "and not iCloud" "$(row icloud)" ""
 : > "$REPO/secrets.env.age"
@@ -147,7 +149,7 @@ chmod 000 "$TCC"
 is "a refused privacy database is not the whole grant" "$(state reduce-motion)" "unproven"
 
 echo "================ 8. nothing was written ====================================="
-world; penv; : > "$T/before"
+world; penv
 ( cd "$H" && find . -print | sort ) > "$T/before"
 da survey >/dev/null; da refused >/dev/null; da ready >/dev/null
 ( cd "$H" && find . -print | sort ) > "$T/after"
