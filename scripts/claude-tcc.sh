@@ -45,6 +45,10 @@
 # per-version bundles work Anthropic's hardlink is not moved: moving it is what
 # broke the sessions started from it.
 #
+# OFF SWITCH: while ~/.config/system-config/no-claude-bundles exists (under
+# XDG_CONFIG_HOME where that is set), no bundle is built or used and launches
+# get Anthropic's bundle, or the bare binary, as above.
+#
 # WHY THE FLAKE HAS TO DO THIS. Claude Code re-execs itself through the bundle
 # (macDisclaimResponsibility:true, so it stops inheriting the terminal's
 # identity) but ONLY on the `--bg-pty-host` code path. Recovered from the
@@ -134,6 +138,9 @@ APP_EXE="$APP/Contents/MacOS/claude"
 # executable's place inside each.
 BUNDLES="$CLAUDE_ROOT/bundles"
 EXE_IN="ClaudeCode.app/Contents/MacOS/claude"
+# The off switch: while this file exists no bundle is built or used, and launches
+# get what they did before per-version bundles.
+BUNDLES_OFF="${XDG_CONFIG_HOME:-$HOME/.config}/system-config/no-claude-bundles"
 # The system database is -rw-r--r-- root:wheel, so `status` needs NO Full Disk
 # Access. Since macOS 27 ("Golden Gate") the per-user database has moved out of
 # ~/Library/Application Support/com.apple.TCC into a SIP-protected container
@@ -464,6 +471,8 @@ running_executables() {
 # on, so a $HOME reached through a symlink, or escaped by lsof, still matches.
 version_in_use() { case "$2" in *"/bundles/$1/$EXE_IN"*) return 0 ;; esac; return 1; }
 
+bundles_off() { [ -e "$BUNDLES_OFF" ]; }
+
 os_build() { /usr/sbin/sysctl -n kern.osversion 2>/dev/null; }
 
 mark_holds() {   # mark_holds <version>
@@ -632,6 +641,7 @@ VERSION_EXE=""
 version_bundle() {
   local bin="$1" v d boot rc=0
   VERSION_EXE=""
+  bundles_off && return 1
   native_version "$bin" || return 1
   v="$VERSION"; d="$BUNDLES/$v"
   mark_holds "$v" && return 1
@@ -1002,7 +1012,9 @@ version_bundle_report() {   # version_bundle_report <resolved claude>
     PV_LINE="no (claude is not a native versions/ install)"; return 0
   fi
   v="$VERSION"; d="$BUNDLES/$v"
-  if mark_holds "$v"; then
+  if bundles_off; then
+    PV_LINE="no: switched off by $BUNDLES_OFF"
+  elif mark_holds "$v"; then
     why="$(sed -n 2p "$d.refused" 2>/dev/null)"
     PV_LINE="no: $v was refused ($why); rm '$d.refused' to try it now"
   elif [ -x "$d/$EXE_IN" ] && verified_this_boot "$d" "$(boot_id)"; then

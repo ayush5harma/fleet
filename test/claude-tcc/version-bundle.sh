@@ -42,7 +42,7 @@ absent() { if [ ! -e "$2" ]; then ok "$1"; else bad "$1 (still there: $2)"; fi; 
 
 mkdir -p "$T/bin" "$T/home" "$T/root/versions"
 export HOME="$T/home" CLAUDE_TCC_ROOT="$T/root" CLAUDE_TCC_DB="$T/no-tcc.db" CLAUDE_TCC_NO_OPEN=1
-unset XDG_CACHE_HOME CLAUDE_TCC_INHERIT CLAUDE_TCC_PROBE_TIMEOUT_MS SC_CLAUDE_BIN_TIMEOUT TMUX
+unset XDG_CACHE_HOME XDG_CONFIG_HOME CLAUDE_TCC_INHERIT CLAUDE_TCC_PROBE_TIMEOUT_MS SC_CLAUDE_BIN_TIMEOUT TMUX
 export SC_DISCLAIM_EXEC=""
 # shellcheck source=guard.sh
 . "$W/test/claude-tcc/guard.sh"
@@ -353,6 +353,24 @@ start=$(/bin/date +%s)
 is "after a killed builder the next launch builds" "$(refresh_path)" "$(exe_of 4.1.0)"
 took=$(( $(/bin/date +%s) - start ))
 if [ "$took" -le 8 ]; then ok "without waiting out the lock (${took}s)"; else bad "without waiting out the lock (took ${took}s)"; fi
+
+echo
+echo "================ the off switch ================"
+OFF="$HOME/.config/system-config/no-claude-bundles"
+mkversion 9.0.0; use 9.0.0; mkdir -p "${OFF%/*}"; : > "$OFF"
+is "switched off: Anthropic's bundle, as before" "$(refresh_path)" "$APP_EXE"
+is "relinked to the current version"           "$(ino "$APP_EXE")" "$(ino "$T/root/versions/9.0.0")"
+absent "and nothing is built"                  "$BUNDLES/9.0.0"
+is "nothing ran from a plain path"             "$(ran 9.0.0 plain)" "0"
+is "the bare form says the same"               "$(tcc path 2>/dev/null)" "$APP_EXE"
+has "status says so"                           "$(tcc status 2>/dev/null)" "switched off by $OFF"
+rm -f "$OFF"
+is "switched on again: a bundle"               "$(refresh_path)" "$(exe_of 9.0.0)"
+: > "$OFF"
+is "a bundle already built is not used either" "$(refresh_path)" "$APP_EXE"
+mkdir -p "$T/xdg/system-config"
+is "the switch is read under XDG_CONFIG_HOME"  "$(XDG_CONFIG_HOME="$T/xdg" refresh_path)" "$(exe_of 9.0.0)"
+rm -f "$OFF"
 
 echo
 echo "================ pruning ================"
