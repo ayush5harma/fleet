@@ -35,7 +35,7 @@
 
     # Determinate Nix daemon + flake schemas (drives `nix flake show`).
     determinate.url   = "https://flakehub.com/f/DeterminateSystems/determinate/0.1";
-    flake-schemas.url = "https://flakehub.com/f/DeterminateSystems/flake-schemas/~0.3";
+    flake-schemas.url = "https://flakehub.com/f/DeterminateSystems/flake-schemas/*";
 
     # Addy Osmani's agent-skills (MIT), loaded whole as the Claude Code plugin
     # agent-skills@skills-dir by hosts/common/home/claude-dev.nix. It FOLLOWS
