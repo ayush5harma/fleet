@@ -34,6 +34,9 @@ has() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 (no '$3' in: $2)" ;; esac; }
 mkdir -p "$T/bin" "$T/home" "$T/root/versions" "$T/proj"
 : > "$T/root/bundles"
 export HOME="$T/home"
+# shellcheck source=guard.sh
+. "$(dirname "${BASH_SOURCE[0]}")/guard.sh"
+guard_claude_root "$T/root" "$HOME/.local/share/claude"
 # claude-tcc keeps its launch verdicts under $XDG_CACHE_HOME when it is set;
 # that would be the real cache, not this scratch HOME.
 unset XDG_CACHE_HOME

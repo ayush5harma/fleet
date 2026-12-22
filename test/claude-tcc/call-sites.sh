@@ -29,6 +29,9 @@ has() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 (no '$3' in: $2)" ;; esac; }
 hasnt() { case "$2" in *"$3"*) bad "$1 ('$3' is in: $2)" ;; *) ok "$1" ;; esac; }
 
 export HOME="$T/home"
+# shellcheck source=guard.sh
+. "$(dirname "${BASH_SOURCE[0]}")/guard.sh"
+guard_claude_root "$T/root" "$HOME/.local/share/claude"
 mkdir -p "$HOME/.local/bin" "$T/root/versions" "$T/bin" "$T/work"
 BUNDLE="$T/root/ClaudeCode.app/Contents/MacOS/claude"
 if /bin/df -T apfs "$T" >/dev/null 2>&1; then

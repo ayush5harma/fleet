@@ -25,6 +25,9 @@ hasnt() { case "$2" in *"$3"*) bad "$1 ('$3' is in: $2)" ;; *) ok "$1" ;; esac; 
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 mkdir -p "$T/root/versions" "$T/home"
 export HOME="$T/home"
+# shellcheck source=guard.sh
+. "$(dirname "${BASH_SOURCE[0]}")/guard.sh"
+guard_claude_root "$T/root" "$HOME/.local/share/claude"
 # One path-keyed client that still exists and one that does not: the two
 # states the whole reporting split is about. Both paths have to MATCH the
 # query `status` runs (`%/.local/share/claude/versions/%` or `/nix/store/%`),

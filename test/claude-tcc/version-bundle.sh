@@ -44,6 +44,9 @@ mkdir -p "$T/bin" "$T/home" "$T/root/versions"
 export HOME="$T/home" CLAUDE_TCC_ROOT="$T/root" CLAUDE_TCC_DB="$T/no-tcc.db" CLAUDE_TCC_NO_OPEN=1
 unset XDG_CACHE_HOME CLAUDE_TCC_INHERIT CLAUDE_TCC_PROBE_TIMEOUT_MS SC_CLAUDE_BIN_TIMEOUT TMUX
 export SC_DISCLAIM_EXEC=""
+# shellcheck source=guard.sh
+. "$W/test/claude-tcc/guard.sh"
+guard_claude_root "$CLAUDE_TCC_ROOT" "$HOME/.local/share/claude"
 
 # The stub answers with whatever requirement $T/requirement holds; no file is
 # an unsigned binary. It is what the script reads for Anthropic's bundle and

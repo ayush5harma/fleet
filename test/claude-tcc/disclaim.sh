@@ -46,6 +46,9 @@ export HOME="$T/home"
 # The launcher's library has to agree with the stubbed claude-tcc about where
 # Claude Code's directory is.
 export CLAUDE_TCC_ROOT="$T/root"
+# shellcheck source=guard.sh
+. "$(dirname "${BASH_SOURCE[0]}")/guard.sh"
+guard_claude_root "$CLAUDE_TCC_ROOT" "$HOME/.local/share/claude"
 unset XDG_CACHE_HOME CLAUDE_TCC_INHERIT
 # The helper is for a session inside tmux: this world is one unless a case
 # says otherwise. Nothing here talks to a tmux server.

@@ -59,6 +59,9 @@
 #                         sides of the macOS 27.0 and 27.3 boundaries, through
 #                         the SC_MACOS_VERSION seam
 #
+# Each suite sources guard.sh, which ends it if the directory it would treat
+# as Claude Code's own is inside the real home.
+#
 # What is NOT here, because it cannot be: a real TCC row. One appears only
 # when a human answers a prompt or clicks a pane, and it cannot be removed
 # from a script at all (tccutil takes a bundle id; SIP owns the database), so
