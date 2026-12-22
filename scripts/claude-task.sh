@@ -62,11 +62,12 @@ set -euo pipefail
 
 repo="$PWD"; name=""; model="opus"; effort=""; mode="auto"
 model_given=0; effort_given=0; when_spare=0; over=0
-# `-l` lists the fleet, and it is a process this fleet starts: it runs out of
-# the bundle like every other one, so no version-named path is ever what TCC
-# records (2026-09-20, PR #64 review). So does the dispatch, further down.
-# `sc_claude_bin` answers a bare `claude` on any failure, so neither can stop
-# working because of it.
+# `-l` lists the fleet, and it is a process this fleet starts: it goes through
+# Anthropic's ClaudeCode.app like every other one, so no version-named path is
+# ever what TCC records (2026-09-20, PR #64 review). The dispatch itself does
+# NOT need this -- `claude --bg` re-execs itself through the bundle, which is
+# the comment further down -- and `sc_claude_bin` answers a bare `claude` on
+# any failure, so `-l` can never stop working because of it.
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
 [ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
   [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
@@ -227,16 +228,12 @@ if [ "$mode" = "auto" ] && [ "$model" = "haiku" ]; then
   echo "note: auto mode is unavailable on haiku (measured); the session will fall back to manual mode and wait on prompts in \`claude agents\`" >&2
 fi
 cd "$repo"
-# THE DISPATCH RUNS WHAT EVERY OTHER LAUNCH RUNS (2026-12-22). `claude --bg`
-# started from versions/<x.y.z>, which is what the bare name is, re-execs
-# itself through Anthropic's ClaudeCode.app and relinks that bundle's hardlink
-# on the way, which is what took the privacy grants from sessions already
-# running out of it (claude-tcc's header). So the bundle is made ready first
-# and the dispatch runs the executable `sc_claude_bin` answers; Claude Code
-# then re-execs that same path, disclaiming TCC responsibility. NOT YET
-# MEASURED on a real Mac: how a background session behaves when its executable
-# is neither under versions/ nor in Anthropic's bundle. The bare name is the
-# answer on any failure.
+# `claude --bg` re-execs itself through ~/.local/share/claude/ClaudeCode.app and
+# disclaims TCC responsibility, so a background session is identified by bundle
+# id (com.anthropic.claude-code) rather than by its versioned path -- which is
+# what makes its privacy grants outlive updates. That relink only happens if the
+# bundle can be materialised, so refresh it first: belt and braces for the case
+# where Claude Code auto-updated since the last switch.
 #
 # BEST EFFORT AND BOUNDED (2026-12-13, review). Under `set -e` a failing refresh
 # (the hardlink fails, or the bundle's requirement does not name the team: both
@@ -244,9 +241,8 @@ cd "$repo"
 # anything started, and `fleet spare run` then marked the item failed for good.
 # The codesign call under it has hung before, so it is bounded too
 # (SC_CLAUDE_TASK_TCC_TIMEOUT seconds, default 10). A failure is one warning
-# line and the dispatch goes on with the bare name, without asking the same
-# program a second time and waiting out a second bound.
-claude_bin=claude
+# line; the dispatch goes on, as `claude --bg` re-execs through the bundle
+# whatever state the link is in.
 _tcc=()
 if declare -F _sc_claude_tcc_cmd >/dev/null 2>&1 && _sc_claude_tcc_cmd 2>/dev/null; then
   _tcc=("${_SC_TCC_CMD[@]}")
@@ -260,11 +256,7 @@ if [ "${#_tcc[@]}" -gt 0 ]; then
   else
     "${_tcc[@]}" refresh >/dev/null 2>&1 || _trc=$?
   fi
-  if [ "$_trc" -eq 0 ]; then
-    claude_bin="$(sc_claude_bin)"
-  else
-    echo "claude-task: claude-tcc refresh failed (status $_trc); dispatching anyway" >&2
-  fi
+  [ "$_trc" -eq 0 ] || echo "claude-task: claude-tcc refresh failed (status $_trc); dispatching anyway" >&2
 fi
 unset _tcc _trc
 # missing-only: create the project entry with the off servers disabled if
@@ -288,7 +280,7 @@ $task"
 # the work half done and nobody there to restart it. A spend limit or used-up
 # credits still end it. Read from the reference for 2.1.353 (it needs 2.1.186);
 # NOT observed: no capacity error was provoked to watch it.
-out="$(CLAUDE_SESSION_MODEL="$model" CLAUDE_CODE_RETRY_WATCHDOG=1 "$claude_bin" "${args[@]}" "$prompt" 2>&1)" || { printf '%s\n' "$out" >&2; exit 1; }
+out="$(CLAUDE_SESSION_MODEL="$model" CLAUDE_CODE_RETRY_WATCHDOG=1 claude "${args[@]}" "$prompt" 2>&1)" || { printf '%s\n' "$out" >&2; exit 1; }
 printf '%s\n' "$out"
 # The session id, from the line that carries it (2026-12-13, review). Taking the
 # last 6+ character token of the whole output matched any word ("background",

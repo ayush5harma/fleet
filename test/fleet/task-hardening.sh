@@ -3,8 +3,6 @@
 # claude-task, three hardenings (2026-12-13 review), against stub `claude` and
 # `claude-tcc` programs and no fleet:
 #   - a failing or hanging `claude-tcc refresh` never stops the dispatch;
-#   - the dispatch runs the executable `claude-tcc path --refresh` answers,
-#     as every other launch does, and the bare name when it cannot;
 #   - the session id comes from the line that carries it;
 #   - the task log stays one row per task whatever the task contains.
 # Offline: nothing touches the owner's home, login or real Claude Code.
@@ -35,29 +33,16 @@ cat > "$W/bin/claude" <<'STUB'
 printf '%s\n' "${CLAUDE_CODE_RETRY_WATCHDOG:-unset}" > "$FX/claude.watchdog"
 cat "$FX/claude.out"
 STUB
-# claude-tcc: behaves as $FX/tcc.mode says, and answers `path` with what
-# $FX/tcc.path holds (nothing: the dispatch keeps the bare name).
+# claude-tcc: behaves as $FX/tcc.mode says.
 cat > "$W/bin/claude-tcc" <<'STUB'
 #!/bin/sh
-printf '%s\n' "$*" >> "$FX/tcc.calls"
-[ "$1" = path ] && cat "$FX/tcc.path" 2>/dev/null
 case "$(cat "$FX/tcc.mode" 2>/dev/null)" in
   fail) exit 1 ;;
   hang) sleep 30 ;;
 esac
 exit 0
 STUB
-# The executable a launch would exec (the per-version bundle on a Mac). It
-# says it was the one started.
-mkdir -p "$W/bundle"
-cat > "$W/bundle/claude" <<'STUB'
-#!/bin/sh
-[ "$1" = "--bg" ] || exit 0
-: > "$FX/claude.ran"
-: > "$FX/claude.bundle"
-cat "$FX/claude.out"
-STUB
-chmod +x "$W/bin/claude" "$W/bin/claude-tcc" "$W/bundle/claude"
+chmod +x "$W/bin/claude" "$W/bin/claude-tcc"
 export PATH="$W/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 # The caller's own value would make the watchdog check below pass by accident.
 unset CLAUDE_CODE_RETRY_WATCHDOG
@@ -93,16 +78,6 @@ is "claude-tcc refresh hangs: the dispatch still succeeds" "$RC" "0"
 [ "$SECONDS" -lt 15 ] && ok "...within the bound (${SECONDS}s)" || bad "...within the bound (${SECONDS}s)"
 has "...with the status named" "$(cat "$W/err")" "status 124"
 : > "$W/tcc.mode"
-
-echo "--- which executable is dispatched"
-: > "$W/tcc.mode"; echo "$W/bundle/claude" > "$W/tcc.path"
-rm -f "$W/claude.bundle"; dispatch "through the answered executable"
-is "the dispatch succeeds" "$RC" "0"
-[ -e "$W/claude.bundle" ] && ok "it runs what claude-tcc path answers" || bad "it runs what claude-tcc path answers"
-echo fail > "$W/tcc.mode"; rm -f "$W/claude.bundle" "$W/tcc.calls"; dispatch "the same, after a failed refresh"
-[ -e "$W/claude.ran" ] && [ ! -e "$W/claude.bundle" ] && ok "after a failed refresh: the bare claude" || bad "after a failed refresh: the bare claude"
-is "...and claude-tcc is not asked a second time" "$(grep -c '^path' "$W/tcc.calls")" "0"
-: > "$W/tcc.mode"; rm -f "$W/tcc.path"
 
 echo "--- the session id"
 last() { tail -1 "$LOG" | cut -f2; }
