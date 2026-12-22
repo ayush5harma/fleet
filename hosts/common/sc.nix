@@ -388,8 +388,9 @@ in {
       '';
       devToolchains = toggle false ''
         Language toolchains and developer tools from nixpkgs: Node, Go, Lua,
-        Ruby, Rust, JDK 17 (and JAVA_HOME), Maven, the Nix language servers,
-        lazygit, fastlane and the iOS/Android device tools (libimobiledevice,
+        Ruby, Rust, JDK 17 (and JAVA_HOME), Maven, language servers for Nix,
+        Python, Ruby and TypeScript, lazygit, fastlane and the iOS/Android
+        device tools (libimobiledevice,
         ifuse, scrcpy). With `toolsUpdate` on as well, pymobiledevice3 is
         installed from PyPI as a uv tool, at its newest release.
       '';
