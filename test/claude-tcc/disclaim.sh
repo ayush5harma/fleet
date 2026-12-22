@@ -268,10 +268,14 @@ has "and Terminal for a plain window"                        "$out" "a session i
 
 echo
 echo "================ the helper itself (helpers/disclaim-exec.c) ================"
+# /usr/bin/cc on a Mac without the developer tools is a stub that raises their
+# install dialog; xcode-select answers without one.
 CC=""
-for c in /usr/bin/cc /usr/bin/clang; do
-  [ -x "$c" ] && "$c" --version >/dev/null 2>&1 && { CC="$c"; break; }
-done
+if /usr/bin/xcode-select -p >/dev/null 2>&1; then
+  for c in /usr/bin/cc /usr/bin/clang; do
+    [ -x "$c" ] && "$c" --version >/dev/null 2>&1 && { CC="$c"; break; }
+  done
+fi
 if [ -z "$CC" ] || ! "$CC" -O2 -Wall -Wextra -Werror "$W/helpers/disclaim-exec.c" -o "$T/real-helper" 2>"$T/cc.err"; then
   printf '  SKIP  no working system compiler to build the helper with (%s)\n' "$(head -1 "$T/cc.err" 2>/dev/null)"
 else
