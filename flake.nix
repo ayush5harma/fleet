@@ -33,7 +33,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # Determinate Nix daemon + flake schemas (drives `nix flake show`).
+    # Determinate Nix daemon + flake schemas. flake-schemas is not only for
+    # `nix flake show`: its flake is evaluated while the system is built, so a
+    # bad release fails the switch, and the lock restore then holds every input
+    # back. It follows the newest release; to pin it again put a range such as
+    # ~0.5 in place of * and run `nix flake update flake-schemas`.
     determinate.url   = "https://flakehub.com/f/DeterminateSystems/determinate/0.1";
     flake-schemas.url = "https://flakehub.com/f/DeterminateSystems/flake-schemas/*";
 

@@ -362,7 +362,7 @@ first, from a Mac that already runs the flake.
 | Command | Effect |
 | --- | --- |
 | `nix-switch` | Update flake inputs and Determinate Nix, build and activate this Mac, refresh tools kept outside Nix and the app installers, then relock and commit the lock (`flake.lock` alone) when the checkout is clean. It pushes that commit to origin's `main` only when the host sets `sc.relock.push = true` (default `false`) and otherwise leaves it as a local commit that `pending` names. `nix-switch` has no push flag and takes the setting from the host alone; `bash scripts/relock-commit.sh --push` pushes one by hand. |
-| `nix-switch --no-update` | Rebuild exactly what `flake.lock` pins: no checkout sync, input update, Determinate Nix upgrade, tools step, repository sync, cache push or lock commit. Use while testing a local change. It is not offline: activation still installs the declared app installers, and still refreshes the tools kept outside Nix when that last ran over 24 hours ago, a side-project input moved, or `vault` or `pymobiledevice3` is missing. It warns when the lock is over 7 days old or Determinate Nix has a newer release. `--dry-run` prints every step's decision and stops. |
+| `nix-switch --no-update` | Rebuild exactly what `flake.lock` pins: no checkout sync, input update, Determinate Nix upgrade, tools step, repository sync, cache push or lock commit. Use while testing a local change. It is not offline: activation still installs the declared app installers and, with `toolsUpdate` on, still refreshes the tools kept outside Nix when that last ran over 24 hours ago, a side-project input moved, or `vault` (with `cloudClis` on) or `pymobiledevice3` (with `devToolchains` on) is missing. It warns when the nixpkgs pin last moved over 7 days ago or Determinate Nix has a newer release; `SC_SWITCH_STALE_DAYS` changes the days, and 0 turns both lines off. `--dry-run` prints every step's decision and stops. |
 | `pending` | The steps a person must still take on this Mac: sign-ins, privacy grants, keys. It also runs at the end of a switch. |
 | `health` | A disk, memory-pressure and swap snapshot. |
 | `nix-check` | Evaluate every host and build the lint and leak checks; run it before a commit. |
@@ -396,7 +396,7 @@ the [docs page](docs/index.html) say what each keeps and removes.
 | `flake.nix`, host and home modules | The switch | Packages, macOS defaults, launchd agents, generated settings |
 | `flake.lock` inputs | Nix build, then a writable copy for apps | Small menu-bar apps and the Safari extension, built from their own repositories |
 | `app-sources.json`, and `hosts/<name>/app-sources.json` | The installer refresh on every switch | GUI apps and Xcode; only changed builds are installed |
-| `scripts/tools-update.sh` | Every plain switch | Claude Code, Codex, agy, gcloud, the AWS CLI and other tools kept outside Nix |
+| `scripts/tools-update.sh` | Every plain switch | Claude Code, Codex, agy, gcloud, the AWS CLI and other tools kept outside Nix. It also moves uv's managed Python 3.13 to its newest patch release (with `cloudClis` or `devToolchains` on), and uv-managed environments of 3.13 move with it |
 | `secrets.env.age` and the age key | Activation and the secrets helpers | API tokens, kubeconfig, MCP credentials |
 
 A new script referenced by the flake must be staged with `git add` before

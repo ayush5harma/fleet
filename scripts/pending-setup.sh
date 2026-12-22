@@ -762,7 +762,9 @@ fi
 # different failures at that same age: a stale TOOLS STAMP means no switch
 # ran at all (or tools-update kept failing, since activation only stamps a
 # clean run), while a stale LOCK with a fresh stamp means switches ran but
-# always as `--no-update`.
+# always as `--no-update`. Such a run says it too, at 7 days
+# (lib/switch-stale.sh): that line answers somebody who just chose to skip the
+# update, while this item asks for action, so it waits longer.
 fresh_lock="$repo/flake.lock"
 fresh_max_days=21
 fresh_say=""

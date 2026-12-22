@@ -1050,7 +1050,7 @@ pending</code></pre></div>
   <div class="tablewrap"><table class="cards">
     <thead><tr><th>Flag</th><th>Effect</th></tr></thead>
     <tbody>
-      <tr><td><code>--no-update</code></td><td>Rebuild exactly what the lock pins, with no update or sync step. Activation still installs the declared apps and refreshes stale outside-Nix tools. The way to try a local change.</td></tr>
+      <tr><td><code>--no-update</code></td><td>Rebuild exactly what the lock pins, with no update or sync step. Activation still installs the declared apps and refreshes stale outside-Nix tools. It warns when the nixpkgs pin is over 7 days old (<code>SC_SWITCH_STALE_DAYS</code>; 0 is off) or Determinate Nix has a newer release. The way to try a local change.</td></tr>
       <tr><td><code>--dry-run</code></td><td>Print what each step would do and stop before the first root call.</td></tr>
       <tr><td><code>--tools</code></td><td>Refresh the outside-Nix tools even with <code>--no-update</code>.</td></tr>
       <tr><td><code>--no-commit-lock</code></td><td>Leave a relocked <code>flake.lock</code> uncommitted.</td></tr>

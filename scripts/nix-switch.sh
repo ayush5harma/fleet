@@ -16,9 +16,11 @@
 #                              local change. Not offline: activation still installs
 #                              the declared vendor apps, and still runs tools-update
 #                              when it last ran over 24 hours ago, a side-project
-#                              input moved, or vault or pymobiledevice3 is missing.
-#                              Warns when flake.lock is over 7 days old or
+#                              input moved, or vault or pymobiledevice3 is missing
+#                              (each with its sc.features toggle on). Warns when
+#                              the nixpkgs pin last moved over 7 days ago or
 #                              Determinate Nix has a newer release
+#                              (SC_SWITCH_STALE_DAYS; 0 is off)
 #   nix-switch --gui-auth      authenticate the root steps through the macOS
 #                              administrator dialog instead of sudo -- automatic
 #                              when there is no terminal to type a password into
@@ -251,13 +253,14 @@ if [ -n "${SC_SWITCH_SYNCED:-}" ] && [ -n "${SC_SWITCH_T0_EPOCH:-}" ]; then
 fi
 STEP=0
 # The steps #200 added (PR #213), through the seam #199 left for them: Repos on
-# every run (skipped on --no-update, like the tools), Checkout only on an
+# every run (skipped on --no-update, like the tools step), Checkout only on an
 # updating run (like the inputs). --dry-run counts the same list.
 register_step
 [ "$UPDATE" -eq 1 ] && register_step
 # The binary-cache push (sc.cache.push, hosts/common/cache.nix): a step only
-# on a Mac that turned it on, and like the repos never on --no-update. Read from the generation that is running, so the switch that
-# first turns it on pushes from the next one.
+# on a Mac that turned it on, and like the repos never on --no-update. Read
+# from the generation that is running, so the switch that first turns it on
+# pushes from the next one.
 CACHE_PUSH_ENV="${SC_CACHE_PUSH_ENV:-/etc/system-config/cache-push.env}"
 cache_push_wanted() { [ "$UPDATE" -eq 1 ] && [ -r "$CACHE_PUSH_ENV" ] && [ -r "$REPO/scripts/cache-push.sh" ]; }
 cache_push_wanted && register_step
