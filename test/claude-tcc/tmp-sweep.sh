@@ -18,8 +18,8 @@ exists() { if [ -e "$2" ]; then ok "$1"; else bad "$1 (missing: $2)"; fi; }
 absent() { if [ ! -e "$2" ]; then ok "$1"; else bad "$1 (still there: $2)"; fi; }
 
 mkdir -p "$T/bin" "$T/home" "$T/root/versions" "$T/root/ClaudeCode.app/Contents/MacOS"
-# Anthropic's bundle is only relinked where no per-version bundle can be made:
-# a file where that directory would be.
+# These cases are about Anthropic's bundle: a file where the per-version
+# directory would be, so none can be made.
 : > "$T/root/bundles"
 export HOME="$T/home"; unset XDG_CACHE_HOME
 # shellcheck source=guard.sh

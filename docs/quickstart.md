@@ -349,7 +349,7 @@ Calendars, Contacts, Bluetooth, Notifications, the Safari extension) stay
 | Consent | What it gains |
 |---|---|
 | Full Disk Access for the terminal you switch from | The first switch's writes to protected preferences and any backup that reads protected folders; a launchd agent cannot hold this grant itself. Inside tmux a pane answers to the tmux binary, so a command typed by hand there is not covered by it |
-| `claude-tcc grant`: Full Disk Access, Accessibility and Screen Recording for Claude Code and for the terminal | Agent sessions that read protected folders and drive the screen, under one identity that survives Claude Code updates |
+| `claude-tcc grant`: Full Disk Access, Accessibility and Screen Recording for Claude Code and for the terminal | Agent sessions that read protected folders and drive the screen, under one identity that carries to new Claude Code versions (a session already running during an update may need a restart) |
 | Accessibility for `WorkflowServiceRunner.xpc` | Keyboard shortcuts that run Shortcuts actions (the Mail filing keys) |
 | Screen Recording for the terminal | Tools built on `screencapture` |
 | Screen Recording and Accessibility for AgenticScreens; Automation for Safari and System Events | Agent screens (`agent-screen selftest` checks them all); offered only when AgenticScreens is installed |

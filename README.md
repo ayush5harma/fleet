@@ -272,7 +272,7 @@ presets it belongs to; `fleet-init` reads the same catalogue.
 | `sc.features.sudoTouchId` | Manage sudo's PAM stack: Touch ID and `pam_reattach` through `/etc/pam.d/sudo_local`, with a load check at every switch. Off by default; both shipped roles turn it on. |
 | `sc.features.watchIdSudo` | Apple Watch as the first `sudo` authenticator, before Touch ID and the password. Requires `sudoTouchId`; both shipped roles turn both on. |
 | `sc.features.terminalProfile` | A dark Terminal.app profile ("Warp Dark") set as the default, with the JetBrains Mono Nerd Font it renders in, and Option sent as Meta. In the `recommended` preset. |
-| `sc.features.terminalTmux` | A new Terminal.app window opens into tmux, with the Option-key splits and pane keys (see "Terminal and tmux" below); a Claude Code session in a pane keeps one privacy identity. Its keys need Option as Meta, so it wants `terminalProfile` or your own profile set that way (the build warns otherwise). In the `everything` preset and both shipped roles, not in `recommended`: inside a pane a command you type answers to tmux for macOS privacy, not to Terminal, so a `nix-switch` typed there runs without Terminal's Full Disk Access (detach with prefix then `d` for a plain shell that has it). |
+| `sc.features.terminalTmux` | A new Terminal.app window opens into tmux, with the Option-key splits and pane keys (see "Terminal and tmux" below); a Claude Code session in a pane answers to the one "Claude Code" privacy entry. Its keys need Option as Meta, so it wants `terminalProfile` or your own profile set that way (the build warns otherwise). In the `everything` preset and both shipped roles, not in `recommended`: inside a pane a command you type answers to tmux for macOS privacy, not to Terminal, so a `nix-switch` typed there runs without Terminal's Full Disk Access (detach with prefix then `d` for a plain shell that has it). |
 | `sc.features.claudeCode` | Claude Code set up: the settings floor, hooks, status line, the second identity, shared agents and rules, the session helpers. |
 | `sc.features.fleet` | The `fleet` routing, quota, ledger and memory wiring (sets `sc.fleet.enable`). |
 | `sc.agy.accounts` | The agy accounts of this Mac, one `agy-<name>` alias each. |
@@ -479,11 +479,10 @@ have no toggle.
      `~/.local/state/system-config`, `~/.local/state/nix-app-installer` and
      the programs in `~/.local/bin`
      (Home Manager and `tools-update` both put files there);
-   - `~/.local/share/claude/bundles`, the copies of Claude Code that
-     `claude-tcc` made to hold its privacy grants, and then the "Claude Code"
-     entries in System Settings > Privacy & Security (Full Disk Access,
-     Accessibility, Screen & System Audio Recording) with the pane's "-"
-     button;
+   - the "Claude Code" entries in System Settings > Privacy & Security (Full
+     Disk Access, Accessibility, Screen & System Audio Recording), with the
+     pane's "-" button, and `~/.local/share/claude/bundles` if you turned on
+     the per-version bundles experiment;
    - the vendor apps in `/Applications` that the app installer put there;
      neither uninstaller touches them;
    - what Determinate's installer wrote, if its uninstaller leaves it: the
@@ -552,6 +551,16 @@ service, answered once). A command typed by hand in a pane, and the other
 agent CLIs there, answer to the tmux binary, not to Terminal, so Terminal's
 Full Disk Access does not cover them.
 
+A grant given to "Claude Code" carries to later versions, but a session that
+was already running when Claude Code updated itself can lose its grants; until
+that is solved, restart it. Running each version from a bundle of its own is an
+experiment meant to fix this, and it is off by default: on macOS 27.4
+(2026-12-23) such a bundle had worked, and 74 minutes after it was built, with
+Claude Code updated in between, macOS killed it and showed a "damaged, move to
+Trash" dialog. The cause is not established. `touch
+~/.config/system-config/claude-bundles` turns the experiment on at that risk,
+and `~/.config/system-config/no-claude-bundles` wins over it.
+
 ### What comes back after a restart
 
 Terminal still decides which windows come back (macOS's window restoration),
@@ -606,7 +615,7 @@ the table.
 | --- | --- | --- | --- | --- |
 | Terminal into tmux, with the split keys | `terminalTmux`, `terminalProfile` | Nothing else. `terminalProfile` also sets Option as Meta, which the tmux pane keys need; without it, set that in your own Terminal profile. | `terminalProfile` makes the dark "Warp Dark" profile the Terminal default and installs the JetBrains Mono Nerd Font. For macOS privacy a command typed in a pane answers to tmux, not Terminal, so a `nix-switch` typed there runs without Terminal's Full Disk Access (see the section above). `touch ~/.config/system-config/no-terminal-tmux` turns it off on one Mac without a switch. | Starter |
 | App installer | `appInstallers` | Nothing else. The switch offers the Xcode Apple sign-in, and the App Store entry needs an App Store sign-in; `pending` names either while it is missing. | Your `app-sources.json` is added to the shipped apps, not instead of them (note 1). It installs as root, and an app that leaves the manifest goes to the Trash. A weekly `installer-refresh` agent pre-fetches the same set. | Starter: `app-sources.json` at its root, `hosts/<name>/app-sources.json` for one Mac |
-| Claude Code, with one stable macOS privacy identity | `claudeCode`, `claudeRouter`; `toolsUpdate` for the program itself | Nothing else. Without `toolsUpdate`, install Claude Code yourself: `pending` says so while it is missing. `fleet` is optional. | The settings floor, a second profile directory and the agents and rules it copies (note 2). In a tmux pane, a session started by the launchers answers to the one "Claude Code" entry in System Settings (see "Terminal and tmux"). | Starter works; changing the floor needs a fork, because the base files are fleet's |
+| Claude Code, with one macOS privacy identity across versions | `claudeCode`, `claudeRouter`; `toolsUpdate` for the program itself | Nothing else. Without `toolsUpdate`, install Claude Code yourself: `pending` says so while it is missing. `fleet` is optional. | The settings floor, a second profile directory and the agents and rules it copies (note 2). In a tmux pane, a session started by the launchers answers to the one "Claude Code" entry in System Settings (see "Terminal and tmux"). | Starter works; changing the floor needs a fork, because the base files are fleet's |
 | MCP registry | `mcpConfigs` | Nothing. Codex and agy get files only with `codexCli` or `antigravityCli`. | The generator owns the agent CLIs' MCP files and rewrites them at every switch (note 3). | Starter can add servers with `sc.mcp.registryLayers`; the shipped registry is fleet's |
 | Per-session MCP routing | `claudeCode`, `claudeRouter`, `fleet`, `mcpConfigs` | `mcpConfigs` supplies the generated catalogs the routing narrows. Without it the launcher never narrows: a session starts with whatever you configured. | `fleet` brings its command and four launchd agents (`fleet-quota`, `fleet-spare`, `fleet-inventory`, `fleet-rank`). | Starter |
 

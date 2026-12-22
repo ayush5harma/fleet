@@ -13,14 +13,14 @@
 # own path.
 #
 # Both ASSERT, so this runner's exit status is theirs:
-#   version-bundle.sh     the per-version bundles every launch execs: a clone
+#   version-bundle.sh     the opt-in per-version bundles: off by default, a clone
 #                         with one name, run at a plain path before it enters a
-#                         bundle, left alone by an update, refused and removed
+#                         bundle, left alone by an update, refused and marked
 #                         when it does not start, two builds at once, pruning
 #                         against a live process, status and grant, and the
 #                         fallback on a volume that cannot clone (an HFS+
 #                         image)
-#   launch-exec.sh        the FALLBACK path (Anthropic's hardlinked bundle),
+#   launch-exec.sh        the DEFAULT path (Anthropic's hardlinked bundle),
 #                         claude-launch's exec target on every path it takes:
 #                         the bundle rather than versions/<x.y.z>, the new
 #                         version after an update moved the symlink, the

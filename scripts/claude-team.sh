@@ -30,7 +30,7 @@ if [ "${1:-}" = "-t" ]; then
 fi
 
 # A ClaudeCode.app bundle rather than the version-named binary, so this
-# session's privacy grants are keyed to a bundle id that survives every update
+# session's privacy grants are keyed to a bundle id that every version shares
 # (2026-09-20; `sc_claude_bin` in scripts/lib/claude-bin.sh carries the whole
 # reason and every fallback). A teammate session is INTERACTIVE, which is the
 # shape that put rows named "2.1.261" and "2.1.273" in the Full Disk Access

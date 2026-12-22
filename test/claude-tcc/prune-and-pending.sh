@@ -172,7 +172,23 @@ out="$(pend)"
 has "a fallback names the version"  "$out" "Claude Code 9.9.9 does not run from its own bundle"
 has "...since when"                 "$out" "since 2026-01-02 03:04"
 has "...why"                        "$out" "codesign gave no answer"
-has "...and how to look or give up" "$out" "no-claude-bundles"
+has "...and how to look or give up" "$out" "rm ~/.config/system-config/claude-bundles"
+
+# The same through the real `claude-tcc fallback`: a note left in the bundles
+# directory is news only while the owner has opted in.
+mkdir -p "$T/off/root/versions" "$T/off/root/bundles" "$T/off/config/system-config" "$T/off/bin"
+printf '#!/bin/sh\nexit 0\n' > "$T/off/root/versions/9.9.9"; chmod 755 "$T/off/root/versions/9.9.9"
+ln -sf "$T/off/root/versions/9.9.9" "$T/off/bin/claude"
+printf 'codesign gave no answer\n' > "$T/off/root/bundles/9.9.9.fallback"
+printf '#!/bin/sh\n[ "$1" = fallback ] || exit 0\nexec env PATH="%s:/usr/bin:/bin" CLAUDE_TCC_ROOT="%s" XDG_CONFIG_HOME="%s" bash "%s" fallback\n' \
+  "$T/off/bin" "$T/off/root" "$T/off/config" "$TCC" > "$T/stub/claude-tcc"
+chmod 755 "$T/stub/claude-tcc"
+bundle_items() { pend | grep -c 'its own bundle'; }
+is "not opted in: pending is quiet"  "$(bundle_items)" "0"
+: > "$T/off/config/system-config/claude-bundles"
+is "opted in: the item"              "$(bundle_items)" "1"
+: > "$T/off/config/system-config/no-claude-bundles"
+is "opted out again: quiet"          "$(bundle_items)" "0"
 
 echo
 echo "================ Sending keystrokes is prompt-only; pending names the real client ================"

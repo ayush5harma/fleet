@@ -1460,7 +1460,7 @@ run_auths() {
   auth_step "Apple ID session for Xcode fetches"     xcodes_ok   act_xcode
   auth_step "App Store signed in (mas entries: Apple Configurator)" appstore_ok act_appstore
   auth_step "MCP OAuth warm (pops each auth page once)" -        act_warm
-  auth_step "Claude Code privacy grants (permanent, survive updates)" - act_claude_tcc
+  auth_step "Claude Code privacy grants (carry to new versions)" - act_claude_tcc
   auth_step "TCC consents + Optimize Mac Storage + Safari extension" - act_consents
   auth_step "MCP consents (Reminders, Calendars, Contacts; Automation for Mail, Notes, Messages)" - act_mcp_consents
   if tailscale_host; then

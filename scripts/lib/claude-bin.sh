@@ -8,20 +8,18 @@
 # that name -- which is why the Full Disk Access pane listed rows called
 # "2.1.261" and "2.1.273". A program in a bundle named `ClaudeCode.app`,
 # signed by Anthropic, is recorded as "Claude Code" (identifier + Team ID, no
-# cdhash) wherever that bundle lives, and the row survives every update.
+# cdhash) wherever that bundle lives, and the row covers every later version.
 # `claude-tcc path --refresh` answers the executable of the bundle to run, in
 # one process.
 #
-# WHICH BUNDLE (2026-12-22, macOS 27.4). One per version,
-# bundles/<x.y.z>/ClaudeCode.app in Claude Code's own directory, whose
-# executable has exactly one name. Until that day the answer was Anthropic's
-# ClaudeCode.app, whose executable is a HARDLINK to the current version, on
-# the belief that a path with no version number in it was enough. It was not:
-# macOS names a hardlinked program by whichever of its names the kernel holds,
-# so a running session turned into "2.1.354" when the next launch moved the
-# link, and lost its grants; one `stat` of the other name did the same with no
-# update. The measurements and the build order are in claude-tcc's header.
-# Anthropic's bundle is still the answer where no per-version one can be made.
+# WHICH BUNDLE (2026-12-22, macOS 27.4). Anthropic's ClaudeCode.app, whose
+# executable is a HARDLINK to the current version. That has a limit: macOS
+# names a hardlinked program by whichever of its names the kernel holds, so a
+# running session can turn into "2.1.354" when the next launch moves the link,
+# and lose its grants until it is restarted. A bundle per version, whose
+# executable has one name, avoids that and is an experiment, off unless the
+# owner opts in: macOS killed one about an hour after it was built
+# (claude-tcc's header has both measurements and the marker file).
 #
 # Every launcher and every headless caller needs this answer, and copies of
 # "resolve it, bound it, fall back" would have drifted -- the same argument as
@@ -69,7 +67,7 @@
 #
 # AN ABSOLUTE ANSWER CAN GO STALE UNDER A LONG-LIVED CALLER, AND THAT IS THE
 # CALLER'S JOB (PR #64 review). Both versioned answers go away: a per-version
-# bundle is pruned once it is old, unused and no process runs from it, and a
+# bundle (where opted in) is pruned once it is old, unused and no process runs from it, and a
 # FALLBACK `~/.local/share/claude/versions/<x.y.z>` is deleted by the next
 # update. A long-lived caller holding one would call a file that no longer
 # exists and, with stderr dropped, report an empty fleet for ever. So
