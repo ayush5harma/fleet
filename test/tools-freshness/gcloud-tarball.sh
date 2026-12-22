@@ -57,8 +57,6 @@ drive() {
     curl() { printf '%s\n' "${GANSWER-{\"version\": \"594.0.1\"\}}"; }
     download_parallel() { echo "URL=$2" >>"$T/urls"; cp "$TARBALL" "$3"; }
     # shellcheck disable=SC1091
-    . "$W/scripts/lib/uv-tools.sh"
-    # shellcheck disable=SC1091
     . "$T/fn.sh"
     # shellcheck disable=SC1090,SC1091
     . "$T/behind.sh"

@@ -638,6 +638,32 @@ fi
 # carries the 2026-08-30 reason. Two removal sites for one binary is how the
 # install and the retirement came to fight each other in the first place.
 
+# ── uv's managed Python: the newest 3.13 patch ──────────────────────────────
+# `uv python install 3.13`, what the steps below run, keeps whatever patch is
+# there. -U takes the newest (in the help of uv 0.13.13, the one this flake
+# ships, 2026-12-22); uv-managed environments of 3.13 move with it. Once, before
+# those steps and in this shell, so a TERM reaches the child. Bounded, and a
+# failure does not fail the run: they then use the patch already there.
+if command -v uv >/dev/null 2>&1 && { ! sc_feature_off cloudClis || ! sc_feature_off devToolchains; }; then
+  echo "==> uv Python 3.13"
+  command -v bounded_capture >/dev/null 2>&1 || . "$_SCRIPTDIR/lib/proc.sh"
+  _uvp_log="$(mktemp "${TMPDIR:-/tmp}/tu-uv-python.XXXXXX")" || _uvp_log=""
+  _uvp_stop() { [ -z "${BOUNDED_PID:-}" ] || _bounded_stop "$BOUNDED_PID"; rm -f "$_uvp_log" ${TU_BEHIND_FILE:+"$TU_BEHIND_FILE"}; }
+  trap '_uvp_stop; exit 130' INT
+  trap '_uvp_stop; exit 131' QUIT
+  trap '_uvp_stop; exit 143' TERM HUP
+  _uvp_rc=0
+  [ -z "$_uvp_log" ] || bounded_capture "${UV_PYTHON_PATCH_TIMEOUT:-180}" 1 "$_uvp_log" uv python install -U 3.13 || _uvp_rc=$?
+  trap - INT QUIT TERM HUP
+  _uvp_said="$(grep -v '^[[:space:]]*$' "${_uvp_log:-/dev/null}" | tail -n 1)"
+  case "$_uvp_rc" in
+    0)   echo "  uv Python 3.13: ${_uvp_said:-not checked}" ;;
+    124) tu_behind "uv Python" "uv Python 3.13: newest patch not taken (did not finish in ${UV_PYTHON_PATCH_TIMEOUT:-180} s)" ;;
+    *)   tu_behind "uv Python" "uv Python 3.13: newest patch not taken (exit $_uvp_rc): $_uvp_said" ;;
+  esac
+  rm -f ${_uvp_log:+"$_uvp_log"}
+fi
+
 # ── Google Cloud Toolbox, gcloud, AWS CLI: one parallel group ──────
 # Each asks its own vendor and installs into its own directory, so they run
 # together (scripts/lib/parallel.sh): 123 s in series on the 22 Oct switch
@@ -719,8 +745,6 @@ GCLOUD_DIR="$HOME/google-cloud-sdk"
 GCLOUD_PYLINK="$HOME/.local/share/gcloud-python"
 if command -v uv >/dev/null 2>&1; then
   uv python install 3.13 >/dev/null 2>&1 || fail=1
-  # Before the path is taken: `install` leaves an older 3.13 patch as it is.
-  uv_python_patch 3.13
   GCLOUD_PY=$(uv python find 3.13 2>/dev/null || true)
   if [ -n "$GCLOUD_PY" ] && [ -x "$GCLOUD_PY" ]; then
     mkdir -p "$(dirname "$GCLOUD_PYLINK")"
@@ -1298,8 +1322,6 @@ if sc_feature_off devToolchains; then
   echo "  off (sc.features.devToolchains) — skipping"
 elif command -v uv >/dev/null 2>&1; then
   _pmd3_ver() { uv tool list 2>/dev/null | sed -nE 's/^pymobiledevice3 v?(.*)$/\1/p'; }
-  # The same managed 3.13; the gcloud block above patches it when it runs.
-  if sc_feature_off cloudClis; then uv_python_patch 3.13; fi
   PMD3_CUR="$(_pmd3_ver)"
   if [ -x "$HOME/.local/bin/pymobiledevice3" ] && [ -n "$PMD3_CUR" ]; then
     if uv tool upgrade pymobiledevice3 >/dev/null 2>&1; then

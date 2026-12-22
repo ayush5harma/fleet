@@ -14,9 +14,9 @@ ok()  { PASS=$((PASS+1)); printf '  PASS  %s\n' "$1"; }
 bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 
 # ── 1. The agy block, lifted out of tools-update.sh ──────────────────────────
-# Everything between the section banner and the line that starts the toolbox
-# (since #207 the parallel group's banner).
-awk '/^# ── Antigravity CLI \(agy\), on the hosts that declare it/,/^# ── Google Cloud Toolbox, gcloud, AWS CLI: one/' \
+# Everything between the section banner and the banner of the section after it
+# (uv's managed Python, 2026-12-22).
+awk '/^# ── Antigravity CLI \(agy\), on the hosts that declare it/,/^# ── uv.s managed Python/' \
   "$W/scripts/tools-update.sh" | sed '$d' > "$T/agy-block.sh"
 if [ ! -s "$T/agy-block.sh" ]; then
   bad "could not lift the agy block out of tools-update.sh"

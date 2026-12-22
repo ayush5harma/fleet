@@ -52,14 +52,14 @@
 #                  safariBridge/wblock, caliper skillPacks, xcodes appInstallers,
 #                  claude-tcc claudeCode, and the retire script runs only when
 #                  migrations is on AND a paths.env was read (2026-12-13)
-#   skip-warnings.sh  the real tools-update, whole: a tool left as it is
-#                  offline, unbuildable or on an unread paths.env is a WARNING
-#                  naming it (nix-switch's summary); a toggle that is off is
-#                  not (2026-12-22)
-#   uv-python-patch.sh  uv's managed 3.13 is moved to its newest patch
-#                  release, bounded, a failure a warning; before gcloud takes
-#                  the path, and before pymobiledevice3 when cloudClis is off
+#   skip-warnings.sh  the real tools-update, whole: what could not be asked
+#                  for is ONE line and the failed steps stay in the summary;
+#                  anything else left as it is is a WARNING of its own; a
+#                  toggle that is off and a deliberate wait are not
 #                  (2026-12-22)
+#   uv-python-patch.sh  `uv python install -U 3.13` runs once, before the
+#                  steps that use that Python, bounded, a failure a name in the
+#                  one line, and a TERM leaves no uv behind (2026-12-22)
 #
 # The codex CHANNEL assertions are deliberately not here. They lived in a
 # `codex-channel.sh` beside this file for one day, while codex was a nixpkgs

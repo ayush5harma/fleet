@@ -77,7 +77,6 @@ fail=0
 . "$T/tufail.sh"
 echo 1.0.0 >"$H/google-cloud-sdk/VERSION"
 . "$W/scripts/lib/parallel.sh"
-. "$W/scripts/lib/uv-tools.sh"
 curl_retry() {
   local url="" out="" prev=""
   for a in "\$@"; do case "\$a" in https://*) url="\$a" ;; esac; [ "\$prev" = -o ] && out="\$a"; prev="\$a"; done

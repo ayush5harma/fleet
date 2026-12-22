@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 # uv's managed Python gets its patch releases (2026-12-22). `uv python install
 # 3.13` is satisfied by any 3.13 already there, so a Mac kept the patch it
-# first installed for good. uv_python_patch (scripts/lib/uv-tools.sh) runs
-# `uv python upgrade` for that minor, bounded, and reports it like any other
-# tool; tools-update calls it before it hands that Python to gcloud, and
-# before pymobiledevice3 on a Mac whose cloudClis toggle is off.
+# first installed for good. tools-update runs `uv python install -U 3.13` once,
+# bounded, before the steps that use that Python.
 #
-# uv is a stub EXECUTABLE first on PATH, never the real one: the upgrade runs
-# in a child bash, so a stub has to be something that child finds.
+# The block is lifted out of the real tools-update.sh. uv is a stub executable
+# first on PATH, never the real one.
 set -u
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
@@ -18,87 +16,108 @@ says()   { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 -- no '$3' in: $2" ;; esac
 saysnt() { case "$2" in *"$3"*) bad "$1 -- '$3' is in: $2" ;; *) ok "$1" ;; esac; }
 is()     { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$2')"; fi; }
 
-mkdir -p "$T/bin" "$T/st"
-# The managed interpreter: says whatever version the state file holds.
-printf '#!/bin/sh\necho "Python $(cat "%s/st/version")"\n' "$T" >"$T/python"
-# $T/st/next: what `python upgrade` moves to. $T/st/fail: its error. $T/st/hang.
+sed -n '/^# ── uv.s managed Python/,/^fi$/p' "$W/scripts/tools-update.sh" >"$T/block.sh"
+sed -n '/^fail_steps=""/,/^# Track a side-project app/p' "$W/scripts/tools-update.sh" >"$T/tufail.sh"
+if grep -q 'uv python install -U 3.13' "$T/block.sh"; then
+  ok "lifted the patch block out of the real tools-update.sh"
+else
+  bad "no uv patch block in tools-update.sh"; printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"; exit 1
+fi
+
+mkdir -p "$T/bin" "$T/st" "$T/tmp"
+# $T/st/mode: fail or hang; anything else succeeds.
 cat >"$T/bin/uv" <<STUB
-#!/usr/bin/env bash
+#!/bin/sh
 printf '%s\n' "\$*" >>"$T/st/calls"
-case "\$1 \$2" in
-  "python find") [ -f "$T/st/version" ] && echo "$T/python" ;;
-  "python upgrade")
-    [ ! -e "$T/st/hang" ] || exec sleep 30
-    if [ -f "$T/st/fail" ]; then cat "$T/st/fail" >&2; exit 2; fi
-    [ ! -f "$T/st/next" ] || cp "$T/st/next" "$T/st/version" ;;
-  "tool list") ;;
+case "\$(cat "$T/st/mode" 2>/dev/null)" in
+  hang) echo \$\$ >"$T/st/pid"; exec sleep 60 ;;
+  fail) echo "error: Failed to fetch python downloads" >&2; exit 2 ;;
+  *) echo "Python 3.13 is already on the latest supported patch release" >&2 ;;
 esac
-exit 0
 STUB
-chmod +x "$T/python" "$T/bin/uv"
-# fresh [installed version]
-fresh() { rm -rf "${T:?}/st"; mkdir -p "$T/st"; : >"$T/st/calls"; [ -z "${1:-}" ] || echo "$1" >"$T/st/version"; }
-patch() {
-  OUT="$(PATH="$T/bin:$PATH" bash -c '. "$1/scripts/lib/uv-tools.sh"; uv_python_patch 3.13' _ "$W" 2>&1)"; RC=$?
+chmod +x "$T/bin/uv"
+
+# The script the block runs in: cloudClis and devToolchains are on unless
+# named in OFF.
+cat >"$T/run.sh" <<RUN
+set -uo pipefail
+_SCRIPTDIR="$W/scripts"
+fail=0
+. "$T/tufail.sh"
+sc_feature_off() { case " \${OFF:-} " in *" \$1 "*) return 0 ;; *) return 1 ;; esac; }
+. "$T/block.sh"
+echo "FAIL=\$fail"
+RUN
+# drive <mode>: one run; the output, with what was collected for the one line.
+drive() {
+  rm -rf "${T:?}/st"; mkdir -p "$T/st"; : >"$T/st/calls"; : >"$T/st/behind"; echo "$1" >"$T/st/mode"
+  PATH="$T/bin:$PATH" TMPDIR="$T/tmp" TU_BEHIND_FILE="$T/st/behind" bash "$T/run.sh" 2>&1
 }
-upgrades() { grep -c '^python upgrade' "$T/st/calls"; }
+calls()  { cat "$T/st/calls"; }
+behind() { cat "$T/st/behind"; }
+left()   { find "$T/tmp" -name 'tu-uv-python.*' | wc -l | tr -d ' '; }
 
-echo "================ 1. uv_python_patch ================"
-fresh 3.13.9; echo 3.13.11 >"$T/st/next"; patch
-is     "exit 0"                              "$RC" 0
-says   "a newer patch: both versions"        "$OUT" "upgraded uv Python 3.13.9 -> 3.13.11"
-saysnt "and no warning"                      "$OUT" "WARNING"
-says   "the upgrade names the minor only"    "$(cat "$T/st/calls")" "python upgrade 3.13"
-fresh 3.13.11; patch
-says   "already the newest: says current"    "$OUT" "uv Python 3.13.11 current"
-saysnt "and claims no upgrade"               "$OUT" "->"
-saysnt "and no warning"                      "$OUT" "WARNING"
-fresh 3.13.9; echo "error: Failed to fetch: https://example.invalid/python.tar.gz" >"$T/st/fail"; patch
-is     "a failed upgrade is not fatal"       "$RC" 0
-says   "it warns, naming the tool"           "$OUT" "WARNING: uv Python 3.13.9: patch upgrade failed"
-says   "with uv's reason"                    "$OUT" "Failed to fetch"
-fresh 3.13.9; : >"$T/st/hang"; t0=$(date +%s)
-OUT="$(PATH="$T/bin:$PATH" UV_PYTHON_PATCH_TIMEOUT=2 bash -c '. "$1/scripts/lib/uv-tools.sh"; uv_python_patch 3.13' _ "$W" 2>&1)"; RC=$?
-dt=$(( $(date +%s) - t0 ))
-if [ "$dt" -lt 15 ]; then ok "a hanging upgrade is cut at the bound (${dt} s)"; else bad "waited ${dt} s on a hanging upgrade"; fi
-is     "and is not fatal"                    "$RC" 0
-says   "and warns that it did not finish"    "$OUT" "WARNING: uv Python 3.13.9: patch upgrade did not finish in 2 s"
-fresh; patch
-is     "no managed 3.13: nothing is upgraded" "$(upgrades)" 0
-is     "and nothing is said"                  "$OUT" ""
+echo "================ 1. the newest patch of the same minor"
+out="$(drive ok)"
+is     "asks uv once, for 3.13 and its newest patch" "$(calls)" "python install -U 3.13"
+says   "says what uv said"                 "$out" "uv Python 3.13: Python 3.13 is already on the latest supported patch release"
+saysnt "and warns about nothing"           "$out" "WARNING"
+is     "nothing left behind"               "$(behind)" ""
+is     "no temporary file left"            "$(left)" "0"
 
-echo "================ 2. where tools-update calls it ================"
-# gcloud's Python: patched before the path is taken for CLOUDSDK_PYTHON.
-awk '/^_tu_gcloud\(\) \{/,/^\}/' "$W/scripts/tools-update.sh" >"$T/fn.sh"
-fresh 3.13.9; echo 3.13.11 >"$T/st/next"; mkdir -p "$T/home"
-OUT="$(
-  export HOME="$T/home" PATH="$T/bin:$PATH"
-  . "$W/scripts/lib/uv-tools.sh"
-  curl() { return 22; }
-  download_parallel() { return 1; }
-  . "$T/fn.sh"
-  _tu_gcloud 2>&1
-)"
-says   "the gcloud block patches it"         "$OUT" "upgraded uv Python 3.13.9 -> 3.13.11"
-is     "after installing, before the last find" \
-  "$(awk '/^python install/ { i = NR } /^python upgrade/ { u = NR } /^python find 3\.13/ { f = NR } END { print (i && u > i && f > u) ? "ordered" : "not" }' "$T/st/calls")" ordered
+echo "================ 2. who needs it"
+OFF=cloudClis drive ok >/dev/null
+is "cloudClis off: pymobiledevice3 still uses 3.13" "$(calls)" "python install -U 3.13"
+OFF=devToolchains drive ok >/dev/null
+is "devToolchains off: gcloud still does"           "$(calls)" "python install -U 3.13"
+OFF="cloudClis devToolchains" drive ok >/dev/null
+is "both off: uv is not asked"                      "$(calls)" ""
 
-# pymobiledevice3's Python: patched here only when the gcloud block does not run.
-sed -n '/^echo "==> pymobiledevice3"/,/^fi$/p' "$W/scripts/tools-update.sh" >"$T/pmd3.sh"
-pmd3() {   # pmd3 <SC_FEATURES_OFF>
-  fresh 3.13.9; echo 3.13.11 >"$T/st/next"
-  OUT="$(
-    export HOME="$T/home" PATH="$T/bin:$PATH" SC_FEATURES_OFF="$1"
-    . "$W/scripts/lib/uv-tools.sh"
-    sc_feature_off() { case " $SC_FEATURES_OFF " in *" $1 "*) return 0 ;; esac; return 1; }
-    tu_fail() { :; }
-    . "$T/pmd3.sh" 2>&1
-  )"
-}
-pmd3 cloudClis
-says   "cloudClis off: the pymobiledevice3 block patches it" "$OUT" "upgraded uv Python 3.13.9 -> 3.13.11"
-pmd3 ""
-is     "cloudClis on: not a second time"     "$(upgrades)" 0
+echo "================ 3. a failure is a name in the one line, not a failed run"
+out="$(drive fail)"
+says   "says why"                  "$out" "newest patch not taken (exit 2): error - Failed to fetch python downloads"
+is     "named for the one line"    "$(behind)" "uv Python"
+says   "the run is not failed"     "$out" "FAIL=0"
+saysnt "no line of its own"        "$out" "WARNING"
+
+echo "================ 4. bounded"
+s=$SECONDS
+out="$(UV_PYTHON_PATCH_TIMEOUT=2 drive hang)"
+took=$((SECONDS - s))
+says "says it did not finish"  "$out" "uv Python 3.13: newest patch not taken (did not finish in 2 s)"
+if [ "$took" -lt 20 ]; then ok "cut at the bound (${took} s)"; else bad "took ${took} s"; fi
+if kill -0 "$(cat "$T/st/pid")" 2>/dev/null; then bad "uv is still running"; else ok "and uv is gone"; fi
+
+echo "================ 5. a TERM to the script takes uv with it"
+rm -rf "${T:?}/st"; mkdir -p "$T/st"; : >"$T/st/calls"; echo hang >"$T/st/mode"
+PATH="$T/bin:$PATH" TMPDIR="$T/tmp" bash "$T/run.sh" >"$T/term.log" 2>&1 &
+script=$!
+for _ in $(seq 100); do [ -s "$T/st/pid" ] && break; sleep 0.1; done
+uvpid="$(cat "$T/st/pid" 2>/dev/null)"
+kill -TERM "$script"; wait "$script"; rc=$?
+is "the script ends with the signal's status" "$rc" "143"
+if [ -n "$uvpid" ] && ! kill -0 "$uvpid" 2>/dev/null; then ok "no uv left behind"; else bad "uv ${uvpid:-never started} survived"; kill -9 "$uvpid" 2>/dev/null; fi
+is "no temporary file left" "$(left)" "0"
+
+echo "================ 6. a suite that stubs uv as a function is never passed to the real one"
+rm -rf "${T:?}/st"; mkdir -p "$T/st"; : >"$T/st/calls"
+# shellcheck disable=SC2317  # called by the child
+uv() { echo "function $*" >>"$UVCALLS"; }
+export -f uv; export UVCALLS="$T/st/calls"
+PATH="$T/bin:$PATH" TMPDIR="$T/tmp" bash "$T/run.sh" >/dev/null 2>&1
+unset -f uv
+is "the function ran, not the executable" "$(calls)" "function python install -U 3.13"
+
+echo "================ 7. where tools-update runs it"
+at()  { grep -n -m1 -- "$1" "$W/scripts/tools-update.sh" | cut -d: -f1; }
+patch="$(at 'uv python install -U 3.13')" group="$(at '^par_begin')"
+if [ -n "$patch" ] && [ -n "$group" ] && [ "$patch" -lt "$group" ]; then ok "before the parallel group"; else bad "patch at '$patch', group at '$group'"; fi
+# The install that follows it in the gcloud step is what a failure falls back on.
+if awk '/^_tu_gcloud\(\) \{/,/^\}/' "$W/scripts/tools-update.sh" | grep -q 'uv python install 3.13 '; then
+  ok "gcloud still installs 3.13 where the patch step could not"
+else
+  bad "the plain install is gone from _tu_gcloud"
+fi
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
