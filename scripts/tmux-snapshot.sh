@@ -197,6 +197,9 @@ save_session() {   # <session id> <terminal id>
 cmd_save() {
   local live sid key rc
   umask 077
+  # First, whatever follows: the age limit is a promise about text on disk.
+  # `/` so that a folder which is a link is still looked into.
+  [ ! -d "$ROOT" ] || find "$ROOT/" -mindepth 1 -maxdepth 1 -type d -mmin +$((PRUNE_DAYS * 1440)) -exec rm -rf {} +
   # list-sessions never starts a server.
   live="$(t list-sessions -F '#{session_id} #{@sc-term-id}' 2>/dev/null)" || return 0
   [ -n "$live" ] || return 0
@@ -212,7 +215,6 @@ cmd_save() {
       fi
     done 4<<<"$live"
   fi
-  [ ! -d "$ROOT" ] || find "$ROOT" -mindepth 1 -maxdepth 1 -type d -mmin +$((PRUNE_DAYS * 1440)) -exec rm -rf {} +
 }
 
 # ── restore ──────────────────────────────────────────────────────────────────

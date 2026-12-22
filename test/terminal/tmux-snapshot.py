@@ -456,6 +456,36 @@ def save_safety():
     check("a snapshot not written for 15 days is pruned", not os.path.exists(os.path.join(ROOT, "OLD-WINDOW")), os.listdir(ROOT))
     check("control: one of 13 days stays", os.path.isdir(os.path.join(ROOT, "RECENT-WINDOW")), os.listdir(ROOT))
 
+    def aged(name, days=15):
+        clone(ID, name)
+        then = time.time() - days * 86400
+        os.utime(os.path.join(ROOT, name), (then, then))
+        return os.path.join(ROOT, name)
+
+    # 14 days is a promise about text on disk, kept when there is nothing else
+    # to do: with no session, no server, or the saving opted out.
+    for label, setup in (("no server", kill_server), ("a server with no sessions", lambda: (
+            tmux("set-option", "-g", "exit-empty", "off", ";", "start-server"))),
+            ("the opt-out file", lambda: write(OPTOUT, ""))):
+        kill_server()
+        setup()
+        old = aged("OLD-WINDOW")
+        snap("save")
+        check("pruned with %s" % label, not os.path.exists(old), os.listdir(ROOT))
+        if os.path.exists(OPTOUT):
+            os.remove(OPTOUT)
+    kill_server()
+    elsewhere = os.path.join(BASE, "elsewhere")
+    os.rename(ROOT, elsewhere)
+    os.symlink(elsewhere, ROOT)
+    old, young = aged("OLD-WINDOW"), aged("RECENT-WINDOW", 13)
+    snap("save")
+    check("pruned when the folder is a link", not os.path.exists(old) and os.path.isdir(young), os.listdir(elsewhere))
+    os.remove(ROOT)
+    os.rename(elsewhere, ROOT)
+    new = tmux("new-session", "-d", "-P", "-F", "#{session_id}")
+    tmux("set-option", "-t", new, "@sc-term-id", ID)
+
     pane = pane_ids(new)[0]
     say(pane, "i=0; while [ $i -lt 40 ]; do echo row-$i; i=$((i+1)); done; printf 'MARK-''END\\n'; clear() { :; }", "MARK-END")
     snap("save", TMUX_SNAPSHOT_LINES="5")
