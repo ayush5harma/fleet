@@ -41,15 +41,21 @@ saysnt(){ case "$2" in *"$3"*) bad "$1 -- '$3' is in: $2" ;; *) ok "$1" ;; esac;
 nix_here=0 with_toggle="" without_toggle=""
 if command -v nix >/dev/null 2>&1 && [ "${TERMINAL_TEST_NIX:-1}" = 1 ] && . "$ROOT/test/lib/hosts.sh"; then
   nix_here=1
+  # The two XDG directories are moved, to see the agent follow them.
   wiring() {  # wiring <true|false>
     nix eval --json "$ROOT#darwinConfigurations.\"$REG_ANY\"" --apply "s: let
-        hm = (s.extendModules { modules = [ ({ lib, ... }: { sc.features.terminalTmux = lib.mkForce $1; }) ]; }).config.home-manager.users.\"$REG_USER\";
+        hm = (s.extendModules { modules = [ ({ lib, ... }: {
+          sc.features.terminalTmux = lib.mkForce $1;
+          home-manager.users.\"$REG_USER\".xdg.stateHome = lib.mkForce \"/moved/state\";
+          home-manager.users.\"$REG_USER\".xdg.configHome = lib.mkForce \"/moved/config\";
+        }) ]; }).config.home-manager.users.\"$REG_USER\";
         a = hm.launchd.agents;
       in {
         init = hm.programs.zsh.initContent;
         tmux = (hm.home.file.\".config/tmux/tmux.conf\" or { text = \"\"; }).text;
         agent = if a ? tmux-snapshot then let c = a.tmux-snapshot.config; in [ a.tmux-snapshot.enable c.Label c.StartInterval c.StandardOutPath (builtins.elemAt c.ProgramArguments 1) ] else false;
         deployed = hm.home.file ? \".local/bin/tmux-snapshot\";
+        env = if a ? tmux-snapshot then let e = a.tmux-snapshot.config.EnvironmentVariables; in [ (e.XDG_STATE_HOME or \"\") (e.XDG_CONFIG_HOME or \"\") ] else false;
       }" 2>/dev/null
   }
   with_toggle="$(wiring true)"
@@ -243,6 +249,8 @@ if [ -x /bin/zsh ]; then
     saysnt "toggle off: the generated zsh init has no hook" "$(printf '%s' "$without_toggle" | jq -r .init)" "_sc_terminal_tmux"
     is "toggle on: the agent saves every minute, under the owner's label prefix" \
       "$(printf '%s' "$with_toggle" | jq -c .agent)" "[true,\"$REG_LABEL_PREFIX.tmux-snapshot\",60,\"/dev/null\",\"save\"]"
+    is "toggle on: the agent looks where a shell with moved XDG directories does" \
+      "$(printf '%s' "$with_toggle" | jq -c .env)" '["/moved/state","/moved/config"]'
     is "toggle on: the command is deployed" "$(printf '%s' "$with_toggle" | jq -r .deployed)" "true"
     is "toggle off: no snapshot agent" "$(printf '%s' "$without_toggle" | jq -c .agent)" "false"
     is "toggle off: the command is not deployed" "$(printf '%s' "$without_toggle" | jq -r .deployed)" "false"
