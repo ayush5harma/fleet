@@ -18,7 +18,9 @@
 #                               exit 0 when the session is above BOTH
 #                               thresholds, 1 when not, 2 when unreadable
 #   precompact <transcript>     run `claude -p --resume <id> "/compact"`, so
-#                               the interactive resume opens on the summary
+#                               the interactive resume opens on the summary;
+#                               exit 3 when Claude Code refused because the
+#                               session began on another login (cmd_precompact)
 # The headless pass is the only way in: "/compact" as the initial message of
 # the interactive resume persisted nothing to the transcript in three
 # pty-harness runs, while a /compact typed into a running session does
@@ -138,7 +140,7 @@ cmd_measure() {
 }
 
 cmd_precompact() {
-  local t="${1:-}" id s pid start rc
+  local t="${1:-}" id s pid start rc off said allow
   [ -n "$t" ] && [ -f "$t" ] || return 2
   id="$(basename "$t" .jsonl)"
   # A session that is live in another window must not be written to from here
@@ -166,11 +168,45 @@ cmd_precompact() {
   # the proxy itself whenever its cached grant could not be refreshed, behind
   # a run with no human in front of it. `claude-launch` runs this before every
   # large resume, so it was one of the busiest headless call sites on the Mac.
+  #
+  # ANOTHER LOGIN'S SESSION. Since Claude Code 2.1.341 a headless resume on a
+  # login other than the one the session began on stops before it sends
+  # anything. Measured 2026-12-21 on 2.1.353 with both of this fleet's logins:
+  # exit 1 and "Failed to resume session: This session was started with
+  # another account, and this run would send its history using <account>
+  # (<organization>), whose organization's admins may be able to read it."
+  # Both logins share one projects folder here, so that is every resume the
+  # router or the owner moves to the other login, the hold notice's own advice
+  # included. The pass does not override it: whether a conversation's history
+  # goes to the other account is the owner's answer, and the interactive
+  # resume that follows asks for it. It is reported as its own status (3) so
+  # the launcher can say why there was no summary. CLAUDE_RESUME_ALLOW_ACCOUNT_SWITCH=1
+  # is the owner saying yes in advance: it adds --allow-account-switch (the
+  # same run then exited 0).
+  # The run writes straight into the log, as it always did, so a pass that is
+  # interrupted leaves what Claude Code said there and no file of its own; the
+  # refusal is then looked for in what this run added (the log's size before
+  # it). grep counts rather than stopping at the first match: under pipefail a
+  # reader that stops early makes the pipeline's status tail's 141.
+  off="$(/usr/bin/wc -c < "$LOG" 2>/dev/null | /usr/bin/tr -d ' ')"
+  case "$off" in ''|*[!0-9]*) off=0 ;; esac
+  allow=""; [ "${CLAUDE_RESUME_ALLOW_ACCOUNT_SWITCH:-0}" = 1 ] && allow=1
   CLAUDE_ARCHIVE_SKIP=1 CLAUDE_RESUME_COMPACTING=1 \
-    "$(sc_claude_bin)" -p --resume "$id" ${CLAUDE_RESUME_COMPACT_MODEL:+--model "$CLAUDE_RESUME_COMPACT_MODEL"} \
+    "$(sc_claude_bin)" -p --resume "$id" ${CLAUDE_RESUME_COMPACT_MODEL:+--model "$CLAUDE_RESUME_COMPACT_MODEL"} ${allow:+--allow-account-switch} \
       --strict-mcp-config --mcp-config '{"mcpServers":{}}' \
       --output-format text "/compact" >>"$LOG" 2>&1
   rc=$?
+  # 3 is this script's word for the refusal alone: a 3 of Claude Code's own
+  # is an ordinary failure.
+  [ "$rc" -eq 3 ] && rc=1
+  if [ "$rc" -ne 0 ]; then
+    said="$(/usr/bin/tail -c "+$(( off + 1 ))" "$LOG" 2>/dev/null \
+            | /usr/bin/grep -c 'Failed to resume session: This session was started with another account')"
+    if [ "${said:-0}" -gt 0 ] 2>/dev/null; then
+      rc=3
+      echo "claude-resume-compact: this session began on the other Claude login, and Claude Code does not send a session's history to a different account from a headless run; the resume itself will ask (CLAUDE_RESUME_ALLOW_ACCOUNT_SWITCH=1 allows the summary pass)" >&2
+    fi
+  fi
   log "precompact $id done rc=$rc in $(( $(date +%s) - start ))s"
   return $rc
 }

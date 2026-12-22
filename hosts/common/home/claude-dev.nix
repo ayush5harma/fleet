@@ -258,8 +258,10 @@
   # project scope is that repo's own .claude/settings.json's business.
   marketplacePlugins = [
     "clangd-lsp@claude-plugins-official"
+    "pyright-lsp@claude-plugins-official"
     "ruby-lsp@claude-plugins-official"
     "swift-lsp@claude-plugins-official"
+    "typescript-lsp@claude-plugins-official"
   ];
   # Plugins the flake no longer wants. claude-plugins-ensure.sh never uninstalls
   # a plugin that merely left the list above, so removal is declared here:

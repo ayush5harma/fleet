@@ -94,7 +94,7 @@
     "",
     "POLICY: the allowed third-party app set on every Mac is exactly Gemini, Google Drive,",
     "NetBird, IINA, Jump Desktop Connect (2026-09-22), TablePro, Reveal (2026-09-07),",
-    "wBlock (built from the newest stable source tag by tools-update, 2026-09-22), Zoom (ensured), Apple",
+    "wBlock (built from the newest stable source tag by tools-update, 2026-09-22), Zoom (ensured), Claude Duet (ensured, 2026-12-21), Apple",
     "Configurator (App Store, through mas), plus Xcode 27 beta. What one Mac",
     "adds to that set is listed, with its reasons, in that Mac's own file.",
     "BetterTouchTool was dropped 2026-09-04 (trial expired; the",
@@ -111,7 +111,12 @@
     "Zoom is ENSURED, not managed (2026-10-26): common/Zoom.pkg installs it",
     "only where zoom.us.app is missing (present_is_current), so Zoom's own",
     "updater, or Jamf on an enrolled Mac, keeps it current and nothing here",
-    "ever installs over it."
+    "ever installs over it.",
+    "Claude Duet IS added (2026-12-21, the owner's request, both Macs), and is",
+    "not the desktop app declined above: it is Anthropic's separate app for",
+    "the Duet research preview (Claude messaged like a person, with the same",
+    "chats and tasks on the phone, the web and the Mac), which Claude Code has",
+    "no equivalent of. ENSURED, not managed, like Zoom: the app updates itself."
   ],
   "apps": {
     "common/Gemini.dmg": {
@@ -151,6 +156,16 @@
       "present_is_current": true,
       "_note": "Both hosts (2026-10-26, the owner's request). Zoom's own latest-client link, 302 to cdn.zoom.us/prod/<version>/arm64/Zoom.pkg (7.2.2.88465, 38 MB, Developer ID Installer: Zoom Communications, Inc. (BJ4HAAB9B3), notarized, on 2026-10-26). ENSURED, NOT MANAGED, like Google Chrome on the work host: Zoom updates itself, and on the work Mac Jamf App Installers owned it (receipt com.jamf.appinstallers.ZoomClientforMeetings), so a version-comparing entry would reinstall over a newer self-updated or Jamf-installed copy, the two-managers loop this manifest used to avoid by leaving Zoom out altogether. present_is_current installs it only on a Mac that lacks it.",
       "team_id": "BJ4HAAB9B3"
+    },
+    "common/ClaudeDuet.dmg": {
+      "resolver": "direct",
+      "url": "https://downloads.claude.ai/claude-duet/mac/latest/Claude-Duet.dmg",
+      "produces": [
+        "Claude Duet.app"
+      ],
+      "present_is_current": true,
+      "_note": "Both hosts (2026-12-21, the owner's request). The link is the one Anthropic's help article 'Install and use Claude Duet for Mac' (support.claude.com/en/articles/18942477) gives. Fetched that day: 200, application/x-apple-diskimage, 104 MB, holding Claude Duet.app 1.261217, bundle id com.anthropic.aibo.macOS, arm64 only, minimum macOS 26.5, Developer ID Application: Anthropic PBC (Q6L2SF6YDW), notarized (spctl: accepted). ENSURED, NOT MANAGED: the app carries its own updater (an appcast under the same host; 'downloads updates by itself and usually installs them when you quit'), so present_is_current installs it only on a Mac that lacks it and nothing here installs over a newer copy. What the flake cannot do: sign in (and Sign in with Apple is not offered in the Mac app), and on a Team or Enterprise plan an owner of the organization has to turn Claude Duet on first, which is the employer's to decide on the work Mac. Its settings (Settings > This Mac: computer use, folders, use this Mac from other devices) are the app's own and are not written from here; the managed-preference domain is the bundle id, should a key ever be wanted.",
+      "team_id": "Q6L2SF6YDW"
     },
     "common/IINA.dmg": {
       "produces": [

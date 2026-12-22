@@ -258,7 +258,7 @@ jobs:
             echo "::endgroup::"
           done
           # Directories whose suites are single files, no run-all.sh.
-          for f in switch-updates/root-block-owned pending/claude-missing pending/feature-gates agent-rules/same-safari-block agent-skills/crosscli agent-skills/reference-resolution model-brain/resolver safari/tabs-settings safari/toolbar-repair safari-web-apps/generate safari-web-apps/pending bootstrap/mas-host-apps bootstrap/status-gates; do
+          for f in switch-updates/root-block-owned pending/claude-missing pending/claude-login-end pending/feature-gates agent-rules/same-safari-block agent-skills/crosscli agent-skills/reference-resolution model-brain/resolver safari/tabs-settings safari/toolbar-repair safari-web-apps/generate safari-web-apps/pending bootstrap/mas-host-apps bootstrap/status-gates; do
             echo "::group::test/$f.sh"
             st=0; bash "test/$f.sh" || st=$?
             if [ "$st" -eq 0 ]; then echo "PASS $f"

@@ -30,6 +30,7 @@ cat > "$W/bin/claude" <<'STUB'
 #!/bin/sh
 [ "$1" = "--bg" ] || exit 0
 : > "$FX/claude.ran"
+printf '%s\n' "${CLAUDE_CODE_RETRY_WATCHDOG:-unset}" > "$FX/claude.watchdog"
 cat "$FX/claude.out"
 STUB
 # claude-tcc: behaves as $FX/tcc.mode says.
@@ -43,6 +44,8 @@ exit 0
 STUB
 chmod +x "$W/bin/claude" "$W/bin/claude-tcc"
 export PATH="$W/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# The caller's own value would make the watchdog check below pass by accident.
+unset CLAUDE_CODE_RETRY_WATCHDOG
 LOG="$W/home/.cache/system-config/claude-tasks.log"
 
 dispatch() {   # dispatch <task>
@@ -58,6 +61,9 @@ printf 'started background session abc123def456\n' > "$W/claude.out"
 dispatch "plain task"
 is "a clean refresh: dispatches" "$RC" "0"
 [ -e "$W/claude.ran" ] && ok "a clean refresh: claude started" || bad "a clean refresh: claude started"
+# An unattended session is told to keep retrying a capacity error; the value
+# is on the command, so nothing else this script starts carries it.
+is "the dispatched session carries the retry watchdog" "$(cat "$W/claude.watchdog" 2>/dev/null)" "1"
 
 echo fail > "$W/tcc.mode"
 dispatch "task after a failing refresh"

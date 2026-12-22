@@ -1019,8 +1019,14 @@ precompact_resume() {   # the resume-from-summary pass
         sleep 2
       done
       trap - INT
-      if wait "$pass"; then
+      wait "$pass"; pass_rc=$?
+      if [ "$pass_rc" -eq 0 ]; then
         printf '\rclaude-launch: compacted in %ds; resuming from the summary\n' "$(( $(date +%s) - started ))" >&2
+      elif [ "$pass_rc" -eq 3 ]; then
+        # The session began on the other login (claude-resume-compact,
+        # cmd_precompact): nothing failed, so it is not reported as a failure.
+        printf '\rclaude-launch: no summary pass for a session of the other login; resuming as-is\n' >&2
+        cat "$err" >&2
       else
         printf '\rclaude-launch: the compaction did not complete; resuming as-is\n' >&2
         cat "$err" >&2

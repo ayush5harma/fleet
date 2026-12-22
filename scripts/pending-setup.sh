@@ -1076,11 +1076,68 @@ unset gc_missing
 # login is the user's to make when they first run it.
 if feat_on claudeCode claudeRouter && command -v jq >/dev/null 2>&1; then
   _snap_hint() { [ -s "$(claude_auth_file "$1")" ] && printf "claude-auth --restore %s    # from this Mac's snapshot; if Claude still asks: " "$1"; }
-  jq -e '.oauthAccount' "$HOME/.claude-personal/.claude.json" >/dev/null 2>&1 || \
+  # A login about to end (2026-12-21, Claude Code 2.1.353). `claude auth
+  # status` carries `loginExpiresAt`, and since 2.1.340 a session whose Team
+  # or Enterprise login has ended stops instead of carrying on with another
+  # saved sign-in. Claude Code says so only inside a session ("this sign-in
+  # can end at any time from now until <date>. Renewing it does not move that
+  # date. Run claude auth login now"), which a background or headless run
+  # prints to nobody. Measured that day on the personal Mac: 0.1 s per login,
+  # the JSON on stdout, one login 2 days from its end and the other 29. The
+  # item appears PENDING_CLAUDE_LOGIN_DAYS (7) before the end. Asked only of
+  # an identity the file test above found logged in; a Claude Code without the
+  # field, a login the Keychain will not show (an ssh shell) and a call that
+  # fails or is slow say nothing. PENDING_NOW is the clock, for the test.
+  _login_end() {  # _login_end <LABEL> <login> [<config dir>]
+    local out end left when clock days
+    [ -n "$_cb" ] && [ -x "$_cb" ] || return 0
+    out="$(mktemp)" || return 0
+    if [ -n "${3:-}" ]; then
+      bounded_capture 10 0.2 "$out" /usr/bin/env CLAUDE_CONFIG_DIR="$3" "$_cb" auth status || :
+    else
+      bounded_capture 10 0.2 "$out" /usr/bin/env -u CLAUDE_CONFIG_DIR "$_cb" auth status || :
+    fi
+    # bounded_capture puts stderr in the same file. Claude Code wrote nothing
+    # there on 2.1.353, but one stray line ahead of the answer would cost the
+    # item, so the answer is read from its opening brace.
+    end="$(/usr/bin/sed -n '/^{/,$p' "$out" 2>/dev/null \
+           | jq -r 'select(.loggedIn == true) | .loginExpiresAt // empty
+                    | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601' 2>/dev/null)"
+    rm -f "$out"
+    case "$end" in ''|*[!0-9]*) return 0 ;; esac
+    # A setting that is not a whole number is ignored, never an arithmetic
+    # error: this script has no `set -e`, but bash ends it on one all the same
+    # (review, 2026-12-21: PENDING_CLAUDE_LOGIN_DAYS=7d ended the whole report).
+    clock="${PENDING_NOW:-}"; case "$clock" in ''|*[!0-9]*) clock="$(/bin/date +%s)" ;; esac
+    days="${PENDING_CLAUDE_LOGIN_DAYS:-}"; case "$days" in ''|*[!0-9]*) days=7 ;; esac
+    # All digits is not enough: bash reads a leading zero as octal, so 08 is an
+    # arithmetic error and 010 is eight (second review, 2026-12-21).
+    clock=$(( 10#$clock )); days=$(( 10#$days ))
+    left=$(( end - clock ))
+    [ "$left" -lt $(( days * 86400 )) ] || return 0
+    when="$(/bin/date -r "$end" '+%d %b %Y' 2>/dev/null)"
+    if [ "$left" -le 0 ]; then
+      item "Claude Code's $1 login reached its end date (${when:-date unknown}): sessions on it stop" \
+           "claude-launch --login $2 auth login    # then: claude-auth --capture, so this Mac's snapshot is the new login"
+    else
+      item "Claude Code's $1 login ends by ${when:-a date that could not be read} ($(( left / 86400 )) d): sessions on it stop then, and a token refresh does not move the date" \
+           "claude-launch --login $2 auth login    # then: claude-auth --capture, so this Mac's snapshot is the new login"
+    fi
+  }
+  _cb="${PENDING_CLAUDE_BIN-$(command -v claude 2>/dev/null || true)}"
+  [ -n "$_cb" ] || { [ -x "$HOME/.local/bin/claude" ] && _cb="$HOME/.local/bin/claude"; }
+  if jq -e '.oauthAccount' "$HOME/.claude-personal/.claude.json" >/dev/null 2>&1; then
+    _login_end PERSONAL personal "$HOME/.claude-personal"
+  else
     item "Claude Code's PERSONAL identity is not logged in" "$(_snap_hint claude)claude    # then: /login"
-  jq -e '.oauthAccount' "$HOME/.claude.json" >/dev/null 2>&1 || \
+  fi
+  if jq -e '.oauthAccount' "$HOME/.claude.json" >/dev/null 2>&1; then
+    _login_end WORK extended
+  else
     item "Claude Code's WORK identity is not logged in" "$(_snap_hint claude-extended)claude-extended    # then: /login"
-  unset -f _snap_hint
+  fi
+  unset -f _snap_hint _login_end
+  unset _cb
 fi
 
 # ── Claude Code login snapshots in secrets.env.age (2026-10-26) ────────────

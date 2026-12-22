@@ -100,6 +100,13 @@ is "the resolved brain is the session default" "$(jq -r '.model' "$T/merged.json
 is "the next available candidates are fallbackModel" "$(jq -c '.fallbackModel' "$T/merged.json")" '["claude-fable-5-1","claude-opus-5"]'
 is "the subagent default comes from the ranking" "$(jq -r '.env.CLAUDE_CODE_SUBAGENT_MODEL' "$T/merged.json")" "sonnet"
 is "the floor's other env keys survive beside it" "$(jq -r '.env.BASH_MAX_TIMEOUT_MS' "$T/merged.json")" "1800000"
+# The idle-spend settings of 2026-12-21 reach the merged file as Claude Code
+# reads them: the two env values as plain-digit strings (since 2.1.339 a
+# value such as "100k" is read as a number and "60s" is ignored), the
+# suggestion switch as a boolean false, which a jq `//` default would lose.
+is "idle compaction threshold reaches the merged env" "$(jq -r '.env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS | select(test("^[0-9]+$"))' "$T/merged.json")" "100000"
+is "the subagent concurrency cap reaches the merged env" "$(jq -r '.env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS | select(test("^[0-9]+$"))' "$T/merged.json")" "10"
+is "prompt suggestions are off as a boolean" "$(jq -c '.promptSuggestionEnabled' "$T/merged.json")" "false"
 is "the floor itself declares no model (one declaration: model-brain.json)" \
    "$(jq -r '[has("model"), has("fallbackModel"), (.env | has("CLAUDE_CODE_SUBAGENT_MODEL"))] | any' "$BASE")" "false"
 is "a failed resolve keeps the model already in the file" "$(jq -r '.model' "$T/merged-nobrain.json")" "claude-opus-5"

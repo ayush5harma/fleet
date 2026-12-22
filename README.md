@@ -558,9 +558,9 @@ the table.
 | MCP registry | `mcpConfigs` | Nothing. Codex and agy get files only with `codexCli` or `antigravityCli`. | The generator owns the agent CLIs' MCP files and rewrites them at every switch (note 3). | Starter can add servers with `sc.mcp.registryLayers`; the shipped registry is fleet's |
 | Per-session MCP routing | `claudeCode`, `claudeRouter`, `fleet`, `mcpConfigs` | `mcpConfigs` supplies the generated catalogs the routing narrows. Without it the launcher never narrows: a session starts with whatever you configured. | `fleet` brings its command and four launchd agents (`fleet-quota`, `fleet-spare`, `fleet-inventory`, `fleet-rank`). | Starter |
 
-1. **The app list.** The shipped `app-sources.json` holds nine apps: `Gemini`,
-   `GoogleDrive`, `NetBird`, `Zoom`, `IINA`, `JumpDesktopConnect`, `TablePro`,
-   `AppleConfigurator` and `Xcode_27_beta`. Your own file layers over it and
+1. **The app list.** The shipped `app-sources.json` holds ten apps: `Gemini`,
+   `GoogleDrive`, `NetBird`, `Zoom`, `ClaudeDuet`, `IINA`, `JumpDesktopConnect`,
+   `TablePro`, `AppleConfigurator` and `Xcode_27_beta`. Your own file layers over it and
    can add an app, change a field or, with `null`, remove one. To skip a
    shipped app by name, set `sc.apps.skip = [ "Zoom" ];` (the file stem, the
    file name or the full key): a skipped app is never fetched, installed,

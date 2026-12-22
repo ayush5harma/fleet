@@ -274,7 +274,13 @@ $task"
 # gated as the flagship for its whole unattended run, with nobody there to
 # answer the refusals. It goes on the command rather than into this script's
 # environment so nothing else here is affected.
-out="$(CLAUDE_SESSION_MODEL="$model" claude "${args[@]}" "$prompt" 2>&1)" || { printf '%s\n' "$out" >&2; exit 1; }
+# CLAUDE_CODE_RETRY_WATCHDOG=1 (2026-12-21) is what Claude Code's environment
+# reference says to set "for unattended sessions": the session keeps retrying a
+# 429 or 529 capacity error past the usual ten tries instead of ending with
+# the work half done and nobody there to restart it. A spend limit or used-up
+# credits still end it. Read from the reference for 2.1.353 (it needs 2.1.186);
+# NOT observed: no capacity error was provoked to watch it.
+out="$(CLAUDE_SESSION_MODEL="$model" CLAUDE_CODE_RETRY_WATCHDOG=1 claude "${args[@]}" "$prompt" 2>&1)" || { printf '%s\n' "$out" >&2; exit 1; }
 printf '%s\n' "$out"
 # The session id, from the line that carries it (2026-12-13, review). Taking the
 # last 6+ character token of the whole output matched any word ("background",

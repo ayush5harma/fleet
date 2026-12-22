@@ -46,6 +46,19 @@
 # this thing refuses tool calls, and refusing them on a guess is worse than
 # not refusing them at all.
 #
+# The first sentence above stopped being true with Claude Code 2.1.345: tool,
+# permission and Stop hooks are now handed `model` (the full id) and
+# `context_window.context_window_size`. Captured 2026-12-21 on 2.1.353 from a
+# `claude -p --model haiku` run: PreToolUse carried "model":
+# "claude-haiku-5-5" and a context window of 1000000; UserPromptSubmit carried
+# neither. It is deliberately NOT a third teller yet. It would gate what the
+# two tellers leave alone on purpose: a headless delegate that happens to run
+# on the brain's model (agent-arm's review tier, a `claude-task` given no
+# alias) has no status line and an empty or alias-valued variable, and is
+# ungated today because a delegate's reading is the point of delegating.
+# Using the payload means first deciding how such a run says "I am a
+# delegate"; until then the tellers stay as they are.
+#
 # WHAT IS REFUSED (exit 2, which the hooks reference documents as the blocking
 # code -- "Claude sees the stderr message as the denial reason"), each with the
 # cheap local fix named in the same line, because a refusal the model cannot
