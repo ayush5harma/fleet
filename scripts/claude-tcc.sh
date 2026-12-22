@@ -14,41 +14,36 @@
 # 2026-12-22: a second bundle elsewhere was allowed the same read).
 #
 # THE FIX (2026-12-22, macOS 27.4): every launch execs a PER-VERSION bundle,
-# bundles/<x.y.z>/ClaudeCode.app, built here once and never modified, whose
-# Contents/MacOS/claude is a file with exactly ONE name.
-#
-# WHY ONE NAME. Anthropic's bundle executable is a HARDLINK to
-# versions/<x.y.z>, and macOS identifies a hardlinked program by whichever of
-# its names the kernel happens to hold. Two ways that lost a running session
-# its grants, both read from the privacy daemon's log:
-#   - the next launch after an update moved the hardlink to the new version;
-#     the older session's file was left with one name, the bare
-#     versions/<x.y.z>, and was identified by that path, which has no grant.
-#     A session that had Full Disk Access at 21:06 was refused at 21:07.
-#   - with no update at all, one `stat` of the bare name changed what a
-#     running process was called, and a later lookup of the bundle name did
-#     not change it back.
-# So no scheme with two names for one file is reliable, Anthropic's included.
+# bundles/<x.y.z>/ClaudeCode.app, built here once, whose Contents/MacOS/claude
+# is a file with exactly ONE name. It has to be one name: Anthropic's bundle
+# executable is a HARDLINK to versions/<x.y.z>, and macOS identifies a
+# hardlinked program by whichever of its names the kernel happens to hold. The
+# privacy daemon's log showed a session with Full Disk Access at 21:06 refused
+# at 21:07, when the next launch had moved the hardlink and left its file named
+# by the bare version alone; and with no update at all, one `stat` of the bare
+# name changed what a running process was called.
 #
 # HOW ONE IS BUILT, and the order matters: an APFS clone (`/bin/cp -c`: its own
 # inode, no extra disk until the updater deletes the version file, then about
-# 340 MB) is made at a PLAIN path, checked for Anthropic's signature, RUN once
-# there, and only then moved into the bundle. A clone put into a bundle
-# without having run at a plain path first is killed by macOS (exit 137) and
-# the owner is shown "ClaudeCode is damaged and can't be opened". Never build
-# it in the other order. Before a bundle is first used after a boot it is run
-# once from inside; one that does not answer is removed and its version marked
-# refused, because each further try can raise that dialog.
+# 340 MB, growing with the binary) is made at a PLAIN path, checked for
+# Anthropic's signature, RUN once there, and only then moved into the bundle. A
+# clone put into a bundle without having run at a plain path first is killed by
+# macOS (exit 137) and the owner is shown "ClaudeCode is damaged and can't be
+# opened". Never build it in the other order. A bundle is run once from inside
+# before its first use after each boot.
+#
+# NOT MEASURED: whether a bundle built before a reboot is still accepted after
+# it. If it is not, the check after the boot fails and the bundle is built
+# again (clone, plain run, move); if that fails too, launches fall back until
+# the next boot.
 #
 # WHAT A LAUNCH GETS, each step leaving a working one: the per-version bundle;
 # else Anthropic's bundle, relinked to the current version (all this script did
 # before 2026-12-22); else the binary `claude` resolves to. A volume that
 # cannot clone goes straight to the second: `cp -c` there silently makes a
-# full copy (exit 0, measured on HFS+), so it is checked, not tried.
-#
-# ANTHROPIC'S HARDLINK IS NOT MOVED while per-version bundles work: moving it
-# is what broke the sessions started from it (those from before this change,
-# and Claude Code's own background sessions).
+# full copy (exit 0, measured on HFS+), so it is checked, not tried. While
+# per-version bundles work Anthropic's hardlink is not moved: moving it is what
+# broke the sessions started from it.
 #
 # WHY THE FLAKE HAS TO DO THIS. Claude Code re-execs itself through the bundle
 # (macDisclaimResponsibility:true, so it stops inheriting the terminal's
@@ -179,12 +174,13 @@ resolve_claude() {
 # verification reports "code has no resources but signature indicates they
 # must be present" on a perfectly good copy (measured 2026-09-07). The
 # requirement is the thing TCC actually evaluates, and reading it costs 0.03 s.
-signed_by_anthropic() {   # signed_by_anthropic <bundle or executable>
-  local req
-  req="$(codesign -d -r- "$1" 2>/dev/null)"
-  case "$req" in *"identifier \"$BUNDLE_ID\""*) ;; *) return 1 ;; esac
-  case "$req" in *"$TEAM_ID"*) return 0 ;; esac
+names_anthropic() {   # names_anthropic <designated requirement>
+  case "$1" in *"identifier \"$BUNDLE_ID\""*) ;; *) return 1 ;; esac
+  case "$1" in *"$TEAM_ID"*) return 0 ;; esac
   return 1
+}
+signed_by_anthropic() {   # signed_by_anthropic <bundle or executable>
+  names_anthropic "$(codesign -d -r- "$1" 2>/dev/null)"
 }
 bundle_is_anthropic() { [ -x "$APP_EXE" ] && signed_by_anthropic "$APP"; }
 
@@ -212,14 +208,17 @@ cache_prune() {   # cache_prune <kind> <inode>
 
 # run_probe <limit ms> <stdout file> <command...>: runs it for at most that
 # long, killing it past the bound. PROBE_RC is its exit status, or "timeout".
+# The bound is wall-clock time, not a count of polls: each poll is a fork on
+# top of its sleep, and a nominal 5 s of counted polls took 8.5 s. SECONDS
+# counts whole ones, so the kill comes within a second after the bound. Fd 9
+# (the build's lock) is not handed down.
 PROBE_RC=""
 run_probe() {
-  local limit_ms="$1" out="$2" pid n=0; shift 2
-  "$@" </dev/null >"$out" 2>/dev/null &
+  local limit_s=$(( ($1 + 999) / 1000 )) out="$2" pid start=$SECONDS; shift 2
+  "$@" </dev/null >"$out" 2>/dev/null 9>&- &
   pid=$!
-  while kill -0 "$pid" 2>/dev/null && [ "$n" -lt $(( limit_ms / 10 )) ]; do
+  while kill -0 "$pid" 2>/dev/null && [ $(( SECONDS - start )) -le "$limit_s" ]; do
     sleep 0.01
-    n=$((n + 1))
   done
   if kill -0 "$pid" 2>/dev/null; then
     kill -9 "$pid" 2>/dev/null
@@ -233,15 +232,21 @@ run_probe() {
   fi
 }
 
+# The bound sc_claude_bin puts around this whole script, in seconds.
+outer_bound_s() {
+  local s="${SC_CLAUDE_BIN_TIMEOUT:-60}"
+  case "$s" in ''|*[!0-9]*) s=60 ;; esac
+  printf '%s\n' "$s"
+}
+
 # probe_limit_ms <default ms> <outer divisor>: how long one probe may take, at
-# most that fraction of the bound sc_claude_bin puts around this whole script.
+# most that fraction of the outer bound.
 probe_limit_ms() {
   local limit_ms outer_s
   # Numbers only reach $(( )): under `set -u` a word there is an unset name.
   limit_ms="${CLAUDE_TCC_PROBE_TIMEOUT_MS:-$1}"
   case "$limit_ms" in ''|*[!0-9]*) limit_ms="$1" ;; esac
-  outer_s="${SC_CLAUDE_BIN_TIMEOUT:-10}"
-  case "$outer_s" in ''|*[!0-9]*) outer_s=10 ;; esac
+  outer_s="$(outer_bound_s)"
   [ "$limit_ms" -gt $(( outer_s * 1000 / $2 )) ] && limit_ms=$(( outer_s * 1000 / $2 ))
   printf '%s\n' "$limit_ms"
 }
@@ -388,6 +393,19 @@ PLIST
 
 # ── the per-version bundles ─────────────────────────────────────────────────
 # The header says why they exist and why they are built in this order.
+#
+# Two files beside a version's bundle say how its launches went:
+#   bundles/<v>.refused   obeyed: this version's bundle is not to be tried.
+#                         Written only for an answer from macOS or the binary,
+#                         or a timeout. Line 1 is how long it holds
+#                         ("os <build>", "boot <session>", "hour"), line 2 why.
+#                         Whatever kept us from asking (no temporary file, a
+#                         full disk, a codesign that prints nothing, a tool
+#                         that is missing) writes none, so the next launch
+#                         tries again.
+#   bundles/<v>.fallback  never obeyed: why launches last fell back, and since
+#                         when (its mtime). The launchers drop stderr, so
+#                         without it nothing would say.
 
 # VERSION of a resolved `claude` that is the native installer's own file.
 VERSION=""
@@ -409,13 +427,16 @@ can_clone() {   # can_clone <file>
     && [ "$(/usr/bin/stat -f %d "$1" 2>/dev/null)" = "$(/usr/bin/stat -f %d "$CLAUDE_ROOT" 2>/dev/null)" ]
 }
 
-# runs_as <executable> <version>: it starts, exits 0 and says it is that
-# version. PROBE_RC otherwise says what happened. A third of the outer bound at
-# most: a build probes twice and a refusal is followed by the fallback's own.
+# runs_as <executable> <version> <limit ms>: it starts, exits 0 and says it is
+# that version (`--version` prints "<x.y.z> (Claude Code)"). PROBE_RC otherwise
+# says what happened. The limits, measured 2026-12-22 on macOS 27.4 with a
+# 340 MB binary at load 4.8: the first run of a fresh clone took 3.4 s at a
+# plain path and 2.2 s once moved into the bundle, later runs 0.04 s. Hence
+# 20 s for each first run of a build and 10 s for the check after a boot.
 runs_as() {
   local out text
   out="$(mktemp "${TMPDIR:-/tmp}/claude-tcc-probe.XXXXXX" 2>/dev/null)" || { PROBE_RC="no temporary file"; return 1; }
-  run_probe "$(probe_limit_ms 3000 3)" "$out" "$1" --version
+  run_probe "$(probe_limit_ms "$3" 3)" "$out" "$1" --version
   text="$(cat "$out" 2>/dev/null)"
   rm -f "$out"
   [ "$PROBE_RC" = 0 ] || return 1
@@ -443,51 +464,158 @@ running_executables() {
 # on, so a $HOME reached through a symlink, or escaped by lsof, still matches.
 version_in_use() { case "$2" in *"/bundles/$1/$EXE_IN"*) return 0 ;; esac; return 1; }
 
-refuse_version() {   # refuse_version <version> <why>
-  put_line "$BUNDLES/$1.refused" "$2"
-  warn "the per-version bundle for $1 did not pass ($2); launches use Anthropic's bundle until the next version. Details: claude-tcc status"
+os_build() { /usr/sbin/sysctl -n kern.osversion 2>/dev/null; }
+
+mark_holds() {   # mark_holds <version>
+  local f="$BUNDLES/$1.refused" kind="" key=""
+  [ -r "$f" ] || return 1
+  read -r kind key <"$f" || true
+  case "$kind" in
+    os) [ "$key" = "$(os_build)" ] ;;
+    boot) [ "$key" = "$(boot_id)" ] ;;
+    hour) [ -n "$(/usr/bin/find "$f" -mmin -60 2>/dev/null)" ] ;;
+    *) return 1 ;;
+  esac
 }
 
-# Never one a process is running from.
-remove_bundle() {   # remove_bundle <version>
-  local running
-  running="$(running_executables)" || return 0
-  version_in_use "$1" "$running" || rm -rf "${BUNDLES:?}/$1"
+# The same reason again keeps the date it was first noted.
+note_fallback() {   # note_fallback <version> <why>
+  local f="$BUNDLES/$1.fallback" was=""
+  [ -r "$f" ] && { read -r was <"$f" || true; }
+  [ "$was" = "$2" ] || put_line "$f" "$2"
 }
 
-# build_version_bundle <resolved claude> <version>. Built under a name of its
-# own and renamed into place, so bundles/<version> is complete or absent.
-build_version_bundle() {
-  local bin="$1" v="$2" work="$BUNDLES/.building.$$" d="$BUNDLES/$2"
-  # Without codesign nothing can be checked, which is not the version's fault.
-  command -v codesign >/dev/null 2>&1 || return 1
-  can_clone "$bin" || return 1
+# give_up <version> <why>: this launch falls back and the next one tries again.
+give_up() {
+  note_fallback "$1" "$2"
+  warn "no per-version bundle for $1 this time ($2); launches use Anthropic's bundle. Details: claude-tcc status"
+}
+
+# Set while a bundle that was good before is built again: nothing about it is
+# then remembered past this boot.
+HOLD=""
+refuse() {   # refuse <version> <how long> <why>
+  put_line "$BUNDLES/$1.refused" "${HOLD:-$2}"$'\n'"$3"
+  note_fallback "$1" "$3"
+  warn "the per-version bundle for $1 did not pass ($3); launches use Anthropic's bundle. Details: claude-tcc status"
+}
+
+# A probe on a full disk fails as a bad program does.
+can_write() {
+  local f ok=1
+  f="$(mktemp "${TMPDIR:-/tmp}/claude-tcc-disk.XXXXXX" 2>/dev/null)" || return 1
+  { printf '%4096s' x >"$f"; } 2>/dev/null || ok=0
+  [ -s "$f" ] || ok=0
+  rm -f "$f"
+  [ "$ok" = 1 ]
+}
+
+# The last probe did not get as far as an answer or a timeout.
+could_not_ask() {
+  case "$PROBE_RC" in "no temporary file"|126|127) return 0 ;; esac
+  ! can_write
+}
+
+probe_failed() {   # probe_failed <version> <where>
+  if [ "$PROBE_RC" = timeout ]; then refuse "$1" hour "$2: timeout"
+  elif could_not_ask; then
+    case "$PROBE_RC" in
+      "no temporary file"|126|127) give_up "$1" "$2: it could not be run ($PROBE_RC)" ;;
+      *) give_up "$1" "$2: $PROBE_RC, and nothing can be written (a full disk?)" ;;
+    esac
+  else refuse "$1" "os $(os_build)" "$2: $PROBE_RC"; fi
+}
+
+# signer_of <executable>: 0 Anthropic's; 1 codesign named a requirement that is
+# not; 2 codesign gave no answer (hung, or printed nothing: Nix's sigtool
+# installs a `codesign` that exits 106 on -d -r- with no output), and 3 it could
+# not be asked at all. The last two say nothing about the file.
+signer_of() {
+  local out req
+  out="$(mktemp "${TMPDIR:-/tmp}/claude-tcc-sign.XXXXXX" 2>/dev/null)" || return 3
+  run_probe "$(probe_limit_ms 10000 3)" "$out" codesign -d -r- "$1"
+  req="$(cat "$out" 2>/dev/null)"
+  rm -f "$out"
+  [ "$PROBE_RC" != timeout ] && [ -n "$req" ] || return 2
+  names_anthropic "$req"
+}
+
+# One launch at a time builds or checks a version, so its directory is never
+# replaced under a launch that is about to be handed it. flock on fd 9: the
+# kernel drops it when this process goes, however it goes. A wait longer than
+# three quarters of the outer bound gives up.
+lock_bundle() {   # lock_bundle <version>
+  local wait_s=$(( $(outer_bound_s) * 3 / 4 ))
+  [ "$wait_s" -ge 1 ] || wait_s=1
+  { exec 9>"$BUNDLES/.lock.$1"; } 2>/dev/null || return 1
+  { /usr/bin/perl -e 'alarm shift; open(my $l, ">&=", 9) or exit 1; exit(flock($l, 2) ? 0 : 1)' "$wait_s"; } 2>/dev/null
+}
+unlock_bundle() { exec 9>&-; }
+
+# build_bundle <resolved claude> <version> <work dir>: a finished bundle in
+# <work dir>. Fails having said why.
+build_bundle() {
+  local bin="$1" v="$2" work="$3" rc=0
+  command -v codesign >/dev/null 2>&1 || { give_up "$v" "codesign is not on PATH"; return 1; }
+  # Noted and not warned: nothing a launch can do about its volume.
+  can_clone "$bin" || { note_fallback "$v" "$CLAUDE_ROOT is on a volume that cannot clone (APFS can)"; return 1; }
   rm -rf "$work"
-  mkdir -p "$work" 2>/dev/null || return 1
-  if ! /bin/cp -c "$bin" "$work/claude" 2>/dev/null; then
-    rm -rf "$work"; return 1
-  fi
+  mkdir -p "$work" 2>/dev/null && /bin/cp -c "$bin" "$work/claude" 2>/dev/null \
+    || { give_up "$v" "could not clone it into $BUNDLES"; return 1; }
   # THE ORDER MATTERS: run at the plain path BEFORE it enters a bundle, or
   # macOS kills it and tells the owner ClaudeCode is damaged.
-  if ! signed_by_anthropic "$work/claude"; then
-    refuse_version "$v" "its signature does not name $BUNDLE_ID, Team $TEAM_ID"
-  elif ! runs_as "$work/claude" "$v"; then
-    refuse_version "$v" "at a plain path: $PROBE_RC"
-  elif mkdir -p "$work/ClaudeCode.app/Contents/MacOS" \
-    && version_plist "$work/claude" "$work/ClaudeCode.app/Contents/Info.plist" \
-    && mv "$work/claude" "$work/$EXE_IN"; then
-    # rename(2), not mv: onto another launch's finished bundle mv would move
-    # this directory inside it, while rename fails and leaves theirs.
-    if ! rename_dir "$work" "$d" && [ ! -x "$d/$EXE_IN" ]; then
-      rm -rf "$d"
-      rename_dir "$work" "$d" || true
-    fi
+  signer_of "$work/claude" || rc=$?
+  if [ "$rc" -eq 1 ]; then
+    refuse "$v" "os $(os_build)" "its signature does not name $BUNDLE_ID, Team $TEAM_ID"; return 1
   fi
-  rm -rf "$work"
-  [ -x "$d/$EXE_IN" ]
+  if [ "$rc" -eq 3 ]; then give_up "$v" "no temporary file could be made"; return 1; fi
+  [ "$rc" -eq 0 ] || { give_up "$v" "codesign gave no answer"; return 1; }
+  runs_as "$work/claude" "$v" 20000 || { probe_failed "$v" "at a plain path"; return 1; }
+  mkdir -p "$work/ClaudeCode.app/Contents/MacOS" \
+    && version_plist "$work/claude" "$work/ClaudeCode.app/Contents/Info.plist" \
+    && mv "$work/claude" "$work/$EXE_IN" \
+    || { give_up "$v" "could not assemble the bundle"; return 1; }
 }
 
 rename_dir() { /usr/bin/perl -e 'exit(rename($ARGV[0], $ARGV[1]) ? 0 : 1)' "$1" "$2"; }
+
+# A bundle's directory is replaced here and nowhere else: under the version's
+# lock, with no `verified` mark for this boot. A path is only handed out after
+# that mark is written, so no launch since boot holds this one.
+install_bundle() {   # install_bundle <work dir> <version>
+  local d="$BUNDLES/$2"
+  rm -rf "$BUNDLES/.replaced.$$"
+  [ ! -e "$d" ] || rename_dir "$d" "$BUNDLES/.replaced.$$" || return 1
+  rename_dir "$1" "$d"
+}
+
+mark_verified() {   # mark_verified <version> <boot id>
+  put_line "$BUNDLES/$1/verified" "$2"
+  verified_this_boot "$BUNDLES/$1" "$2" || { give_up "$1" "could not record the check"; return 1; }
+}
+
+# check_bundle <resolved claude> <version> <boot id>: under the lock. 0 with
+# the bundle marked verified for this boot.
+check_bundle() {
+  local bin="$1" v="$2" boot="$3" d="$BUNDLES/$2" work="$BUNDLES/.building.$$" exe="$BUNDLES/$2/$EXE_IN"
+  HOLD=""
+  mark_holds "$v" && return 1
+  [ -x "$exe" ] && verified_this_boot "$d" "$boot" && return 0
+  if [ -x "$exe" ] && [ -e "$d/verified" ]; then
+    # Good on an earlier boot. Whether acceptance survives a reboot is not
+    # measured, so a failure here never refuses the version for good: it is
+    # built again, and if that fails too it is held for this boot only.
+    runs_as "$exe" "$v" 10000 && { mark_verified "$v" "$boot"; return; }
+    could_not_ask && { give_up "$v" "the check after a boot could not run ($PROBE_RC)"; return 1; }
+    HOLD="boot $boot"
+  fi
+  build_bundle "$bin" "$v" "$work" || { rm -rf "$work"; return 1; }
+  # The old mark keeps it "good before" through a reboot.
+  [ -z "$HOLD" ] || cp "$d/verified" "$work/verified" 2>/dev/null
+  install_bundle "$work" "$v" || { rm -rf "$work"; give_up "$v" "could not move the bundle into place"; return 1; }
+  runs_as "$exe" "$v" 20000 || { probe_failed "$v" "from inside the bundle"; return 1; }
+  mark_verified "$v" "$boot"
+}
 
 # Anthropic's Info.plist, with the binary's own sealed section over it when it
 # has one: Anthropic's copy describes whatever version that bundle holds.
@@ -502,32 +630,26 @@ version_plist() {   # version_plist <binary> <plist>
 # that binary use a per-version bundle; builds it and checks it as needed.
 VERSION_EXE=""
 version_bundle() {
-  local bin="$1" v d exe boot
+  local bin="$1" v d boot rc=0
   VERSION_EXE=""
   native_version "$bin" || return 1
-  v="$VERSION"; d="$BUNDLES/$v"; exe="$d/$EXE_IN"
-  [ -e "$d.refused" ] && return 1
+  v="$VERSION"; d="$BUNDLES/$v"
+  mark_holds "$v" && return 1
   boot="$(boot_id)"
-  if [ -x "$exe" ] && verified_this_boot "$d" "$boot"; then
-    # Pruning counts a bundle's age from the last launch it was handed to.
-    /usr/bin/touch "$d/verified" 2>/dev/null
-    VERSION_EXE="$exe"; return 0
+  if ! { [ -x "$d/$EXE_IN" ] && verified_this_boot "$d" "$boot"; }; then
+    mkdir -p "$BUNDLES" 2>/dev/null || return 1
+    if lock_bundle "$v"; then
+      check_bundle "$bin" "$v" "$boot" || rc=1
+    else
+      give_up "$v" "another launch was still building it"; rc=1
+    fi
+    unlock_bundle
+    [ "$rc" -eq 0 ] || return 1
   fi
-  if [ ! -x "$exe" ]; then
-    build_version_bundle "$bin" "$v" || return 1
-  fi
-  if runs_as "$exe" "$v"; then
-    put_line "$d/verified" "$boot"
-    [ -x "$exe" ] || return 1
-    VERSION_EXE="$exe"; return 0
-  fi
-  # Another launch's check of the same bundle may have passed meanwhile.
-  if [ -x "$exe" ] && verified_this_boot "$d" "$boot"; then
-    VERSION_EXE="$exe"; return 0
-  fi
-  refuse_version "$v" "from inside the bundle: $PROBE_RC"
-  remove_bundle "$v"
-  return 1
+  # Pruning counts a bundle's age from the last launch it was handed to.
+  /usr/bin/touch "$d/verified" 2>/dev/null
+  [ ! -e "$d.fallback" ] || rm -f "$d.fallback" "$d.refused"
+  VERSION_EXE="$d/$EXE_IN"
 }
 
 verified_this_boot() {   # verified_this_boot <bundle dir> <boot id>
@@ -880,13 +1002,18 @@ version_bundle_report() {   # version_bundle_report <resolved claude>
     PV_LINE="no (claude is not a native versions/ install)"; return 0
   fi
   v="$VERSION"; d="$BUNDLES/$v"
-  if [ -e "$d.refused" ]; then
-    read -r why <"$d.refused" || true
-    PV_LINE="no: $v was refused ($why); rm $d.refused to try it again"
-  elif [ -x "$d/$EXE_IN" ]; then
+  if mark_holds "$v"; then
+    why="$(sed -n 2p "$d.refused" 2>/dev/null)"
+    PV_LINE="no: $v was refused ($why); rm '$d.refused' to try it now"
+  elif [ -x "$d/$EXE_IN" ] && verified_this_boot "$d" "$(boot_id)"; then
     PV_EXE="$d/$EXE_IN"
     PV_LINE="yes: launches run $d/ClaudeCode.app"
-    verified_this_boot "$d" "$(boot_id)" || PV_LINE="$PV_LINE (checked again at the next launch)"
+  elif [ -r "$d.fallback" ] && can_clone "$1"; then
+    read -r why <"$d.fallback" || true
+    PV_LINE="no: the last launch of $v fell back ($why); the next one tries again"
+  elif [ -x "$d/$EXE_IN" ]; then
+    PV_EXE="$d/$EXE_IN"
+    PV_LINE="yes: launches run $d/ClaudeCode.app (checked again at the next launch)"
   elif ! can_clone "$1"; then
     PV_LINE="no: $CLAUDE_ROOT is on a volume that cannot clone (APFS does); launches use Anthropic's bundle"
   else

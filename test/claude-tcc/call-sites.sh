@@ -254,6 +254,15 @@ if [ -n "$gp" ] && kill -0 "$gp" 2>/dev/null; then
 else
   ok "the grandchild went with it"
 fi
+# A first build takes longer than the 10 s this bound was until 2026-12-22,
+# so the default has to outlast it.
+mkdir -p "$T/building"
+printf '#!/bin/sh\n/bin/sleep 12\necho /bin/echo\n' > "$T/building/claude-tcc"
+chmod 755 "$T/building/claude-tcc"
+got="$(unset SC_CLAUDE_BIN_TIMEOUT SC_CLAUDE_BIN; PATH="$T/building:/usr/bin:/bin" bash -c '
+  . "$1/scripts/lib/claude-bin.sh"; sc_claude_bin' _ "$W")"
+if [ "$got" = /bin/echo ]; then ok "a resolver that takes 12 s is waited for"
+else bad "a resolver that takes 12 s is waited for (got '$got')"; fi
 # And a kill mid-relink must not leave a second name for the binary inside
 # the bundle; every refresh sweeps them.
 with_bundle

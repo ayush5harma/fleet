@@ -167,26 +167,35 @@ is "Anthropic's hardlink was not moved by the update" "$(ino "$APP_EXE")" "$OLD_
 has "bare refresh says which bundle launches use" "$(tcc refresh 2>&1)" "$BUNDLES/2.0.0/ClaudeCode.app"
 
 echo
-echo "================ a bundle that does not start: removed, not retried, fallback ================"
+echo "================ an answer is remembered, and nothing is deleted ================"
+mark()   { sed -n 1p "$BUNDLES/$1.refused" 2>/dev/null; }
+unmarked() { absent "$1: no mark is left" "$BUNDLES/$2.refused"; }
+runs()   { grep -c "^$1 " "$PROBES"; }
 # refused <v> <why>: what every refusal leaves behind.
 refused() {
-  absent "$1: the bundle is removed"         "$BUNDLES/$1"
-  exists "$1: and marked"                    "$BUNDLES/$1.refused"
+  exists "$1: marked"                        "$BUNDLES/$1.refused"
   is     "$1: one warning line about it"     "$(grep -c "per-version bundle for $1 " "$T/err")" "1"
   has    "$1: which names why"               "$(cat "$T/err")" "$2"
 }
-mkversion 3.0.0 'kill -9 $$'; use 3.0.0
+mkversion 3.0.0 "[ -e '$T/kill' ] && kill -9 \$\$"; use 3.0.0; : > "$T/kill"
 out="$(refresh_path)"
 refused 3.0.0 "137"
+exists "a refused bundle is marked, not deleted"    "$(exe_of 3.0.0)"
+has "the mark holds until the OS build changes"     "$(mark 3.0.0)" "os "
 is "the launch falls back to Anthropic's bundle"    "$out" "$APP_EXE"
 is "whose hardlink IS moved on this path"           "$(ino "$APP_EXE")" "$(ino "$T/root/versions/3.0.0")"
-n="$(grep -c '^3.0.0 ' "$PROBES")"
+n="$(runs 3.0.0)"
 out="$(refresh_path)"
 is "the next call falls back too"                   "$out" "$APP_EXE"
-is "without trying the version again"               "$(ran 3.0.0 plain) $(ran 3.0.0 bundle)" "1 1"
+is "without trying the version again"               "$(runs 3.0.0)" "$n"
 is "and without a second warning"                   "$(cat "$T/err")" ""
-is "so nothing more ran"                            "$(grep -c '^3.0.0 ' "$PROBES")" "$n"
-# The control: the same version without the kill.
+/usr/bin/touch -t 202001010000 "$BUNDLES/3.0.0.refused"
+is "however old the mark is"                        "$(refresh_path)" "$APP_EXE"
+rm -f "$T/kill"
+printf 'os 00X000\n%s\n' "from inside the bundle: 137" > "$BUNDLES/3.0.0.refused"
+is "after an OS update it is tried again, and recovers" "$(refresh_path)" "$(exe_of 3.0.0)"
+unmarked 3.0.0 3.0.0
+# The control: the same stub with nothing to kill it.
 mkversion 3.0.1; use 3.0.1
 is "the same stub without the kill gets a bundle"   "$(refresh_path)" "$(exe_of 3.0.1)"
 
@@ -194,14 +203,6 @@ mkversion 3.1.0 'exit 1' '' 'exit 1'; use 3.1.0
 out="$(refresh_path)"
 refused 3.1.0 "1"
 is "with no bundle that starts, the resolved binary is the answer" "$out" "$T/root/versions/3.1.0"
-
-mkversion 3.2.0 'exec sleep 30'; use 3.2.0
-start=$(/bin/date +%s)
-out="$(CLAUDE_TCC_PROBE_TIMEOUT_MS=300 refresh_path)"
-took=$(( $(/bin/date +%s) - start ))
-refused 3.2.0 "timeout"
-is "a hang falls back"                              "$out" "$APP_EXE"
-if [ "$took" -le 5 ]; then ok "within the probe's bound (${took}s)"; else bad "within the probe's bound (took ${took}s)"; fi
 
 mkversion 3.3.0 'echo something else; exit 0'; use 3.3.0
 out="$(refresh_path)"
@@ -213,6 +214,7 @@ out="$(refresh_path)"
 refused 3.4.0 "at a plain path: 9"
 is "a plain-path failure falls back"                "$out" "$APP_EXE"
 is "and the file never entered a bundle"            "$(ran 3.4.0 bundle)" "0"
+absent "so there is no bundle"                      "$BUNDLES/3.4.0"
 
 # The signature: the team alone is not enough, the identifier must match too.
 mkversion 3.5.0; use 3.5.0
@@ -229,19 +231,128 @@ mkversion 3.7.0; use 3.7.0
 is "the right requirement, same stub: a bundle"     "$(refresh_path)" "$(exe_of 3.7.0)"
 
 echo
-echo "================ two launches building at once ================"
-mkversion 4.0.0 '' 'sleep 1'; use 4.0.0
+echo "================ what is not an answer is not remembered ================"
+# A hang: marked for an hour, then tried again.
+mkversion 3.2.0 "[ -e '$T/hang' ] && exec /bin/sleep 30"; use 3.2.0; : > "$T/hang"
+# A slow `sleep` on PATH: a bound counted in polls then overruns many times.
+printf '#!/bin/sh\n[ "$1" = 0.01 ] && exec /bin/sleep 0.2\nexec /bin/sleep "$@"\n' > "$T/bin/sleep"
+chmod 755 "$T/bin/sleep"
+start=$(/bin/date +%s)
+out="$(CLAUDE_TCC_PROBE_TIMEOUT_MS=1000 refresh_path)"
+took=$(( $(/bin/date +%s) - start ))
+rm -f "$T/bin/sleep"
+refused 3.2.0 "timeout"
+has "a timeout's mark is for an hour"               "$(mark 3.2.0)" "hour"
+is "a hang falls back"                              "$out" "$APP_EXE"
+if [ "$took" -le 6 ]; then ok "the bound is wall-clock time (${took}s)"; else bad "the bound is wall-clock time (took ${took}s)"; fi
+rm -f "$T/hang"
+is "within the hour it is not tried"                "$(refresh_path)" "$APP_EXE"
+/usr/bin/touch -t 202001010000 "$BUNDLES/3.2.0.refused"
+is "after the hour it recovers"                     "$(refresh_path)" "$(exe_of 3.2.0)"
+unmarked "3.2.0" 3.2.0
+
+# A first run slower than the old 3 s bound, under the default one: measured at
+# 3.4 s for a real clone.
+mkversion 3.8.0 '' '/bin/sleep 4'; use 3.8.0
+is "a first run of 4 s is waited for"               "$(refresh_path)" "$(exe_of 3.8.0)"
+
+# transient <v> <what> <why> [<what the launch gets>]: after a launch that could
+# not ask.
+transient() {
+  is     "$2: the launch falls back"            "$out" "${4:-$APP_EXE}"
+  unmarked "$2" "$1"
+  has    "$2: the reason is noted for pending"  "$(cat "$BUNDLES/$1.fallback" 2>/dev/null)" "$3"
+}
+recovered() {
+  is     "$2: the next launch recovers"         "$(refresh_path)" "$(exe_of "$1")"
+  absent "$2: and the note is gone"             "$BUNDLES/$1.fallback"
+}
+mkversion 3.10.0; use 3.10.0
+rm -f "$T/requirement"          # codesign says nothing and exits non-zero
+out="$(refresh_path)"
+printf '%s\n' "$GOOD" > "$T/requirement"
+transient 3.10.0 "a silent codesign" "codesign gave no answer" "$T/root/versions/3.10.0"
+has "status says the last launch fell back" "$(tcc status 2>/dev/null)" "codesign gave no answer"
+recovered 3.10.0 "a silent codesign"
+
+mkversion 3.11.0; use 3.11.0
+printf '#!/bin/sh\n[ -e "%s/nomktemp" ] && exit 1\nexec /usr/bin/mktemp "$@"\n' "$T" > "$T/bin/mktemp"
+chmod 755 "$T/bin/mktemp"; : > "$T/nomktemp"
+out="$(refresh_path)"
+rm -f "$T/nomktemp"
+transient 3.11.0 "a failed mktemp" "temporary file"
+recovered 3.11.0 "a failed mktemp"
+
+# A full disk, as the probe meets it: the program fails and nothing can be
+# written afterwards.
+mkdir -p "$T/tmp"
+mkversion 3.12.0 '' "[ -e '$T/full' ] && { /bin/chmod 500 '$T/tmp'; exit 1; }"; use 3.12.0; : > "$T/full"
+out="$(TMPDIR="$T/tmp" refresh_path)"
+chmod 700 "$T/tmp"; rm -f "$T/full"
+transient 3.12.0 "a full disk" "nothing can be written"
+recovered 3.12.0 "a full disk"
+
+echo
+echo "================ a bundle that was good before is built again, not refused ================"
+# good <v>: a bundle built and checked, with its stub obeying $T/slow-once and
+# $T/bad inside the bundle, then aged to an earlier boot.
+reboot() { echo "an-earlier-boot" > "$BUNDLES/$1/verified"; }
+good() {
+  mkversion "$1" "[ -e '$T/slow-once' ] && { rm -f '$T/slow-once'; exec /bin/sleep 30; }; [ -e '$T/bad' ] && exit 7"
+  use "$1"; refresh_path >/dev/null; reboot "$1"
+}
+good 3.20.0; V="$(exe_of 3.20.0)"; was="$(ino "$V")"; : > "$T/slow-once"
+out="$(CLAUDE_TCC_PROBE_TIMEOUT_MS=1000 refresh_path)"
+is "one slow check after a reboot: still the bundle"     "$out" "$V"
+is "built again: clone, plain run, move"                 "$(ran 3.20.0 plain)" "2"
+if [ "$(ino "$V")" != "$was" ]; then ok "a fresh file"; else bad "a fresh file"; fi
+is "with one name"                                       "$(links "$V")" "1"
+unmarked "a slow check" 3.20.0
+
+good 3.21.0; V="$(exe_of 3.21.0)"; : > "$T/bad"
+out="$(refresh_path)"
+is "the rebuild fails too: fallback"                     "$out" "$APP_EXE"
+has "for this boot only"                                 "$(mark 3.21.0)" "boot "
+exists "and the bundle is still there"                   "$V"
+n="$(runs 3.21.0)"
+is "not tried again this boot"                           "$(refresh_path)" "$APP_EXE"
+is "nothing more ran"                                    "$(runs 3.21.0)" "$n"
+printf 'boot another-boot\nfrom inside the bundle: 7\n' > "$BUNDLES/3.21.0.refused"
+out="$(refresh_path)"
+has "still bad on the next boot: again for that boot only" "$(mark 3.21.0)" "boot "
+rm -f "$T/bad"
+printf 'boot another-boot\nfrom inside the bundle: 7\n' > "$BUNDLES/3.21.0.refused"
+is "and on a later boot it recovers"                     "$(refresh_path)" "$V"
+
+good 3.22.0; V="$(exe_of 3.22.0)"; was="$(ino "$V")"; : > "$T/nomktemp"
+out="$(refresh_path)"
+rm -f "$T/nomktemp"
+is "a check that could not run: fallback"                "$out" "$APP_EXE"
+unmarked "a check that could not run" 3.22.0
+is "no rebuild for it"                                   "$(ran 3.22.0 plain) $(ino "$V")" "1 $was"
+is "and the next launch recovers"                        "$(refresh_path)" "$V"
+
+echo
+echo "================ two launches at once ================"
+mkversion 4.0.0 '' '/bin/sleep 2'; use 4.0.0
 tcc path --refresh >"$T/a.out" 2>"$T/a.err" & a=$!
 tcc path --refresh >"$T/b.out" 2>"$T/b.err" & b=$!
 wait "$a"; wait "$b"
-is "both really built (the race happened)"  "$(ran 4.0.0 plain)" "2"
+is "one builds, the other waits"            "$(ran 4.0.0 plain) $(ran 4.0.0 bundle)" "1 1"
 is "the first answers the bundle"           "$(cat "$T/a.out")" "$(exe_of 4.0.0)"
 is "so does the second"                     "$(cat "$T/b.out")" "$(exe_of 4.0.0)"
 is "neither complains"                      "$(cat "$T/a.err" "$T/b.err")" ""
 is "one name, still"                        "$(links "$(exe_of 4.0.0)")" "1"
-is "the loser's directory is not inside the winner's" \
-   "$(find "$BUNDLES/4.0.0" -name '.building.*' | wc -l | tr -d ' ')" "0"
-is "and none is left beside it" "$(find "$BUNDLES" -maxdepth 1 -name '.building.*' | wc -l | tr -d ' ')" "0"
+is "and no temporary directory is left" "$(find "$BUNDLES" -name '.building.*' | wc -l | tr -d ' ')" "0"
+# A builder that is killed lets go of its lock with its life.
+mkversion 4.1.0 '' "[ -e '$T/hang' ] && exec /bin/sleep 3"; use 4.1.0; : > "$T/hang"
+# Not through tcc(): the pid killed has to be claude-tcc's own.
+bash "$TCC" path --refresh >/dev/null 2>&1 & a=$!
+/bin/sleep 1; kill -9 "$a" 2>/dev/null; wait "$a" 2>/dev/null; rm -f "$T/hang"
+start=$(/bin/date +%s)
+is "after a killed builder the next launch builds" "$(refresh_path)" "$(exe_of 4.1.0)"
+took=$(( $(/bin/date +%s) - start ))
+if [ "$took" -le 8 ]; then ok "without waiting out the lock (${took}s)"; else bad "without waiting out the lock (took ${took}s)"; fi
 
 echo
 echo "================ pruning ================"
@@ -286,7 +397,7 @@ else
   # 5.0.0 and 5.1.0 are old, 5.2.0 was handed to a launch today, 6.0.0 is
   # current. refused: one old, one new. builders: one dead, one alive.
   age "$BUNDLES/5.0.0/verified"; age "$BUNDLES/5.1.0/verified"; age "$BUNDLES/6.0.0/verified"
-  age "$BUNDLES/3.0.0.refused"
+  age "$BUNDLES/3.4.0.refused"
   ( : ) & dead=$!; wait "$dead"
   mkdir -p "$BUNDLES/.building.$dead" "$BUNDLES/.building.$$"
   has "status lists the live one as in use" "$(tcc status 2>/dev/null | grep -E '^ +5\.0\.0 ')" "a process runs from it"
@@ -298,8 +409,8 @@ else
   exists "one with a live process is kept"             "$V5"
   exists "one handed out in the last day is kept"      "$(exe_of 5.2.0)"
   exists "the current one is kept"                     "$(exe_of 6.0.0)"
-  absent "an old refusal mark goes"                    "$BUNDLES/3.0.0.refused"
-  exists "a recent one stays"                          "$BUNDLES/3.2.0.refused"
+  absent "an old refusal mark goes"                    "$BUNDLES/3.4.0.refused"
+  exists "a recent one stays"                          "$BUNDLES/3.5.0.refused"
   absent "a dead builder's directory is swept"         "$BUNDLES/.building.$dead"
   exists "a live builder's is not"                     "$BUNDLES/.building.$$"
   rmdir "$BUNDLES/.building.$$"
@@ -321,10 +432,10 @@ has "status says launches use the bundle" "$out" "per-version     : yes"
 has "names it"                            "$out" "$BUNDLES/7.0.0/ClaudeCode.app"
 has "and calls its identity verified"     "$out" "com.anthropic.claude-code (per-version bundle"
 has "and lists it as current"             "$(printf '%s\n' "$out" | grep -E '^ +7\.0\.0 ')" "current"
-use 3.2.0
+use 3.5.0
 out="$(tcc status 2>/dev/null)"
 has "a refused version is reported"       "$out" "per-version     : no"
-has "with its mark, to retry by hand"     "$out" "$BUNDLES/3.2.0.refused"
+has "with its mark, to retry by hand"     "$out" "rm '$BUNDLES/3.5.0.refused'"
 use 7.0.0
 out="$(tcc grant </dev/null 2>/dev/null)"
 has "grant names the bundle launches use" "$out" "$BUNDLES/7.0.0/ClaudeCode.app"

@@ -31,8 +31,11 @@
 # IT NEVER FAILS A LAUNCH, AND NEVER HANGS ONE. Every failure answers `claude`
 # and every caller can use that unchanged: no claude-tcc on this Mac, no
 # bundle, an npm or Nix install with no versions/ tree, a `claude` shadowed
-# earlier on PATH. The call is bounded at SC_CLAUDE_BIN_TIMEOUT (10 s), polled
-# at 20 ms so the bound costs at most 20 ms on top of the call's own ~50 --
+# earlier on PATH. The call is bounded at SC_CLAUDE_BIN_TIMEOUT seconds of wall
+# clock, polled at 20 ms so the bound costs at most 20 ms on top of the call's
+# own ~50 -- 60 s since 2026-12-22, from 10: the first launch of a version
+# builds its bundle, whose two first runs alone took 5.6 s on an idle-ish Mac
+# and are allowed 20 s each (claude-tcc) --
 # because `pending-setup.sh` already learned on this same binary that an
 # unbounded read can hang for 35 minutes (the fresh-Mac guest), and here that
 # would be a session start with no output and no way out but Ctrl-C, including
@@ -95,7 +98,7 @@ sc_claude_bin() {
   [ -n "${SC_CLAUDE_BIN:-}" ] && { printf '%s\n' "$SC_CLAUDE_BIN"; return 0; }
   SC_CLAUDE_BIN="claude"
 
-  local out bin p n=0
+  local out bin p start
   _sc_claude_tcc_cmd || { printf '%s\n' "$SC_CLAUDE_BIN"; return 0; }
   out="$(mktemp "${TMPDIR:-/tmp}/sc-claude-bin.XXXXXX" 2>/dev/null)" \
     || { printf '%s\n' "$SC_CLAUDE_BIN"; return 0; }
@@ -115,8 +118,9 @@ sc_claude_bin() {
     "${_SC_TCC_CMD[@]}" path --refresh >"$out" 2>/dev/null &
   fi
   p=$!
-  while kill -0 "$p" 2>/dev/null && [ "$n" -lt "$(( ${SC_CLAUDE_BIN_TIMEOUT:-10} * 50 ))" ]; do
-    sleep 0.02; n=$((n + 1))
+  start=$SECONDS
+  while kill -0 "$p" 2>/dev/null && [ $(( SECONDS - start )) -le "${SC_CLAUDE_BIN_TIMEOUT:-60}" ]; do
+    sleep 0.02
   done
   kill -9 -- "-$p" 2>/dev/null || kill -9 "$p" 2>/dev/null
   wait "$p" 2>/dev/null
