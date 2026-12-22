@@ -679,6 +679,14 @@ running dev servers. You mostly meet it through the launchers:
 | `fleet up NAME -- CMD...` | Start a dev server or simulator once and let every session reuse it. |
 | `fleet help` | Every subcommand with a one-line summary. |
 
+Claude Code's settings floor keeps quota for the work: prompt suggestions are
+off, an idle session compacts itself from 100,000 tokens, one session runs at
+most ten subagents at once, and an unattended `claude-task` session retries a
+capacity error instead of ending half done. With `sc.features.skillPacks` it
+gets the language-server plugins for C and C++, Python, Ruby, Swift and
+TypeScript; `devToolchains` supplies the Python, Ruby and TypeScript servers.
+`pending` names a Claude Code login that ends within seven days.
+
 `claude-session`, `codex-session` and `agy-session` start a session over Mosh
 and tmux from a phone or tablet ("Terminal and tmux" below). `bash
 test/fleet/run-all.sh` runs fleet's offline suite.
