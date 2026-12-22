@@ -444,8 +444,8 @@ is     "a dotted entry with any other character exits 3" "$rc" "3"
 
 echo "================ 28. stand-ins: a public file the export puts where a private one was"
 # "standins" maps a public source to the path it takes in the exported tree
-# (scripts/public-export.sh copies it there after deleting the private
-# paths). The sources are public files like any other and are counted; what
+# (the export that copied it there was retired on 2026-12-22; the mapping
+# still says which example stands for which private file). The sources are public files like any other and are counted; what
 # the check refuses is a mapping the export could not carry out safely: a
 # source that is private or missing (the export would publish nothing, or a
 # private file), a file standing in for a directory or the reverse, a target
@@ -503,8 +503,8 @@ rm -rf "$R/template/other.nix" "$R/emptydir"
 stand '{ "template/registry.nix": "registry.nix" }'; run
 is     "a stand-in for a private file still passes" "$rc" "0"
 echo "================ 29. --tree DIR --expect-zero: an exported tree names no one"
-# scripts/public-export.sh scans the tree it wrote with this checkout's
-# manifest and words. There is no baseline to compare with and no private
+# A tree about to be published is scanned with this checkout's manifest and
+# words (a maintainer's pre-push hook does it). There is no baseline to compare with and no private
 # path to skip: every file under DIR counts, .git aside.
 fresh; X="$T/export"; rm -rf "$X"; mkdir -p "$X/scripts" "$X/.git"
 printf 'echo hello\n' > "$X/scripts/a.sh"

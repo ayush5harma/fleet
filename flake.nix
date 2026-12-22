@@ -905,10 +905,11 @@
         # user, account or employer beyond what public-tree.baseline records,
         # and the baseline is exactly the tree (issue #301). The words are
         # rendered here because a build sandbox has no nix to ask.
-        # A tree without public-tree.json is the exported public one: the
-        # manifest is private, and the export proved that tree names no one
-        # (scripts/public-export.sh --tree ... --expect-zero), so there is
-        # nothing left here to compare.
+        # A tree without public-tree.json is the public repository's: the
+        # manifest lists a maintainer's private words, so it stays in their
+        # fork, where this check and their pre-push hook
+        # (scripts/public-tree-check.sh --tree ... --expect-zero) do the
+        # comparing. Here there is nothing to compare with.
         public-tree = if !(builtins.pathExists ./public-tree.json)
           then pkgs.runCommand "public-tree-exported" { } "touch $out"
           else pkgs.runCommand "public-tree" { nativeBuildInputs = [ pkgs.jq pkgs.perl ]; } ''

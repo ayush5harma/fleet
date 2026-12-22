@@ -151,13 +151,11 @@ jobs:
       # cache, from the same clean environment. public-tree (the check behind
       # issue #301) builds scratch trees with invented words: 2 s. public-template
       # (issue #301) evaluates the exported tree on its stand-ins and the starter
-      # template against it, nix and jq only. public-export (the export to the
-      # public repository) builds a scratch flake of no inputs: 11 s on the
-      # personal Mac; on Linux it evaluates the fixture's check instead.
+      # template against it, nix and jq only.
       - name: host-independent suites
         run: |
           rc=0
-          for s in host-registry resilience nix-gc one-scheme git-wip erase-readiness session-title fleet agy-profiles fleet-wiring public-tree public-template public-export public-sync catalogue apps-skip cache public-page; do
+          for s in host-registry resilience nix-gc one-scheme git-wip erase-readiness session-title fleet agy-profiles fleet-wiring public-tree public-template catalogue apps-skip cache public-page; do
             echo "::group::test/$s"
             # 77 = the suite (or a file in it) skipped itself because a tool is
             # missing. On a Mac that is a "skipped" report; here the tools are

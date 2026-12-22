@@ -12,9 +12,9 @@
 # template wired to the scratch tree as its `fleet` input.
 #
 # checks.bootstrap-block is NOT evaluated here: scripts/bootstrap.sh's host
-# block is the owner's until the export regenerates it from the stand-in
-# registry (scripts/public-export.sh), so in this tree it is stale on
-# purpose. checks.public-tree is not either: public-tree.json is private.
+# block follows the registry of the tree it is in, so in a fork whose registry
+# is the owner's it does not match the stand-in registry this suite builds
+# with. checks.public-tree is not either: public-tree.json is private.
 #
 # Uncommitted work is included (tracked and untracked files that git does
 # not ignore), so the suite can be run before a commit.
@@ -80,8 +80,8 @@ drv="$("${NIX[@]}" eval --raw "path:$X#darwinConfigurations.example.system.drvPa
 case "$drv" in /nix/store/*.drv) ok "darwinConfigurations.example.system.drvPath" ;; *) bad "darwinConfigurations.example.system.drvPath: $drv" ;; esac
 
 echo "================ 3. the bootstrap host block renders from the stand-in registry"
-# The export's job (scripts/public-export.sh): render the published
-# bootstrap.sh and put it in place, after which checks.bootstrap-block holds.
+# Render bootstrap.sh for the stand-in registry and put it in place, after
+# which checks.bootstrap-block holds (what the published tree carries).
 text="$("${NIX[@]}" eval --raw "path:$X#packages.aarch64-darwin.bootstrap.text" 2>"$T/err")" || lasterr "$T/err"
 if printf '%s\n' "$text" | grep -qx 'KNOWN_HOSTS="example"'; then ok "packages.bootstrap.text names the example host"
 else bad "packages.bootstrap.text names the example host"; fi

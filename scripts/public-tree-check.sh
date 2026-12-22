@@ -54,9 +54,11 @@
 # A word cut by a line continuation (a backslash and a line end) is found whole.
 #
 # --tree DIR scans DIR instead of this checkout, with this checkout's
-# manifest and registry: it is how scripts/public-export.sh proves the tree
-# it wrote names no one (2026-12-04). There every file counts, a private path
-# included (the export must not hold one, and skipping it would hide it), and
+# manifest and registry: it is how a tree about to be published is proved to
+# name no one (an export script until 2026-12-22; since then a maintainer's
+# pre-push hook on their clone of the public repository, run from their
+# private fork). There every file counts, a private path
+# included (a published tree must not hold one, and skipping it would hide it), and
 # .git is left out. --expect-zero compares with nothing instead of the
 # baseline: any mention fails, and only the count and the path are printed,
 # never the line; a word in a file NAME still shows in its path.
@@ -125,9 +127,11 @@ jq -e '(.private | type == "array") and (.words | type == "array")
   || die "$MANIFEST needs \"private\" and \"words\", each a list of strings"
 jq -e '(.allowed // []) | type == "array" and all(.[]; type == "string")' "$MANIFEST" >/dev/null 2>&1 \
   || die "$MANIFEST: \"allowed\" must be a list of strings"
-# The export (scripts/public-export.sh) deletes the private paths and copies
-# each stand-in source onto its target, so a path that climbs out of the tree
-# or a file mapped onto a directory would write somewhere nobody reviewed.
+# A stand-in mapping says which public example takes a private file's place
+# in the published tree (the export that carried it out was retired on
+# 2026-12-22; test/public-template still builds that tree from it), so a path
+# that climbs out of the tree or a file mapped onto a directory would write
+# somewhere nobody reviewed.
 jq -e 'def rel: type == "string" and length > 0 and (test("[\t\n\r]") | not) and (startswith("/") | not)
          and (rtrimstr("/") | split("/") | all(. != "" and . != "." and . != ".."));
        (.standins // {}) | type == "object"

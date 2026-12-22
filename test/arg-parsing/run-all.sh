@@ -77,9 +77,7 @@ both self-sync 64 --repo
 both safari-open 2 --profile
 both cache-push 2 --env --cache --cachix --upstreams --words --exclude --exclude-paths --public --target-url --timeout --list
 
-echo "================ public-sync, public-export (2), public-tree-check (3), set-dns-servers, fleet-init (2)"
-both public-sync 2 --rev --branch --remote
-both public-export 2 --rev
+echo "================ public-tree-check (3), set-dns-servers, fleet-init (2)"
 both public-tree-check 3 --root --words --tree --accept
 both set-dns-servers 2 --services
 both fleet-init 2 --dir --host --preset --enable --disable --skip-apps --catalogue --fleet --email --name

@@ -36,7 +36,7 @@ nopath() {   # nopath <script> ... -> stdout+stderr, then rc= on the last line
 }
 mkdir -p "$T/home"
 for s in apps-skip/run-all.sh:jq installer-host-manifest/run-all.sh:jq custom-manifest/run-all.sh:jq \
-         public-export/run-all.sh:nix public-page/run-all.sh:python3 host-registry/hosts-helper.sh:nix; do
+         public-page/run-all.sh:python3 host-registry/hosts-helper.sh:nix; do
   f="${s%%:*}"; tool="${s##*:}"
   [ -x "$BIN/$tool" ] && { bad "$f: the scratch PATH still has $tool"; continue; }
   out="$(nopath "$f")"
