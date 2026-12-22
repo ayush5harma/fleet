@@ -21,7 +21,8 @@
 #
 # <state>/system-config/tmux-windows/<id>/ holds `panes`, one tab-separated
 # record a pane (the path last), and each pane's text in <window>.<pane>.
-# Owner-only; deleted 14 days after the last save. The opt-out file
+# Owner-only; deleted 14 days after the last save, except that time nobody was
+# saving does not run out what was open at the last run. The opt-out file
 # <config>/system-config/no-tmux-restore stops saving and restoring.
 #
 # Measured, tmux 3.8, 2026-12-22: a client with no locale (a launchd agent) needs
@@ -151,9 +152,18 @@ save_session() {   # <session id> <terminal id>
 }
 
 save_all() {   # under the lock
-  local live sid key rc
-  # First, whatever follows: the age limit is a promise. `/`: a linked folder.
-  [ ! -d "$ROOT" ] || find "$ROOT/" -mindepth 1 -maxdepth 1 -type d -mmin +$((PRUNE_DAYS * 1440)) -exec rm -rf {} +
+  local live sid key rc ran="$ROOT/+ran"   # touched by every run
+  local -a all=("$ROOT/" -mindepth 1 -maxdepth 1 -type d)   # `/`: a linked folder
+  # Before the prune: nobody has saved for 10 minutes (off, asleep, logged out),
+  # so what that last run kept fresh, within 2 minutes of it, starts again. -A
+  # is BSD's, and the agent's PATH may find GNU's touch first.
+  if [ ! -e "$ran" ]; then
+    find "${all[@]}" -exec touch {} +
+  elif [ -n "$(find "$ran" -mmin +10)" ]; then
+    /usr/bin/touch -A -000200 "$ran" && find "${all[@]}" -newer "$ran" -exec touch {} +
+  fi
+  find "${all[@]}" -mmin +$((PRUNE_DAYS * 1440)) -exec rm -rf {} +
+  touch "$ran"
   [ ! -e "$OPTOUT" ] || return 0
   live="$(t list-sessions -F '#{session_id} #{@sc-term-id}' 2>/dev/null)" || return 0   # starts no server
   while read -r sid key <&4; do

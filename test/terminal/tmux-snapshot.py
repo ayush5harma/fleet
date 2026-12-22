@@ -261,7 +261,7 @@ def round_trip():
     check("the fixture: four panes in one window, two in the other", per_window(sid) == [4, 2], per_window(sid))
     rc, out, err = snap("save")
     check("save succeeds and is silent", rc == 0 and out == "" and err == "", (rc, out, err))
-    check("only the tagged session is written", sorted(os.listdir(ROOT)) == ["+lock", ID], os.listdir(ROOT))
+    check("only the tagged session is written", sorted(os.listdir(ROOT)) == ["+lock", "+ran", ID], os.listdir(ROOT))
     modes = {oct(os.stat(ROOT).st_mode & 0o777)}
     fmodes = set()
     for d, _, files in os.walk(os.path.join(ROOT, ID)):
@@ -382,7 +382,7 @@ def locked():
     time.sleep(1.2)
     snap("save")
     check("and the next save leaves one snapshot, in its place",
-          sorted(os.listdir(ROOT)) == sorted(["+lock", ID]), os.listdir(ROOT))
+          sorted(os.listdir(ROOT)) == sorted(["+lock", "+ran", ID]), os.listdir(ROOT))
 
     # A failure that stays: the agent's log gets it once an hour.
     fails = wrapper("tmux-nocapture", 'for a; do [ "$a" = capture-pane ] && exit 1; done\nexec "$real" "$@"')
@@ -608,7 +608,7 @@ def save_safety():
         check("the session closes %s: it was indeed closed" % label, sid not in sessions(), sessions())
         check("and the previous snapshot is intact", tree(os.path.join(ROOT, ID)) == good,
               sorted(tree(os.path.join(ROOT, ID))))
-        check("with no leftover beside it", sorted(os.listdir(ROOT)) == ["+lock", ID], os.listdir(ROOT))
+        check("with no leftover beside it", sorted(os.listdir(ROOT)) == ["+lock", "+ran", ID], os.listdir(ROOT))
     kill_server()
     sid = build()
     say(pane_ids(sid)[0], "printf 'MARK-''LATER\\n'", "MARK-LATER")
@@ -698,6 +698,58 @@ def save_safety():
           and "row-30" not in lines, lines)
     check("with the trailing blank lines of the screen trimmed", lines[-3].strip() != "", lines)
     kill_server()
+
+
+def long_gap():
+    print("================ the 14 days do not run out while nobody saved =============")
+    ran = os.path.join(ROOT, "+ran")
+
+    def age(path, days):
+        then = os.stat(path).st_mtime - days * 86400
+        os.utime(path, (then, then))
+
+    sid = build()
+    before, texts = shape(sid), marks(sid)
+    snap("save")
+    check("the fixture: a save records that it ran", os.path.isfile(ran), os.listdir(ROOT))
+    good = tree(os.path.join(ROOT, ID))
+    clone(ID, "CLOSED-EARLIER")
+    age(os.path.join(ROOT, "CLOSED-EARLIER"), 5)
+    kill_server()
+    # Twenty days off: everything on disk is that much older, in the same order.
+    for name in os.listdir(ROOT):
+        age(os.path.join(ROOT, name), 20)
+    # The agent's PATH has the Nix profiles first, where `touch` may be GNU's.
+    gnu = os.path.join(BASE, "gnu")
+    write(os.path.join(gnu, "touch"), '#!/bin/sh\ncase "$1" in -A) echo "touch: invalid option" >&2; exit 1 ;; esac\n'
+          'exec /usr/bin/touch "$@"\n', 0o755)
+    rc, out, err = snap("save", PATH=gnu + ":" + ENV["PATH"])
+    check("open at the last save, then twenty days off: kept", tree(os.path.join(ROOT, ID)) == good,
+          (rc, err, os.listdir(ROOT)))
+    check("closed five days before that: pruned", not os.path.exists(os.path.join(ROOT, "CLOSED-EARLIER")),
+          os.listdir(ROOT))
+    rc, out, err = snap("restore", ID)
+    new = restored_line(out)[0]
+    check("and the kept one is restored",
+          new is not None and shape(new) == before and wait_for(lambda: marks(new) == texts),
+          (rc, out, err, new and marks(new)))
+    kill_server()
+
+    clone(ID, "OLD-WINDOW")
+    age(os.path.join(ROOT, "OLD-WINDOW"), 15)
+    then = time.time() - 5 * 60
+    os.utime(ran, (then, then))
+    snap("save")
+    check("saved five minutes ago is no gap: a 15-day-old snapshot is pruned",
+          not os.path.exists(os.path.join(ROOT, "OLD-WINDOW")), os.listdir(ROOT))
+
+    clone(ID, "OLD-WINDOW")
+    age(os.path.join(ROOT, "OLD-WINDOW"), 20)
+    os.remove(ran)
+    snap("save")
+    old = os.path.join(ROOT, "OLD-WINDOW")
+    check("no record of a run yet: everything starts its 14 days again",
+          os.path.isdir(old) and time.time() - os.stat(old).st_mtime < 60 and os.path.isfile(ran), os.listdir(ROOT))
 
 
 def running():
@@ -1004,6 +1056,8 @@ def main():
     unchanged()
     shutil.rmtree(ROOT, ignore_errors=True)
     locked()
+    shutil.rmtree(ROOT, ignore_errors=True)
+    long_gap()
     shutil.rmtree(ROOT, ignore_errors=True)
     hook()
     replay_alone()

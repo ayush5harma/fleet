@@ -581,8 +581,10 @@ it would make a new session.
   `~/.local/state/system-config/tmux-windows`, readable by you only, with
   whatever was printed in a pane in it. The every-minute job deletes a snapshot
   14 days after its last save, so this needs the toggle on: **turning
-  `terminalTmux` off leaves the folder**, delete it yourself. A Mac left off for
-  more than 14 days loses its snapshots at the job's first run.
+  `terminalTmux` off leaves the folder**, delete it yourself. A long shutdown
+  does not cost you what was open: when the job runs again after a gap (the Mac
+  off, asleep or logged out), whatever it saved on its last run starts its 14
+  days again. A window closed before then ages by the calendar.
   `touch ~/.config/system-config/no-tmux-restore` stops saving and restoring;
   old snapshots are still deleted.
 - **The job sees** `xdg.stateHome` and `xdg.configHome` as Home Manager sets

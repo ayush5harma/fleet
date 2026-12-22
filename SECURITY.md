@@ -158,7 +158,9 @@ report that one of them is unsafe as documented is an ordinary issue.
   argument. Directories are 0700 and files 0600, nothing is encrypted beyond
   what FileVault does, and a backup of your home directory carries them. The
   every-minute job deletes a snapshot 14 days after its last save (a closed
-  window's therefore stays up to that long), and only while the toggle is on:
+  window's therefore stays up to that long; what was open when the job last ran
+  starts its 14 days again after a time it was not running, so a long shutdown
+  does not delete it), and only while the toggle is on:
   turning `terminalTmux` off leaves the folder, so delete it yourself.
   `touch ~/.config/system-config/no-tmux-restore` stops saving and restoring;
   old snapshots are still deleted.
