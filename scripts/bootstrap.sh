@@ -171,11 +171,12 @@ DRIVE_DMG_URL="https://dl.google.com/drive-file-stream/GoogleDrive.dmg"
 # signed only ad hoc (codesign -dv, same day), so the pinned SHA-256 of the
 # immutable, version-tagged arm64 binary is the whole proof. To move the pin:
 # download the new tag's binary, hash it on a machine you trust, and change
-# both lines in one commit.
+# both lines in one commit. v3.25.0 (2026-12-22): the download's hash equals
+# the digest GitHub lists for that release's asset.
 DRIVE_PKG_TEAM_ID="EQHXZ8M8AV"
-NIX_INSTALLER_VERSION="v3.24.3"
+NIX_INSTALLER_VERSION="v3.25.0"
 NIX_INSTALLER_URL="https://install.determinate.systems/nix/tag/$NIX_INSTALLER_VERSION/nix-installer-aarch64-darwin"
-NIX_INSTALLER_SHA256="538c267c0bd419e02cb36f938fbf13683aa7046444d76306da2b5a72f4e340db"
+NIX_INSTALLER_SHA256="275c0a23ecad306d7a27628c6668b9470d6db1d22220180d1b39cbfb0d8231ab"
 # Beside bootstrap.sh in iCloud (flake.nix paths.mdmProfile; a test pins the
 # two names together). Only a person can approve a profile.
 MDM_PROFILE_NAME="MDM Profile - enrollmentProfile.mobileconfig"

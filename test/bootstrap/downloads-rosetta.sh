@@ -49,7 +49,7 @@ lift() { awk -v n="$1" '$0 ~ "^"n"\\(\\) \\{" {p=1} p {print} p && /^}/ {exit}' 
   echo 'say() { printf "%s\n" "$*"; }; hdr() { printf "== %s ==\n" "$*"; }'
   echo 'ok() { printf "  [done] %s\n" "$*"; }; todo() { printf "  [    ] %s\n" "$*"; }'
   echo 'REPO=/scratch/repo'
-  echo 'DRIVE_PKG_TEAM_ID=EQHXZ8M8AV; NIX_INSTALLER_VERSION=v3.24.3'
+  echo 'DRIVE_PKG_TEAM_ID=EQHXZ8M8AV; NIX_INSTALLER_VERSION=v3.25.0'
   echo "ACTIVATION_STAMP='$T/stamp'"
   for f in verify_sha256 verify_pkg_signature apple_silicon install_nix rosetta_ok step_rosetta managed ic_pick step_ssh; do lift "$f"; done
 } > "$T/lib.sh"
@@ -90,7 +90,7 @@ says "a matching installer runs" "$out" "rc=0"
 is "with install --no-confirm" "$(cat "$T/ran" 2>/dev/null)" "ran install --no-confirm"
 rm -f "$T/ran"
 out="$(inlib "NIX_INSTALLER_URL='file://$T/fake-installer'; NIX_INSTALLER_SHA256='$(printf 1%.0s $(seq 64))'; install_nix; echo rc=\$?")"
-says "a tampered installer is refused" "$out" "REFUSING to run the Nix installer v3.24.3"
+says "a tampered installer is refused" "$out" "REFUSING to run the Nix installer v3.25.0"
 says "install_nix returns non-zero" "$out" "rc=1"
 if [ ! -e "$T/ran" ]; then ok "and it never ran"; else bad "and it never ran"; fi
 is "no temp directory is left behind" "$(find "$T/tmp" -mindepth 1 | wc -l | tr -d ' ')" "0"
