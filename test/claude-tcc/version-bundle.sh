@@ -394,10 +394,14 @@ rm -f "$OFF"
 
 echo
 echo "================ pruning ================"
+# /usr/bin/cc on a Mac without the developer tools is a stub that raises their
+# install dialog; xcode-select answers without one.
 CC=""
-for c in /usr/bin/cc /usr/bin/clang; do
-  [ -x "$c" ] && "$c" --version >/dev/null 2>&1 && { CC="$c"; break; }
-done
+if /usr/bin/xcode-select -p >/dev/null 2>&1; then
+  for c in /usr/bin/cc /usr/bin/clang; do
+    [ -x "$c" ] && "$c" --version >/dev/null 2>&1 && { CC="$c"; break; }
+  done
+fi
 cat > "$T/version.c" <<'EOF'
 #include <stdio.h>
 #include <string.h>
