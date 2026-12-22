@@ -466,7 +466,18 @@ in {
         the Claude Code entry. Inside a pane, hand-typed commands do not carry
         Terminal's privacy grants (a `nix-switch` there runs without its Full
         Disk Access); detaching (the tmux prefix, then d) leaves a plain
-        shell that does.
+        shell that does. A window Terminal restores after a restart gets its
+        panes back: a launchd agent saves each window's session once a minute
+        (`tmux-snapshot`) and the hook rebuilds its windows, splits,
+        directories and the last 2000 lines per pane. Running programs are not
+        started again and up to a minute is lost. The pane text is kept under
+        ~/.local/state/system-config/tmux-windows, readable by you only, and
+        deleted 14 days after its last save while this toggle is on (what was
+        open when the Mac was last on starts its 14 days again, so a long
+        shutdown does not delete it). Turning the toggle off leaves that
+        folder: delete it yourself.
+        `touch ~/.config/system-config/no-tmux-restore` stops saving and
+        restoring; old snapshots are still deleted.
       '';
       windowShortcuts = toggle false ''
         Keyboard shortcuts for macOS's own window tiling (Window > Move &

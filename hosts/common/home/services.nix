@@ -55,6 +55,7 @@
     usage-meter = on.menubarApps;
     stay-awake = on.menubarApps;
     claude-safari-bridge = on.safariBridge;
+    tmux-snapshot = on.terminalTmux;
   };
   fileGates = {
     ".local/bin/nix-housekeeping" = on.nixGc;
@@ -265,6 +266,22 @@ in {
     mcp-auth-warm = mkAgent "mcp-auth-warm" [ hostname ] {
       RunAtLoad = true;
       StartCalendarInterval = [{ Hour = 9; Minute = 45; }];   # daily
+    };
+
+    # ── Terminal windows' tmux sessions (every minute) ───────────────────────
+    # What `tmux-snapshot restore` builds a restored window from
+    # (terminal-tmux.zsh), so a restart costs at most the last minute. No
+    # RunAtLoad: at login there is no server to read yet. See
+    # scripts/tmux-snapshot.sh, deployed in scripts.nix.
+    # The XDG directories: where the shell's restore looks for the snapshots and
+    # the opt-out. What only a shell exports, TMUX_TMPDIR too, it cannot see.
+    tmux-snapshot = mkAgent "tmux-snapshot" [ "save" ] {
+      EnvironmentVariables = {
+        PATH = agentPath;
+        XDG_STATE_HOME = config.xdg.stateHome;
+        XDG_CONFIG_HOME = config.xdg.configHome;
+      };
+      StartInterval = 60;
     };
 
     # ── Weekly filing sweep (Sunday 05:30) ───────────────────────────────────
