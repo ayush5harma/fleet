@@ -733,8 +733,8 @@ def running():
     new = restored_line(out)[0]
     check("restore shows what was running",
           new is not None and wait_for(lambda: "was running: sleep 3011" in show(pane_ids(new)[1])), (out, err))
-    check("and runs none of it", new is not None and "3011" not in subprocess.run(
-        ["ps", "-axo", "command="], capture_output=True, text=True).stdout.replace("was running: sleep 3011", ""))
+    check("and runs none of it", new is not None and not any("301" in c for p in pane_ids(new) for _, c in fg(p)),
+          new and [fg(p) for p in pane_ids(new)])
     kill_server()
 
 
