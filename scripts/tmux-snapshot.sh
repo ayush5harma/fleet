@@ -262,7 +262,7 @@ KIND=own
 abort_build() { [ -z "$SID" ] || t kill-session -t "$SID" 2>/dev/null; SID=""; }
 
 build_session() {   # <dir>: sets SID and KIND
-  local dir="$1" w p first wid last pane out idx zoomed active active_window=""
+  local dir="$1" w p first wid last pane out idx name zoomed active active_window=""
   local -a args
   for w in "$dir"/w[0-9]*; do
     first=""
@@ -271,11 +271,16 @@ build_session() {   # <dir>: sets SID and KIND
     if [ -z "$SID" ]; then
       args=(new-session -d -P -F '#{session_id} #{window_id} #{pane_id}'
         -x "$(value "$w/width")" -y "$(value "$w/height")" -c "$(start_dir "$first")")
+      name="$(value "$dir/name")"
       out=""
-      if [ "$(value "$dir/name")" = main ]; then
-        # One atomic creation; losing the race means an unnamed session.
-        out="$(t "${args[@]}" -s main -- "$SELF" replay "$first/text" "$first/note" 2>/dev/null)" && KIND=main
-      fi
+      # Under its name when that is free, in one atomic creation; a number is
+      # tmux's own, not a name to ask for.
+      case "$name" in *[!0-9]*)
+        out="$(t "${args[@]}" -s "$(literal "$name")" -- "$SELF" replay "$first/text" "$first/note" 2>/dev/null)" || out="" ;;
+      esac
+      # What closing the window may end goes by what was saved, not by who got
+      # the name: a `main` outlived its window before the restart.
+      [ "$name" != main ] || KIND=main
       [ -n "$out" ] || out="$(t "${args[@]}" -- "$SELF" replay "$first/text" "$first/note")" || return 1
       read -r SID wid last <<<"$out"
       [ "$(t display-message -p -t "$wid" '#{window_index}')" = "$idx" ] ||

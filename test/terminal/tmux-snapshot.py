@@ -295,12 +295,14 @@ def round_trip():
 
 def refusals():
     print("================ when restore must not, or cannot ==========================")
-    # `main` exists: the snapshot of a `main` comes back as a session of its own.
+    # `main` exists: the snapshot of a `main` comes back beside it, and still as
+    # a `main`, one that no window's close may end.
     keep = tmux("new-session", "-d", "-s", "main", "-P", "-F", "#{session_id}")
     rc, out, err = snap("restore", ID)
     new, kind = restored_line(out)
-    check("with a `main` already there: restored as `own`, and `main` left alone",
-          kind == "own" and sessions().get(keep) == ("main", "") and len(pane_ids(keep)) == 1, (out, err, sessions()))
+    check("with a `main` already there: restored beside it as `main` all the same, and it left alone",
+          kind == "main" and sessions()[new][0] != "main" and sessions().get(keep) == ("main", "")
+          and len(pane_ids(keep)) == 1, (out, err, sessions()))
     had = sessions()
     rc, out, err = snap("restore", ID)
     check("a live session with the same id: no restore, nothing printed, and not the `nothing to restore` status",
@@ -313,7 +315,7 @@ def refusals():
     tmux("set-option", "-u", "-t", keep, "@sc-term-id")
     tmux("set-option", "-t", new, "@sc-term-id", "SOMEBODY-ELSE")
     rc, out, err = snap("restore", ID)
-    check("control: the same live session under another id does not stop it", restored_line(out)[1] == "own", (rc, out, err))
+    check("control: the same live session under another id does not stop it", restored_line(out)[0] is not None, (rc, out, err))
     kill_server()
 
     for label, bad in (("empty", ""), ("a dot", "."), ("two dots", ".."), ("a slash", "a/b"),
@@ -321,6 +323,37 @@ def refusals():
         rc, out, err = snap("restore", bad)
         check("an id with %s is refused and starts no server" % label,
               rc != 0 and out == "" and tmux("ls") == "", (rc, out, sessions()))
+    # A session its owner named comes back under that name, when it is free.
+    sid = tmux("new-session", "-d", "-P", "-F", "#{session_id}")
+    tmux("set-option", "-t", sid, "@sc-term-id", "NAMED")
+    tmux("rename-session", "-t", sid, "work ##H ##{host}")
+    snap("save")
+    name = sessions()[sid][0]
+    check("the fixture: the name holds what tmux would expand", name == "work #H #{host}", name)
+    kill_server()
+    rc, out, err = snap("restore", "NAMED")
+    new, kind = restored_line(out)
+    check("a renamed session comes back under its name, as the window's own",
+          kind == "own" and sessions()[new][0] == name, (out, err, sessions()))
+    tmux("set-option", "-t", new, "@sc-term-id", "SOMEBODY-ELSE")
+    rc, out, err = snap("restore", "NAMED")
+    other = restored_line(out)[0]
+    check("with the name taken: under another", other is not None and sessions()[other][0] != name, sessions())
+    kill_server()
+    sid = tmux("new-session", "-d", "-P", "-F", "#{session_id}")
+    tmux("set-option", "-t", sid, "@sc-term-id", "NUMBERED")
+    snap("save")
+    number = sessions()[sid][0]
+    kill_server()
+    tmux("new-session", "-d")
+    tmux("new-session", "-d")
+    tmux("kill-session", "-t", "=" + number)
+    rc, out, err = snap("restore", "NUMBERED")
+    new = restored_line(out)[0]
+    check("a number tmux gave is not asked for again", new is not None and sessions()[new][0] != number,
+          (number, sessions()))
+    kill_server()
+
     clone(ID, "x" * 80)
     rc, out, err = snap("restore", "x" * 80)
     check("control: 80 characters are accepted", restored_line(out)[1] == "main", (rc, out, err))
@@ -644,6 +677,7 @@ def hook():
     before = shape(sid)
     snap("save")
     clone(ID, "SECOND-ID")
+    write(os.path.join(ROOT, "SECOND-ID/name"), "0\n")   # a window's own, not a `main`
     kill_server()
 
     w, got = window(TERM_SESSION_ID=ID)
@@ -690,6 +724,18 @@ def hook():
           sessions() == {got: ("main", "")} and len(pane_ids(got)) == 1, sessions())
     w.close()
     os.remove(OPTOUT)
+    kill_server()
+
+    # A window with nothing saved can make `main` before the restored one does.
+    fresh, first = window(TERM_SESSION_ID="FRESH-ONE")
+    clone(ID, "LATE-MAIN")
+    late, got = window(TERM_SESSION_ID="LATE-MAIN")
+    check("a restored `main` that lost its name is not watched for the window's close",
+          got != first and len(pane_ids(got)) == 6 and option(got, "@sc-window-tty") == "", (sessions(), got))
+    time.sleep(2.2)
+    late.close()
+    check("and outlives its window, as it used to", not wait_for(lambda: got not in sessions(), 4.0), sessions())
+    fresh.close()
     kill_server()
 
     # A restart reopens every window at once, onto a server that is not there.
