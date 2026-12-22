@@ -12,6 +12,10 @@
 #
 # All of them ASSERT (there are no evidence-only scripts here), so this
 # runner's exit status is theirs, and a SKIP inside one fails it too:
+#   resume-account-switch.sh  the resume-from-summary pass when the session
+#                     began on the other login: Claude Code's refusal is its
+#                     own status, never overridden unless the owner said so,
+#                     and the launcher on a terminal does not call it a failure
 #   bypass-allow.sh   the PermissionRequest hook's whole contract as nine
 #                     inputs: the one mode that gets the allow object byte for
 #                     byte, the five that get silence, the three malformed
@@ -99,7 +103,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 # this runner printed GREEN (review round 3, L2).
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-ASSERTING="bypass-allow.sh sudo-session.sh sudo-session-prompt.sh claude-guard-bash.sh sudo-expire.sh delegation-guard.sh floor-merge.sh footer-links.sh plugins-declared.sh plugins-ensure.sh ecc-rules.sh statusline-fleet.sh fleet-session-end.sh hold-notice.sh compaction-spec.sh"
+ASSERTING="resume-account-switch.sh bypass-allow.sh sudo-session.sh sudo-session-prompt.sh claude-guard-bash.sh sudo-expire.sh delegation-guard.sh floor-merge.sh footer-links.sh plugins-declared.sh plugins-ensure.sh ecc-rules.sh statusline-fleet.sh fleet-session-end.sh hold-notice.sh compaction-spec.sh"
 LOGDIR="$(mktemp -d)"
 rc=0 skipped=0
 

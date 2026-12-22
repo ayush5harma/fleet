@@ -150,6 +150,7 @@
   # (the file name without its extension). A host's own file adds its apps
   # under its own folder, which is the host's choice, not the catalogue's.
   appInfo = {
+    ClaudeDuet = { group = "ai"; description = "Anthropic's Claude Duet app, installed where it is missing; its own updater keeps it current."; };
     Gemini = { group = "ai"; description = "Google's Gemini desktop app."; };
     GoogleDrive = { group = "cloud"; default = true; description = "Google Drive for desktop: the Drive mount the filing, backups and agent hive write to."; };
     NetBird = { group = "network"; description = "NetBird, a WireGuard mesh VPN client with its own system daemon."; };

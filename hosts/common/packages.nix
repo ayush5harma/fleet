@@ -48,6 +48,15 @@ in {
       # marketplacePlugins), which needs the binary on PATH; a `gem install`
       # cannot write into the read-only Nix ruby. Pinning keeps both Macs on one.
       ruby-lsp
+      # The servers behind the pyright-lsp and typescript-lsp plugins (same
+      # list, 2026-12-21). Claude Code's cost page names code intelligence as a
+      # way to spend less: one go-to-definition replaces a grep and several
+      # file reads. Both were built from this pin and answered an LSP
+      # `initialize` with definition, references and hover that day
+      # (pyright-langserver 1.1.415, typescript-language-server 6.1.0, which
+      # brings its own typescript).
+      pyright
+      typescript-language-server
     ] ++ [
       age             # Encryption for secrets.env.age
     ] ++ lib.optionals on.devToolchains [
