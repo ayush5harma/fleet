@@ -6,13 +6,22 @@
 # native installer names every build after its version, so a grant answered by
 # a session running `~/.local/share/claude/versions/2.1.278` is recorded under
 # that name -- which is why the Full Disk Access pane listed rows called
-# "2.1.261" and "2.1.273". Anthropic's own `ClaudeCode.app` is the same binary
-# (its Contents/MacOS/claude is a HARDLINK to the current version) at a path
-# with no version in it, under a bundle id whose requirement is identifier +
-# Team ID and no cdhash, so a row it creates is named "Claude Code" and
-# survives every update. `claude-tcc path --refresh` relinks that hardlink to
-# whatever the updater last moved `~/.local/bin/claude` to and prints it, in
+# "2.1.261" and "2.1.273". A program in a bundle named `ClaudeCode.app`,
+# signed by Anthropic, is recorded as "Claude Code" (identifier + Team ID, no
+# cdhash) wherever that bundle lives, and the row survives every update.
+# `claude-tcc path --refresh` answers the executable of the bundle to run, in
 # one process.
+#
+# WHICH BUNDLE (2026-12-22, macOS 27.4). One per version,
+# bundles/<x.y.z>/ClaudeCode.app in Claude Code's own directory, whose
+# executable has exactly one name. Until that day the answer was Anthropic's
+# ClaudeCode.app, whose executable is a HARDLINK to the current version, on
+# the belief that a path with no version number in it was enough. It was not:
+# macOS names a hardlinked program by whichever of its names the kernel holds,
+# so a running session turned into "2.1.354" when the next launch moved the
+# link, and lost its grants; one `stat` of the other name did the same with no
+# update. The measurements and the build order are in claude-tcc's header.
+# Anthropic's bundle is still the answer where no per-version one can be made.
 #
 # Five call sites need this answer (claude-launch, claude-team,
 # claude-resume-compact, archive-conversation, mcp-auth-warm), and
@@ -57,10 +66,11 @@
 # and it says so where it does it.
 #
 # AN ABSOLUTE ANSWER CAN GO STALE UNDER A LONG-LIVED CALLER, AND THAT IS THE
-# CALLER'S JOB (PR #64 review). The BUNDLE path is stable -- only its hardlink
-# moves -- but a FALLBACK answer is `~/.local/share/claude/versions/<x.y.z>`,
-# which the next update DELETES. A long-lived caller holding one would call a file that no
-# longer exists and, with stderr dropped, report an empty fleet for ever. So
+# CALLER'S JOB (PR #64 review). Both versioned answers go away: a per-version
+# bundle is pruned once it is old, unused and no process runs from it, and a
+# FALLBACK `~/.local/share/claude/versions/<x.y.z>` is deleted by the next
+# update. A long-lived caller holding one would call a file that no longer
+# exists and, with stderr dropped, report an empty fleet for ever. So
 # a caller that keeps the answer re-checks `[ -x ]` before each use and drops back to
 # the bare name, which is what it ran before this mechanism existed.
 
@@ -123,7 +133,7 @@ sc_claude_bin() {
 #   exec ${SC_CLAUDE_DISCLAIM:+"$SC_CLAUDE_DISCLAIM"} "$BIN" ...
 # so an empty answer is exactly the exec it ran before.
 #
-# WHY (2026-12-10). The bundle path gives a privacy row its stable NAME; it does
+# WHY (2026-12-10). A bundle gives a privacy row its stable NAME; it does
 # not decide WHOSE grants a session uses. A session answers to its responsible
 # process, and inside tmux that is the tmux server, whoever started it: read
 # from the privacy daemon's log on macOS 27.3 with tmux 3.8, a listing from a
@@ -144,14 +154,13 @@ sc_claude_bin() {
 # session happens to run, a phone included. Nothing was measured for a session
 # over ssh or mosh outside tmux, so nothing is changed for it.
 #
-# ONLY FOR THE BUNDLE. sc_claude_bin answers a path ending this way only
-# after claude-tcc verified the bundle's signature and that it starts; every
-# other answer of it (a bare `claude`, a `versions/<x.y.z>` fallback, a Nix or
-# npm install) has no stable identity of its own, and disclaiming for it would
-# trade inherited grants for rows keyed to a path the next update deletes.
-# The test is on the path's shape, so a caller that hands in another bundle's
-# path gets the helper too; what identity that program then has is decided by
-# macOS from its code signature, not by this test.
+# ONLY FOR CLAUDE CODE'S BUNDLES: Anthropic's, and the per-version ones, both
+# under Claude Code's own directory (CLAUDE_TCC_ROOT, the same test seam as
+# claude-tcc's). sc_claude_bin answers one of those paths only after
+# claude-tcc verified the signature and that it starts; every other answer of
+# it (a bare `claude`, a `versions/<x.y.z>` fallback, a Nix or npm install)
+# has no stable identity of its own, and disclaiming for it would trade
+# inherited grants for rows keyed to a path the next update deletes.
 #
 # CLAUDE_TCC_INHERIT=1 keeps the old behaviour for one launch or one shell
 # (the session answers to whatever started it). SC_DISCLAIM_EXEC names the
@@ -160,12 +169,17 @@ sc_claude_bin() {
 # Without it: PATH, then the system profile, because launchd and activation
 # run with a PATH that has neither (see the header above).
 sc_claude_disclaim() {
-  local h
+  local h v root="${CLAUDE_TCC_ROOT:-${HOME:-}/.local/share/claude}"
   SC_CLAUDE_DISCLAIM=""
   [ "${CLAUDE_TCC_INHERIT:-}" = 1 ] && return 0
   [ -n "${TMUX:-}" ] || return 0
   case "${1:-}" in
-    */ClaudeCode.app/Contents/MacOS/claude) ;;
+    "$root"/ClaudeCode.app/Contents/MacOS/claude) ;;
+    "$root"/bundles/*/ClaudeCode.app/Contents/MacOS/claude)
+      # `*` matches slashes too: exactly one version directory, and not a
+      # build in progress (a dot name).
+      v="${1#"$root"/bundles/}"
+      case "${v%/ClaudeCode.app/Contents/MacOS/claude}" in ''|.*|*/*) return 0 ;; esac ;;
     *) return 0 ;;
   esac
   if [ -n "${SC_DISCLAIM_EXEC+x}" ]; then
