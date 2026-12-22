@@ -557,12 +557,19 @@ signer_of() {
 # One launch at a time builds or checks a version, so its directory is never
 # replaced under a launch that is about to be handed it. flock on fd 9: the
 # kernel drops it when this process goes, however it goes. A wait longer than
-# three quarters of the outer bound gives up.
+# three quarters of the outer bound gives up. 0: held; 1: another launch kept
+# it that long; 2: it could not be taken at all (the file cannot be opened, or
+# perl or flock failed).
 lock_bundle() {   # lock_bundle <version>
-  local wait_s=$(( $(outer_bound_s) * 3 / 4 ))
+  local wait_s=$(( $(outer_bound_s) * 3 / 4 )) rc=0
   [ "$wait_s" -ge 1 ] || wait_s=1
-  { exec 9>"$BUNDLES/.lock.$1"; } 2>/dev/null || return 1
-  { /usr/bin/perl -e 'alarm shift; open(my $l, ">&=", 9) or exit 1; exit(flock($l, 2) ? 0 : 1)' "$wait_s"; } 2>/dev/null
+  { exec 9>"$BUNDLES/.lock.$1"; } 2>/dev/null || return 2
+  { /usr/bin/perl -e 'alarm shift; open(my $l, ">&=", 9) or exit 2; exit(flock($l, 2) ? 0 : 2)' "$wait_s"; } 2>/dev/null || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    142) return 1 ;;   # 128 + SIGALRM
+    *) return 2 ;;
+  esac
 }
 unlock_bundle() { exec 9>&-; }
 
@@ -654,11 +661,12 @@ version_bundle() {
   boot="$(boot_id)"
   if ! { [ -x "$d/$EXE_IN" ] && verified_this_boot "$d" "$boot"; }; then
     mkdir -p "$BUNDLES" 2>/dev/null || return 1
-    if lock_bundle "$v"; then
-      check_bundle "$bin" "$v" "$boot" || rc=1
-    else
-      give_up "$v" "another launch was still building it"; rc=1
-    fi
+    lock_bundle "$v" || rc=$?
+    case "$rc" in
+      0) check_bundle "$bin" "$v" "$boot" || rc=1 ;;
+      1) give_up "$v" "another launch was still building it" ;;
+      *) give_up "$v" "its lock could not be taken ($BUNDLES/.lock.$v)" ;;
+    esac
     unlock_bundle
     [ "$rc" -eq 0 ] || return 1
   fi

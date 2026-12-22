@@ -397,6 +397,19 @@ start=$(/bin/date +%s)
 is "after a killed builder the next launch builds" "$(refresh_path)" "$(exe_of 4.1.0)"
 took=$(( $(/bin/date +%s) - start ))
 if [ "$took" -le 8 ]; then ok "without waiting out the lock (${took}s)"; else bad "without waiting out the lock (took ${took}s)"; fi
+# The two ways not to get the lock are not the same news.
+mkversion 4.2.0; use 4.2.0; mkdir -p "$BUNDLES/.lock.4.2.0"
+is "a lock that cannot be opened: the launch falls back" "$(refresh_path)" "$APP_EXE"
+has "and says so"                          "$(tcc fallback | cut -f3)" "lock could not be taken"
+hasnt "not that another launch holds it"   "$(cat "$T/err")" "still building"
+rmdir "$BUNDLES/.lock.4.2.0"
+is "the next launch builds"                "$(refresh_path)" "$(exe_of 4.2.0)"
+mkversion 4.3.0; use 4.3.0
+/usr/bin/perl -e 'open(my $l, ">", $ARGV[0]) or die; flock($l, 2) or die; sleep 30' "$BUNDLES/.lock.4.3.0" & HOLDER=$!
+/bin/sleep 0.5
+is "a lock another launch keeps: the launch falls back" "$(SC_CLAUDE_BIN_TIMEOUT=2 refresh_path)" "$APP_EXE"
+has "and says that"                        "$(tcc fallback | cut -f3)" "another launch was still building it"
+kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null
 
 echo
 echo "================ the opt-out wins over the opt-in ================"
