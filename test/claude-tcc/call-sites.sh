@@ -139,7 +139,7 @@ for n in 1 2 3; do
     '{"type":"user","message":{"role":"user","content":"hello '"$n"'"}}' \
     '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"hi"}]}}' \
     > "$PROJ2/cccccccc-0000-0000-0000-00000000000$n.jsonl"
-  /usr/bin/touch -t "$(date -v-2H '+%Y%m%d%H%M')" "$PROJ2/cccccccc-0000-0000-0000-00000000000$n.jsonl"
+  /usr/bin/touch -t "$(/bin/date -v-2H '+%Y%m%d%H%M')" "$PROJ2/cccccccc-0000-0000-0000-00000000000$n.jsonl"
 done
 got="$(ARCHIVE_DRIVE_DIR="$T/arch3" ARCHIVE_ARTIFACTS_DIR="$T/arts3" \
        run_site archive-many bash "$W/scripts/archive-conversation.sh" --backfill)"
@@ -200,7 +200,7 @@ printf '%s\n' \
   '{"type":"user","message":{"role":"user","content":"hello there"}}' \
   '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"hi"}]}}' \
   > "$PROJ/aaaaaaaa-0000-0000-0000-000000000000.jsonl"
-/usr/bin/touch -t "$(date -v-2H '+%Y%m%d%H%M')" "$PROJ/aaaaaaaa-0000-0000-0000-000000000000.jsonl"
+/usr/bin/touch -t "$(/bin/date -v-2H '+%Y%m%d%H%M')" "$PROJ/aaaaaaaa-0000-0000-0000-000000000000.jsonl"
 got="$(ARCHIVE_DRIVE_DIR="$T/arch" ARCHIVE_ARTIFACTS_DIR="$T/arts" \
        run_site archive bash "$W/scripts/archive-conversation.sh" --backfill)"
 has  "the titler execs the bundle"   "$got" "RAN $BUNDLE"
@@ -210,7 +210,7 @@ printf '%s\n' \
   '{"type":"user","message":{"role":"user","content":"second one"}}' \
   '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}' \
   > "$PROJ/bbbbbbbb-0000-0000-0000-000000000000.jsonl"
-/usr/bin/touch -t "$(date -v-2H '+%Y%m%d%H%M')" "$PROJ/bbbbbbbb-0000-0000-0000-000000000000.jsonl"
+/usr/bin/touch -t "$(/bin/date -v-2H '+%Y%m%d%H%M')" "$PROJ/bbbbbbbb-0000-0000-0000-000000000000.jsonl"
 got="$(ARCHIVE_DRIVE_DIR="$T/arch2" ARCHIVE_ARTIFACTS_DIR="$T/arts2" \
        run_site archive bash "$W/scripts/archive-conversation.sh" --backfill)"
 has "the titler falls back to what PATH resolves to" "$got" "RAN $T/root/versions/9.9.9"
