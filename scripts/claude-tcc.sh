@@ -115,7 +115,10 @@
 #             does, in the same process)
 #   status    report the grants, read from the world-readable system TCC.db,
 #             and the per-version bundles
-#   prune     list the path-keyed rows and say how a human removes them
+#   fallback  version, since when and why launches last did not use their
+#             per-version bundle; nothing when they do (`pending` reads it)
+#   prune     remove old per-version bundles; list the path-keyed rows and say
+#             how a human removes them
 #   grant     open the macOS 27 panes that still need a human click
 #   auth      one client's auth_value for one service (read-only)
 #
@@ -1170,6 +1173,21 @@ pause_enter() {
   read -r _ || true
 }
 
+# For `pending`: the launchers drop stderr, so a Mac whose launches fall back
+# would say nothing. One line, "<version>\t<since>\t<why>", and nothing when
+# the bundle works or the feature is switched off. Reads only.
+cmd_fallback() {
+  local bin v why="" since
+  bundles_off && return 0
+  bin="$(resolve_claude)" || return 0
+  native_version "$bin" || return 0
+  v="$VERSION"
+  [ -r "$BUNDLES/$v.fallback" ] || return 0
+  read -r why <"$BUNDLES/$v.fallback" || true
+  since="$(/usr/bin/stat -f %Sm -t '%Y-%m-%d %H:%M' "$BUNDLES/$v.fallback" 2>/dev/null)"
+  printf '%s\t%s\t%s\n' "$v" "$since" "$why"
+}
+
 # prune removes old per-version bundles. Privacy rows it CANNOT change (see the
 # tccutil measurement in the header): for those it is the report plus the exact
 # click, and it opens the pane so the click is one keystroke away.
@@ -1309,15 +1327,17 @@ case "${1:-}" in
            exit "$rc" ;;
   status)  shift; cmd_status "$@" ;;
   prune)   cmd_prune ;;
+  fallback) cmd_fallback ;;
   grant)   cmd_grant ;;
   auth)    shift; cmd_auth "$@" ;;
   *)
-    say "usage: claude-tcc <refresh|path [--refresh]|status [--porcelain]|prune|grant|auth <service> <client>>"
+    say "usage: claude-tcc <refresh|path [--refresh]|status [--porcelain]|fallback|prune|grant|auth <service> <client>>"
     say ""
     say "  refresh  make the current version's bundle ready (or relink Anthropic's)"
     say "  path     print the executable a launch should exec; --refresh"
     say "           does what refresh does first, in the same process"
     say "  status   report the grants and the per-version bundles"
+  say "  fallback why launches do not use a per-version bundle, if they do not"
     say "  prune    remove old bundles; list the path-keyed rows and their one click"
     say "  grant    open the panes that still need a human click"
     say "  auth     print one client's auth_value for one service (read-only)"

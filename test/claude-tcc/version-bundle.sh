@@ -333,6 +333,26 @@ is "no rebuild for it"                                   "$(ran 3.22.0 plain) $(
 is "and the next launch recovers"                        "$(refresh_path)" "$V"
 
 echo
+echo "================ what pending is told ================"
+# `fallback` is one line, "<version>\t<since>\t<why>", or nothing.
+mkversion 3.30.0; use 3.30.0
+is "nothing before a launch"              "$(tcc fallback)" ""
+: > "$T/nomktemp"; refresh_path >/dev/null; rm -f "$T/nomktemp"
+line="$(tcc fallback)"
+is "a launch that fell back: its version" "$(printf '%s' "$line" | cut -f1)" "3.30.0"
+if printf '%s' "$line" | cut -f2 | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$'; then ok "since when"; else bad "since when (got: $line)"; fi
+has "and why"                             "$(printf '%s' "$line" | cut -f3)" "temporary file"
+/usr/bin/touch -t 202001010000 "$BUNDLES/3.30.0.fallback"
+: > "$T/nomktemp"; refresh_path >/dev/null; rm -f "$T/nomktemp"
+is "the same reason keeps its first date" "$(tcc fallback | cut -f2)" "2020-01-01 00:00"
+mkdir -p "$T/xdg/system-config"; : > "$T/xdg/system-config/no-claude-bundles"
+is "nothing while switched off"           "$(XDG_CONFIG_HOME="$T/xdg" tcc fallback)" ""
+rm -f "$T/xdg/system-config/no-claude-bundles"
+is "asking builds nothing"                "$(ran 3.30.0 bundle)" "0"
+refresh_path >/dev/null
+is "nothing once a launch gets the bundle" "$(tcc fallback)" ""
+
+echo
 echo "================ two launches at once ================"
 mkversion 4.0.0 '' '/bin/sleep 2'; use 4.0.0
 tcc path --refresh >"$T/a.out" 2>"$T/a.err" & a=$!
