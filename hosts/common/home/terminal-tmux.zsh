@@ -46,20 +46,10 @@
 # its window every time. Why the real windows lost it both times is not
 # established, and the server's clean-up does not depend on the answer.
 #
-# A RESTORED WINDOW GETS ITS PANES BACK (2026-12-22). After a restart plain
-# Terminal brought each window back with its text and directory; with tmux in
-# between, the server is gone, so each got an empty new session: splits,
-# windows, directories and scrollback were lost. Terminal gives a restored
-# window the TERM_SESSION_ID it had before (/etc/zshrc_Apple_Terminal, "Resume
-# Support"), so the session is tagged with it, a job saves the tagged sessions
-# every minute, and `tmux-snapshot restore` builds this window's again before
-# anything else is tried (scripts/tmux-snapshot.sh). Terminal keeps deciding
-# which windows come back; a window opened for a command has a new id and no
-# snapshot, so the rule above and its reasons stand: nothing that existed
-# before this window is attached. A restored `main` is made as `main` only
-# when there is none, and not while a session carries the id already. Programs
-# are not started again. `touch ~/.config/system-config/no-tmux-restore` turns
-# saving and restoring off.
+# A RESTORED WINDOW GETS ITS PANES BACK: `tmux-snapshot restore` is asked
+# before anything else, and the session is tagged with TERM_SESSION_ID so that
+# it is saved. Why, and when a session is left untagged: the header of
+# scripts/tmux-snapshot.sh.
 #
 # WHY A SHELL HOOK AND NOT THE PROFILE'S STARTUP COMMAND. A profile that runs
 # tmux as its command has no shell underneath: a tmux that fails to start

@@ -431,7 +431,7 @@ Set its toggle to `false` in `hosts/<hostname>/default.nix` (or run
 module stops acting at the next switch. It does not take back what it already
 wrote. Each toggle's description in
 [`hosts/common/sc.nix`](hosts/common/sc.nix) says what it does when off.
-Five of them, read from the modules and not run:
+Six of them, read from the modules and not run:
 
 | Toggle | What stays after you turn it off |
 | --- | --- |
@@ -440,6 +440,7 @@ Five of them, read from the modules and not run:
 | `claudeCode` | Nothing of Claude Code is installed or configured any more. The `~/.claude/settings.json` the switch merged is a plain file, and the agents and rules it copied stay in `~/.claude`. |
 | `mcpConfigs` | The switch skips its MCP step, so the config files it wrote stay in place. |
 | `migrations` | Stops the one-time clean-ups. The files they already deleted are gone. |
+| `terminalTmux` | The saved pane text stays in `~/.local/state/system-config/tmux-windows`, and nothing deletes it any more. Delete the folder. |
 
 The things in
 [What every Mac gets, whatever you choose](#what-every-mac-gets-whatever-you-choose)
@@ -475,7 +476,8 @@ have no toggle.
    - `/etc/system-config`, `/var/db/system-config`, `/var/db/nix-app-installer`
      and `/Library/Logs/system-config`;
    - in your home folder, `~/.cache/system-config`, `~/.config/system-config`,
-     `~/.local/state/nix-app-installer` and the programs in `~/.local/bin`
+     `~/.local/state/system-config`, `~/.local/state/nix-app-installer` and
+     the programs in `~/.local/bin`
      (Home Manager and `tools-update` both put files there);
    - the vendor apps in `/Applications` that the app installer put there;
      neither uninstaller touches them;
@@ -556,24 +558,36 @@ it would make a new session.
 
 - **Comes back:** the tmux windows, their splits and names, zoom, the active
   pane, each pane's directory and its last 2000 lines of text, then one line
-  saying when the snapshot was taken and what was running. For Claude Code that
-  is the command that continues the conversation (`claude --resume <id>`, or
-  `claude --continue` when the id is not recorded).
+  saying when that text was taken and what was running. For Claude Code that is
+  `claude --resume <id>` where its session registry names the conversation, and
+  the command line that ran where it does not. A session you renamed gets its
+  name back when the name is free, and a restored pane ends in your
+  `default-command` when your tmux has one.
 - **Does not come back:** running programs. Nothing is started again, and what
   changed in the last minute before the restart can be missing.
 - **Only Terminal windows' sessions.** A session you made yourself
-  (`tmux new -s NAME`, `claude-session`) is not saved. `main` is saved as the
-  session of the window that made it: close that window for good and `main` is
-  not rebuilt by another one. When a window is reopened while the session it
-  had is still alive (Terminal quit and reopened with `main` running), it gets
-  a new session, and the older one stays the one that is saved.
+  (`tmux new -s NAME`, `claude-session`) is not saved.
+- **`main`** is saved as the session of the window that made it: close that
+  window for good and no other window rebuilds it. If another window makes
+  `main` first after a restart, the restored one comes back under a number.
+  It still outlives its window, but the name is lost (`tmux rename-session`
+  puts it back once the other has ended).
+- **A window that does not get its snapshot** (reopened while its session is
+  still alive, the opt-out file in place, or a rebuild that failed) gets a new
+  session, and that session is not saved until its window is reopened, so the
+  snapshot stays as it was. A failed rebuild says so in the pane and names the
+  folder.
 - **The text is on disk**, under
   `~/.local/state/system-config/tmux-windows`, readable by you only, with
-  whatever was printed in a pane in it. A snapshot not written for 14 days is
-  deleted. `touch ~/.config/system-config/no-tmux-restore` stops saving and
-  restoring (it deletes nothing; remove the folder for that).
-- A window that cannot be rebuilt starts fresh, says so, and its saved text is
-  copied to a `+failed.<id>` folder beside the others.
+  whatever was printed in a pane in it. The every-minute job deletes a snapshot
+  14 days after its last save, so this needs the toggle on: **turning
+  `terminalTmux` off leaves the folder**, delete it yourself. A Mac left off for
+  more than 14 days loses its snapshots at the job's first run.
+  `touch ~/.config/system-config/no-tmux-restore` stops saving and restoring;
+  old snapshots are still deleted.
+- **The job sees** `xdg.stateHome` and `xdg.configHome` as Home Manager sets
+  them. It does not see what only your shell exports: with a `TMUX_TMPDIR` set
+  there, it finds no tmux server and saves nothing.
 
 ### Pick single pieces
 
