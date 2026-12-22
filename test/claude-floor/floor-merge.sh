@@ -133,7 +133,7 @@ echo "================ Stale Jira env of claude-session-title (option removed 20
 cat > "$T/target.json" <<'JSON'
 { "env": { "CLAUDE_SESSION_JIRA": "1", "CLAUDE_SESSION_JIRA_PROJECTS": "OLD", "CLAUDE_SESSION_JIRA_DEFAULT_PROJECT": "OLD", "CLAUDE_SESSION_TITLE_CLAUDE_BIN": "/stale/claude", "KEEP_ME": "yes" } }
 JSON
-title_env='{"env":{"CLAUDE_SESSION_TITLE_CLAUDE_BIN":"/x/ClaudeCode.app/Contents/MacOS/claude"}}'   # what claude.nix passes now: the binary only
+title_env='{"env":{"CLAUDE_SESSION_TITLE_PLACEHOLDER_RE":"^x@y$"}}'   # what claude.nix passes now: the placeholder pattern only
 merge '{}' "$T/merged-nojira.json"
 is "a host has no CLAUDE_SESSION_JIRA, even from an earlier generation" \
    "$(jq -r '.env | has("CLAUDE_SESSION_JIRA")' "$T/merged-nojira.json")" "false"
@@ -141,8 +141,10 @@ is "nor the default project" \
    "$(jq -r '.env | has("CLAUDE_SESSION_JIRA_DEFAULT_PROJECT")' "$T/merged-nojira.json")" "false"
 is "nor the project allowlist" \
    "$(jq -r '.env | has("CLAUDE_SESSION_JIRA_PROJECTS")' "$T/merged-nojira.json")" "false"
-is "but every host gets the Claude Code binary for the inner call, replacing a stale one" \
-   "$(jq -r '.env.CLAUDE_SESSION_TITLE_CLAUDE_BIN' "$T/merged-nojira.json")" "/x/ClaudeCode.app/Contents/MacOS/claude"
+is "a binary an earlier generation set is removed: the title script resolves it itself" \
+   "$(jq -r '.env | has("CLAUDE_SESSION_TITLE_CLAUDE_BIN")' "$T/merged-nojira.json")" "false"
+is "and the placeholder pattern is set" \
+   "$(jq -r '.env.CLAUDE_SESSION_TITLE_PLACEHOLDER_RE' "$T/merged-nojira.json")" "^x@y$"
 is "other env keys the user set survive" "$(jq -r '.env.KEEP_ME' "$T/merged-nojira.json")" "yes"
 is "the floor itself declares no Jira env" "$(jq -r '.env | has("CLAUDE_SESSION_JIRA")' "$BASE")" "false"
 tilde='~'   # the floor spells its hook paths with a literal ~

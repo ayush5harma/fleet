@@ -37,6 +37,16 @@ cat > "$FAKE_STDIN"
 printf '%s\n' "${FAKE_CLAUDE_OUT-Fake Canned Title}"
 EOF
 chmod +x "$TMP/bin/claude"
+# With no binary configured the script asks claude-tcc which executable a
+# launch execs. Stubbed, so the suite never reaches the installed one or the
+# real Claude Code: it answers what $TCC_ANSWER holds, else nothing.
+export TCC_ANSWER="$TMP/tcc.answer"
+cat > "$TMP/bin/claude-tcc" <<'EOF'
+#!/bin/sh
+cat "$TCC_ANSWER" 2>/dev/null
+exit 0
+EOF
+chmod +x "$TMP/bin/claude-tcc"
 STAT_LOG="$TMP/stat.log"
 export FAKE_LOG FAKE_STDIN STAT_LOG
 # A transcript that is already quiet: the end worker need not wait 2 s.
@@ -208,6 +218,22 @@ export CLAUDE_SESSION_TITLE_CLAUDE_BIN="$TMP/bin/claude"
 gen
 check "a configured executable binary is the one used" "$(fake_calls)" "1"
 unset CLAUDE_SESSION_TITLE_CLAUDE_BIN
+# Unconfigured: the executable every launch execs, resolved at run time (it
+# changes with each version, so no setting can name it).
+mkdir -p "$TMP/bundle"
+printf '#!/bin/sh\necho "Bundle Title"\n' > "$TMP/bundle/claude"; chmod +x "$TMP/bundle/claude"
+echo "$TMP/bundle/claude" > "$TCC_ANSWER"
+new_session; user_rec "do a thing"; gen
+check "with none configured, the executable claude-tcc answers is used" "$(sget .pending)" "Bundle Title"
+# Deployed, the script is one file with no lib/ beside it: the library comes
+# from the checkout paths.env names.
+mkdir -p "$TMP/deployed"; cp "$SCRIPT" "$TMP/deployed/claude-session-title"
+printf "SC_SYSTEM_REPO='%s'\n" "$(cd "$HERE/../.." && pwd)" > "$TMP/paths.env"
+new_session; user_rec "do a thing"
+SC_SYSTEM_REPO="" SC_PATHS_ENV="$TMP/paths.env" CLAUDE_SESSION_TITLE_STATE="$STATE" PATH="$TMP/bin:$PATH" \
+  "$SH" "$TMP/deployed/claude-session-title" generate "$SID" "$TP"
+check "a lone copy of the script finds it through paths.env" "$(sget .pending)" "Bundle Title"
+rm -f "$TCC_ANSWER"
 # no claude anywhere: PATH holds only the tools the script needs
 mkdir -p "$TMP/nobin"
 for t in bash sh jq sed grep tr wc head tail cat date mktemp mkdir rmdir rm mv sleep find git kill env pkill basename dirname nohup stat touch ls; do

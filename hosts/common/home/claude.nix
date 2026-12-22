@@ -118,11 +118,12 @@
 
   # Environment of claude-session-title (scripts/claude-session-title.sh),
   # reaching its hooks as settings.json `env`.
-  #  - Both hosts: the Claude Code executable for its inner titling call, the
-  #    same ClaudeCode.app path sc_claude_bin (scripts/lib/claude-bin.sh)
-  #    resolves for the archive titler, so a TCC prompt names the bundle and
-  #    not a versions/<x.y.z> path an update deletes. The script falls back to
-  #    `claude` on PATH when it is missing.
+  # It no longer names the Claude Code executable (2026-12-22): the one a
+  # launch execs is a bundle per version, which the script asks sc_claude_bin
+  # for at run time. The merge below still deletes
+  # CLAUDE_SESSION_TITLE_CLAUDE_BIN, so the path of Anthropic's bundle that
+  # earlier generations set does not stay in a live settings.json and keep the
+  # inner call on a build nothing updates.
   # The work host used to add CLAUDE_SESSION_JIRA, CLAUDE_SESSION_JIRA_PROJECTS
   # and CLAUDE_SESSION_JIRA_DEFAULT_PROJECT here (sc.features.sessionJira,
   # removed 2026-11-30). The merge below still deletes those three keys, and
@@ -132,7 +133,6 @@
   # switched past this change.
   sessionTitleEnv = {
     env = {
-      CLAUDE_SESSION_TITLE_CLAUDE_BIN = "${userHome}/.local/share/claude/ClaudeCode.app/Contents/MacOS/claude";
       # The launcher's placeholder name (derive_name + unique_name in
       # scripts/claude-launch.sh): <repo>@<branch>, the branch possibly with
       # `/`, and a -N suffix when the name was taken. Lets a session that
@@ -304,15 +304,17 @@ in {
     '');
 
     # ── Claude Code's TCC identity ────────────────────────────────────────────
-    # Re-hardlink ClaudeCode.app to the current versions/<x.y.z>, so a headless
-    # session is identified by bundle id rather than by a versioned path the
-    # next update invalidates. Deliberately NOT ordered against
+    # Make the current version's ClaudeCode.app bundle ready (or, where none
+    # can be made, relink Anthropic's), so a session is identified by bundle id
+    # rather than by a versioned path the next update invalidates; this also
+    # prunes the bundles of versions no process runs any more
+    # (scripts/claude-tcc.sh). Deliberately NOT ordered against
     # toolsUpdate, which runs the same refresh: this one is the catch-up for an
     # auto-update since the last switch and is correct either side of it.
     #
     # The PATH tail is load-bearing twice over. `codesign` (the bundle is
     # refused unless its requirement names Anthropic's team id) is in /usr/bin,
-    # and the binary the script hardlinks is resolved with `command -v claude`
+    # and the binary the script clones is resolved with `command -v claude`
     # -- the native installer's binary IS ~/.local/bin/claude. home-manager's
     # activation PATH carries neither, so until 2026-09-12 every switch logged
     # "claude is not on PATH — nothing to link" and the bundle the TCC grants

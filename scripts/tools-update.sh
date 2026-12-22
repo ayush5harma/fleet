@@ -242,8 +242,8 @@ unset claude_channel claude_want claude_have
 
 # TCC keys a bare executable by path, so the updater's new
 # ~/.local/share/claude/versions/<x.y.z> loses every grant made to the old one;
-# re-hardlink Anthropic's stable ClaudeCode.app bundle identity here too, since
-# Claude Code only does it on a `claude --bg` start. Never fatal.
+# make the current version's ClaudeCode.app bundle ready here too, so the first
+# launch after an update does not have to. Never fatal.
 echo "==> Claude Code TCC identity"
 _CT=""
 for _c in "$HOME/.local/bin/claude-tcc" \

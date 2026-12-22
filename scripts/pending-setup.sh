@@ -152,8 +152,8 @@ if ! sc_feature_off claudeCode; then
 fi
 
 # ── Claude Code's privacy grants ─────────────────────────────────────────────
-# `claude-tcc` pins the identity to Anthropic's
-# ClaudeCode.app bundle so a grant survives every update, and what remains is
+# `claude-tcc` keeps launches on Anthropic's
+# signed bundle identity so a grant survives every update, and what remains is
 # the one click per service SIP will never let a script do. Reads the SYSTEM
 # database (-rw-r--r-- root:wheel), so this costs no FDA of its own.
 # ONE LINE PER KIND (2026-09-07: was a line per grant plus a line per stale
@@ -210,6 +210,18 @@ if feat_on claudeCode && command -v claude-tcc >/dev/null 2>&1; then
   [ "$tcc_dead" -gt 0 ] && item "$tcc_dead dead privacy row(s) name a Claude Code build that no longer exists; only the pane's '-' button removes one (prune lists the /nix/store ones too, which every nixpkgs bump makes more of)" \
        "claude-tcc prune"
   unset tcc_missing tcc_who tcc_verb tcc_stale tcc_open tcc_dead
+
+  # A launch that cannot use the per-version bundle falls back and says so on a
+  # stderr the launchers drop, so this is where it is heard.
+  _tcc_out="$(/usr/bin/mktemp -t pending-tcc)"
+  bounded_capture 10 1 "$_tcc_out" claude-tcc fallback || :
+  while IFS="$(printf '\t')" read -r version since why; do
+    [ -n "$why" ] || continue
+    item "Claude Code $version does not run from its own bundle since $since ($why), so a running session can lose its privacy grants when Claude Code updates" \
+         "claude-tcc status    # or switch the bundles off: touch ~/.config/system-config/no-claude-bundles"
+  done < "$_tcc_out"
+  rm -f "$_tcc_out"
+  unset version since why
 fi
 
 # ── The first switch of a fresh Mac leaves things for a second one ──────────

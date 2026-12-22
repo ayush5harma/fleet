@@ -61,7 +61,8 @@
 #   CLAUDE_SESSION_TITLE_EVERY          substantive prompts between refreshes (8)
 #   CLAUDE_SESSION_TITLE_STATE          state dir (default
 #                                       ${XDG_STATE_HOME:-$HOME/.local/state}/claude-session-title)
-#   CLAUDE_SESSION_TITLE_CLAUDE_BIN     the claude executable (default claude)
+#   CLAUDE_SESSION_TITLE_CLAUDE_BIN     the claude executable (default: the one
+#                                       every launch execs, sc_claude_bin)
 #   CLAUDE_SESSION_TITLE_TIMEOUT        inner call watchdog, seconds (60)
 #   CLAUDE_SESSION_TITLE_SETTLE         seconds the transcript must be quiet
 #                                       before end-worker writes (2)
@@ -110,7 +111,7 @@ STATE_DIR="${CLAUDE_SESSION_TITLE_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/c
 LOG="$STATE_DIR/claude-session-title.log"
 MODEL="${CLAUDE_SESSION_TITLE_MODEL:-haiku}"
 EVERY="${CLAUDE_SESSION_TITLE_EVERY:-8}"
-CLAUDE_BIN="${CLAUDE_SESSION_TITLE_CLAUDE_BIN:-claude}"
+CLAUDE_BIN="${CLAUDE_SESSION_TITLE_CLAUDE_BIN:-}"
 INNER_TIMEOUT="${CLAUDE_SESSION_TITLE_TIMEOUT:-60}"
 SETTLE_SECS="${CLAUDE_SESSION_TITLE_SETTLE:-2}"
 SETTLE_MAX_SECS="${CLAUDE_SESSION_TITLE_SETTLE_MAX:-30}"
@@ -438,14 +439,35 @@ run_bounded() {
   wait "$pid" 2>/dev/null
 }
 
-# The claude executable: the configured one when it is executable, else
-# `claude` on PATH, else nothing (the caller then does nothing, quietly). A
-# launcher may point CLAUDE_SESSION_TITLE_CLAUDE_BIN at a path that a later
-# update removes; falling back keeps titling alive.
+# What every launcher on this fleet execs (scripts/lib/claude-bin.sh): the
+# bundle, so that macOS knows the inner call as "Claude Code" and not by a
+# versions/<x.y.z> path. It changes with each Claude Code version, so it is
+# asked at run time and no setting can name it. Nothing without the library,
+# which a copy of this script in the store does not have beside it.
+fleet_claude_bin() {
+  local lib repo
+  lib="$(dirname "$(readlink -f "$SELF" 2>/dev/null || printf '%s' "$SELF")")/lib"
+  if [ ! -r "$lib/claude-bin.sh" ]; then
+    repo="${SC_SYSTEM_REPO:-}"
+    [ -n "$repo" ] || repo="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1)"
+    lib="$repo/scripts/lib"
+  fi
+  [ -r "$lib/claude-bin.sh" ] || return 1
+  # shellcheck source=lib/claude-bin.sh
+  . "$lib/claude-bin.sh"
+  sc_claude_bin
+}
+
+# The claude executable: the configured one when it is executable, else (with
+# none configured) the fleet's, else `claude` on PATH, else nothing (the caller
+# then does nothing, quietly). A configured path can be removed by a later
+# update; falling back keeps titling alive.
 resolve_claude() {
-  case "$CLAUDE_BIN" in
-    */*) [ -x "$CLAUDE_BIN" ] && { printf '%s' "$CLAUDE_BIN"; return 0; } ;;
-    *)   command -v -- "$CLAUDE_BIN" 2>/dev/null && return 0 ;;
+  local bin="$CLAUDE_BIN"
+  [ -n "$bin" ] || bin="$(fleet_claude_bin)" || bin=""
+  case "$bin" in
+    */*) [ -x "$bin" ] && { printf '%s' "$bin"; return 0; } ;;
+    ?*)  command -v -- "$bin" 2>/dev/null && return 0 ;;
   esac
   command -v claude 2>/dev/null
 }

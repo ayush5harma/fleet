@@ -222,7 +222,8 @@ def claude_binary():
     found = None
     library = CLAUDE_BIN_LIB if os.path.isfile(CLAUDE_BIN_LIB) else None
     if library:
-        status, out, _ = common.run(["/bin/bash", "-c", '. "$1" && sc_claude_bin', "bash", library], timeout=20)
+        # Above sc_claude_bin's own 60 s, so that its bound and fallback decide.
+        status, out, _ = common.run(["/bin/bash", "-c", '. "$1" && sc_claude_bin', "bash", library], timeout=65)
         lines = out.strip().splitlines() if status == 0 else []
         found = lines[-1] if lines else None
     if found and not os.path.isabs(found):

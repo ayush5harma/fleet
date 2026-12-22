@@ -25,6 +25,9 @@ hasnt() { case "$2" in *"$3"*) bad "$1 ('$3' is in: $2)" ;; *) ok "$1" ;; esac; 
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 mkdir -p "$T/root/versions" "$T/home"
 export HOME="$T/home"
+# shellcheck source=guard.sh
+. "$(dirname "${BASH_SOURCE[0]}")/guard.sh"
+guard_claude_root "$T/root" "$HOME/.local/share/claude"
 # One path-keyed client that still exists and one that does not: the two
 # states the whole reporting split is about. Both paths have to MATCH the
 # query `status` runs (`%/.local/share/claude/versions/%` or `/nix/store/%`),
@@ -103,8 +106,9 @@ echo "================ pending names the dead rows, and only then ==============
 # a stub on PATH is all it takes to drive the block. The stub is what the
 # real command printed above, so the two cannot drift apart silently.
 mkdir -p "$T/stub"
-mkstub() {   # mkstub <porcelain body>
-  printf '#!/bin/sh\n[ "$1" = status ] || exit 0\ncat <<'"'"'EOF'"'"'\n%s\nEOF\n' "$1" > "$T/stub/claude-tcc"
+mkstub() {   # mkstub <porcelain body> [<fallback line>]
+  { printf '#!/bin/sh\nif [ "$1" = fallback ]; then cat <<'"'"'EOF'"'"'\n%s\nEOF\n' "${2:-}"
+    printf 'exit 0; fi\n[ "$1" = status ] || exit 0\ncat <<'"'"'EOF'"'"'\n%s\nEOF\n' "$1"; } > "$T/stub/claude-tcc"
   chmod 755 "$T/stub/claude-tcc"
 }
 pend() { PATH="$T/stub:$PATH" HOME="$T/home" bash "$PS" 2>&1; }
@@ -158,6 +162,17 @@ is  "a clean report says nothing about privacy rows" \
     "$(printf '%s\n' "$out" | grep -c -i 'privacy row')" "0"
 PATH="$T/stub:$PATH" HOME="$T/home" bash "$PS" >/dev/null 2>&1
 is  "pending still exits 0"         "$?" "0"
+
+# Launches that fall back say so only on a stderr the launchers drop.
+out="$(pend)"
+is  "launches that work raise no item" \
+    "$(printf '%s\n' "$out" | grep -c 'its own bundle')" "0"
+mkstub "$(printf 'unverifiable\tsomething\t\t\t')" "$(printf '9.9.9\t2026-01-02 03:04\tcodesign gave no answer')"
+out="$(pend)"
+has "a fallback names the version"  "$out" "Claude Code 9.9.9 does not run from its own bundle"
+has "...since when"                 "$out" "since 2026-01-02 03:04"
+has "...why"                        "$out" "codesign gave no answer"
+has "...and how to look or give up" "$out" "no-claude-bundles"
 
 echo
 echo "================ Sending keystrokes is prompt-only; pending names the real client ================"

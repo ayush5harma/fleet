@@ -51,6 +51,19 @@ provider_bin() {
 
 available() { command -v "$(provider_bin "$1")" >/dev/null 2>&1; }
 
+# What a Claude delegate execs: what every other launch does (claude-tcc's
+# bundle, else `claude`), so a delegate is not the one launch that runs the
+# bare version and moves Anthropic's hardlink. Asked only when a Claude arm is
+# about to run, so --list and the other arms never build a bundle. It needs
+# ARM_LIB, set below.
+claude_exec() {
+  if [ -n "${AGENT_ARM_CLAUDE_BIN:-}" ]; then printf '%s\n' "$AGENT_ARM_CLAUDE_BIN"; return 0; fi
+  if [ -r "$ARM_LIB/claude-bin.sh" ]; then
+    # shellcheck source=lib/claude-bin.sh
+    . "$ARM_LIB/claude-bin.sh"; sc_claude_bin </dev/null
+  else printf 'claude\n'; fi
+}
+
 # Which model each role runs on is model-brain.json's tiers (2026-09-26), read
 # through the resolver so the ids are declared once; a tier lookup reads the
 # ranking and never probes. The posture (plan mode, sandbox) stays here, where
@@ -279,7 +292,7 @@ record_run() {   # record_run <tool> <account> <model> <effort> <servers> <secon
 }
 
 if [ "$routed" -eq 1 ] && [ "$provider" != fm ]; then
-  claude_bin="$(provider_bin claude)"; codex_bin="$(provider_bin codex)"; agy_profile_bin="$(provider_bin agy-profile)"
+  claude_bin=""; codex_bin="$(provider_bin codex)"; agy_profile_bin="$(provider_bin agy-profile)"
   want=""; [ "$provider" = auto ] || want="$provider"
   route_args=(route --role "$role" --delegated --repo "$PWD" --task-file "$task_file")
   [ -n "$want" ] && route_args+=(--prefer-tool "$want")
@@ -347,6 +360,7 @@ EOF_CAND
           [ -n "$c_model" ] || c_model="$(tier claude "$role")"
           [ -n "$c_effort" ] || c_effort="$(tier_effort claude "$role")"
           c_mcp_file="$(mcp_file_for claude "$c_mcp" "$c_mcp_present")"
+          [ -n "$claude_bin" ] || claude_bin="$(claude_exec)"
           runner=run_claude ;;
         codex)
           available codex || { printf 'agent-arm: codex is not on PATH; trying the next candidate\n' >&2; continue; }
@@ -494,7 +508,7 @@ run_fallback_bounded() {   # run_fallback_bounded <function>
   exit "$rc"
 }
 case "$provider" in
-  claude) run_fallback_bounded run_claude_fallback ;;
+  claude) bin="$(claude_exec)"; run_fallback_bounded run_claude_fallback ;;
   codex) run_fallback_bounded run_codex_fallback ;;
   fm)
     if [ "$routed" -eq 1 ]; then

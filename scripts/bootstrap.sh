@@ -1180,10 +1180,10 @@ act_xcode()    {
 act_warm()     { mcp-auth-warm; }
 # Claude Code's privacy grants. Without this they attach to
 # ~/.local/share/claude/versions/<x.y.z> -- a path the next update replaces, so
-# every grant has to be made again. `claude-tcc refresh` pins the identity to
-# Anthropic's own ClaudeCode.app (bundle id com.anthropic.claude-code, whose
-# code requirement names Team Q6L2SF6YDW and not a cdhash), and `grant` walks
-# the panes. No check function: TCC cannot be fully read back on macOS 27 (the
+# every grant has to be made again. `claude-tcc refresh` readies a
+# ClaudeCode.app bundle for the current version (bundle id
+# com.anthropic.claude-code, whose code requirement names Team Q6L2SF6YDW and
+# not a cdhash), and `grant` walks the panes. No check function: TCC cannot be fully read back on macOS 27 (the
 # per-user database moved into a protected container), so this is always
 # offered, like the TCC consents below.
 act_claude_tcc() {

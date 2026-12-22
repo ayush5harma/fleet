@@ -42,6 +42,9 @@ hasnt() { case "$2" in *"$3"*) bad "$1 ('$3' is in: $2)" ;; *) ok "$1" ;; esac; 
 
 mkdir -p "$T/bin" "$T/home" "$T/root/versions" "$T/proj dir"
 export HOME="$T/home"
+# shellcheck source=guard.sh
+. "$(dirname "${BASH_SOURCE[0]}")/guard.sh"
+guard_claude_root "$T/root" "$HOME/.local/share/claude"
 unset XDG_CACHE_HOME CLAUDE_TCC_INHERIT
 # The helper is for a session inside tmux: this world is one unless a case
 # says otherwise. Nothing here talks to a tmux server.
@@ -91,7 +94,17 @@ chmod 755 "$T/helper/disclaim-exec"
 export SC_DISCLAIM_EXEC="$T/helper/disclaim-exec"
 
 export PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# What a launch execs here: the per-version bundle, or Anthropic's on a temp
+# volume that cannot clone.
 BUNDLE="$T/root/ClaudeCode.app/Contents/MacOS/claude"
+if /bin/df -T apfs "$T" >/dev/null 2>&1; then
+  BUNDLE="$T/root/bundles/1.0.0/ClaudeCode.app/Contents/MacOS/claude"
+else
+  echo "NOTE: this temp directory cannot clone (not APFS): the bundle here is Anthropic's"
+fi
+# A bundle already built is not checked for its signature again, and a refused
+# version stays refused: forget both whenever `genuine` changes.
+forget_bundles() { rm -rf "$T/root/bundles"; }
 cd "$T/proj dir" || exit 1
 
 launch()  { : > "$HLOG"; bash "$LAUNCH" "$@" 2>"$T/err"; }
@@ -105,6 +118,8 @@ decide() {   # decide <bin> -- prints what sc_claude_disclaim chose, or "none"
 }
 is "the bundle executable is started through the helper" \
    "$(decide "/Users/x/.local/share/claude/ClaudeCode.app/Contents/MacOS/claude")" "$SC_DISCLAIM_EXEC"
+is "so is a per-version bundle's" \
+   "$(decide "/Users/x/.local/share/claude/bundles/2.1.0/ClaudeCode.app/Contents/MacOS/claude")" "$SC_DISCLAIM_EXEC"
 is "a bare claude is not"                 "$(decide claude)" "none"
 is "a versions/<x.y.z> fallback is not"   "$(decide "/Users/x/.local/share/claude/versions/2.1.341")" "none"
 is "a Nix store claude is not"            "$(decide "/nix/store/abc-claude-code/bin/claude")" "none"
@@ -187,11 +202,11 @@ echo
 echo "================ what is never started through the helper ================"
 # An unverifiable bundle: the launcher falls back to the version-named binary,
 # which has no stable identity to answer with.
-rm -f "$T/genuine"
+rm -f "$T/genuine"; forget_bundles
 out="$(launch -p hello)"
 has "an unverified bundle falls back to the resolved binary" "$out" "RAN FROM $T/root/versions/1.0.0"
 is  "and that binary is not disclaimed"        "$(helper_calls)" "0"
-: > "$T/genuine"
+: > "$T/genuine"; forget_bundles
 out="$(CLAUDE_TCC_INHERIT=1 launch -p hello)"
 has "CLAUDE_TCC_INHERIT=1: the bundle still runs" "$out" "RAN FROM $BUNDLE"
 is  "without the helper"                       "$(helper_calls)" "0"
@@ -236,7 +251,7 @@ has "and inside tmux a session is the tmux binary's"         "$out" "inside tmux
 out="$(CLAUDE_TCC_INHERIT=1 st)"
 has "the opt-out is named as the reason"                     "$out" "CLAUDE_TCC_INHERIT=1 is set here"
 # A bundle that is not there: the launchers run the raw binary, with no helper.
-rm -f "$T/genuine"
+rm -f "$T/genuine"; forget_bundles
 out="$(st)"
 has "no bundle: the report does not promise its identity"    "$out" "no session answers to it until the bundle is there and starts"
 hasnt "in so many words"                                     "$out" "start inside tmux"

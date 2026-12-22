@@ -10,6 +10,9 @@ LIB="$W/scripts/lib/privacy-pane.sh"
 TCC="$W/scripts/claude-tcc.sh"
 PS="$W/scripts/pending-setup.sh"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+# shellcheck source=guard.sh
+. "$(dirname "${BASH_SOURCE[0]}")/guard.sh"
+guard_claude_root "$T/root" "$T/home/.local/share/claude"
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); printf '  PASS  %s\n' "$1"; }
 bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }

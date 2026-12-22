@@ -80,7 +80,9 @@ def claude_bin():
     lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "claude-bin.sh")
     if os.path.isfile(lib):
         status, out, _ = common.run(
-            ["/bin/bash", "-c", 'source "$1"; sc_claude_bin', "_", lib], timeout=12
+            # Above sc_claude_bin's own 60 s, so that its bound and fallback
+            # decide: the first call for a new version builds its bundle.
+            ["/bin/bash", "-c", 'source "$1"; sc_claude_bin', "_", lib], timeout=65
         )
         out = out.strip()
         if status == 0 and out:

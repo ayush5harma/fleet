@@ -2,7 +2,9 @@
 #
 # claude-task, three hardenings (2026-12-13 review), against stub `claude` and
 # `claude-tcc` programs and no fleet:
-#   - a failing or hanging `claude-tcc refresh` never stops the dispatch;
+#   - the dispatch runs the executable `claude-tcc path --refresh` answers, as
+#     every other launch does, asked once; a failing or hanging claude-tcc
+#     leaves the bare `claude` and never stops the dispatch;
 #   - the session id comes from the line that carries it;
 #   - the task log stays one row per task whatever the task contains.
 # Offline: nothing touches the owner's home, login or real Claude Code.
@@ -23,7 +25,8 @@ mkdir -p "$W/bin" "$W/home" "$W/repo"
 git -C "$W/repo" init -q 2>/dev/null
 export HOME="$W/home" FX="$W"
 unset XDG_CACHE_HOME CLAUDE_CONFIG_DIR CLAUDE_SESSION_MODEL FLEET_REQUIRE_ROUTE
-export SC_CLAUDE_TASK_TCC_TIMEOUT=2
+export SC_CLAUDE_BIN_TIMEOUT=2
+unset SC_CLAUDE_BIN
 # No fleet: the dispatch is the plain one. `claude` prints whatever
 # $FX/claude.out holds, as `claude --bg` would, and records that it ran.
 cat > "$W/bin/claude" <<'STUB'
@@ -33,16 +36,29 @@ cat > "$W/bin/claude" <<'STUB'
 printf '%s\n' "${CLAUDE_CODE_RETRY_WATCHDOG:-unset}" > "$FX/claude.watchdog"
 cat "$FX/claude.out"
 STUB
-# claude-tcc: behaves as $FX/tcc.mode says.
+# claude-tcc: behaves as $FX/tcc.mode says, and answers what $FX/tcc.path
+# holds (nothing: the dispatch keeps the bare name).
 cat > "$W/bin/claude-tcc" <<'STUB'
 #!/bin/sh
+printf '%s\n' "$*" >> "$FX/tcc.calls"
+cat "$FX/tcc.path" 2>/dev/null
 case "$(cat "$FX/tcc.mode" 2>/dev/null)" in
   fail) exit 1 ;;
   hang) sleep 30 ;;
 esac
 exit 0
 STUB
-chmod +x "$W/bin/claude" "$W/bin/claude-tcc"
+# The executable a launch execs (a per-version bundle on a Mac); it records
+# that it was the one started.
+mkdir -p "$W/bundle"
+cat > "$W/bundle/claude" <<'STUB'
+#!/bin/sh
+[ "$1" = "--bg" ] || exit 0
+: > "$FX/claude.ran"
+: > "$FX/claude.bundle"
+cat "$FX/claude.out"
+STUB
+chmod +x "$W/bin/claude" "$W/bin/claude-tcc" "$W/bundle/claude"
 export PATH="$W/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 # The caller's own value would make the watchdog check below pass by accident.
 unset CLAUDE_CODE_RETRY_WATCHDOG
@@ -57,26 +73,31 @@ for LSH in bash /bin/bash; do
 echo "=== claude-task under $LSH ==="
 printf 'started background session abc123def456\n' > "$W/claude.out"
 
-: > "$W/tcc.mode"
+: > "$W/tcc.mode"; rm -f "$W/tcc.path" "$W/tcc.calls"
 dispatch "plain task"
-is "a clean refresh: dispatches" "$RC" "0"
-[ -e "$W/claude.ran" ] && ok "a clean refresh: claude started" || bad "a clean refresh: claude started"
+is "with nothing answered: dispatches" "$RC" "0"
+[ -e "$W/claude.ran" ] && ok "with nothing answered: the bare claude started" || bad "with nothing answered: the bare claude started"
 # An unattended session is told to keep retrying a capacity error; the value
 # is on the command, so nothing else this script starts carries it.
 is "the dispatched session carries the retry watchdog" "$(cat "$W/claude.watchdog" 2>/dev/null)" "1"
 
+echo "$W/bundle/claude" > "$W/tcc.path"; rm -f "$W/claude.bundle" "$W/tcc.calls"
+dispatch "through the answered executable"
+is "an answered executable: the dispatch succeeds" "$RC" "0"
+[ -e "$W/claude.bundle" ] && ok "it is what runs" || bad "it is what runs"
+is "claude-tcc is asked once, for the launch path" "$(cat "$W/tcc.calls" 2>/dev/null)" "path --refresh"
+rm -f "$W/tcc.path"
+
 echo fail > "$W/tcc.mode"
-dispatch "task after a failing refresh"
-is "claude-tcc refresh exits 1: the dispatch still succeeds" "$RC" "0"
-[ -e "$W/claude.ran" ] && ok "claude-tcc refresh exits 1: claude started" || bad "claude-tcc refresh exits 1: claude started"
-has "...with one warning line" "$(cat "$W/err")" "claude-tcc refresh failed"
+dispatch "task after a failing claude-tcc"
+is "claude-tcc exits 1: the dispatch still succeeds" "$RC" "0"
+[ -e "$W/claude.ran" ] && ok "claude-tcc exits 1: claude started" || bad "claude-tcc exits 1: claude started"
 
 echo hang > "$W/tcc.mode"
-SECONDS=0; dispatch "task after a hanging refresh"
-is "claude-tcc refresh hangs: the dispatch still succeeds" "$RC" "0"
-[ -e "$W/claude.ran" ] && ok "claude-tcc refresh hangs: claude started" || bad "claude-tcc refresh hangs: claude started"
+SECONDS=0; dispatch "task after a hanging claude-tcc"
+is "claude-tcc hangs: the dispatch still succeeds" "$RC" "0"
+[ -e "$W/claude.ran" ] && ok "claude-tcc hangs: claude started" || bad "claude-tcc hangs: claude started"
 [ "$SECONDS" -lt 15 ] && ok "...within the bound (${SECONDS}s)" || bad "...within the bound (${SECONDS}s)"
-has "...with the status named" "$(cat "$W/err")" "status 124"
 : > "$W/tcc.mode"
 
 echo "--- the session id"

@@ -37,7 +37,13 @@ ok()  { PASS=$((PASS+1)); printf '  PASS  %s\n' "$1"; }
 bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 
 mkdir -p "$T/bin" "$T/cs" "$T/home" "$T/root/versions"
+# Everything here is about ANTHROPIC'S hardlinked bundle, the fallback: a file
+# where bundles/ would be keeps claude-tcc from making a per-version one.
+: > "$T/root/bundles"
 export HOME="$T/home" CLAUDE_TCC_ROOT="$T/root" CLAUDE_TCC_DB="$T/no-tcc.db" CLAUDE_TCC_NO_OPEN=1
+# shellcheck source=guard.sh
+. "$(dirname "${BASH_SOURCE[0]}")/guard.sh"
+guard_claude_root "$CLAUDE_TCC_ROOT" "$HOME/.local/share/claude"
 skip() { echo "  SKIP  $1"; echo "0 passed, 0 failed (skipped)"; exit 77; }
 FIXTURE=""
 IFS=: read -r -a _dirs <<<"$PATH"

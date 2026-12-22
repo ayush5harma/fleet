@@ -10,7 +10,8 @@
 # reads the real exec target rather than the source text, and each is run
 # twice: once with a verifiable bundle (the answer must be the bundle) and
 # once with none (the answer must be the binary PATH resolves to, and the
-# script must still work).
+# script must still work). The bundle is the per-version one; on a temp volume
+# that cannot clone it is Anthropic's, the fallback.
 #
 # Nothing here touches the real ~/.local/share/claude, the real TCC database,
 # the real Claude Code or any cloud: HOME, PATH and CLAUDE_TCC_ROOT are all
@@ -28,14 +29,24 @@ has() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 (no '$3' in: $2)" ;; esac; }
 hasnt() { case "$2" in *"$3"*) bad "$1 ('$3' is in: $2)" ;; *) ok "$1" ;; esac; }
 
 export HOME="$T/home"
+# shellcheck source=guard.sh
+. "$(dirname "${BASH_SOURCE[0]}")/guard.sh"
+guard_claude_root "$T/root" "$HOME/.local/share/claude"
 mkdir -p "$HOME/.local/bin" "$T/root/versions" "$T/bin" "$T/work"
 BUNDLE="$T/root/ClaudeCode.app/Contents/MacOS/claude"
+if /bin/df -T apfs "$T" >/dev/null 2>&1; then
+  BUNDLE="$T/root/bundles/9.9.9/ClaudeCode.app/Contents/MacOS/claude"
+else
+  echo "NOTE: this temp directory cannot clone (not APFS): the bundle here is Anthropic's"
+fi
 CALLS="$T/calls.log"
 
 # The stub records the path it was started from, one line per call, and
 # answers the few subcommands these scripts read.
 cat > "$T/root/versions/9.9.9" <<EOF
 #!/bin/sh
+# claude-tcc's own check of a bundle: answered, and not logged as a call site.
+[ "\$1" = "--version" ] && { printf '9.9.9 (Claude Code)\n'; exit 0; }
 printf 'RAN %s ARGS %s\n' "\$0" "\$*" >> "$CALLS"
 case "\$1" in
   agents) printf '[]\n' ;;
@@ -88,8 +99,8 @@ run_site() {
 # takes it away. With no bundle the answer must be the resolved binary --
 # which is the versions/ path here, i.e. exactly what these scripts ran before
 # this change, so nothing is worse off.
-with_bundle()    { : > "$T/genuine"; }
-without_bundle() { rm -f "$T/genuine"; rm -rf "$T/root/ClaudeCode.app"; }
+with_bundle()    { : > "$T/genuine"; rm -rf "$T/root/bundles"; }
+without_bundle() { rm -f "$T/genuine"; rm -rf "$T/root/ClaudeCode.app" "$T/root/bundles"; }
 
 both() {   # both <name> <command...>
   local name="$1"; shift
@@ -128,7 +139,7 @@ for n in 1 2 3; do
     '{"type":"user","message":{"role":"user","content":"hello '"$n"'"}}' \
     '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"hi"}]}}' \
     > "$PROJ2/cccccccc-0000-0000-0000-00000000000$n.jsonl"
-  /usr/bin/touch -t "$(date -v-2H '+%Y%m%d%H%M')" "$PROJ2/cccccccc-0000-0000-0000-00000000000$n.jsonl"
+  /usr/bin/touch -t "$(/bin/date -v-2H '+%Y%m%d%H%M')" "$PROJ2/cccccccc-0000-0000-0000-00000000000$n.jsonl"
 done
 got="$(ARCHIVE_DRIVE_DIR="$T/arch3" ARCHIVE_ARTIFACTS_DIR="$T/arts3" \
        run_site archive-many bash "$W/scripts/archive-conversation.sh" --backfill)"
@@ -189,7 +200,7 @@ printf '%s\n' \
   '{"type":"user","message":{"role":"user","content":"hello there"}}' \
   '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"hi"}]}}' \
   > "$PROJ/aaaaaaaa-0000-0000-0000-000000000000.jsonl"
-/usr/bin/touch -t "$(date -v-2H '+%Y%m%d%H%M')" "$PROJ/aaaaaaaa-0000-0000-0000-000000000000.jsonl"
+/usr/bin/touch -t "$(/bin/date -v-2H '+%Y%m%d%H%M')" "$PROJ/aaaaaaaa-0000-0000-0000-000000000000.jsonl"
 got="$(ARCHIVE_DRIVE_DIR="$T/arch" ARCHIVE_ARTIFACTS_DIR="$T/arts" \
        run_site archive bash "$W/scripts/archive-conversation.sh" --backfill)"
 has  "the titler execs the bundle"   "$got" "RAN $BUNDLE"
@@ -199,7 +210,7 @@ printf '%s\n' \
   '{"type":"user","message":{"role":"user","content":"second one"}}' \
   '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}' \
   > "$PROJ/bbbbbbbb-0000-0000-0000-000000000000.jsonl"
-/usr/bin/touch -t "$(date -v-2H '+%Y%m%d%H%M')" "$PROJ/bbbbbbbb-0000-0000-0000-000000000000.jsonl"
+/usr/bin/touch -t "$(/bin/date -v-2H '+%Y%m%d%H%M')" "$PROJ/bbbbbbbb-0000-0000-0000-000000000000.jsonl"
 got="$(ARCHIVE_DRIVE_DIR="$T/arch2" ARCHIVE_ARTIFACTS_DIR="$T/arts2" \
        run_site archive bash "$W/scripts/archive-conversation.sh" --backfill)"
 has "the titler falls back to what PATH resolves to" "$got" "RAN $T/root/versions/9.9.9"
@@ -243,10 +254,19 @@ if [ -n "$gp" ] && kill -0 "$gp" 2>/dev/null; then
 else
   ok "the grandchild went with it"
 fi
+# A first build takes longer than the 10 s this bound was until 2026-12-22,
+# so the default has to outlast it.
+mkdir -p "$T/building"
+printf '#!/bin/sh\n/bin/sleep 12\necho /bin/echo\n' > "$T/building/claude-tcc"
+chmod 755 "$T/building/claude-tcc"
+got="$(unset SC_CLAUDE_BIN_TIMEOUT SC_CLAUDE_BIN; PATH="$T/building:/usr/bin:/bin" bash -c '
+  . "$1/scripts/lib/claude-bin.sh"; sc_claude_bin' _ "$W")"
+if [ "$got" = /bin/echo ]; then ok "a resolver that takes 12 s is waited for"
+else bad "a resolver that takes 12 s is waited for (got '$got')"; fi
 # And a kill mid-relink must not leave a second name for the binary inside
 # the bundle; every refresh sweeps them.
 with_bundle
-env CLAUDE_TCC_ROOT="$T/root" bash "$W/scripts/claude-tcc.sh" refresh >/dev/null 2>&1 || true
+mkdir -p "$T/root/ClaudeCode.app/Contents/MacOS"
 : > "$T/root/ClaudeCode.app/Contents/MacOS/claude.tmp.99999"
 env CLAUDE_TCC_ROOT="$T/root" bash "$W/scripts/claude-tcc.sh" refresh >/dev/null 2>&1 || true
 if [ -e "$T/root/ClaudeCode.app/Contents/MacOS/claude.tmp.99999" ]; then

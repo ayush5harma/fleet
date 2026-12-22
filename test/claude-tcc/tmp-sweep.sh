@@ -18,7 +18,13 @@ exists() { if [ -e "$2" ]; then ok "$1"; else bad "$1 (missing: $2)"; fi; }
 absent() { if [ ! -e "$2" ]; then ok "$1"; else bad "$1 (still there: $2)"; fi; }
 
 mkdir -p "$T/bin" "$T/home" "$T/root/versions" "$T/root/ClaudeCode.app/Contents/MacOS"
+# Anthropic's bundle is only relinked where no per-version bundle can be made:
+# a file where that directory would be.
+: > "$T/root/bundles"
 export HOME="$T/home"; unset XDG_CACHE_HOME
+# shellcheck source=guard.sh
+. "$(dirname "${BASH_SOURCE[0]}")/guard.sh"
+guard_claude_root "$T/root" "$HOME/.local/share/claude"
 printf '#!/bin/sh\necho v1\n' > "$T/root/versions/1.0.0"; chmod 755 "$T/root/versions/1.0.0"
 ln -sf "$T/root/versions/1.0.0" "$T/bin/claude"
 cat > "$T/bin/codesign" <<'STUB'
