@@ -29,7 +29,7 @@ if [ "${1:-}" = "-t" ]; then
   if [ -n "${TMUX:-}" ]; then mode="tmux"; else echo "claude-team: -t needs to run inside tmux (tmux new -s claude); using the in-process panel" >&2; fi
 fi
 
-# Anthropic's ClaudeCode.app rather than the version-named binary, so this
+# A ClaudeCode.app bundle rather than the version-named binary, so this
 # session's privacy grants are keyed to a bundle id that survives every update
 # (2026-09-20; `sc_claude_bin` in scripts/lib/claude-bin.sh carries the whole
 # reason and every fallback). A teammate session is INTERACTIVE, which is the

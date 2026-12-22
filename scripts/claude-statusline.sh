@@ -296,6 +296,8 @@ if [ -n "$tp" ] && [ -f "$tp" ] && command -v python3 >/dev/null 2>&1; then
 fi
 
 # ── the bundle's name, re-asserted (2026-09-27) ──────────────────────────────
+# For processes still running from ANTHROPIC'S bundle (the fallback, sessions
+# older than the per-version bundles, and any Claude Code puts there itself):
 # ClaudeCode.app/Contents/MacOS/claude and versions/<x.y.z> are one inode, and
 # a thread asking macOS for a process's executable path without having
 # looked either name up itself is told the name of the MOST RECENT lookup by

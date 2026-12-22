@@ -707,8 +707,9 @@ backfill() {
   # that child to a build the updater had already replaced, which is why
   # scripts/lib/claude-bin.sh does not export by default.
   #
-  # AFTER the argument loop, and not for a dry run (PR #64 review): a relink
-  # is a write into ClaudeCode.app, and `--dry-run` promises none.
+  # AFTER the argument loop, and not for a dry run (PR #64 review): resolving
+  # builds or relinks a ClaudeCode.app bundle, and `--dry-run` promises no
+  # writes.
   if [ "$dry" -eq 0 ] && [ "$count_only" -eq 0 ]; then
     SC_CLAUDE_BIN="$(sc_claude_bin)"; export SC_CLAUDE_BIN
   fi

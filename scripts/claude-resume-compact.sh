@@ -39,7 +39,7 @@ set -uo pipefail
 
 cfg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 
-# Anthropic's ClaudeCode.app rather than the version-named binary (2026-09-20;
+# A ClaudeCode.app bundle rather than the version-named binary (2026-09-20;
 # `sc_claude_bin` in scripts/lib/claude-bin.sh carries the reason and every
 # fallback, and answers a bare `claude` on any failure). This pass is HEADLESS
 # -- `claude -p` with no terminal of its own -- which is the context rule (3)

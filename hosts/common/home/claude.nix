@@ -304,15 +304,17 @@ in {
     '');
 
     # ── Claude Code's TCC identity ────────────────────────────────────────────
-    # Re-hardlink ClaudeCode.app to the current versions/<x.y.z>, so a headless
-    # session is identified by bundle id rather than by a versioned path the
-    # next update invalidates. Deliberately NOT ordered against
+    # Make the current version's ClaudeCode.app bundle ready (or, where none
+    # can be made, relink Anthropic's), so a session is identified by bundle id
+    # rather than by a versioned path the next update invalidates; this also
+    # prunes the bundles of versions no process runs any more
+    # (scripts/claude-tcc.sh). Deliberately NOT ordered against
     # toolsUpdate, which runs the same refresh: this one is the catch-up for an
     # auto-update since the last switch and is correct either side of it.
     #
     # The PATH tail is load-bearing twice over. `codesign` (the bundle is
     # refused unless its requirement names Anthropic's team id) is in /usr/bin,
-    # and the binary the script hardlinks is resolved with `command -v claude`
+    # and the binary the script clones is resolved with `command -v claude`
     # -- the native installer's binary IS ~/.local/bin/claude. home-manager's
     # activation PATH carries neither, so until 2026-09-12 every switch logged
     # "claude is not on PATH — nothing to link" and the bundle the TCC grants
