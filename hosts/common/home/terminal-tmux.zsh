@@ -95,15 +95,14 @@ _sc_terminal_tmux() {
   export SC_TERMINAL_TMUX_SEEN=1
 
   local id own=0 hup="" started=$SECONDS rc
-  # The id Terminal gives this window, and gives it again when it restores the
-  # window; also a directory name in tmux-snapshot, hence what it may hold.
-  local term=${TERM_SESSION_ID:-} restored=""
-  [[ ${#term} -le 80 && $term != (.|..) && $term != *[^A-Za-z0-9:._-]* ]] || term=""
-  if [[ -n $term && ! -e ${XDG_CONFIG_HOME:-$HOME/.config}/system-config/no-tmux-restore ]] &&
-    (( $+commands[tmux-snapshot] )); then
-    restored="$(command tmux-snapshot restore "$term")" || restored=""
+  # The id Terminal gives this window, and gives again when it restores it.
+  # got: what `tmux-snapshot restore` answered; 4 is "nothing to restore".
+  local term=${TERM_SESSION_ID:-} restored="" got=4
+  if [[ -n $term ]]; then
+    restored="$(command tmux-snapshot restore "$term" 2>/dev/null)"
+    got=$?
   fi
-  if [[ $restored == '$'<->' '(main|own) ]]; then
+  if [[ $got == 0 && $restored == '$'<->' '(main|own) ]]; then
     id=${restored% *}
     [[ $restored != *' own' ]] || own=1
   elif ! id="$(command tmux new-session -d -s main -P -F '#{session_id}' 2>/dev/null)" || [[ -z $id ]]; then
@@ -114,7 +113,9 @@ _sc_terminal_tmux() {
     fi
   fi
   # What `tmux-snapshot save` keeps: the sessions of Terminal windows, by id.
-  [[ -z $term ]] || command tmux set-option -t "$id" @sc-term-id "$term" 2>/dev/null
+  # Only where there was nothing to restore (a restored one is tagged already):
+  # one made in place of a snapshot must not be saved over it.
+  [[ $got != 4 || -z $term ]] || command tmux set-option -t "$id" @sc-term-id "$term" 2>/dev/null
 
   # A closed window is cleaned up by the tmux SERVER, which the window cannot
   # take down with it. The session carries this window's tty and this

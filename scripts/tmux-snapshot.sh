@@ -51,6 +51,10 @@ OPTOUT="${XDG_CONFIG_HOME:-$HOME/.config}/system-config/no-tmux-restore"
 LINES_KEPT="${TMUX_SNAPSHOT_LINES:-2000}"
 case "$LINES_KEPT" in '' | 0* | *[!0-9]*) LINES_KEPT=2000 ;; esac
 PRUNE_DAYS=14
+# restore's status for "there was nothing to restore". The hook saves the
+# session it makes instead only then: after any other failure a snapshot may
+# be there, and saving an empty session under its id would destroy it.
+NONE=4
 case "$0" in /*) SELF="$0" ;; *) SELF="$PWD/$0" ;; esac
 
 t() { "$TMUX_BIN" -u "$@"; }
@@ -191,26 +195,20 @@ save_session() {   # <session id> <terminal id>
 }
 
 cmd_save() {
-  local live sid key seen=" " rc
+  local live sid key rc
   umask 077
   # list-sessions never starts a server.
   live="$(t list-sessions -F '#{session_id} #{@sc-term-id}' 2>/dev/null)" || return 0
   [ -n "$live" ] || return 0
   if [ ! -e "$OPTOUT" ]; then
     mkdir -p "$ROOT" && chmod 700 "$ROOT" || return 1
-    # Oldest first, and one session per id: a window restored while its `main`
-    # lived on has a second, empty session under the same id, which must not
-    # take the snapshot from the one that holds the work.
-    live="$(printf '%s\n' "$live" | sed 's/^\$//' | sort -n)"
     while read -r sid key <&4; do
       valid_id "$key" || continue
-      case "$seen" in *" $key "*) continue ;; esac
-      seen="$seen$key "
       rc=0
-      save_session "\$$sid" "$key" || rc=$?
+      save_session "$sid" "$key" || rc=$?
       # A session that has just gone is the ordinary case and says nothing.
-      if [ "$rc" -eq 1 ] && t has-session -t "\$$sid" 2>/dev/null; then
-        printf 'tmux-snapshot: could not read session $%s; its previous snapshot is kept\n' "$sid" >&2
+      if [ "$rc" -eq 1 ] && t has-session -t "$sid" 2>/dev/null; then
+        printf 'tmux-snapshot: could not read session %s; its previous snapshot is kept\n' "$sid" >&2
       fi
     done 4<<<"$live"
   fi
@@ -316,11 +314,13 @@ build_session() {   # <dir>: sets SID and KIND
 cmd_restore() {
   local key="$1" dir live
   valid_id "$key" || return 1
-  dir="$ROOT/$key"
-  [ -d "$dir" ] || return 1
-  # A live session holds this window's work already; no server holds none.
+  # A live session holds this window's work already, saved or not yet; no
+  # server holds none.
   live="$(t list-sessions -F '#{@sc-term-id}' 2>/dev/null)" || live=""
   case $'\n'"$live"$'\n' in *$'\n'"$key"$'\n'*) return 1 ;; esac
+  dir="$ROOT/$key"
+  [ -d "$dir" ] || return "$NONE"
+  [ ! -e "$OPTOUT" ] || return 1
   trap 'abort_build; exit 1' HUP INT TERM
   if readable_snapshot "$dir" && build_session "$dir" &&
     t set-option -t "$SID" @sc-term-id "$key"; then
@@ -328,11 +328,6 @@ cmd_restore() {
     return 0
   fi
   abort_build
-  # The next save writes the new, empty session under this id: keep the text.
-  # Touched: -p carries the snapshot's age, and the next save prunes by it.
-  rm -rf "$ROOT/+failed.$key"
-  cp -Rp "$dir" "$ROOT/+failed.$key" && touch "$ROOT/+failed.$key" &&
-    printf 'tmux-snapshot: could not restore this window; its saved text is in %s\n' "$ROOT/+failed.$key" >&2
   return 1
 }
 

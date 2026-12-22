@@ -38,6 +38,7 @@ ROOT = os.path.join(STATE, "system-config/tmux-windows")
 CONFIG = os.path.join(HOME, ".config")
 OPTOUT = os.path.join(CONFIG, "system-config/no-tmux-restore")
 ID = "0F1E2D3C-1111-4222-8333-ABCDEF012345"
+NONE = 4  # restore's status for "there was nothing to restore"
 UUID = "1a2b3c4d-5e6f-4a1b-8c2d-0123456789ab"
 
 os.environ.pop("TMUX", None)
@@ -302,8 +303,14 @@ def refusals():
           kind == "own" and sessions().get(keep) == ("main", "") and len(pane_ids(keep)) == 1, (out, err, sessions()))
     had = sessions()
     rc, out, err = snap("restore", ID)
-    check("a live session with the same id: no restore, nothing printed",
-          rc != 0 and out == "" and sessions() == had, (rc, out, sessions()))
+    check("a live session with the same id: no restore, nothing printed, and not the `nothing to restore` status",
+          rc not in (0, NONE) and out == "" and sessions() == had, (rc, out, sessions()))
+    rc, out, err = snap("restore", "NOT-SAVED-YET")
+    check("control: an id nothing carries and nothing saved: `nothing to restore`", rc == NONE and out == "", (rc, out))
+    tmux("set-option", "-t", keep, "@sc-term-id", "NOT-SAVED-YET")
+    rc, out, err = snap("restore", "NOT-SAVED-YET")
+    check("an id a live session carries with nothing saved yet: not that status either", rc not in (0, NONE), rc)
+    tmux("set-option", "-u", "-t", keep, "@sc-term-id")
     tmux("set-option", "-t", new, "@sc-term-id", "SOMEBODY-ELSE")
     rc, out, err = snap("restore", ID)
     check("control: the same live session under another id does not stop it", restored_line(out)[1] == "own", (rc, out, err))
@@ -320,8 +327,13 @@ def refusals():
     kill_server()
 
     rc, out, err = snap("restore", "NO-SNAPSHOT")
-    check("no snapshot: silent, and no server started", rc != 0 and out == "" and err == "" and tmux("ls") == "",
+    check("no snapshot: silent, and no server started", rc == NONE and out == "" and err == "" and tmux("ls") == "",
           (rc, out, err))
+    write(OPTOUT, "")
+    rc, out, err = snap("restore", ID)
+    check("the opt-out file stops a restore run by hand, and says the snapshot was not had",
+          rc not in (0, NONE) and out == "" and tmux("ls") == "", (rc, out))
+    os.remove(OPTOUT)
 
     bystander = tmux("new-session", "-d", "-s", "bystander", "-P", "-F", "#{session_id}")
     had = sessions()
@@ -345,9 +357,6 @@ def refusals():
         rc, out, err = snap("restore", key)
         check("%s: non-zero, nothing printed, nothing half-built" % label,
               rc != 0 and out == "" and sessions() == had, (rc, out, sessions()))
-        check("and a copy is kept from the next save", os.path.isdir(os.path.join(ROOT, "+failed." + key)) and key in err,
-              (err, os.listdir(ROOT)))
-
     fails = wrapper("tmux-nosplit", 'for a; do [ "$a" = split-window ] && exit 1; done\nexec "$real" "$@"')
     rc, out, err = snap("restore", ID, TMUX_BIN=fails)
     check("a split that fails: non-zero, nothing printed, nothing half-built",
@@ -418,22 +427,10 @@ def save_safety():
     check("control: once it has printed, the pane is saved",
           "MARK-FIFO" in read(os.path.join(ROOT, ID, "w00001/p00001/text")), tree(os.path.join(ROOT, ID)))
 
-    # Two sessions under one id (a window restored while its `main` lives on).
     kill_server()
-    old = tmux("new-session", "-d", "-s", "main", "-P", "-F", "#{session_id}")
-    new = tmux("new-session", "-d", "-s", "zz", "-P", "-F", "#{session_id}")
-    for s in (old, new):
-        tmux("set-option", "-t", s, "@sc-term-id", ID)
-    say(pane_ids(old)[0], "printf 'MARK-''OLD\\n'", "MARK-OLD")
-    say(pane_ids(new)[0], "printf 'MARK-''NEW\\n'", "MARK-NEW")
+    new = tmux("new-session", "-d", "-P", "-F", "#{session_id}")
+    tmux("set-option", "-t", new, "@sc-term-id", ID)
     snap("save")
-    text = read(os.path.join(ROOT, ID, "w00001/p00001/text"))
-    check("two sessions under one id: the older one keeps the snapshot", "MARK-OLD" in text and "MARK-NEW" not in text, text)
-    tmux("kill-session", "-t", old)
-    snap("save")
-    text = read(os.path.join(ROOT, ID, "w00001/p00001/text"))
-    check("and the other takes it over once that one has ended", "MARK-NEW" in text and "MARK-OLD" not in text, text)
-
     write(OPTOUT, "")
     good = tree(os.path.join(ROOT, ID))
     say(pane_ids(new)[0], "printf 'MARK-''OPTOUT\\n'", "MARK-OPTOUT")
@@ -450,17 +447,6 @@ def save_safety():
     snap("save")
     check("a snapshot not written for 15 days is pruned", not os.path.exists(os.path.join(ROOT, "OLD-WINDOW")), os.listdir(ROOT))
     check("control: one of 13 days stays", os.path.isdir(os.path.join(ROOT, "RECENT-WINDOW")), os.listdir(ROOT))
-
-    # A Mac left off for weeks: the copy kept from a failed restore is new.
-    clone(ID, "OLD-BROKEN")
-    write(os.path.join(ROOT, "OLD-BROKEN/w00005/layout"), "{\n")
-    then = time.time() - 15 * 86400
-    os.utime(os.path.join(ROOT, "OLD-BROKEN"), (then, then))
-    rc, out, err = snap("restore", "OLD-BROKEN")
-    snap("save")
-    check("the copy kept from a failed restore is not pruned with its old snapshot",
-          rc != 0 and os.path.isdir(os.path.join(ROOT, "+failed.OLD-BROKEN"))
-          and not os.path.exists(os.path.join(ROOT, "OLD-BROKEN")), (rc, err, os.listdir(ROOT)))
 
     pane = pane_ids(new)[0]
     say(pane, "i=0; while [ $i -lt 40 ]; do echo row-$i; i=$((i+1)); done; printf 'MARK-''END\\n'; clear() { :; }", "MARK-END")
@@ -637,9 +623,15 @@ def hook():
     x.close()
     check("and ends when its window is closed", wait_for(lambda: second not in sessions()), sessions())
 
+    snap("save")
+    good = tree(os.path.join(ROOT, ID))
     y, again = window(TERM_SESSION_ID=ID)
-    check("an id a live session carries: a new, single-pane session, not an attach",
-          again != got and len(pane_ids(again)) == 1 and sessions()[again][1] == ID, sessions())
+    check("an id a live session carries: a new, single-pane session, not an attach, and not saved",
+          again != got and len(pane_ids(again)) == 1 and sessions()[again][1] == "", sessions())
+    tmux("kill-session", "-t", got)
+    snap("save")
+    check("so once the old session has ended its snapshot is still there", tree(os.path.join(ROOT, ID)) == good,
+          sorted(tree(os.path.join(ROOT, ID))))
     y.close()
     w.close()
     kill_server()
@@ -656,7 +648,8 @@ def hook():
 
     write(OPTOUT, "")
     w, got = window(TERM_SESSION_ID=ID)
-    check("the opt-out file: no restore", sessions() == {got: ("main", ID)} and len(pane_ids(got)) == 1, sessions())
+    check("the opt-out file: no restore, and the new session is not saved over the snapshot",
+          sessions() == {got: ("main", "")} and len(pane_ids(got)) == 1, sessions())
     w.close()
     os.remove(OPTOUT)
     kill_server()
@@ -680,8 +673,11 @@ def hook():
     clone(ID, "BROKEN-ID")
     write(os.path.join(ROOT, "BROKEN-ID/w00005/layout"), "{\n")
     w, got = window(TERM_SESSION_ID="BROKEN-ID")
-    check("a snapshot that cannot be rebuilt: `main`, one pane, and nothing half-built",
-          sessions() == {got: ("main", "BROKEN-ID")} and len(pane_ids(got)) == 1, sessions())
+    check("a snapshot that cannot be rebuilt: `main`, one pane, nothing half-built, and not saved",
+          sessions() == {got: ("main", "")} and len(pane_ids(got)) == 1, sessions())
+    good = tree(os.path.join(ROOT, "BROKEN-ID"))
+    snap("save")
+    check("and the snapshot it was refused is as it was", tree(os.path.join(ROOT, "BROKEN-ID")) == good)
     w.close()
     kill_server()
 
