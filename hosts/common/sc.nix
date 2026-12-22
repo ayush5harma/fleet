@@ -419,8 +419,8 @@ in {
       safariSettings = toggle false ''
         Safari's own settings (tabs, Develop menu, the honest user agent with
         a per-site Chrome spoof kept current by a weekly agent, remote
-        automation for safaridriver). Needs Full Disk Access for the
-        terminal that runs the switch.
+        automation for safaridriver). The terminal that runs the switch
+        must be allowed into Safari's container (`grant-fda` says how).
       '';
       networkTuning = toggle false ''
         Larger TCP socket buffers (a boot-time sysctl daemon), for faster

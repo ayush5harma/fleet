@@ -118,7 +118,8 @@ the full path for a fleet of your own Macs with iCloud-carried secrets.
 4. **Full Disk Access for your terminal.** System Settings > Privacy &
    Security > Full Disk Access, turn your terminal app on. The first switch
    writes defaults that macOS protects. macOS quits the terminal when you
-   grant it; reopen it.
+   grant it; reopen it. You can [narrow the grant](#what-the-terminal-reads-and-granting-only-that)
+   to the folders your features need once that switch has run.
    With Terminal opening into tmux, Claude Code sessions use the "Claude Code"
    entry instead (a first prompt per service, answered once), and a command
    you type by hand in a pane is not covered by Terminal's grant.
@@ -335,20 +336,66 @@ boot.
   puts on the Mac. There is no uninstaller, and the list is read from the
   code, not tested.
 
+## What the terminal reads, and granting only that
+
+The terminal you switch from reads or writes a few places macOS protects. Which
+ones depends on the features that are on:
+
+| Folder | Features that need it | What it is for |
+|---|---|---|
+| `~/Library/Containers/com.apple.Safari` | `safariSettings` | Safari's settings |
+| `~/Library/Containers/com.apple.TextEdit` | `macosDefaults` | TextEdit's plain-text settings |
+| `/Library/Preferences` | `macosDefaults` | turning off Time Machine's new-disk prompt |
+| `~/Library/Preferences` | `macosDefaults` | Reduce Motion; a refusal stops the switch |
+| `~/Library/Containers/com.apple.notificationcenterui` | `finderDefaults` | removing desktop widgets |
+| `~/Library/Messages` and its `Attachments` | `messagesBackup` | the Messages backup |
+| this Mac's Google Drive folder | `claudeCode`, `claudeHive`, `filing`, `backups` to Drive, `messagesBackup`, `finderTree` | the artifacts folder, agent memory, filing, the backup copies |
+| iCloud Drive | `icloudFiling`, `bootstrapCopy`, `sshKeySync`, `backups` to iCloud, `safariBridge` or `wblock`, `safariIosExport`, secrets, `finderTree` | the copies and keys the switch takes from or puts there |
+| `~/Desktop`, `~/Documents`, `~/Downloads` | `finderTree.enable` | moving them into the filing tree |
+
+Nothing here reads Mail's folder, and no launchd job is granted anything.
+
+`grant-fda` lists the folders this Mac needs, with why, and opens the pane.
+`grant-fda --check` asks macOS about each one. The switch and `pending` name
+only the folders macOS refuses and what was skipped because of them, and say
+nothing when everything needed can be read, whether or not the terminal holds
+the whole grant.
+
+On macOS 27.3 or later, grant only those: in Full Disk Access remove your
+terminal, add it again with **+**, pick **Choose Folder** and add each folder.
+It is then listed under Files & Folders. On older macOS, or when a folder grant
+is refused, turn the whole grant on instead.
+
+Reported about the folder choice and not verified by this project, so check
+with `grant-fda --check`:
+
+- the link that should open the Full Disk Access pane opens only Privacy &
+  Security on 27.3; choose Full Disk Access there;
+- choosing a folder can answer "This protected folder contains too many other
+  folders";
+- a folder grant on Messages reached the database but not the attachments;
+- whether a folder grant covers another app's container (Safari's, TextEdit's)
+  is not known.
+
+Reduce Motion cannot be checked without writing it. A switch that stops at
+"Could not write domain com.apple.universalaccess" needs the whole grant.
+
 ## Permissions macOS asks for (the consent table)
 
 macOS has no headless grant for any of these: each is one click by a person.
 `scripts/bootstrap.sh --auths` opens each pane in turn, and
 `scripts/bootstrap.sh --status` and `pending` report what is still open.
-Both read the system privacy database, which a terminal with Full Disk Access
-can read. Without that access a row shows as `[ ? ]` (unknown), never as
-open. A few consents macOS hides from every reader (Automation, Reminders,
+For the per-app rows (Claude Code's grants, Accessibility, Screen Recording
+and the like) both read the system privacy database, which only a terminal with
+the whole of Full Disk Access can read. Without that a row shows as `[ ? ]` or
+is left out, never as open. Folder access is asked of each folder, which needs
+no such grant. A few consents macOS hides from every reader (Automation, Reminders,
 Calendars, Contacts, Bluetooth, Notifications, the Safari extension) stay
 `[ ? ]` for good.
 
 | Consent | What it gains |
 |---|---|
-| Full Disk Access for the terminal you switch from | The first switch's writes to protected preferences and any backup that reads protected folders; a launchd agent cannot hold this grant itself. Inside tmux a pane answers to the tmux binary, so a command typed by hand there is not covered by it |
+| Full Disk Access for the terminal you switch from, or [only the folders it needs](#what-the-terminal-reads-and-granting-only-that) | The first switch's writes to protected preferences and any backup that reads protected folders; a launchd agent cannot hold this grant itself. Inside tmux a pane answers to the tmux binary, so a command typed by hand there is not covered by it |
 | `claude-tcc grant`: Full Disk Access, Accessibility and Screen Recording for Claude Code and for the terminal | Agent sessions that read protected folders and drive the screen, under one identity that carries to new Claude Code versions (a session already running during an update may need a restart) |
 | Accessibility for `WorkflowServiceRunner.xpc` | Keyboard shortcuts that run Shortcuts actions (the Mail filing keys) |
 | Screen Recording for the terminal | Tools built on `screencapture` |

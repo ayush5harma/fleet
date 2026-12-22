@@ -50,9 +50,9 @@
   # the in-activation FDA helper could even prompt. As an activation step it
   # reads each key first, writes only what differs (so a granted Mac does
   # nothing on every later switch) and a refusal costs one warning line. That
-  # warning needs no new `pending` item: pending-setup.sh already reports
-  # "Full Disk Access not granted to this terminal" with `grant-fda` as the
-  # remedy, which is the same one thing to do. universalaccess stays where it
+  # warning needs no new `pending` item: pending-setup.sh already names the
+  # refused container with `grant-fda` as the remedy (scripts/lib/
+  # disk-access.sh), which is the same one thing to do. universalaccess stays where it
   # is: its bootstrap-only caveat is documented and its keys are not this cheap
   # to re-derive.
   textEditKeys = {
