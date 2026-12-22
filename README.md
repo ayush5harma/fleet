@@ -477,6 +477,11 @@ have no toggle.
    - in your home folder, `~/.cache/system-config`, `~/.config/system-config`,
      `~/.local/state/nix-app-installer` and the programs in `~/.local/bin`
      (Home Manager and `tools-update` both put files there);
+   - `~/.local/share/claude/bundles`, the copies of Claude Code that
+     `claude-tcc` made to hold its privacy grants, and then the "Claude Code"
+     entries in System Settings > Privacy & Security (Full Disk Access,
+     Accessibility, Screen & System Audio Recording) with the pane's "-"
+     button;
    - the vendor apps in `/Applications` that the app installer put there;
      neither uninstaller touches them;
    - what Determinate's installer wrote, if its uninstaller leaves it: the
