@@ -164,18 +164,25 @@ capture_session() {   # <session id> <dir> <records>
   done 3<<<"$3"
   # A window being closed while it is read must not leave a part of itself
   # where a whole snapshot was.
-  [ "$(t list-panes -s -t "$sid" -F '#{pane_id}' 2>/dev/null)"$'\n' = "$ids" ] || return 1
-  printf '%s\n' "$3" >"$dir/panes"
+  [ "$(t list-panes -s -t "$sid" -F '#{pane_id}' 2>/dev/null)"$'\n' = "$ids" ]
 }
 
 # Written beside the snapshot and swapped in only when whole. `+` is in no
 # acceptable id, so these names cannot be a window's.
 save_session() {   # <session id> <terminal id>
-  local tmp="$ROOT/+new.$2.$$" old="$ROOT/+old.$2.$$" dir="$ROOT/$2" rc=0 rows
+  local tmp="$ROOT/+new.$2.$$" old="$ROOT/+old.$2.$$" dir="$ROOT/$2" rc=0 rows now
+  now="$(date +%s)"
   rows="$(t list-panes -s -t "$1" -F "$RECORD" 2>/dev/null)" && [ -n "$rows" ] || return 1
+  # Nothing has happened since it was written (#{window_activity} holds still
+  # while a window is idle): keep it from the prune, and write nothing.
+  [ "$rows" != "$(cat "$dir/panes" 2>/dev/null)" ] || { touch "$dir"; return 0; }
   rm -rf "$tmp"
   mkdir "$tmp" || return 1
   capture_session "$1" "$tmp" "$rows" || rc=$?
+  # Activity in the second the records were read may be followed by more in
+  # that same second: stored as 0, so it never counts as seen.
+  [ "$rc" -ne 0 ] || printf '%s\n' "$rows" | LC_ALL=C awk -F"$TAB" -v OFS="$TAB" -v now="$now" \
+    '$1 ~ /^[0-9]+$/ && $1 + 0 >= now + 0 { $1 = 0 } 1' >"$tmp/panes" || rc=1
   if [ "$rc" -eq 0 ]; then
     [ ! -e "$dir" ] || mv "$dir" "$old" || rc=1
   fi

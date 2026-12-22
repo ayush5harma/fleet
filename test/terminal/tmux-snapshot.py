@@ -312,6 +312,49 @@ def round_trip():
         kill_server()
 
 
+def stamps(key):
+    """When each file of a snapshot was written: what a save that skips leaves."""
+    root = os.path.join(ROOT, key)
+    return {f: os.stat(os.path.join(root, f)).st_mtime_ns for f in sorted(os.listdir(root))}
+
+
+def unchanged():
+    print("================ an idle session is not written again =====================")
+    sid = tmux("new-session", "-d", "-P", "-F", "#{session_id}")
+    tmux("set-option", "-t", sid, "@sc-term-id", ID)
+    pane = pane_ids(sid)[0]
+    say(pane, "printf 'MARK-''ONE\\n'", "MARK-ONE")
+    time.sleep(1.2)   # past the second of the last output
+    snap("save")
+    first = stamps(ID)
+    then = time.time() - 13 * 86400
+    os.utime(os.path.join(ROOT, ID), (then, then))
+    snap("save")
+    check("nothing happened: no file is written", stamps(ID) == first, (first, stamps(ID)))
+    check("and the folder is touched, so that it is not pruned", time.time() - os.stat(os.path.join(ROOT, ID)).st_mtime < 60)
+    say(pane, "printf 'MARK-''TWO\\n'", "MARK-TWO")
+    time.sleep(1.2)
+    snap("save")
+    check("output: written again", "MARK-TWO" in saved(ID) and stamps(ID) != first, saved(ID))
+    second = stamps(ID)
+    tmux("rename-window", "-t", sid, "renamed")
+    snap("save")
+    check("a change that prints nothing, a window's name: written again", stamps(ID) != second)
+    # Output in the very second the records are read may be followed by more in
+    # that second, which the stamp cannot tell apart.
+    body = ('case " $* " in *" list-panes "*"window_activity"*) "$real" "$@" | awk -F"\\t" -v OFS="\\t" -v at="$AT" '
+            '\'{ $1 = at == "now" ? systime() : at } 1\'; exit ;; esac\nexec "$real" "$@"')
+    body = body.replace("systime()", '"\'"$(date +%s)"\'"')
+    stamp = wrapper("tmux-stamp", body)
+    for at, kept in (("now", "0"), ("1", "1")):
+        shutil.rmtree(os.path.join(ROOT, ID))
+        snap("save", TMUX_BIN=stamp, AT=at)
+        got = read(os.path.join(ROOT, ID, "panes")).split("\t")[0]
+        check("activity %s is stored as %s" % ("in the second of the save" if at == "now" else "long past",
+                                              "unseen" if kept == "0" else "it is"), got == kept, got)
+    kill_server()
+
+
 def odd_paths():
     print("================ a tab or a newline in a directory ========================")
     tabbed, broken = os.path.join(BASE, "work", "ta\tb"), os.path.join(BASE, "work", "new\nline")
@@ -635,10 +678,12 @@ def running():
     for d in (".claude", ".claude-personal"):
         rec = os.path.join(HOME, d, "sessions", pid + ".json")
         write(rec, json.dumps({"pid": int(pid), "sessionId": UUID}))
+        shutil.rmtree(os.path.join(ROOT, ID))
         snap("save")
         check("with its record under ~/%s: the exact resume command" % d, note(2) == "claude --resume " + UUID, note(2))
         os.remove(rec)
     write(os.path.join(HOME, ".claude/sessions", pid + ".json"), json.dumps({"pid": int(pid), "sessionId": "x; rm -rf /"}))
+    shutil.rmtree(os.path.join(ROOT, ID))
     snap("save")
     check("a record that holds no session id: `claude --continue`", note(2) == "claude --continue", note(2))
     kill_server()
@@ -897,6 +942,8 @@ def main():
     save_safety()
     shutil.rmtree(ROOT, ignore_errors=True)
     running()
+    shutil.rmtree(ROOT, ignore_errors=True)
+    unchanged()
     shutil.rmtree(ROOT, ignore_errors=True)
     hook()
     replay_alone()
