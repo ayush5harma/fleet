@@ -683,6 +683,15 @@ def hook():
                     TMUX_BIN=wrapper("tmux-nosplit", 'for a; do [ "$a" = split-window ] && exit 1; done\nexec "$real" "$@"'))
     check("a snapshot that cannot be rebuilt: `main`, one pane, nothing half-built, and not saved",
           sessions() == {got: ("main", "")} and len(pane_ids(got)) == 1, sessions())
+    def on_screen():
+        # What the client drew: nothing printed before the alternate screen
+        # opened is seen until a detach.
+        return w.out.split(b"\x1b[?1049h")[-1].decode(errors="replace")
+
+    check("the window says so, inside the session it is attached to",
+          wait_for(lambda: "could not be rebuilt" in on_screen() and "BROKEN-ID" in show(got).replace("\n", "")),
+          on_screen()[-400:])
+    check("and its pane goes on to a shell", say(pane_ids(got)[0], "echo ALIVE-$((40+2))", "ALIVE-42"), show(got))
     good = tree(os.path.join(ROOT, "BROKEN-ID"))
     snap("save")
     check("and the snapshot it was refused is as it was", tree(os.path.join(ROOT, "BROKEN-ID")) == good)

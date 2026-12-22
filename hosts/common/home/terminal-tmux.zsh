@@ -105,11 +105,16 @@ _sc_terminal_tmux() {
   if [[ $got == 0 && $restored == '$'<->' '(main|own) ]]; then
     id=${restored% *}
     [[ $restored != *' own' ]] || own=1
-  elif ! id="$(command tmux new-session -d -s main -P -F '#{session_id}' 2>/dev/null)" || [[ -z $id ]]; then
-    own=1
-    if ! id="$(command tmux new-session -d -P -F '#{session_id}' 2>/dev/null)" || [[ -z $id ]]; then
-      print -u2 -- "terminal: tmux could not make a session; this is a plain shell"
-      return 0
+  else
+    # A restore that failed names a file saying why: the new pane shows it.
+    local -a why=()
+    [[ $got != 1 || ! -f $restored ]] || why=(-- $commands[tmux-snapshot] replay $restored)
+    if ! id="$(command tmux new-session -d -s main -P -F '#{session_id}' $why 2>/dev/null)" || [[ -z $id ]]; then
+      own=1
+      if ! id="$(command tmux new-session -d -P -F '#{session_id}' $why 2>/dev/null)" || [[ -z $id ]]; then
+        print -u2 -- "terminal: tmux could not make a session; this is a plain shell"
+        return 0
+      fi
     fi
   fi
   # What `tmux-snapshot save` keeps: the sessions of Terminal windows, by id.

@@ -328,6 +328,10 @@ cmd_restore() {
     return 0
   fi
   abort_build
+  # stderr is gone with the window's switch to the session, so the hook shows
+  # this in the pane of the one it makes instead.
+  printf 'tmux-snapshot: this window could not be rebuilt, and is not saved.\nIts saved text is in %s\n' \
+    "$dir" >"$dir/why" && printf '%s\n' "$dir/why"
   return 1
 }
 
