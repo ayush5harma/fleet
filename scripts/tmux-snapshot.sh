@@ -346,6 +346,8 @@ cmd_restore() {
 
 cmd_replay() {
   local text="$1" note="$2" taken="" was="" sh
+  # Ctrl-C or Ctrl-\ stops the printing, not the pane; exec resets the trap.
+  trap : INT QUIT
   [ ! -r "$text" ] || [ -d "$text" ] || cat -- "$text"
   if [ -r "$note" ] && [ ! -d "$note" ]; then
     { IFS= read -r taken; IFS= read -r was; } <"$note"

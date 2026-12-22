@@ -786,6 +786,18 @@ def replay_alone():
         os.write(w.fd, b"echo ALIVE-$((1+1))\n")
         check("%s: a shell all the same" % label, wait_for(lambda: b"ALIVE-2" in w.out, 5.0), w.out[-300:])
         w.close()
+    for label, key in (("Ctrl-C", b"\x03"), ("Ctrl-\\", b"\x1c")):
+        slow = os.path.join(BASE, "slow")
+        if not os.path.exists(slow):
+            os.mkfifo(slow)   # nobody writes: the printing never ends by itself
+        w = Window(argv=[os.path.join(BIN, "tmux-snapshot"), "replay", slow, "/nonexistent"])
+        time.sleep(0.5)
+        os.write(w.fd, key)
+        time.sleep(0.3)
+        os.write(w.fd, b"echo ALIVE-$((1+1))\n")
+        check("%s while the text is printing: a shell, not a closed pane" % label,
+              wait_for(lambda: b"ALIVE-2" in w.out, 5.0), w.out[-300:])
+        w.close()
     w = Window(argv=[os.path.join(BIN, "tmux-snapshot"), "replay", "/nonexistent", "/nonexistent"],
                SHELL="/nonexistent/shell")
     time.sleep(0.5)
