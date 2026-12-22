@@ -60,6 +60,12 @@
 #                      without --this-checkout (review r3, M2); the root
 #                      block takes the store copy of etc-preflight (M3)
 #
+#   stale-warnings.sh  a `--no-update` run warns that the nixpkgs pin last moved
+#                      over 7 days ago (SC_SWITCH_STALE_DAYS; 0 is off) and that
+#                      a newer Determinate Nix is out, bounded at 5 s and silent
+#                      when it cannot ask; a plain run says neither and asks
+#                      nothing (2026-12-22)
+#
 # What is NOT here, because it cannot be: a real `nix-switch` (it activates a
 # system profile as root), a real push to the real origin, and tools-update
 # itself -- PR #68 owns its per-tool blocks.
@@ -71,7 +77,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 # Determinate daemon's own bin and /usr/bin, the way a login shell here does.
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-SUITES="relock-commit.sh relock-push-default.sh self-sync.sh switch-steps.sh render-contract.sh root-block-owned.sh build-out-memory.sh min-free-override.sh output-layer.sh checkout-guard.sh"
+SUITES="relock-commit.sh relock-push-default.sh self-sync.sh switch-steps.sh render-contract.sh root-block-owned.sh build-out-memory.sh min-free-override.sh output-layer.sh checkout-guard.sh stale-warnings.sh"
 LOGDIR="$(mktemp -d)"
 rc=0
 

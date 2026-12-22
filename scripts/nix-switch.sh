@@ -185,7 +185,7 @@ export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)
 # applies that, and for a host still on the old setting. The floor and target
 # the daemon used to carry are lib/nix-gc.sh's now. An older checkout runs its
 # own older driver (the re-exec above), so the library is always there.
-for _lib in nix-gc.sh switch-ui.sh proc.sh; do
+for _lib in nix-gc.sh switch-ui.sh switch-stale.sh proc.sh; do
   [ -r "$REPO/scripts/lib/$_lib" ] || { echo "nix-switch: $REPO/scripts/lib/$_lib is missing" >&2; exit 1; }
 done
 unset _lib
@@ -208,6 +208,8 @@ if [ -f "$LOG" ] && [ "$(/usr/bin/stat -f %z "$LOG" 2>/dev/null || echo 0)" -gt 
 # (issue #199) live in the library; the drawing below stays here.
 # shellcheck source=lib/switch-ui.sh
 . "$REPO/scripts/lib/switch-ui.sh"
+# shellcheck source=lib/switch-stale.sh
+. "$REPO/scripts/lib/switch-stale.sh"
 SUM_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nix-switch-sum.XXXXXX")"
 
 # ── Presentation ─────────────────────────────────────────────────────────────
@@ -840,6 +842,11 @@ if [ "$DRYRUN" -eq 0 ]; then
   # switch of a day (#207); warmed now, it overlaps the GC, update and build.
   # Off the render pipe and bounded: a warm-up never holds the switch.
   [ -r "$REPO/scripts/switch-warm.sh" ] && bash "$REPO/scripts/switch-warm.sh" brain </dev/null >/dev/null 2>&1 &
+  # Said before any step's own warnings: the summary shows the first eight.
+  if [ "$UPDATE" -eq 0 ]; then
+    stale_lock_warning "$REPO"
+    stale_nix_warning
+  fi
 fi
 
 # ── Disk headroom ────────────────────────────────────────────────────────────
