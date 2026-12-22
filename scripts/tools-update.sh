@@ -59,8 +59,23 @@ tu_behind() {   # tu_behind <name> <what happened>
 }
 tu_behind_line() {
   [ -s "${TU_BEHIND_FILE:-}" ] || return 0
-  awk '!seen[$0]++ { names = names (n++ ? ", " : "") $0 }
-       END { printf "WARNING: tools-update: %d not updated (offline?): %s\n", n, names }' "$TU_BEHIND_FILE"
+  # The summary shows a warning's first 110 characters (switch-ui.sh), and with
+  # 14 names the list was cut mid-word there (measured 2026-12-23). So the line
+  # is made to fit and says how many it left out; each name has its own detail
+  # line above in the log.
+  awk '!seen[$0]++ { a[n++] = $0 }
+       END {
+         head = sprintf("WARNING: tools-update: %d not updated (offline?): ", n)
+         for (i = 0; i < n; i++) {
+           add = (i ? ", " : "") a[i]
+           tail = (n - i - 1) ? sprintf(", +%d more (see the log)", n - i - 1) : ""
+           if (length(head out add tail) > 110) {
+             out = out sprintf("%s+%d more (see the log)", (i ? ", " : ""), n - i); break
+           }
+           out = out add
+         }
+         print head out
+       }' "$TU_BEHIND_FILE"
 }
 # Track a side-project app whose build was SKIPPED rather than attempted, which
 # is NOT a failure (no Xcode yet, a paths.env that predates the variable) and so

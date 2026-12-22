@@ -113,6 +113,8 @@ done <<<"$rows"
 # One line for all of them, and under tools-update a name in its one line.
 if [ -n "$unasked" ]; then
   if [ -n "${TU_BEHIND_FILE:-}" ]; then
+    # The one line may leave this name out to fit the summary, so the log says it.
+    echo "  mcp pins: no usable version for $unasked, so they stay"
     echo "mcp pins" >>"$TU_BEHIND_FILE"
   else
     warn "mcp pins: no usable version for $unasked, so they stay"

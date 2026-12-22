@@ -166,8 +166,15 @@ run offline 0 known ""
 line="$(counted offline | grep -F 'not updated (offline?):' || true)"
 [ "$(printf '%s\n' "$line" | grep -c .)" = 1 ] && ok "offline: exactly one not-updated line" \
   || bad "offline: not one not-updated line -- $(counted offline | tr '\n' '|')"
+# The summary shows 110 characters of a warning, so the line fits there and
+# counts what it left out; every name is still in the log, on its own line.
+[ "${#line}" -le 110 ] && ok "offline: the line fits the summary's 110 characters" \
+  || bad "offline: the line is ${#line} characters -- $line"
+case "$line" in *" not updated (offline?): codex, "*" more (see the log)") ok "offline: it counts all, names the first and says where the rest are" ;;
+  *) bad "offline: count, first name or the pointer to the log is missing -- $line" ;; esac
 for n in codex agy toolbox gcloud aws-cli vault kubectl-argo-rollouts xcodes imessage-exporter caliper plugins mcp-remote "mcp pins"; do
-  case "$line" in *"$n"*) ok "offline: it names $n" ;; *) bad "offline: it does not name $n -- $line" ;; esac
+  grep -v -F 'not updated (offline?):' "$T/offline.log" | grep -q -F -- "$n" && ok "offline: the log names $n" \
+    || bad "offline: the log does not name $n"
 done
 # Claude Code's endpoint, pymobiledevice3 and the one cause line uv left that
 # reads as an error, the not-updated line, the failed steps.
