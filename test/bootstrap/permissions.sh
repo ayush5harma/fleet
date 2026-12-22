@@ -115,7 +115,7 @@ check "a failing one: a todo with its reason" 'grep -F "[    ] agent screens" <<
 st 0
 check "no Full Disk Access: every permission row is unknown, never a todo" \
   '! grep -qF "[    ] Claude Code" <<<"$OUT" && ! grep -qF "[    ] AgenticScreens" <<<"$OUT"'
-check "... each said to need Full Disk Access" '[ "$(grep -c "needs Full Disk Access to read" <<<"$OUT")" = 2 ]'
+check "... each said to be unknowable without the full grant" '[ "$(grep -c "cannot tell without the full grant" <<<"$OUT")" = 2 ]'
 garbage_db
 st 1
 check "a database that cannot be read with FDA on: unknown, not todo" \
@@ -138,7 +138,7 @@ OUT=$(HOME="$H" CLAUDE_TCC_DB="$DB" CLAUDE_TCC_ROOT="$T/claude-root" \
 check "exit 0" '[ "$rc" = 0 ]'
 check "no question asked" '! grep -q "\[Y/n\]" <<<"$OUT"'
 check "nothing opened" '[ ! -s "$H/calls" ]'
-check "the permission rows are there" 'grep -q "Claude Code grants" <<<"$OUT" || grep -q "needs Full Disk Access to read" <<<"$OUT"'
+check "the permission rows are there" 'grep -q "Claude Code grants" <<<"$OUT" || grep -q "cannot tell without the full grant" <<<"$OUT"'
 
 echo "3. --auths names every consent"
 : > "$H/calls"
