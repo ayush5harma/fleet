@@ -223,10 +223,11 @@ in {
     # ── Protected folders ─────────────────────────────────────────────────────
     # Several steps below read or write places macOS protects per app (Terminal
     # / iTerm / IDE), and no grant can be given programmatically. So ask about
-    # the ones the enabled features need, say which are refused and what that
-    # costs, open the pane once, and stay non-interactive. The table and the
-    # probes are scripts/lib/disk-access.sh; the once-only stamp is
-    # act_fda_check in lib/activation-root.sh.
+    # the ones the enabled features need that macOS refuses without a dialog,
+    # say which are refused and what that costs, open the pane once, and stay
+    # non-interactive; the ones it may ask about are counted, not opened. The
+    # table and the probes are scripts/lib/disk-access.sh; the once-only stamp
+    # is act_fda_check in lib/activation-root.sh.
     ${actRun "fda-check"} act_fda_check
 
     # ── Publish the fresh-Mac bootstrapper to iCloud ──────────────────────────

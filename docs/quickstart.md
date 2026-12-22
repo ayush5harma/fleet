@@ -358,18 +358,37 @@ ones depends on the features that are on:
 Nothing here reads Mail's folder, and no launchd job is granted anything.
 
 `grant-fda` lists the folders this Mac needs, with why, and opens the pane.
-`grant-fda --check`, run in a terminal, asks macOS about each one. A terminal
-holding the whole grant is asked nothing else. Otherwise the switch and
-`pending` name the folders macOS refuses and what was skipped because of them,
-and say nothing when everything needed can be read.
+`grant-fda --check`, run in a terminal, asks macOS about each one and names it
+by a short label. Its exit status:
 
-Other apps' containers, Desktop, Documents, Downloads, iCloud Drive and the
-Google Drive folder are kinds macOS normally asks about with a dialog, so they
-are opened only from a terminal somebody is at. A switch and an unattended
-`pending` do not open them, and `pending` lists them as not checked. Whether
-asking about them raises a dialog on a Mac that declined the grant has not been
-measured. Neither has whether macOS can refuse a write where the read it is
-checked with succeeds (TextEdit, Time Machine, the widgets).
+- `0`: every folder needed is readable, or absent (an app never opened has no
+  container, and a link whose target is not there counts as absent);
+- `1`: at least one is refused (a link into a refused folder, and a folder
+  inside one, are refused, not absent);
+- `2`: none is refused, but one could not be told: no answer in time, not
+  checked, an error that is not a refusal, or Reduce Motion without the whole
+  grant. The last line names them.
+
+A terminal holding the whole grant has one read made, of the privacy database
+that only that grant opens, and every folder is reported readable without being
+opened. Otherwise the switch and `pending` name each folder macOS refuses and
+what was skipped because of it, and say nothing about a folder that can be read.
+
+What is asked when depends on what macOS does without the grant:
+
+- **Safari, Messages and its attachments, and Time Machine's preferences** are
+  refused without a dialog, so every switch and every `pending` asks about
+  them. (Safari's container is assumed to behave as Safari's own folder, which
+  earlier versions read on every switch did; that is not measured.)
+- **Another app's container (TextEdit, the Notification Center), Desktop,
+  Documents, Downloads, iCloud Drive and the Google Drive folder** are places
+  macOS can ask about with a dialog, so they are opened only from a terminal
+  somebody is at. A switch prints one line saying how many it did not check,
+  and `pending` there lists them.
+
+Whether asking about the second group raises a dialog on a Mac that declined the
+grant has not been measured. Neither has whether macOS can refuse a write where
+the read it is checked with succeeds (TextEdit, Time Machine, the widgets).
 
 macOS 27.3 or later is reported to let you grant only those: in Full Disk
 Access remove your terminal, add it again with **+**, pick **Choose Folder**
