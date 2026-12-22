@@ -220,22 +220,16 @@ in {
     ${actRun "nix-daemon-kickstart"} act_nixconf_kickstart
 
 
-    # ── Full Disk Access ──────────────────────────────────────────────────────
-    # FDA is a per-app TCC grant (Terminal / iTerm / IDE) several steps
-    # below need, and macOS does NOT allow granting it programmatically (the
-    # toggle is deliberate manual consent) — so detect it, pop the pane once on
-    # the first miss in the user's GUI session, point at `grant-fda`, stay
-    # non-interactive. The probe reads a TCC-GATED FILE, never the user's TCC
-    # database, which macOS 27 moved out of ~/Library/Application Support/
-    # com.apple.TCC into a SIP-protected container: the old
-    # `head -c 1 "$tcc_db"` test is false on EVERY macOS 27 Mac and warned on
-    # every single switch, including where the terminal demonstrably had FDA
-    # (measured 2026-09-07 on the personal Mac, which could read ~/Library/Mail while
-    # being told it could not). Files before directories, a read being
-    # the stronger test than a listing; three states, not two: granted / denied /
-    # UNKNOWN, and unknown (no probe path exists) must take NEITHER branch.
-    # The probe, the three states and the once-only stamp are act_fda_check in
-    # lib/activation-root.sh.
+    # ── Protected folders ─────────────────────────────────────────────────────
+    # Several steps below read or write places macOS protects per app (Terminal
+    # / iTerm / IDE), and no grant can be given programmatically. So ask about
+    # each one the enabled features need, say which are refused and what that
+    # costs, open the pane once, and stay non-interactive. Never the whole
+    # grant as a proxy: the user's TCC database moved into a SIP-protected
+    # container in macOS 27 (measured 2026-09-07, a warning on every switch),
+    # and since 27.3 a grant can be limited to chosen folders (reported). The
+    # table and the probes are scripts/lib/disk-access.sh; the once-only stamp
+    # is act_fda_check in lib/activation-root.sh.
     ${actRun "fda-check"} act_fda_check
 
     # ── Publish the fresh-Mac bootstrapper to iCloud ──────────────────────────

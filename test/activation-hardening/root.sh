@@ -29,6 +29,9 @@ mkdir -p "$H/.config/nix" "$STUB"
 printf 'experimental-features = nix-command flakes\n' > "$H/.config/nix/nix.conf"
 printf 'trusted-users = root\n' > "$T/custom.conf"
 STAMP="$CACHE/activation.complete"; RECORD="$CACHE/activation.warnings"
+# The protected-folder check reads these and nothing of this Mac's.
+printf "SC_HOST='testhost'\n" > "$T/paths.env"
+export SC_PATHS_ENV="$T/paths.env" SC_DA_ROOT="$T/system"
 # launchctl: logs its argv; exit status from $T/launchctl-rc (default 0).
 cat > "$STUB/launchctl" <<'EOF'
 #!/bin/sh
@@ -173,12 +176,12 @@ rootblock 0 0 >/dev/null
 is "a legacy file that is not a hash is not trusted" "$(calls launchctl)" "2"
 is "and is removed all the same"             "$(exists "$CACHE/nix-conf.sha")" "no"
 
-echo "================ 9. the FDA pane is opened once, from a root stamp =========="
+echo "================ 9. the privacy pane is opened once, from a root stamp ======"
 rm -rf "$RS" "$CACHE"; : > "$T/gui.calls"
-mkdir -p "$H/Library/Safari"; : > "$H/Library/Safari/Bookmarks.plist"
-printf 'x' > "$H/Library/Safari/Bookmarks.plist"; chmod 000 "$H/Library/Safari/Bookmarks.plist"
+SAFARI="$H/Library/Containers/com.apple.Safari/Data/Library/Preferences"
+mkdir -p "$SAFARI"; printf 'x' > "$SAFARI/com.apple.Safari.plist"; chmod 000 "$SAFARI/com.apple.Safari.plist"
 out="$(rootblock 0 0)"
-says "denied is reported"                    "$out" "Full Disk Access NOT granted"
+says "a refusal is reported"                 "$out" "macOS refuses this terminal"
 is "the pane was opened"                     "$(calls gui)" "1"
 is "the stamp is under the root state dir"   "$(exists "$RS/fda-prompted")" "yes"
 rootblock 0 0 >/dev/null
@@ -187,9 +190,9 @@ rm -f "$RS/fda-prompted"; : > "$CACHE/fda-prompted"   # a previous generation's 
 rootblock 0 0 >/dev/null
 is "a legacy stamp also suppresses the pane" "$(calls gui)" "1"
 is "the legacy stamp is gone"                "$(exists "$CACHE/fda-prompted")" "no"
-chmod 644 "$H/Library/Safari/Bookmarks.plist"
+chmod 644 "$SAFARI/com.apple.Safari.plist"
 out="$(rootblock 0 0)"
-says "granted is reported"                   "$out" "Full Disk Access: granted"
+case "$out" in *"macOS refuses"*) bad "nothing refused is silent: $out" ;; *) ok "nothing refused is silent" ;; esac
 is "and clears the root stamp"               "$(exists "$RS/fda-prompted")" "no"
 
 echo "================ 10. as root, every test seam is dropped and the table and state dir are pinned ====="
