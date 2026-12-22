@@ -48,11 +48,14 @@ TIMEOUT="${MP_TIMEOUT:-15}"
 CACHE_DIR="$HOME/.cache/system-config"
 
 say() { printf '  %s\n' "$*"; }
+# A package left where it was: WARNING is what puts the line in nix-switch's
+# summary (2026-12-22).
+warn() { say "WARNING: $*"; }
 
-[ -r "$FLOORS" ] || { say "mcp pins: no $FLOORS -- left alone"; exit 0; }
+[ -r "$FLOORS" ] || { warn "mcp pins: no $FLOORS -- left alone"; exit 0; }
 rows="$(jq -r '.packages | to_entries[] | [.key, .value.registry, .value.floor] | @tsv' "$FLOORS" 2>/dev/null)"
-[ -n "$rows" ] || { say "mcp pins: $FLOORS lists no package -- left alone"; exit 0; }
-mkdir -p "$CACHE_DIR" || { say "mcp pins: cannot create $CACHE_DIR"; exit 0; }
+[ -n "$rows" ] || { warn "mcp pins: $FLOORS lists no package -- left alone"; exit 0; }
+mkdir -p "$CACHE_DIR" || { warn "mcp pins: cannot create $CACHE_DIR"; exit 0; }
 
 # newest <package> <registry>: prints a plain x.y.z, or nothing.
 newest() {
@@ -77,18 +80,18 @@ newest() {
 
 moved=0
 while IFS=$'\t' read -r pkg reg floor; do
-  mcp_pin_is_version "$floor" || { say "$pkg: the floor '$floor' is not x.y.z -- skipped"; continue; }
+  mcp_pin_is_version "$floor" || { warn "$pkg: the floor '$floor' is not x.y.z -- skipped"; continue; }
   file="$(mcp_pin_cache_file "$pkg")"
   seen="$(head -n 1 "$file" 2>/dev/null || true)"
   current="$(mcp_pin_exact "$pkg" "$floor")"
   latest="$(newest "$pkg" "$reg")"
   rm -f "$CACHE_DIR/mcp-pin.tmp.$$"
   if [ -z "$latest" ]; then
-    say "$pkg $current: the $reg registry gave no usable version, so it stays"
+    warn "$pkg $current: the $reg registry gave no usable version, so it stays"
     continue
   fi
   if ! mcp_pin_at_least "$latest" "$floor"; then
-    say "$pkg $current: the $reg registry named $latest, older than the floor $floor -- ignored"
+    warn "$pkg $current: the $reg registry named $latest, older than the floor $floor -- ignored"
     continue
   fi
   if [ "$latest" = "$current" ]; then
@@ -102,7 +105,7 @@ while IFS=$'\t' read -r pkg reg floor; do
     say "$pkg $current -> $latest"
     moved=1
   else
-    say "$pkg $current: could not write $file"
+    warn "$pkg $current: could not write $file"
   fi
 done <<<"$rows"
 
@@ -110,7 +113,7 @@ if [ "$moved" = 1 ]; then
   if bash "$GENERATOR" ${host:+"$host"} >"$CACHE_DIR/mcp-pins-latest.log" 2>&1; then
     say "the MCP configs were regenerated for the moved package(s)"
   else
-    say "moves recorded, but regenerating the MCP configs failed (log: $CACHE_DIR/mcp-pins-latest.log); mcp-refresh retries"
+    warn "mcp pins: moves recorded, but regenerating the MCP configs failed (log: $CACHE_DIR/mcp-pins-latest.log); mcp-refresh retries"
   fi
 fi
 exit 0

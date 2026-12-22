@@ -58,6 +58,7 @@ check "the configs were regenerated once, for the host given" '[ "$(gens)" = 1 ]
 check "it says what moved" 'grep -q "mcp-remote $FLOOR -> $ABOVE" <<<"$OUT"'
 run testhost
 check "the same answer again: current, nothing regenerated" '[ "$RC" = 0 ] && [ "$(gens)" = 1 ] && grep -q "already current" <<<"$OUT"'
+check "and a current run warns about nothing" '! grep -q WARNING <<<"$OUT"'
 echo "$ABOVE2" > "$STUB/answer"; run
 check "the next release moves it again, and no host is passed on when none was given" \
   '[ "$(cat "$CACHE")" = "$ABOVE2" ] && [ "$(gens)" = 2 ] && [ "$(grep "^generate" "$STUB/calls" | tail -1)" = "generate " ]'
@@ -65,6 +66,7 @@ check "the next release moves it again, and no host is passed on when none was g
 echo "2. nothing to trust"
 rm -f "$STUB/answer"; run
 check "no answer: the cache and the configs stay" '[ "$RC" = 0 ] && [ "$(cat "$CACHE")" = "$ABOVE2" ] && [ "$(gens)" = 2 ] && grep -q "gave no version" <<<"$OUT"'
+check "it is a warning naming mcp-remote, for the switch summary (2026-12-22)" 'grep -q "WARNING: mcp-remote .*gave no version" <<<"$OUT"'
 printf '<html>503</html>\n' > "$STUB/answer"; run
 check "a garbled answer changes nothing" '[ "$(cat "$CACHE")" = "$ABOVE2" ] && [ "$(gens)" = 2 ]'
 echo "$((MAJOR + 2)).0.0-beta.1" > "$STUB/answer"; run
@@ -77,14 +79,14 @@ check "an npm that hangs is stopped at the bound" '[ "$RC" = 0 ] && [ $(( $(date
 check "no temporary file is left" '[ -z "$(ls -A "$T/home/.cache/system-config" 2>/dev/null)" ]'
 fresh
 OUT="$(HOME="$T/home" MR_NPM="$T/no-such-npm" MR_GENERATOR="$BIN/generator" bash "$W/scripts/mcp-remote-latest.sh" 2>&1)"; RC=$?
-check "no npm: exit 0 and said so" '[ "$RC" = 0 ] && grep -q "npm is not installed" <<<"$OUT"'
+check "no npm: exit 0 and said so" '[ "$RC" = 0 ] && grep -q "WARNING: mcp-remote .*npm is not installed" <<<"$OUT"'
 
 echo "3. the floor itself, and a failing generator"
 fresh; echo "$FLOOR" > "$STUB/answer"; run
 check "the floor is current: cached for the readers, nothing regenerated" '[ "$(cat "$CACHE")" = "$FLOOR" ] && [ "$(gens)" = 0 ] && grep -q "already current" <<<"$OUT"'
 fresh; echo "$ABOVE" > "$STUB/answer"; touch "$STUB/generate-fails"; run
 check "a generator that fails is reported, never fatal, and the version is still recorded" \
-  '[ "$RC" = 0 ] && [ "$(cat "$CACHE")" = "$ABOVE" ] && grep -q "regenerating the MCP configs failed" <<<"$OUT"'
+  '[ "$RC" = 0 ] && [ "$(cat "$CACHE")" = "$ABOVE" ] && grep -q "WARNING: .*regenerating the MCP configs failed" <<<"$OUT"'
 
 echo "4. the real generator reads the cache"
 # Rendered from what a personal Mac folds (the shared registry and its role's

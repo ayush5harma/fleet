@@ -40,6 +40,10 @@ tu_fail() {   # tu_fail <step name>
 tu_failed_line() {
   [ "$fail" -eq 0 ] || echo "WARNING: tools-update: failed step(s): ${fail_steps:-unnamed}"
 }
+# A tool left as it is for any cause but a toggle that is off says so on a
+# line with WARNING in it, naming the tool and the reason (2026-12-22): that
+# word is what puts a line in nix-switch's summary, and the offline and
+# unbuildable skips never reached it. The line does not set `fail`.
 # Track a side-project app whose build was SKIPPED rather than attempted, which
 # is NOT a failure (no Xcode yet, a paths.env that predates the variable) and so
 # never sets `fail`. It still has to stop the input stamp advancing: the stamp's
@@ -112,15 +116,15 @@ tu_migrations_on() { tu_paths_known && ! sc_feature_off migrations; }
 # them when no paths.env was read; so they start only when paths.env was read
 # and the toggle is not off.
 tu_feature_on() { tu_paths_known && ! sc_feature_off "$1"; }
-# tu_why_off <toggle text>: the reason a tu_feature_on section did not run.
+# tu_why_off <tool> <toggle text>: the reason a tu_feature_on section did not run.
 # "off (sc.features.X)" was printed for both causes, and it is false on a Mac
 # whose paths.env was not read or predates the SC_CODEX_CLI lines: the toggle
 # may well be on there (review of 2026-12-20).
 tu_why_off() {
   if tu_paths_known; then
-    echo "off (sc.features.$1)"
+    echo "off (sc.features.$2)"
   else
-    echo "not run: /etc/system-config/paths.env was not read or predates this script, so sc.features.$1 is not known to be on (a switch renders it)"
+    echo "WARNING: $1 not run: /etc/system-config/paths.env was not read or predates this script, so sc.features.$2 is not known to be on (a switch renders it)"
   fi
 }
 # tu_left <path> <why>: the one line for something a clean-up would have
@@ -251,7 +255,7 @@ for _c in "$HOME/.local/bin/claude-tcc" \
   [ -f "$_c" ] && { _CT="$_c"; break; }
 done
 if [ -z "$_CT" ]; then
-  echo "  claude-tcc not found — skipping"
+  echo "  WARNING: Claude Code TCC identity: claude-tcc not found — skipping"
 else
   bash "$_CT" refresh || true
 fi
@@ -415,7 +419,7 @@ if [ "${SC_CODEX_CLI:-0}" = "1" ]; then
     "$(readlink "$CX_BIN" 2>/dev/null | sed 's|/bin/codex$||')/codex-package.json" \
     2>/dev/null || true)
   if [ -z "$CX_TARGET" ]; then
-    echo "  Unsupported architecture $(uname -m) — skipping codex"
+    echo "  WARNING: codex: unsupported architecture $(uname -m) — skipping"
   else
     # `%{url_effective}` after curl's own redirect following, because
     # curl_retry passes -L and there is no Location header left to read.
@@ -432,7 +436,7 @@ if [ "${SC_CODEX_CLI:-0}" = "1" ]; then
       # skip, never a failure: activation only stamps its 24h cache on exit 0,
       # so failing here would re-run the whole external-tools pass on every
       # switch (the toolbox block below carries the same reasoning at length).
-      echo "  Could not resolve the latest codex release (offline?) — leaving codex at ${CX_HAVE:-not installed}"
+      echo "  WARNING: Could not resolve the latest codex release (offline?) — leaving codex at ${CX_HAVE:-not installed}"
     elif [ "$CX_HAVE" = "$CX_WANT" ] && [ -x "$CX_BIN" ]; then
       echo "  codex $CX_HAVE is current"
     else
@@ -550,7 +554,7 @@ if [ "${SC_ANTIGRAVITY_CLI:-0}" = "1" ]; then
     *) AGY_PLATFORM="" ;;
   esac
   if [ -z "$AGY_PLATFORM" ]; then
-    echo "  Unsupported architecture $(uname -m) — skipping agy"
+    echo "  WARNING: agy: unsupported architecture $(uname -m) — skipping"
   else
     AGY_MANIFEST=$(curl_retry 900 \
       "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/$AGY_PLATFORM.json" \
@@ -564,7 +568,7 @@ if [ "${SC_ANTIGRAVITY_CLI:-0}" = "1" ]; then
       # skip, never a failure: activation only stamps the 24h cache on exit 0,
       # so failing here would re-run the whole external-tools pass on every
       # switch (the toolbox block above carries the same reasoning at length).
-      echo "  Could not read the agy release manifest (offline?) — leaving agy at ${AGY_HAVE:-not installed}"
+      echo "  WARNING: Could not read the agy release manifest (offline?) — leaving agy at ${AGY_HAVE:-not installed}"
     elif [ "$AGY_HAVE" = "$AGY_WANT" ]; then
       echo "  agy $AGY_HAVE is current"
     else
@@ -648,7 +652,7 @@ if [ -z "$LATEST" ] || [ "$LATEST" = "null" ]; then
   # spends one) would leave the stamp unwritten forever and re-run the whole
   # external-tools pass on EVERY switch. Offline is an expected state here, so
   # it is a clean skip: the toolbox is simply left at its current version.
-  echo "  Could not determine latest toolbox version (offline or rate-limited?) — skipping toolbox"
+  echo "  WARNING: Could not determine latest toolbox version (offline or rate-limited?) — skipping toolbox"
 elif [ -n "$TB_HAVE" ] && [ "$TB_HAVE" = "${LATEST#v}" ]; then
   # SKIP-IF-CURRENT (2026-09-21): this block had none, so every run downloaded a 100 MB-odd
   # binary, ad-hoc-signed it and replaced a byte-identical copy. Measured on
@@ -716,6 +720,8 @@ export CLOUDSDK_PYTHON="$GCLOUD_PYLINK"
 gcloud_latest=$(curl -fsS --max-time 20 https://dl.google.com/dl/cloudsdk/channels/rapid/components-2.json 2>/dev/null \
   | /usr/bin/plutil -extract version raw -o - - 2>/dev/null || true)
 gcloud_have=$(cat "$GCLOUD_DIR/VERSION" 2>/dev/null || true)
+[ -n "$gcloud_latest" ] || [ ! -x "$GCLOUD_DIR/bin/gcloud" ] \
+  || echo "  WARNING: gcloud: the release channel gave no version (offline?), so ${gcloud_have:-the installed SDK} was not checked against it"
 if [ -x "$GCLOUD_DIR/bin/gcloud" ] && [ -n "$gcloud_latest" ] && [ "$gcloud_have" = "$gcloud_latest" ]; then
   echo "  gcloud $gcloud_have is the current release"
 elif [ -x "$GCLOUD_DIR/bin/gcloud" ] \
@@ -794,7 +800,7 @@ if [ -n "$AWS_HAVE" ] && [ "$AWS_HAVE" = "$AWS_WANT" ]; then
   echo "  aws-cli $AWS_HAVE already current -> $AWS_DIR"
 elif [ -z "$AWS_WANT" ] && [ -n "$AWS_HAVE" ]; then
   # Offline / rate-limited but already installed — keep what we have.
-  echo "  Could not determine latest aws-cli (offline?) -- keeping installed $AWS_HAVE"
+  echo "  WARNING: Could not determine latest aws-cli (offline?) -- keeping installed $AWS_HAVE"
 else
   ATMP=$(mktemp -d)
   # Security review r3, M1 (2026-12-05): the pkg is expanded, not installed,
@@ -960,7 +966,7 @@ log=$(mktemp "${TMPDIR:-/tmp}/tu-plugins.XXXXXX") || return 1
 rc=0; bounded_capture 300 1 "$log" "$bin" plugin marketplace update || rc=$?
 if [ "$rc" -ne 0 ]; then
   # Offline is an expected state and a clean skip (the toolbox's reasoning).
-  echo "  could not refresh the plugin marketplaces (exit $rc; offline?) -- plugins left as they are"
+  echo "  WARNING: could not refresh the plugin marketplaces (exit $rc; offline?) -- plugins left as they are"
   tail -2 "$log" | sed 's/^/    /'; rm -f "$log"; return 0
 fi
 for p in "${plugins[@]}"; do
@@ -1022,7 +1028,7 @@ echo "==> signing identity"
 if tu_paths_known && { ! sc_feature_off safariBridge || ! sc_feature_off wblock; }; then
   bash "$_SCRIPTDIR/signing-import.sh" || tu_fail "signing identity"
 else
-  echo "  $(tu_why_off "safariBridge and sc.features.wblock") -- nothing here signs, so nothing is imported"
+  echo "  $(tu_why_off "signing identity" "safariBridge and sc.features.wblock") -- nothing here signs, so nothing is imported"
 fi
 
 # ── Claude for Safari (wrapper app) ─────────────────────────────────────────────
@@ -1049,9 +1055,9 @@ fi
 # xcodebuild on the rare switch that bumps the input.
 echo "==> Claude for Safari (wrapper app)"
 if ! tu_feature_on safariBridge; then
-  echo "  $(tu_why_off safariBridge) — skipping"
+  echo "  $(tu_why_off "Claude for Safari" safariBridge) — skipping"
 elif [ -z "${SC_SRC_CLAUDE_SAFARI:-}" ] || [ ! -d "${SC_SRC_CLAUDE_SAFARI:-}" ]; then
-  echo "  source not found (SC_SRC_CLAUDE_SAFARI absent from /etc/system-config/paths.env) — skipping"
+  echo "  WARNING: Claude for Safari: source not found (SC_SRC_CLAUDE_SAFARI absent from /etc/system-config/paths.env) — skipping"
   skipped=1
 elif ! xcrun --find safari-web-extension-converter >/dev/null 2>&1; then
   # The remedy is the developer DIRECTORY, not opening the app (2026-09-12):
@@ -1061,10 +1067,10 @@ elif ! xcrun --find safari-web-extension-converter >/dev/null 2>&1; then
   # first-run gates on every switch now; this line names the manual command
   # for a Mac where that has not run yet (and says which state it is in).
   if [ -d /Applications/Xcode.app ]; then
-    echo "  Claude for Safari: the developer directory is $(xcode-select -p 2>/dev/null || echo unset), not Xcode — skipping"
+    echo "  WARNING: Claude for Safari: the developer directory is $(xcode-select -p 2>/dev/null || echo unset), not Xcode — skipping"
     echo "    fix: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer && sudo xcodebuild -license accept && sudo xcodebuild -runFirstLaunch"
   else
-    echo "  Claude for Safari: needs the full Xcode (not installed yet; nix-switch fetches it, or xcode-signin) — skipping"
+    echo "  WARNING: Claude for Safari: needs the full Xcode (not installed yet; nix-switch fetches it, or xcode-signin) — skipping"
   fi
   skipped=1
 elif [ -f "$HOME/.local/state/system-config/signing-deferred" ]; then
@@ -1145,7 +1151,7 @@ fi
 echo "==> wBlock (source build)"
 _wb_rc=0
 if ! tu_feature_on wblock; then
-  echo "  $(tu_why_off wblock) -- skipping"
+  echo "  $(tu_why_off wBlock wblock) -- skipping"
 elif [ -f "$HOME/.local/state/system-config/signing-deferred" ]; then
   echo "  deferred: bootstrap builds it in its second switch, after codesign is given the signing keys"
   _wb_rc=75
@@ -1170,7 +1176,7 @@ unset _wb_rc
 echo "==> Agentic Screens (agent-screen)"
 _as_rc=0
 if ! tu_feature_on safariBridge; then
-  echo "  $(tu_why_off safariBridge) — skipping"
+  echo "  $(tu_why_off "Agentic Screens" safariBridge) — skipping"
 else
   bash "$_SCRIPTDIR/agentic-screens-install.sh" || _as_rc=$?
 fi
@@ -1217,12 +1223,15 @@ echo "==> caliper"
 # skillPacks owns it: the skill A/B tool is a companion of the skill packs, and
 # nothing else calls it (2026-12-13).
 if ! tu_feature_on skillPacks; then
-  echo "  $(tu_why_off skillPacks) -- skipping"
+  echo "  $(tu_why_off caliper skillPacks) -- skipping"
 elif command -v uv >/dev/null 2>&1; then
   CALIPER_CUR="$(uv tool list 2>/dev/null | sed -nE 's/^caliper-eval v?(.*)$/\1/p')"
   if [ -x "$HOME/.local/bin/caliper" ] && [ -n "$CALIPER_CUR" ]; then
     echo "  caliper-eval $CALIPER_CUR present"
-    uv tool upgrade caliper-eval >/dev/null 2>&1 || true
+    # uv's own reason on the one line the summary keeps; the run is not failed.
+    _cal_out="$(uv tool upgrade caliper-eval 2>&1)" \
+      || echo "  WARNING: caliper: upgrade failed, still $CALIPER_CUR: $(printf '%s\n' "$_cal_out" | grep -v '^[[:space:]]*$' | tail -n 1)"
+    unset _cal_out
   else
     uv tool install caliper-eval >/dev/null 2>&1 \
       && echo "  installed caliper-eval $(uv tool list 2>/dev/null | sed -nE 's/^caliper-eval v?(.*)$/\1/p')" \
@@ -1380,7 +1389,7 @@ _vault_new="$(curl_retry 30 https://api.releases.hashicorp.com/v1/releases/vault
 case "$(uname -m)" in arm64) _vault_arch=arm64 ;; *) _vault_arch=amd64 ;; esac
 if [ -z "$_vault_new" ]; then
   if [ -n "$_vault_cur" ]; then
-    echo "  could not read the latest release from releases.hashicorp.com — keeping vault $_vault_cur"
+    echo "  WARNING: vault: could not read the latest release from releases.hashicorp.com — keeping vault $_vault_cur"
   else
     echo "  WARNING: could not read the latest vault release, and none is installed"; tu_fail "vault"
   fi
@@ -1459,7 +1468,7 @@ gh_release_bin() {   # <name> <owner/repo> <asset> <version-arg> [team-id]
     -o /dev/null -w '%{url_effective}' 2>/dev/null | sed 's|.*/tag/||')
   want=${tag#v}
   if ! [[ "$want" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)*$ ]]; then
-    echo "  could not resolve the latest $name release (offline?) — keeping ${have:-none installed}"
+    echo "  WARNING: could not resolve the latest $name release (offline?) — keeping ${have:-none installed}"
     [ -n "$have" ] || return 1
     return 0
   fi
@@ -1525,8 +1534,10 @@ fi
 # (install-apps.sh, fetch-installers.sh); no other step calls xcodes (2026-12-13).
 if tu_feature_on appInstallers; then
   gh_release_bin xcodes XcodesOrg/xcodes xcodes.zip version ZU6GR6B2FY || tu_fail "xcodes"
+elif tu_paths_known; then
+  echo "  xcodes: $(tu_why_off xcodes appInstallers) -- skipping"
 else
-  echo "  xcodes: $(tu_why_off appInstallers) -- skipping"
+  echo "  $(tu_why_off xcodes appInstallers) -- skipping"
 fi
 
 # ── The two menubar apps, built from their own PUBLIC repos ──────────────────
@@ -1551,7 +1562,7 @@ build_menubar_app() {
     return 0
   fi
   if [ -z "$src" ] || [ ! -d "$src" ]; then
-    echo "  source not found (SC_SRC_* absent from /etc/system-config/paths.env) — skipping"
+    echo "  WARNING: $label: source not found (SC_SRC_* absent from /etc/system-config/paths.env) — skipping"
     skipped=1
     return 0
   fi

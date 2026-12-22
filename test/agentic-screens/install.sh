@@ -201,6 +201,7 @@ echo "2. the same pin again"
 : > "$STUB/calls"
 run
 check "exit 0, and no second build" '[ "$RC" = 0 ] && [ "$(builds)" = 1 ]'
+check "a current run warns about nothing" '! grep -q WARNING <<<"$OUT"'
 check "no clone, no codesign" '! cloned && ! calls | grep -qE "^codesign --force"'
 check "says it is current" 'grep -q "already current" <<<"$OUT"'
 rm -f "$T/home/.local/bin/agentic-screens"; run
@@ -214,6 +215,8 @@ check "the shim moved with it" 'grep -q "shim v2" "$T/home/.local/share/system-c
 printf '%s\n' "$PIN1" > "$T/pin"; touch "$STUB/session-running"; run
 check "a running session: skipped (75), the installed app untouched, no build" \
   '[ "$RC" = 75 ] && [ "$(builds)" = 2 ] && [ "$(cat "$ST/installed")" = "$PIN2" ] && [ "$(result_status)" = skipped ]'
+check "the skip is a warning naming the tool and the reason, for the switch summary (2026-12-22)" \
+  'grep -q "WARNING: Agentic Screens: .*session is running" <<<"$OUT"'
 rm -f "$STUB/session-running"
 
 echo "4. no toolchain"
@@ -243,6 +246,7 @@ echo "7. signing"
 fresh; touch "$T/home/defer"; run
 check "deferred during a first switch: 75, no clone, no codesign, nothing installed" \
   '[ "$RC" = 75 ] && ! cloned && ! calls | grep -q "^codesign" && [ ! -d "$APP" ]'
+check "and it is by design, so not a warning" '! grep -q WARNING <<<"$OUT"'
 fresh; rm -f "$STUB/identity"; touch "$STUB/import-fails"; run
 check "no identity can be made: 75, nothing installed (never an ad-hoc app)" '[ "$RC" = 75 ] && [ ! -d "$APP" ] && grep -q "no local signing identity" <<<"$OUT"'
 fresh; run; touch "$STUB/sign-fails"; printf '%s\n' "$PIN2" > "$T/pin"; run
@@ -303,6 +307,7 @@ fresh; remote_head on; run
 REMOTE_URL="file://$T/nowhere"; run
 check "a remembered newest commit is kept: current, no build, the answer untouched" \
   '[ "$RC" = 0 ] && [ "$(builds)" = 1 ] && [ "$(cat "$ST/installed")" = "$PIN2" ] && [ "$(cat "$ST/latest")" = "$PIN2" ] && grep -q "already current" <<<"$OUT"'
+check "and it warns that the newest commit could not be asked for" 'grep -q "WARNING: Agentic Screens: newest commit not asked for (offline?)" <<<"$OUT"'
 printf '%s\n' "$PIN1" > "$T/pin"; run
 check "and the older pin file is not rebuilt over it" '[ "$RC" = 0 ] && [ "$(builds)" = 1 ] && [ "$(cat "$ST/installed")" = "$PIN2" ]'
 fresh; run
@@ -385,6 +390,7 @@ if command -v nix >/dev/null 2>&1 || [ -x /nix/var/nix/profiles/default/bin/nix 
   fresh; REMOTE_URL="file://$T/nowhere"; run
   check "a derived repository that cannot be fetched, nothing installed: skipped (75), AS_REPO named, no build" \
     '[ "$RC" = 75 ] && [ "$(result_status)" = skipped ] && grep -q "set AS_REPO" <<<"$OUT" && [ ! -d "$APP" ] && [ "$(builds)" = 0 ]'
+  check "and it warns on no switch of a Mac that has no such repository" '! grep -q WARNING <<<"$OUT"'
   DEFAULT_REPO=
 else
   echo "  SKIP  the default repository (nix is needed to read the declared owner)"

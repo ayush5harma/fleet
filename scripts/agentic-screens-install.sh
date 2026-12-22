@@ -84,7 +84,11 @@ result() {
   mkdir -p "$STATE_DIR" 2>/dev/null || return 0
   printf '%s\t%s\t%s\n' "$(/bin/date +%s)" "$1" "$2" >"$RESULT.tmp" && mv -f "$RESULT.tmp" "$RESULT"
 }
-skip() { say "Agentic Screens: $1 -- skipped"; result skipped "$1"; exit 75; }
+# skip: the app is left as it is and somebody should know (WARNING puts the
+# line in nix-switch's summary, 2026-12-22). skip_by_design: a wait or a
+# configuration this script or the flake chose, which must not nag every switch.
+skip_by_design() { say "Agentic Screens: $1 -- skipped"; result skipped "$1"; exit 75; }
+skip() { say "WARNING: Agentic Screens: $1 -- skipped"; result skipped "$1"; exit 75; }
 die()  { say "Agentic Screens: $1"; result failed "$1"; exit 1; }
 
 # The repository (2026-12-13): AS_REPO, else <owner>/agentic-screens, where
@@ -102,7 +106,7 @@ if [ -z "$REPO" ]; then
     [ -z "$_as_url" ] || break
   done
   _as_owner="$(printf '%s' "$_as_url" | sed -E 's#/+$##; s#\.git$##' | awk -F'[:/]+' 'NF >= 3 { print $(NF - 1) }')"
-  [ -n "$_as_owner" ] || skip "no repository to build from (set AS_REPO, or declare repoUrl in hosts/owner.nix)"
+  [ -n "$_as_owner" ] || skip_by_design "no repository to build from (set AS_REPO, or declare repoUrl in hosts/owner.nix)"
   REPO="$_as_owner/agentic-screens"
   # Derived, not declared: whoever adopts this configuration has a repoUrl of
   # their own and usually no repository of that name under it (2026-12-20).
@@ -154,15 +158,25 @@ pin="$(grep -E '^[0-9a-f]{40}$' "$PIN_FILE" 2>/dev/null | head -n 1)"
 # this checkout) ls-remote reads that repository's own configuration.
 LATEST="$STATE_DIR/latest"
 head_sha=""
-if command -v "$GIT" >/dev/null 2>&1 && mkdir -p "$STATE_DIR" 2>/dev/null; then
+unasked=""
+if ! command -v "$GIT" >/dev/null 2>&1; then
+  unasked="git is not installed"
+elif mkdir -p "$STATE_DIR" 2>/dev/null; then
   if bounded_capture "${AS_LATEST_TIMEOUT:-15}" 0.2 "$LATEST.tmp" "${PGIT[@]}" -C / ls-remote "$REMOTE/$REPO" HEAD; then
     head_sha="$(sed -nE 's/^([0-9a-f]{40})[[:space:]]+HEAD$/\1/p' "$LATEST.tmp" 2>/dev/null | head -n 1)"
+  else
+    unasked="offline?"
   fi
   rm -f "$LATEST.tmp"
 fi
 if [ -n "$head_sha" ]; then
   printf '%s\n' "$head_sha" >"$LATEST"
 else
+  # Only for an app that is installed: without one the steps below build or
+  # skip, and say so themselves.
+  if [ -n "$unasked" ] && [ -d "$APP" ]; then
+    say "WARNING: Agentic Screens: newest commit not asked for ($unasked) -- $REPO not checked"
+  fi
   head_sha="$(grep -E '^[0-9a-f]{40}$' "$LATEST" 2>/dev/null | head -n 1)"
 fi
 [ -z "$head_sha" ] || pin="$head_sha"
@@ -190,7 +204,7 @@ fi
 
 # A fresh Mac's first switch: bootstrap's second switch builds it once the
 # signing keys are usable, so no keychain dialog can hold this one.
-lcs_deferred && skip "signing is deferred to bootstrap's second switch"
+lcs_deferred && skip_by_design "signing is deferred to bootstrap's second switch"
 
 # `xcrun --find` answers without the install dialog that running /usr/bin/swift
 # on a Mac with no developer tools raises.
@@ -234,7 +248,7 @@ if [ "${fetch_failed:-0}" = 1 ]; then
   # It is a skip that says what to set; a repository named in AS_REPO still
   # fails, because that one was asked for.
   [ "${REPO_GUESSED:-0}" != 1 ] \
-    || skip "could not fetch $REPO at ${pin:0:7}, a repository derived from this checkout's repoUrl; set AS_REPO to the one that holds Agentic Screens (log: $LOG)"
+    || skip_by_design "could not fetch $REPO at ${pin:0:7}, a repository derived from this checkout's repoUrl; set AS_REPO to the one that holds Agentic Screens (log: $LOG)"
   die "could not fetch $REPO at ${pin:0:7} (log: $LOG)"
 fi
 [ "$("${PGIT[@]}" -C "$work/src" rev-parse HEAD 2>/dev/null)" = "$pin" ] || die "the checkout is not at ${pin:0:7}"
@@ -266,7 +280,7 @@ lcs_sign "$new" "$ident" "$sha1" --options runtime
 sign_rc=$?
 case "$sign_rc" in
   0) ;;
-  75) skip "signing is deferred to bootstrap's second switch" ;;
+  75) skip_by_design "signing is deferred to bootstrap's second switch" ;;
   124) skip "signing waited on a keychain dialog nobody answered; the next switch tries again" ;;
   *) skip "signing with the local identity failed; nothing was installed" ;;
 esac
