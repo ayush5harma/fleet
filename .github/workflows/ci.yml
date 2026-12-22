@@ -122,12 +122,22 @@ jobs:
       # age beside it since 2026-12-20: secrets-parse.sh encrypts a scratch
       # file, skipped without age, and a skip fails this job since the round
       # of 2026-12-15 (the first run after it was red for that alone).
-      - name: rg and age where one-scheme's PATH looks for them
+      # tmux since 2026-12-22, for the terminal suite, which fails without it.
+      - name: rg, age and tmux where one-scheme's PATH looks for them
         run: |
           sudo "$(command -v nix)" profile add --profile /nix/var/nix/profiles/default \
-            --inputs-from . nixpkgs#ripgrep nixpkgs#age
+            --inputs-from . nixpkgs#ripgrep nixpkgs#age nixpkgs#tmux
           /nix/var/nix/profiles/default/bin/rg --version | head -1
           /nix/var/nix/profiles/default/bin/age --version
+          /nix/var/nix/profiles/default/bin/tmux -V
+      # The terminal suite has AppKit decode the Terminal profile, and without
+      # the profile's font AppKit answers with the system font instead
+      # (measured 2026-12-22). The one file, from the lock, for this user.
+      - name: the Terminal profile's font
+        run: |
+          font="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#nerd-fonts.jetbrains-mono)"
+          mkdir -p "$HOME/Library/Fonts"
+          cp "$font/share/fonts/truetype/NerdFonts/JetBrainsMono/JetBrainsMonoNerdFontMono-Regular.ttf" "$HOME/Library/Fonts/"
       # The suites that build their own world under mktemp -d (no cloud, no
       # age key, no root, no GUI) and pass on a fresh runner, measured in this
       # job on 2026-10-21: host-registry 78 s, resilience 16 s, nix-gc 15 s,
@@ -152,10 +162,11 @@ jobs:
       # issue #301) builds scratch trees with invented words: 2 s. public-template
       # (issue #301) evaluates this tree on its stand-ins and the starter
       # template against it, nix and jq only.
+      # terminal (added 2026-12-22): its only host contact is osascript running JavaScript on a scratch profile file and `defaults` on a scratch path; no launchd, sudo, keychain or GUI.
       - name: host-independent suites
         run: |
           rc=0
-          for s in host-registry resilience nix-gc one-scheme git-wip erase-readiness session-title fleet agy-profiles fleet-wiring public-tree public-template catalogue apps-skip cache public-page; do
+          for s in host-registry resilience nix-gc one-scheme git-wip erase-readiness session-title fleet agy-profiles fleet-wiring public-tree public-template catalogue apps-skip cache public-page terminal; do
             echo "::group::test/$s"
             # 77 = the suite (or a file in it) skipped itself because a tool is
             # missing. On a Mac that is a "skipped" report; here the tools are
@@ -226,7 +237,7 @@ jobs:
       #                                 the installer under /private/var/tmp as root first) and
       #                                 exits 77 without; it must be run on a Mac by hand
       #   installer-volume-run installer-reconcile
-      #   watch-auth switch-updates (the other files) wblock-source terminal retire-removed
+      #   watch-auth switch-updates (the other files) wblock-source retire-removed
       #   usage-meter                   not run: they use sudo, hdiutil, osascript, launchd or
       #                                 the keychain, even if only through stubs; code-signing
       #                                 is in the list below, on a scratch HOME and keychain
