@@ -170,7 +170,7 @@ capture_session() {   # <session id> <dir> <records>
 # Written beside the snapshot and swapped in only when whole. `+` is in no
 # acceptable id, so these names cannot be a window's.
 save_session() {   # <session id> <terminal id>
-  local tmp="$ROOT/+new.$2.$$" old="$ROOT/+old.$2.$$" dir="$ROOT/$2" rc=0 rows now
+  local tmp="$ROOT/+new.$2" old="$ROOT/+old.$2" dir="$ROOT/$2" rc=0 rows now
   now="$(date +%s)"
   rows="$(t list-panes -s -t "$1" -F "$RECORD" 2>/dev/null)" && [ -n "$rows" ] || return 1
   # Nothing has happened since it was written (#{window_activity} holds still
@@ -183,37 +183,47 @@ save_session() {   # <session id> <terminal id>
   # that same second: stored as 0, so it never counts as seen.
   [ "$rc" -ne 0 ] || printf '%s\n' "$rows" | LC_ALL=C awk -F"$TAB" -v OFS="$TAB" -v now="$now" \
     '$1 ~ /^[0-9]+$/ && $1 + 0 >= now + 0 { $1 = 0 } 1' >"$tmp/panes" || rc=1
-  if [ "$rc" -eq 0 ]; then
-    [ ! -e "$dir" ] || mv "$dir" "$old" || rc=1
+  if [ "$rc" -eq 0 ] && [ -e "$dir" ]; then
+    rm -rf "$old" && mv "$dir" "$old" || rc=1
   fi
+  # Set aside until the new one is in place: restore falls back to it when a
+  # save was stopped between the two.
   if [ "$rc" -eq 0 ]; then
-    mv "$tmp" "$dir" || { rc=1; [ ! -e "$old" ] || mv "$old" "$dir"; }
+    mv "$tmp" "$dir" && rm -rf "$old" || rc=1
   fi
-  rm -rf "$tmp" "$old"
+  rm -rf "$tmp"
   return "$rc"
 }
 
-cmd_save() {
+save_all() {   # under the lock
   local live sid key rc
-  umask 077
   # First, whatever follows: the age limit is a promise about text on disk.
   # `/` so that a folder which is a link is still looked into.
   [ ! -d "$ROOT" ] || find "$ROOT/" -mindepth 1 -maxdepth 1 -type d -mmin +$((PRUNE_DAYS * 1440)) -exec rm -rf {} +
   # list-sessions never starts a server.
   live="$(t list-sessions -F '#{session_id} #{@sc-term-id}' 2>/dev/null)" || return 0
   [ -n "$live" ] || return 0
-  if [ ! -e "$OPTOUT" ]; then
-    mkdir -p "$ROOT" && chmod 700 "$ROOT" || return 1
-    while read -r sid key <&4; do
-      valid_id "$key" || continue
-      rc=0
-      save_session "$sid" "$key" || rc=$?
-      # A session that has just gone is the ordinary case and says nothing.
-      if [ "$rc" -eq 1 ] && t has-session -t "$sid" 2>/dev/null; then
-        printf 'tmux-snapshot: could not read session %s; its previous snapshot is kept\n' "$sid" >&2
-      fi
-    done 4<<<"$live"
-  fi
+  [ ! -e "$OPTOUT" ] || return 0
+  while read -r sid key <&4; do
+    valid_id "$key" || continue
+    rc=0
+    save_session "$sid" "$key" || rc=$?
+    # A session that has just gone is the ordinary case and says nothing.
+    if [ "$rc" -eq 1 ] && t has-session -t "$sid" 2>/dev/null; then
+      printf 'tmux-snapshot: could not read session %s; its previous snapshot is kept\n' "$sid" >&2
+    fi
+  done 4<<<"$live"
+}
+
+cmd_save() {
+  local rc
+  umask 077
+  mkdir -p "$ROOT" && chmod 700 "$ROOT" || return 1
+  # One save at a time, so two never swap the same folder. The kernel drops
+  # the lock with its holder, however that ended. 75: somebody else has it.
+  /usr/bin/lockf -k -s -t 0 "$ROOT/+lock" "$BASH" "$SELF" save-locked
+  rc=$?
+  [ "$rc" -eq 75 ] || return "$rc"
 }
 
 # ── restore ──────────────────────────────────────────────────────────────────
@@ -295,6 +305,7 @@ cmd_restore() {
   live="$(t list-sessions -F '#{@sc-term-id}' 2>/dev/null)" || live=""
   case $'\n'"$live"$'\n' in *$'\n'"$key"$'\n'*) return 1 ;; esac
   dir="$ROOT/$key"
+  [ -d "$dir" ] || dir="$ROOT/+old.$key"   # a save stopped between its renames
   [ -d "$dir" ] || return "$NONE"
   [ ! -e "$OPTOUT" ] || return 1
   trap 'abort_build; exit 1' HUP INT TERM
@@ -323,6 +334,7 @@ cmd_replay() {
 
 case "${1:-}" in
   save)    cmd_save ;;
+  save-locked) save_all ;;
   restore) cmd_restore "${2:-}" ;;
   replay)  cmd_replay "${2:-}" ;;
   *)       printf 'usage: tmux-snapshot save | restore <id> | replay <file>\n' >&2; exit 2 ;;

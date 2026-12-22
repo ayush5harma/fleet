@@ -261,7 +261,7 @@ def round_trip():
     check("the fixture: four panes in one window, two in the other", per_window(sid) == [4, 2], per_window(sid))
     rc, out, err = snap("save")
     check("save succeeds and is silent", rc == 0 and out == "" and err == "", (rc, out, err))
-    check("only the tagged session is written", sorted(os.listdir(ROOT)) == [ID], os.listdir(ROOT))
+    check("only the tagged session is written", sorted(os.listdir(ROOT)) == ["+lock", ID], os.listdir(ROOT))
     modes = {oct(os.stat(ROOT).st_mode & 0o777)}
     fmodes = set()
     for d, _, files in os.walk(os.path.join(ROOT, ID)):
@@ -352,6 +352,38 @@ def unchanged():
         got = read(os.path.join(ROOT, ID, "panes")).split("\t")[0]
         check("activity %s is stored as %s" % ("in the second of the save" if at == "now" else "long past",
                                               "unseen" if kept == "0" else "it is"), got == kept, got)
+    kill_server()
+
+
+def locked():
+    print("================ one save at a time, and a save that was killed ===========")
+    sid = tmux("new-session", "-d", "-P", "-F", "#{session_id}")
+    tmux("set-option", "-t", sid, "@sc-term-id", ID)
+    say(pane_ids(sid)[0], "printf 'MARK-''ONE\\n'", "MARK-ONE")
+    os.makedirs(ROOT, exist_ok=True)
+    lock = os.path.join(ROOT, "+lock")
+    holder = subprocess.Popen(["/usr/bin/lockf", "-k", "-t", "0", lock, "sleep", "20"], start_new_session=True)
+    time.sleep(0.5)
+    rc, out, err = snap("save")
+    check("while another holds the lock: nothing written, nothing said, success",
+          rc == 0 and err == "" and not os.path.exists(os.path.join(ROOT, ID)), (rc, err, os.listdir(ROOT)))
+    os.killpg(holder.pid, signal.SIGKILL)
+    holder.wait()
+    rc, out, err = snap("save")
+    check("a holder that was killed keeps nothing", rc == 0 and "MARK-ONE" in saved(ID), (rc, err, os.listdir(ROOT)))
+
+    # Killed between the two renames: the only good copy is the one set aside.
+    os.rename(os.path.join(ROOT, ID), os.path.join(ROOT, "+old." + ID))
+    kill_server()
+    rc, out, err = snap("restore", ID)
+    new = restored_line(out)[0]
+    check("restore falls back to the copy set aside", new is not None and wait_for(lambda: marks(new) == [["MARK-ONE"]]),
+          (rc, out, err, os.listdir(ROOT)))
+    time.sleep(1.2)
+    snap("save")
+    check("and the next save leaves one snapshot, in its place",
+          sorted(os.listdir(ROOT)) == sorted(["+lock", ID]), os.listdir(ROOT))
+
     kill_server()
 
 
@@ -550,8 +582,7 @@ def save_safety():
         check("the session closes %s: it was indeed closed" % label, sid not in sessions(), sessions())
         check("and the previous snapshot is intact", tree(os.path.join(ROOT, ID)) == good,
               sorted(tree(os.path.join(ROOT, ID))))
-        check("with no leftover beside it", sorted(os.listdir(ROOT)) == [ID] or "+" not in "".join(os.listdir(ROOT)),
-              os.listdir(ROOT))
+        check("with no leftover beside it", sorted(os.listdir(ROOT)) == ["+lock", ID], os.listdir(ROOT))
     kill_server()
     sid = build()
     say(pane_ids(sid)[0], "printf 'MARK-''LATER\\n'", "MARK-LATER")
@@ -944,6 +975,8 @@ def main():
     running()
     shutil.rmtree(ROOT, ignore_errors=True)
     unchanged()
+    shutil.rmtree(ROOT, ignore_errors=True)
+    locked()
     shutil.rmtree(ROOT, ignore_errors=True)
     hook()
     replay_alone()
