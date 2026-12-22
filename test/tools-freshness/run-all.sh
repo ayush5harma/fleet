@@ -56,6 +56,10 @@
 #                  offline, unbuildable or on an unread paths.env is a WARNING
 #                  naming it (nix-switch's summary); a toggle that is off is
 #                  not (2026-12-22)
+#   uv-python-patch.sh  uv's managed 3.13 is moved to its newest patch
+#                  release, bounded, a failure a warning; before gcloud takes
+#                  the path, and before pymobiledevice3 when cloudClis is off
+#                  (2026-12-22)
 #
 # The codex CHANNEL assertions are deliberately not here. They lived in a
 # `codex-channel.sh` beside this file for one day, while codex was a nixpkgs
@@ -75,7 +79,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 # profile and /usr/bin, the way a login shell here does.
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-ASSERTING="freshness.sh claude-guard.sh gcloud-tarball.sh parallel-group.sh gh-release-bin.sh uv-reclaim.sh uv-reclaim-root.sh failed-steps.sh toggles.sh gates.sh skip-warnings.sh"
+ASSERTING="freshness.sh claude-guard.sh gcloud-tarball.sh parallel-group.sh gh-release-bin.sh uv-reclaim.sh uv-reclaim-root.sh failed-steps.sh toggles.sh gates.sh skip-warnings.sh uv-python-patch.sh"
 LOGDIR="$(mktemp -d)"
 # Exit 77 = the suite could not run here (a tool it needs is missing): shown as
 # SKIPPED, not a failure, and the runner then exits 77 unless something failed.

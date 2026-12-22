@@ -697,6 +697,8 @@ GCLOUD_DIR="$HOME/google-cloud-sdk"
 GCLOUD_PYLINK="$HOME/.local/share/gcloud-python"
 if command -v uv >/dev/null 2>&1; then
   uv python install 3.13 >/dev/null 2>&1 || fail=1
+  # Before the path is taken: `install` leaves an older 3.13 patch as it is.
+  uv_python_patch 3.13
   GCLOUD_PY=$(uv python find 3.13 2>/dev/null || true)
   if [ -n "$GCLOUD_PY" ] && [ -x "$GCLOUD_PY" ]; then
     mkdir -p "$(dirname "$GCLOUD_PYLINK")"
@@ -1273,6 +1275,8 @@ if sc_feature_off devToolchains; then
   echo "  off (sc.features.devToolchains) — skipping"
 elif command -v uv >/dev/null 2>&1; then
   _pmd3_ver() { uv tool list 2>/dev/null | sed -nE 's/^pymobiledevice3 v?(.*)$/\1/p'; }
+  # The same managed 3.13; the gcloud block above patches it when it runs.
+  if sc_feature_off cloudClis; then uv_python_patch 3.13; fi
   PMD3_CUR="$(_pmd3_ver)"
   if [ -x "$HOME/.local/bin/pymobiledevice3" ] && [ -n "$PMD3_CUR" ]; then
     if uv tool upgrade pymobiledevice3 >/dev/null 2>&1; then
