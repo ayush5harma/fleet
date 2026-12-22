@@ -1583,10 +1583,8 @@ fi
 # (install-apps.sh, fetch-installers.sh); no other step calls xcodes (2026-12-13).
 if tu_feature_on appInstallers; then
   gh_release_bin xcodes XcodesOrg/xcodes xcodes.zip version ZU6GR6B2FY || tu_fail "xcodes"
-elif tu_paths_known; then
-  echo "  xcodes: $(tu_why_off xcodes appInstallers) -- skipping"
 else
-  echo "  $(tu_why_off xcodes appInstallers) -- skipping"
+  echo "  $(tu_why_off xcodes appInstallers) -- skipping xcodes"
 fi
 
 # ── The two menubar apps, built from their own PUBLIC repos ──────────────────
