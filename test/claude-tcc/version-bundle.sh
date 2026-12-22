@@ -420,9 +420,10 @@ else
   mkdir -p "$BUNDLES/.building.$dead" "$BUNDLES/.building.$$"
   has "status lists the live one as in use" "$(tcc status 2>/dev/null | grep -E '^ +5\.0\.0 ')" "a process runs from it"
   has "and an unused one as not"            "$(tcc status 2>/dev/null | grep -E '^ +5\.1\.0 ')" "no process runs from it"
-  rm -f "$BUNDLES/.pruned"
   out="$(refresh_path)"
-  is     "pruning does not disturb the answer"         "$out" "$(exe_of 6.0.0)"
+  is     "a launch answers"                            "$out" "$(exe_of 6.0.0)"
+  exists "a launch that builds nothing prunes nothing" "$BUNDLES/5.1.0"
+  tcc refresh >/dev/null 2>&1
   absent "an old bundle with no process is removed"    "$BUNDLES/5.1.0"
   exists "one with a live process is kept"             "$V5"
   exists "one handed out in the last day is kept"      "$(exe_of 5.2.0)"
@@ -433,10 +434,38 @@ else
   exists "a live builder's is not"                     "$BUNDLES/.building.$$"
   rmdir "$BUNDLES/.building.$$"
   kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null; LIVE=""
-  rm -f "$BUNDLES/.pruned"
-  refresh_path >/dev/null
-  absent "once its process has exited it goes too"     "$BUNDLES/5.0.0"
+  tcc prune </dev/null >/dev/null 2>&1
+  absent "once its process has exited, prune removes it" "$BUNDLES/5.0.0"
 fi
+
+echo
+echo "================ where pruning runs ================"
+age() { /usr/bin/touch -t 202001010000 "$1"; }
+printf '#!/bin/sh\necho "$*" >> "%s/lsof.log"\nexec /usr/sbin/lsof "$@"\n' "$T" > "$T/lsof"; chmod 755 "$T/lsof"
+export CLAUDE_TCC_LSOF="$T/lsof"
+for v in 11.0.0 11.1.0; do mkversion "$v"; use "$v"; refresh_path >/dev/null; done
+age "$BUNDLES/11.0.0/verified"; : > "$T/lsof.log"
+refresh_path >/dev/null
+is     "a launch that builds nothing does not ask lsof" "$(cat "$T/lsof.log")" ""
+mkversion 11.2.0; use 11.2.0; refresh_path >/dev/null
+absent "a launch that built a bundle prunes"            "$BUNDLES/11.0.0"
+absent "its lock with it"                               "$BUNDLES/.lock.11.0.0"
+( : ) & dead=$!; wait "$dead"; mkdir -p "$BUNDLES/.replaced.$dead"
+age "$BUNDLES/11.1.0/verified"
+CLAUDE_TCC_LSOF=/usr/bin/false tcc refresh >/dev/null 2>&1
+exists "when lsof does not answer, every bundle is kept" "$BUNDLES/11.1.0"
+absent "a dead builder's replaced copy is swept"        "$BUNDLES/.replaced.$dead"
+# An npm or Nix install took over: no bundle is current any more.
+mkdir -p "$T/elsewhere"; printf '#!/bin/sh\nexit 0\n' > "$T/elsewhere/claude"; chmod 755 "$T/elsewhere/claude"
+ln -sfn "$T/elsewhere/claude" "$T/bin/claude"
+age "$BUNDLES/11.2.0/verified"
+tcc refresh >/dev/null 2>&1
+absent "claude no longer native: old bundles still go"  "$BUNDLES/11.1.0"
+absent "the last native one too"                        "$BUNDLES/11.2.0"
+mkversion 11.3.0; use 11.3.0; refresh_path >/dev/null; age "$BUNDLES/11.3.0/verified"
+: > "$OFF"; tcc refresh >/dev/null 2>&1; rm -f "$OFF"
+absent "switched off: the unused current one goes"      "$BUNDLES/11.3.0"
+unset CLAUDE_TCC_LSOF
 
 echo
 echo "================ status and grant ================"

@@ -459,7 +459,7 @@ runs_as() {
 running_executables() {
   local out
   out="$(mktemp "${TMPDIR:-/tmp}/claude-tcc-lsof.XXXXXX" 2>/dev/null)" || return 1
-  run_probe 3000 "$out" /usr/sbin/lsof -b -w -n -P -a -u "$(id -u)" -d txt -Fn
+  run_probe 3000 "$out" "${CLAUDE_TCC_LSOF:-/usr/sbin/lsof}" -b -w -n -P -a -u "$(id -u)" -d txt -Fn
   if [ "$PROBE_RC" = timeout ] || [ ! -s "$out" ]; then rm -f "$out"; return 1; fi
   cat "$out"
   rm -f "$out"
@@ -503,6 +503,7 @@ give_up() {
 # Set while a bundle that was good before is built again: nothing about it is
 # then remembered past this boot.
 HOLD=""
+BUILT=0   # set once a bundle is put in place: the launch that did prunes
 refuse() {   # refuse <version> <how long> <why>
   put_line "$BUNDLES/$1.refused" "${HOLD:-$2}"$'\n'"$3"
   note_fallback "$1" "$3"
@@ -622,6 +623,7 @@ check_bundle() {
   # The old mark keeps it "good before" through a reboot.
   [ -z "$HOLD" ] || cp "$d/verified" "$work/verified" 2>/dev/null
   install_bundle "$work" "$v" || { rm -rf "$work"; give_up "$v" "could not move the bundle into place"; return 1; }
+  BUILT=1
   runs_as "$exe" "$v" 20000 || { probe_failed "$v" "from inside the bundle"; return 1; }
   mark_verified "$v" "$boot"
 }
@@ -675,23 +677,28 @@ older_than_a_day() { [ -n "$(/usr/bin/find "$1" -maxdepth 0 -mmin +1440 2>/dev/n
 # A bundle goes when its version is not the current one, no process runs from
 # it and no launch was handed it for a day. It shares its blocks with
 # versions/<v> only until the updater deletes that file, so without this each
-# update leaves about 340 MB behind.
+# update leaves about 340 MB behind. Never on a launch that built nothing: lsof
+# costs about 0.3 s, and a launch must not wait for it.
 prune_bundles() {
-  local bin d f v pid cur old="" running
+  local bin d f v pid cur="" old="" running
   [ -d "$BUNDLES" ] || return 0
-  # A build that was killed part way.
-  for d in "$BUNDLES"/.building.*; do
+  # A build, or the copy it replaced, left by a process that is gone or by
+  # this one.
+  for d in "$BUNDLES"/.building.* "$BUNDLES"/.replaced.*; do
     [ -d "$d" ] || continue
     pid="${d##*.}"
     case "$pid" in ''|*[!0-9]*) continue ;; esac
     if [ "$pid" != "$$" ] && kill -0 "$pid" 2>/dev/null; then continue; fi
     rm -rf "$d"
   done
-  # With no current version nothing can be called old.
-  bin="$(resolve_claude)" && native_version "$bin" || return 0
-  cur="$VERSION"
-  for f in "$BUNDLES"/*.refused; do
-    [ -e "$f" ] && [ "$f" != "$BUNDLES/$cur.refused" ] && older_than_a_day "$f" && rm -f "$f"
+  # With no `claude` to ask, nothing can be called old. With one that is not a
+  # native install, or with the bundles switched off, none of them is current.
+  bin="$(resolve_claude)" || return 0
+  bundles_off || { native_version "$bin" && cur="$VERSION"; }
+  for f in "$BUNDLES"/*.refused "$BUNDLES"/*.fallback; do
+    [ -e "$f" ] || continue
+    v="${f##*/}"
+    [ "${v%.*}" != "$cur" ] && older_than_a_day "$f" && rm -f "$f"
   done
   for d in "$BUNDLES"/*; do
     [ -d "$d" ] || continue
@@ -702,13 +709,11 @@ prune_bundles() {
     old="$old $v"
   done
   [ -n "$old" ] || return 0
-  # lsof costs about 0.3 s and every launch passes here: once an hour.
-  [ -n "$(/usr/bin/find "$BUNDLES/.pruned" -mmin -60 2>/dev/null)" ] && return 0
-  : >"$BUNDLES/.pruned"
   running="$(running_executables)" || return 0
   for v in $old; do
     version_in_use "$v" "$running" && continue
     rm -rf "${BUNDLES:?}/$v"
+    rm -f "$BUNDLES/.lock.$v"
     say "claude-tcc: removed the unused bundle for $v"
   done
   return 0
@@ -1165,11 +1170,12 @@ pause_enter() {
   read -r _ || true
 }
 
-# prune CHANGES NOTHING. It cannot: see the tccutil measurement in the header.
-# It is the report plus the exact click, and it opens the pane so the click is
-# one keystroke away.
+# prune removes old per-version bundles. Privacy rows it CANNOT change (see the
+# tccutil measurement in the header): for those it is the report plus the exact
+# click, and it opens the pane so the click is one keystroke away.
 cmd_prune() {
   local state row _auth dead=0 doomed=0 rows=""
+  prune_bundles
   while IFS="$(printf '\t')" read -r state row _auth; do
     [ -n "$state" ] || continue
     if [ "$state" = dead ]; then
@@ -1204,7 +1210,7 @@ EOF
   say "    > select the row > the '-' button below the list"
   say ""
   say "Check Accessibility and Screen & System Audio Recording the same way."
-  say "Nothing new will be added: every launch now runs Anthropic's bundle."
+  say "Nothing new will be added: launches run out of a ClaudeCode.app bundle."
   open_pane Privacy_AllFiles
   return 0
 }
@@ -1295,10 +1301,11 @@ trap '[ -e "$APP_EXE" ] || :' EXIT
 
 case "${1:-}" in
   # Pruning comes after the answer is printed: a caller whose bound runs out
-  # during it still has the path.
+  # during it still has the path. `refresh` is activation's and a person's, so
+  # it always prunes; `path` only when it has just built a bundle.
   refresh) cmd_refresh; rc=$?; prune_bundles; exit "$rc" ;;
   path)    shift; cmd_path "$@"; rc=$?
-           [ "${1:-}" = "--refresh" ] && { QUIET=1; prune_bundles; }
+           [ "$BUILT" = 1 ] && { QUIET=1; prune_bundles; }
            exit "$rc" ;;
   status)  shift; cmd_status "$@" ;;
   prune)   cmd_prune ;;
@@ -1311,7 +1318,7 @@ case "${1:-}" in
     say "  path     print the executable a launch should exec; --refresh"
     say "           does what refresh does first, in the same process"
     say "  status   report the grants and the per-version bundles"
-    say "  prune    list the path-keyed rows and the one click that removes them"
+    say "  prune    remove old bundles; list the path-keyed rows and their one click"
     say "  grant    open the panes that still need a human click"
     say "  auth     print one client's auth_value for one service (read-only)"
     [ -z "${1:-}" ] && exit 0 || exit 2
