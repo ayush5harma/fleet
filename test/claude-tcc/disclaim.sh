@@ -46,6 +46,10 @@ export HOME="$T/home"
 . "$(dirname "${BASH_SOURCE[0]}")/guard.sh"
 guard_claude_root "$T/root" "$HOME/.local/share/claude"
 unset XDG_CACHE_HOME CLAUDE_TCC_INHERIT
+# The per-version bundles are opt-in; these cases are about the path through
+# one, so the fixture opts in.
+unset XDG_CONFIG_HOME
+mkdir -p "$HOME/.config/system-config"; : > "$HOME/.config/system-config/claude-bundles"
 # The helper is for a session inside tmux: this world is one unless a case
 # says otherwise. Nothing here talks to a tmux server.
 export TMUX="$T/tmux.sock,1,0"

@@ -32,6 +32,10 @@ export HOME="$T/home"
 # shellcheck source=guard.sh
 . "$(dirname "${BASH_SOURCE[0]}")/guard.sh"
 guard_claude_root "$T/root" "$HOME/.local/share/claude"
+# The per-version bundles are opt-in; these cases are about the path through
+# one, so the fixture opts in.
+unset XDG_CONFIG_HOME
+mkdir -p "$HOME/.config/system-config"; : > "$HOME/.config/system-config/claude-bundles"
 mkdir -p "$HOME/.local/bin" "$T/root/versions" "$T/bin" "$T/work"
 BUNDLE="$T/root/ClaudeCode.app/Contents/MacOS/claude"
 if /bin/df -T apfs "$T" >/dev/null 2>&1; then

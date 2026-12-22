@@ -141,8 +141,9 @@ APP_EXE="$APP/Contents/MacOS/claude"
 # executable's place inside each.
 BUNDLES="$CLAUDE_ROOT/bundles"
 EXE_IN="ClaudeCode.app/Contents/MacOS/claude"
-# The off switch: while this file exists no bundle is built or used, and launches
-# get what they did before per-version bundles.
+# The per-version bundles are off unless the first file exists, and the second
+# wins over it (the header says why).
+BUNDLES_ON="${XDG_CONFIG_HOME:-$HOME/.config}/system-config/claude-bundles"
 BUNDLES_OFF="${XDG_CONFIG_HOME:-$HOME/.config}/system-config/no-claude-bundles"
 # The system database is -rw-r--r-- root:wheel, so `status` needs NO Full Disk
 # Access. Since macOS 27 ("Golden Gate") the per-user database has moved out of
@@ -474,7 +475,7 @@ running_executables() {
 # on, so a $HOME reached through a symlink, or escaped by lsof, still matches.
 version_in_use() { case "$2" in *"/bundles/$1/$EXE_IN"*) return 0 ;; esac; return 1; }
 
-bundles_off() { [ -e "$BUNDLES_OFF" ]; }
+bundles_off() { [ -e "$BUNDLES_OFF" ] || [ ! -e "$BUNDLES_ON" ]; }
 
 os_build() { /usr/sbin/sysctl -n kern.osversion 2>/dev/null; }
 
@@ -1017,13 +1018,13 @@ PV_EXE=""; PV_LINE=""
 version_bundle_report() {   # version_bundle_report <resolved claude>
   local v d why=""
   PV_EXE=""
+  if [ -e "$BUNDLES_OFF" ]; then PV_LINE="off (switched off by $BUNDLES_OFF)"; return 0; fi
+  if [ ! -e "$BUNDLES_ON" ]; then PV_LINE="off (opt in with: touch '$BUNDLES_ON')"; return 0; fi
   if ! native_version "$1"; then
     PV_LINE="no (claude is not a native versions/ install)"; return 0
   fi
   v="$VERSION"; d="$BUNDLES/$v"
-  if bundles_off; then
-    PV_LINE="no: switched off by $BUNDLES_OFF"
-  elif mark_holds "$v"; then
+  if mark_holds "$v"; then
     why="$(sed -n 2p "$d.refused" 2>/dev/null)"
     PV_LINE="no: $v was refused ($why); rm '$d.refused' to try it now"
   elif [ -x "$d/$EXE_IN" ] && verified_this_boot "$d" "$(boot_id)"; then
@@ -1096,7 +1097,7 @@ cmd_status() {
       say "  interactive     : $TERMINAL_ID in a plain window; inside tmux a session answers to the tmux binary"
     fi
     say "  running binary  : ${cur:-not found}"
-    say "  per-version     : $PV_LINE"
+    say "  per-version bundles: $PV_LINE"
     list_version_bundles "$curv"
     say ""
   fi

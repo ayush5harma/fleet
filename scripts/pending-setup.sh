@@ -218,7 +218,7 @@ if feat_on claudeCode && command -v claude-tcc >/dev/null 2>&1; then
   while IFS="$(printf '\t')" read -r version since why; do
     [ -n "$why" ] || continue
     item "Claude Code $version does not run from its own bundle since $since ($why), so a running session can lose its privacy grants when Claude Code updates" \
-         "claude-tcc status    # or switch the bundles off: touch ~/.config/system-config/no-claude-bundles"
+         "claude-tcc status    # or end the experiment: rm ~/.config/system-config/claude-bundles"
   done < "$_tcc_out"
   rm -f "$_tcc_out"
   unset version since why

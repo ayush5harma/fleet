@@ -107,6 +107,28 @@ printf '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier<
   > "$T/root/ClaudeCode.app/Contents/Info.plist"
 cp "$T/root/ClaudeCode.app/Contents/Info.plist" "$T/anthropic.plist"
 OLD_APP_INO="$(ino "$APP_EXE")"
+ON="$HOME/.config/system-config/claude-bundles"
+OFF="$HOME/.config/system-config/no-claude-bundles"
+
+echo "================ off unless the owner opts in ================"
+mkversion 0.10.0; use 0.10.0
+out="$(refresh_path)"
+is "with no marker a launch execs Anthropic's bundle" "$out" "$APP_EXE"
+is "relinked to the current version"                 "$(ino "$APP_EXE")" "$(ino "$T/root/versions/0.10.0")"
+is "with nothing on stderr"                          "$(cat "$T/err")" ""
+is "the bare form answers the same"                  "$(tcc path 2>/dev/null)" "$APP_EXE"
+tcc refresh >/dev/null 2>&1
+absent "neither a launch nor refresh builds anything" "$BUNDLES"
+is "no version ran from a plain path"                "$(ran 0.10.0 plain)" "0"
+has "status says it is off and how to opt in"        "$(tcc status 2>/dev/null)" "per-version bundles: off (opt in with: touch '$ON')"
+is "pending is told nothing"                         "$(tcc fallback)" ""
+mkdir -p "$BUNDLES"; printf 'codesign gave no answer\n' > "$BUNDLES/0.10.0.fallback"
+is "not even with a note left from when it was on"   "$(tcc fallback)" ""
+rm -rf "$BUNDLES"
+# Every section after this one opts in, with Anthropic's bundle as it was.
+mkdir -p "${ON%/*}"; : > "$ON"
+rm -f "$APP_EXE"; ln "$T/root/versions/0.9.0" "$APP_EXE"; OLD_APP_INO="$(ino "$APP_EXE")"
+: > "$PROBES"
 
 if ! /bin/df -T apfs "$T" >/dev/null 2>&1; then
   echo "================ this temp directory cannot clone (not APFS): the fallback only ================"
@@ -345,9 +367,11 @@ has "and why"                             "$(printf '%s' "$line" | cut -f3)" "te
 /usr/bin/touch -t 202001010000 "$BUNDLES/3.30.0.fallback"
 : > "$T/nomktemp"; refresh_path >/dev/null; rm -f "$T/nomktemp"
 is "the same reason keeps its first date" "$(tcc fallback | cut -f2)" "2020-01-01 00:00"
-mkdir -p "$T/xdg/system-config"; : > "$T/xdg/system-config/no-claude-bundles"
-is "nothing while switched off"           "$(XDG_CONFIG_HOME="$T/xdg" tcc fallback)" ""
-rm -f "$T/xdg/system-config/no-claude-bundles"
+mkdir -p "${OFF%/*}"; : > "$OFF"
+is "nothing while switched off"           "$(tcc fallback)" ""
+rm -f "$OFF" "$ON"
+is "nothing while not opted in"           "$(tcc fallback)" ""
+: > "$ON"
 is "asking builds nothing"                "$(ran 3.30.0 bundle)" "0"
 refresh_path >/dev/null
 is "nothing once a launch gets the bundle" "$(tcc fallback)" ""
@@ -375,9 +399,9 @@ took=$(( $(/bin/date +%s) - start ))
 if [ "$took" -le 8 ]; then ok "without waiting out the lock (${took}s)"; else bad "without waiting out the lock (took ${took}s)"; fi
 
 echo
-echo "================ the off switch ================"
-OFF="$HOME/.config/system-config/no-claude-bundles"
-mkversion 9.0.0; use 9.0.0; mkdir -p "${OFF%/*}"; : > "$OFF"
+echo "================ the opt-out wins over the opt-in ================"
+mkversion 9.0.0; use 9.0.0; : > "$OFF"
+exists "both markers are there"                  "$ON"
 is "switched off: Anthropic's bundle, as before" "$(refresh_path)" "$APP_EXE"
 is "relinked to the current version"           "$(ino "$APP_EXE")" "$(ino "$T/root/versions/9.0.0")"
 absent "and nothing is built"                  "$BUNDLES/9.0.0"
@@ -389,8 +413,12 @@ is "switched on again: a bundle"               "$(refresh_path)" "$(exe_of 9.0.0
 : > "$OFF"
 is "a bundle already built is not used either" "$(refresh_path)" "$APP_EXE"
 mkdir -p "$T/xdg/system-config"
-is "the switch is read under XDG_CONFIG_HOME"  "$(XDG_CONFIG_HOME="$T/xdg" refresh_path)" "$(exe_of 9.0.0)"
-rm -f "$OFF"
+is "both markers are read under XDG_CONFIG_HOME: not opted in there" \
+   "$(XDG_CONFIG_HOME="$T/xdg" refresh_path)" "$APP_EXE"
+rm -f "$OFF"; : > "$T/xdg/system-config/claude-bundles"; rm -f "$ON"
+is "and opted in there"                        "$(XDG_CONFIG_HOME="$T/xdg" refresh_path)" "$(exe_of 9.0.0)"
+is "but not at the default place"              "$(refresh_path)" "$APP_EXE"
+: > "$ON"
 
 echo
 echo "================ pruning ================"
@@ -489,23 +517,26 @@ absent "the last native one too"                        "$BUNDLES/11.2.0"
 mkversion 11.3.0; use 11.3.0; refresh_path >/dev/null; age "$BUNDLES/11.3.0/verified"
 : > "$OFF"; tcc refresh >/dev/null 2>&1; rm -f "$OFF"
 absent "switched off: the unused current one goes"      "$BUNDLES/11.3.0"
+mkversion 11.4.0; use 11.4.0; refresh_path >/dev/null; age "$BUNDLES/11.4.0/verified"
+rm -f "$ON"; tcc refresh >/dev/null 2>&1; : > "$ON"
+absent "no longer opted in: it goes too"                "$BUNDLES/11.4.0"
 unset CLAUDE_TCC_LSOF
 
 echo
 echo "================ status and grant ================"
 mkversion 7.0.0; use 7.0.0
 out="$(tcc status 2>/dev/null)"
-has    "status before the first launch of a version" "$out" "per-version     : not yet"
+has    "status before the first launch of a version" "$out" "per-version bundles: not yet"
 absent "and status builds nothing"                   "$BUNDLES/7.0.0"
 refresh_path >/dev/null
 out="$(tcc status 2>/dev/null)"
-has "status says launches use the bundle" "$out" "per-version     : yes"
+has "status says launches use the bundle" "$out" "per-version bundles: yes"
 has "names it"                            "$out" "$BUNDLES/7.0.0/ClaudeCode.app"
 has "and calls its identity verified"     "$out" "com.anthropic.claude-code (per-version bundle"
 has "and lists it as current"             "$(printf '%s\n' "$out" | grep -E '^ +7\.0\.0 ')" "current"
 use 3.5.0
 out="$(tcc status 2>/dev/null)"
-has "a refused version is reported"       "$out" "per-version     : no"
+has "a refused version is reported"       "$out" "per-version bundles: no"
 has "with its mark, to retry by hand"     "$out" "rm '$BUNDLES/3.5.0.refused'"
 use 7.0.0
 out="$(tcc grant </dev/null 2>/dev/null)"
