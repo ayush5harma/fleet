@@ -41,12 +41,12 @@ world() {
   echo x > "$MSG/chat.db"; echo x > "$H/Library/Safari/Bookmarks.plist"
 }
 decoys() { chmod 000 "$H/Library/Safari/Bookmarks.plist" "$MSG/chat.db" "$H/Library/Mail"; }
-# penv <features off>
+# penv <features off> [messages backup 0|1]
 ALL_OFF="macosDefaults finderDefaults claudeCode claudeHive filing backups bootstrapCopy sshKeySync safariBridge wblock downloadsSweep"
 penv() {
   {
     printf "SC_FEATURES_OFF='%s'\n" "${1:-$ALL_OFF}"
-    printf "SC_HOST='testhost'\nSC_MESSAGES_BACKUP='0'\nSC_SYSTEM_REPO='%s'\n" "$T/norepo"
+    printf "SC_HOST='testhost'\nSC_MESSAGES_BACKUP='%s'\nSC_SYSTEM_REPO='%s'\n" "${2:-0}" "$T/norepo"
     printf "SC_ICLOUD='%s'\nSC_MY_DRIVE='%s'\n" "$T/noicloud" "$T/nodrive"
   } > "$ENVF"
 }
@@ -54,11 +54,12 @@ opened() { if [ -f "$T/opened" ]; then grep -c . "$T/opened"; else echo 0; fi; }
 
 echo "================ 1. the switch's check (lib/activation-root.sh) ============="
 # ACT_GUI_AS_USER stands in front of the command that opens the pane, so the
-# stub records that command instead of running it.
+# stub records that command instead of running it. DA_ATTENDED=1 is exported to
+# show the check says 0 itself: a switch is root's child.
 printf '#!/bin/sh\necho "$*" >> "%s/opened"\n' "$T" > "$BIN/gui"; chmod +x "$BIN/gui"
 fda() {
   ( set -eu -o pipefail
-    export SC_PATHS_ENV="$ENVF" SC_DA_ROOT="$ROOT"
+    export SC_PATHS_ENV="$ENVF" SC_DA_ROOT="$ROOT" DA_ATTENDED=1 DA_TIMEOUT=1
     ACT_ROOT_STATE="$RS" ACT_AS_USER="env HOME=$H" ACT_GUI_AS_USER="$BIN/gui"
     . "$S/lib/activation-steps.sh"; . "$S/lib/activation-root.sh"
     act_root_begin alice "$H" /unused
@@ -67,28 +68,33 @@ fda() {
 world; decoys; penv
 is "nothing needed is refused (decoys are): silent" "$(fda)" ""
 is "no pane" "$(opened)" "0"
-world; penv "${ALL_OFF}"
+world; penv "" 1
 : > "$RS/fda-prompted"
 is "everything readable, no whole grant: silent" "$(fda)" ""
 is "and the once-only stamp is cleared" "$([ -e "$RS/fda-prompted" ] && echo yes || echo no)" "no"
-chmod 000 "$SAFARI"
+rm -f "$SAFARI/Data/Library/Preferences/com.apple.Safari.plist"
+mkfifo "$SAFARI/Data/Library/Preferences/com.apple.Safari.plist"
+is "a switch does not open another app's container" "$(fda)" ""
+chmod 000 "$MSG/chat.db"
 out="$(fda)"
-says "control: a refused container is named" "$out" "~/Library/Containers/com.apple.Safari"
-says "with the step it costs" "$out" "Safari settings"
-saysnt "and nothing that is off" "$out" "TextEdit"
-saysnt "nor the Messages backup" "$out" "Messages"
+says "control: a refused location is named" "$out" "macOS refuses this terminal ~/Library/Messages --"
+says "with the step it costs" "$out" "the Messages backup is not made"
+saysnt "and nothing it did not ask" "$out" "Safari"
 is "two lines" "$(printf '%s\n' "$out" | grep -c .)" "2"
 is "the pane is opened once" "$(opened)" "1"
 says "at the Full Disk Access pane" "$(cat "$T/opened")" "Privacy_AllFiles"
+says "and names what the link is reported to open" "$out" "opened Privacy & Security"
 fda >/dev/null; is "not again" "$(opened)" "1"
+says "activation tells pending that nobody can answer" \
+  "$(grep 'actRun "pending-report"' "$W/hosts/common/activation.nix")" "env DA_ATTENDED=0 bash"
 
 echo "================ 2. pending ================================================"
-pend() {
-  env HOME="$H" SC_PATHS_ENV="$ENVF" SC_DA_ROOT="$ROOT" PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
+pend() {  # pend [VAR=value]...
+  env HOME="$H" SC_PATHS_ENV="$ENVF" SC_DA_ROOT="$ROOT" PATH="/usr/bin:/bin:/usr/sbin:/sbin" DA_ATTENDED=1 \
     PENDING_APPS_ROOT="$T/apps" PENDING_SECURITY_BIN="/usr/bin/false" \
     PENDING_AGENTIC_SCREENS_APP="$T/absent.app" PENDING_TCC_DB="$T/absent.db" \
     PENDING_AGENT_SCREEN_VERDICT="$T/absent.tsv" PENDING_AGENTIC_SCREENS_RESULT="$T/absent.result" \
-    PENDING_TAILSCALED_PLIST="$T/absent.plist" "$BASH_BIN" "$S/pending-setup.sh" 2>&1
+    PENDING_TAILSCALED_PLIST="$T/absent.plist" "$@" "$BASH_BIN" "$S/pending-setup.sh" 2>&1
 }
 world; decoys; penv
 out="$(pend)"
@@ -101,7 +107,13 @@ says "control: refused Safari container, an item" "$out" "macOS refuses this ter
 says "naming the skipped step" "$out" "Safari settings"
 says "with grant-fda as the remedy" "$out" '$ grant-fda'
 world; penv
-saysnt "all readable, no whole grant: no item" "$(pend)" "macOS refuses"
+out="$(pend)"
+saysnt "all readable, no whole grant: no item" "$out" "macOS refuses"
+saysnt "and nothing left unchecked" "$out" "not checked"
+chmod 000 "$SAFARI"
+out="$(pend DA_ATTENDED=0)"
+says "unattended: listed as not checked" "$out" "Protected folders not checked from here: ~/Library/Containers/com.apple.Safari"
+saysnt "unattended: not called refused" "$out" "macOS refuses"
 
 echo "================ 3. bootstrap =============================================="
 BS="$S/bootstrap.sh"
@@ -116,7 +128,7 @@ CO="$T/checkout"; mkdir -p "$CO/scripts"; ln -s "$S/lib" "$CO/scripts/lib"
 GATE="$T/gate.sh"
 {
   echo 'say() { printf "%s\n" "$*"; }; hdr() { :; }; ok() { printf "[done] %s\n" "$*"; }'
-  echo 'open() { echo "open $*" >> "'"$T"'/opened"; }; sleep() { :; }'
+  echo 'open() { echo "open $*" >> "'"$T"'/opened"; }; sleep() { eval "${ON_SLEEP:-:}"; }'
   echo "REPO='$CO'; HANDOVER_WAIT=0"
   echo 'STATUS_PATHS_ENV="${GATE_ENV:-/nonexistent}"'
   block "$BS"
@@ -124,7 +136,10 @@ GATE="$T/gate.sh"
   lift disk_access_ready; lift step_fda
   echo 'step_fda; echo PASSED-THE-GATE'
 } > "$GATE"
-gate() { env HOME="$H" SC_DA_ROOT="$ROOT" GATE_ENV="$1" /bin/bash "$GATE" 2>&1; }
+gate() {  # gate <paths.env> [VAR=value]...
+  local e="$1"; shift
+  env HOME="$H" SC_DA_ROOT="$ROOT" GATE_ENV="$e" DA_ATTENDED=1 "$@" /bin/bash "$GATE" 2>&1
+}
 world; penv
 out="$(gate /nonexistent)"
 saysnt "before a first switch (no paths.env): the whole grant, however readable" "$out" "PASSED-THE-GATE"
@@ -137,13 +152,23 @@ chmod 000 "$SAFARI"
 saysnt "control: one refused does not pass" "$(gate "$ENVF")" "PASSED-THE-GATE"
 world; penv "finderDefaults claudeCode claudeHive filing backups bootstrapCopy sshKeySync safariBridge wblock"
 saysnt "a Mac that writes Reduce Motion still needs the whole grant" "$(gate "$ENVF")" "PASSED-THE-GATE"
+world; penv
+saysnt "unattended: unopened folders are not ready" "$(gate "$ENVF" BOOTSTRAP_UNATTENDED=1)" "PASSED-THE-GATE"
+# The wait asks only for the whole grant: the folders were asked once before it.
+sed -i.bak 's/HANDOVER_WAIT=0/HANDOVER_WAIT=6/' "$GATE"
+world; penv; chmod 000 "$SAFARI"
+saysnt "the wait loop does not ask the folders again" "$(gate "$ENVF" ON_SLEEP="chmod 755 '$SAFARI'")" "PASSED-THE-GATE"
+world; penv; chmod 000 "$SAFARI"
+says "control: the whole grant arriving in the wait passes" \
+  "$(gate "$ENVF" ON_SLEEP="mkdir -p '${TCC%/*}' && echo x > '$TCC'")" "PASSED-THE-GATE"
 
 # The status row, from the whole script.
 REPO_DIR="$(sed -n 's/^REPO_DIR="\(.*\)"$/\1/p' "$BS")"
-status() {
-  env HOME="$H" USER="$(id -un)" SC_DA_ROOT="$ROOT" BOOTSTRAP_PATHS_ENV="$1" BOOTSTRAP_UNATTENDED=1 \
+status() {  # status <paths.env> [VAR=value]...
+  local e="$1"; shift
+  env HOME="$H" USER="$(id -un)" SC_DA_ROOT="$ROOT" BOOTSTRAP_PATHS_ENV="$e" DA_ATTENDED=1 \
     BOOTSTRAP_NETBIRD_APP="$T/absent.app" BOOTSTRAP_AS_APP="$T/absent.app" \
-    BOOTSTRAP_TAILSCALED_PLIST="$T/absent.plist" /bin/bash "$BS" --status </dev/null 2>&1
+    BOOTSTRAP_TAILSCALED_PLIST="$T/absent.plist" "$@" /bin/bash "$BS" --status </dev/null 2>&1
 }
 status_world() {
   world; mkdir -p "$H/.local/bin" "$H/$REPO_DIR/scripts"; ln -s "$S/lib" "$H/$REPO_DIR/scripts/lib"
@@ -152,12 +177,14 @@ status_world() {
 status_world; penv
 says "--status: readable locations are done" "$(status "$ENVF" | grep 'Full Disk Access')" "[done]"
 chmod 000 "$SAFARI"
-says "--status: control, a refused one is not" "$(status "$ENVF" | grep 'Full Disk Access')" "[    ]"
+row="$(status "$ENVF" | grep 'Full Disk Access')"
+says "--status: control, a refused one is not" "$row" "[    ]"
+says "--status: and says Reduce Motion needs the whole grant" "$row" "Reduce Motion needs the whole grant"
 
 echo "================ 4. grant-fda =============================================="
 gf() {
   env HOME="$H" SC_PATHS_ENV="$ENVF" SC_DA_ROOT="$ROOT" TERM_PROGRAM=Apple_Terminal \
-    PATH="$BIN:/usr/bin:/bin" /bin/bash "$S/grant-fda.sh" "$@" 2>&1
+    PATH="$BIN:/usr/bin:/bin" DA_ATTENDED="${DA_ATTENDED-1}" /bin/bash "$S/grant-fda.sh" "$@" 2>&1
 }
 world; penv "finderDefaults claudeCode claudeHive filing backups bootstrapCopy sshKeySync safariBridge wblock"
 out="$(gf)"; rc=$?
@@ -169,7 +196,12 @@ saysnt "not Messages (the backup is off)" "$out" "Library/Messages"
 saysnt "not Mail, which nothing uses" "$out" "Library/Mail"
 saysnt "not Safari's own folder, which nothing reads" "$out" "Library/Safari "
 says "the folder choice" "$out" "Choose Folder"
-says "and the fallback" "$out" "fallback"
+says "as a report, not a fact" "$out" "is reported to let you grant only these"
+says "and the fallback" "$out" "If a folder grant does not work, grant the whole of Full Disk Access"
+says "macOS quits the terminal" "$out" "macOS quits the terminal when its grant changes"
+says "a folder that is not there is to be skipped" "$(printf '%s\n' "$out" | grep TextEdit)" "not there yet: skip it"
+saysnt "one that is there is not" "$(printf '%s\n' "$out" | grep com.apple.Safari)" "skip it"
+says "Reduce Motion needs the whole grant" "$out" "Reduce Motion needs the whole grant"
 says "names the terminal" "$out" "Terminal"
 says "opens the pane" "$(cat "$T/opened")" "Privacy_AllFiles"
 rm -f "$T/opened"
@@ -177,11 +209,15 @@ out="$(gf --check)"; rc=$?
 is "--check: nothing refused exits 0" "$rc" "0"
 says "--check: a line per location" "$out" "readable"
 says "--check: Reduce Motion cannot be told" "$out" "cannot tell"
+says "--check: and needs the whole grant, as --status says" "$out" "Reduce Motion needs the whole grant"
 is "--check opens nothing" "$(opened)" "0"
 chmod 000 "$SAFARI"
 out="$(gf --check)"; rc=$?
 is "--check: something refused exits 1" "$rc" "1"
 says "--check: and says which" "$(printf '%s\n' "$out" | grep refused)" "com.apple.Safari"
+out="$(DA_ATTENDED=0 gf --check)"; rc=$?
+says "--check with nobody there: not checked" "$(printf '%s\n' "$out" | grep com.apple.Safari)" "not checked"
+is "and not a refusal" "$rc" "0"
 world; penv "safariSettings $ALL_OFF"
 out="$(gf --check)"; rc=$?
 is "nothing enabled needs anything: exit 0" "$rc" "0"
@@ -199,11 +235,10 @@ saysnt "claude-tcc --porcelain: no missing grant from an unreadable database" "$
 says "claude-tcc status says it cannot tell" "$(tcc "$T/garbage.db")" "cannot tell without the full grant"
 /usr/bin/sqlite3 "$T/empty.db" "CREATE TABLE access (service TEXT, client TEXT, client_type INTEGER, auth_value INTEGER);"
 says "control: a readable database with no rows is missing grants" "$(tcc "$T/empty.db" --porcelain)" "missing"
-export CLAUDE_TCC_DB="$T/garbage.db" CLAUDE_TCC_ROOT="$T/claude-root"
 saysnt "pending: no privacy-grant item from it" \
-  "$(env HOME="$H" SC_PATHS_ENV="$ENVF" SC_DA_ROOT="$ROOT" CLAUDE_TCC_DB="$CLAUDE_TCC_DB" CLAUDE_TCC_ROOT="$CLAUDE_TCC_ROOT" \
-     PATH="/usr/bin:/bin:/usr/sbin:/sbin" PENDING_TCC_DB="$T/absent.db" PENDING_TAILSCALED_PLIST="$T/absent.plist" \
-     PENDING_AGENTIC_SCREENS_APP="$T/absent.app" "$BASH_BIN" "$S/pending-setup.sh" 2>&1)" "privacy grant"
+  "$(pend CLAUDE_TCC_DB="$T/garbage.db" CLAUDE_TCC_ROOT="$T/claude-root")" "privacy grant"
+says "control: from the empty database there is one" \
+  "$(pend CLAUDE_TCC_DB="$T/empty.db" CLAUDE_TCC_ROOT="$T/claude-root")" "privacy grant"
 
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

@@ -5,10 +5,11 @@
 # here reads this Mac's home, privacy database or System Settings. A refusal
 # is a mode 000; a read that never answers (a waiting privacy prompt) is a
 # FIFO nobody writes to. The library runs under /bin/bash, as activation runs
-# it.
+# it. Attended unless a case says otherwise (DA_ATTENDED).
 #
 #   bash test/disk-access/library.sh
-# shellcheck disable=SC2034
+# The literal ~ in the expected strings is what the report prints.
+# shellcheck disable=SC2034,SC2088
 set -u
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 LIB="${DA_LIB:-$W/scripts/lib/disk-access.sh}"
@@ -53,7 +54,12 @@ penv() {
     fi
   } > "$ENVF"
 }
-da() { env HOME="$H" SC_PATHS_ENV="$ENVF" SC_DA_ROOT="$ROOT" DA_TIMEOUT="${DA_TIMEOUT:-10}" /bin/bash "$LIB" "$@" 2>&1; }
+da() {
+  env HOME="$H" SC_PATHS_ENV="$ENVF" SC_DA_ROOT="$ROOT" DA_TIMEOUT="${DA_TIMEOUT:-10}" \
+    DA_ATTENDED="${DA_ATTENDED-1}" /bin/bash "$LIB" "$@" 2>&1
+}
+# found <tag> <field 2|3>: a column of the report's line for a tag.
+found() { da report | awk -F'\t' -v t="$1" -v n="$2" '$1 == t { print $n }'; }
 # Not `sed -i`: its argument differs between the BSD and GNU sed a runner may have.
 no_icloud_filing() { grep -v SC_ICLOUD_FILING "$ENVF" > "$ENVF.new"; mv "$ENVF.new" "$ENVF"; }
 ids() { da rows | cut -f1 | tr '\n' ' '; }
@@ -99,10 +105,9 @@ is "and not iCloud" "$(row icloud)" ""
 only backups; printf "SC_ICLOUD_FILING='1'\n" >> "$ENVF"
 is "iCloud filing without filing does nothing" "$(row icloud)" ""
 
-
 echo "================ 2. everything readable is silent, without the whole grant ="
 world; penv
-is "no refusal" "$(da refused)" ""
+is "nothing to report" "$(da report)" ""
 is "the whole grant is absent here" "$([ -e "$TCC" ] && echo yes || echo no)" "no"
 
 echo "================ 3. one refused location names that one only ================"
@@ -111,11 +116,11 @@ refuse() {
   world; penv
   chmod 000 "$2"
   local out lines
-  out="$(da refused)"; lines="$(printf '%s\n' "$out" | grep -c .)"
-  is "$1 refused: two lines" "$lines" "2"
-  is "$1 refused: only its folder" "$(printf '%s\n' "$out" | sed -n 1p)" "$3"
-  says "$1 refused: the skipped step" "$(printf '%s\n' "$out" | sed -n 2p)" "$4"
-  saysnt "$1 refused: no second step" "$(printf '%s\n' "$out" | sed -n 2p)" ";"
+  out="$(da report)"; lines="$(printf '%s\n' "$out" | grep -c .)"
+  is "$1 refused: one line" "$lines" "1"
+  is "$1 refused: only its folder" "$(found refused 2)" "$3"
+  says "$1 refused: the skipped step" "$(found refused 3)" "$4"
+  saysnt "$1 refused: no second step" "$(found refused 3)" ";"
   is "$1 refused: the survey says so" "$(state "$1")" "refused"
 }
 # The literal ~ is what the report prints.
@@ -132,37 +137,43 @@ refuse downloads "$H/Downloads" "~/Downloads" "Downloads"
 }
 refuse drive "$DRIVE" "$DRIVE" "filing"
 world; penv; chmod 000 "$ICLOUD"
-says "icloud refused: named" "$(da refused)" "com~apple~CloudDocs"
+says "icloud refused: named" "$(found refused 2)" "com~apple~CloudDocs"
 refuse timemachine "$TMP_PLIST" "$ROOT/Library/Preferences" "Time Machine"
 
 echo "================ 4. a feature that is off: not probed, not named ============"
 world; chmod 000 "$SAFARI"
-penv; says "control: the refusal is seen with the toggle on" "$(da refused)" "com.apple.Safari"
+penv; says "control: the refusal is seen with the toggle on" "$(found refused 2)" "com.apple.Safari"
 penv "safariSettings"
-is "toggle off: silent" "$(da refused)" ""
+is "toggle off: silent" "$(da report)" ""
 is "toggle off: not in the survey" "$(state safari)" ""
 world; chmod 000 "$MSG/chat.db"
-penv "" 0; is "messages backup off: a refused database is nobody's business" "$(da refused)" ""
+penv "" 0; is "messages backup off: a refused database is nobody's business" "$(da report)" ""
 
 echo "================ 5. absent is not refused ==================================="
 world; penv
 rm -rf "$SAFARI" "$MSG" "$H/Desktop" "$DRIVE"
-is "no container, no Messages, no Desktop, Drive not mounted: silent" "$(da refused)" ""
+is "no container, no Messages, no Desktop, Drive not mounted: silent" "$(da report)" ""
 is "safari is absent" "$(state safari)" "absent"
 is "messages is absent" "$(state messages)" "absent"
 is "drive is absent" "$(state drive)" "absent"
 is "a readable one beside them says so" "$(state textedit)" "readable"
 
 echo "================ 6. a read that never answers ==============================="
-world; penv; rm -f "$MSG/chat.db"; mkfifo "$MSG/chat.db"
+# The first one is the last one asked: each wait is DA_TIMEOUT.
+world; penv; rm -f "$MSG/chat.db"; mkfifo "$MSG/chat.db"; chmod 000 "$MSG/Attachments"
 is "unanswered, not refused" "$(DA_TIMEOUT=1 state messages)" "unanswered"
-is "and not reported as refused" "$(DA_TIMEOUT=1 da refused)" ""
+is "the next row is not asked" "$(DA_TIMEOUT=1 state message-files)" "unchecked"
+is "nor the ones after it" "$(DA_TIMEOUT=1 state desktop)" "unchecked"
+is "the report names the one that did not answer" "$(DA_TIMEOUT=1 found unanswered 2)" "~/Library/Messages"
+says "and what follows it as not checked" "$(DA_TIMEOUT=1 found unchecked 2)" "~/Desktop"
+is "and calls nothing refused" "$(DA_TIMEOUT=1 found refused 2)" ""
+DA_TIMEOUT=1 da ready >/dev/null; is "not ready" "$?" "1"
 
 echo "================ 6b. any other error is not a refusal ======================="
 # odd <label> <id>: unknown, reported as nothing, and a no for ready.
 odd() {
   is "$1: unknown" "$(state "$2")" "unknown"
-  is "$1: nothing reported" "$(da refused)" ""
+  is "$1: nothing reported" "$(da report)" ""
   da ready >/dev/null; is "$1: not ready" "$?" "1"
 }
 world; penv "macosDefaults"; rm -f "$MSG/chat.db"; mkdir "$MSG/chat.db"
@@ -176,7 +187,32 @@ is "a link to a target that cannot be reached is refused" "$(state drive)" "refu
 chmod 755 "$T/far"; is "control: reachable, it is readable" "$(state drive)" "readable"
 rm -rf "$T/far"
 
-echo "================ 6c. a converted Desktop is not asked for ==================="
+echo "================ 6c. a terminal holding the whole grant is asked nothing ===="
+world; penv; mkdir -p "$(dirname "$TCC")"; echo x > "$TCC"
+rm -f "$MSG/chat.db"; mkfifo "$MSG/chat.db"; chmod 000 "$SAFARI"
+is "no report, so no probe ran" "$(DA_TIMEOUT=1 da report)" ""
+DA_TIMEOUT=1 da ready >/dev/null; is "ready" "$?" "0"
+rm -f "$TCC"; is "control: without it the same world reports" "$(DA_TIMEOUT=1 found unanswered 2)" "~/Library/Messages"
+
+echo "================ 6d. unattended: folders macOS may ask about are not opened =="
+world; penv
+# A FIFO would not answer if it were opened; a refusal would be seen.
+rm -f "$SAFARI/Data/Library/Preferences/com.apple.Safari.plist"
+mkfifo "$SAFARI/Data/Library/Preferences/com.apple.Safari.plist"; chmod 000 "$H/Desktop" "$MSG/Attachments"
+export DA_ATTENDED=0 DA_TIMEOUT=1
+for i in safari textedit widgets drive icloud desktop documents downloads; do is "$i: not checked" "$(state $i)" "unchecked"; done
+is "Messages is still asked" "$(found refused 2)" "~/Library/Messages/Attachments"
+is "so is Time Machine's file" "$(state timemachine)" "readable"
+says "the rest are listed as not checked" "$(found unchecked 2)" "~/Desktop"
+saysnt "not as refused" "$(found refused 2)" "Desktop"
+chmod 755 "$MSG/Attachments"
+da ready >/dev/null; is "and unchecked is not ready" "$?" "1"
+unset DA_ATTENDED DA_TIMEOUT
+# Unset, a terminal on stdin is what says someone is there.
+world; penv; is "no terminal: unattended" "$(DA_ATTENDED='' state safari </dev/null)" "unchecked"
+says "a terminal: attended" "$(env HOME="$H" SC_PATHS_ENV="$ENVF" SC_DA_ROOT="$ROOT" /usr/bin/script -q /dev/null /bin/bash "$LIB" survey </dev/null | tr -d '\r' | awk -F'\t' '$2 == "safari"')" "readable"
+
+echo "================ 6e. a converted Desktop is not asked for ==================="
 world; penv
 is "control: a real Desktop and Documents have rows" "$(ids | tr ' ' '\n' | grep -cxE 'desktop|documents')" "2"
 rmdir "$H/Desktop" "$H/Documents"; mkdir -p "$ICLOUD/Desktop" "$DRIVE/Documents"
@@ -184,7 +220,7 @@ ln -s "$ICLOUD/Desktop" "$H/Desktop"; ln -s "$DRIVE/Documents" "$H/Documents"
 chmod 000 "$ICLOUD/Desktop" "$DRIVE/Documents"
 saysnt "no Desktop row once it is a link" "$(ids)" "desktop"
 saysnt "no Documents row once it is a link" "$(ids)" "documents"
-saysnt "and nothing claims they were not moved" "$(da refused)" "not moved"
+saysnt "and nothing claims they were not moved" "$(da report)" "not moved"
 
 echo "================ 7. ready: what a gate may accept ==========================="
 world; penv "macosDefaults"; da ready >/dev/null; is "no whole grant, every location readable: ready" "$?" "0"
@@ -192,7 +228,7 @@ chmod 000 "$SAFARI"; da ready >/dev/null; is "one refused: not ready" "$?" "1"
 world; penv ""
 is "Reduce Motion cannot be proved by a read" "$(state reduce-motion)" "unproven"
 da ready >/dev/null; is "so a Mac that writes it is not ready without the whole grant" "$?" "1"
-is "and it is never called refused" "$(da refused)" ""
+is "and it is never called refused" "$(da report)" ""
 mkdir -p "$(dirname "$TCC")"; echo x > "$TCC"
 da ready >/dev/null; is "the whole grant: ready" "$?" "0"
 is "and Reduce Motion is proved" "$(state reduce-motion)" "readable"
@@ -202,7 +238,7 @@ is "a refused privacy database is not the whole grant" "$(state reduce-motion)" 
 echo "================ 8. nothing was written ====================================="
 world; penv
 ( cd "$H" && find . -print | sort ) > "$T/before"
-da survey >/dev/null; da refused >/dev/null; da ready >/dev/null
+da survey >/dev/null; da report >/dev/null; da ready >/dev/null
 ( cd "$H" && find . -print | sort ) > "$T/after"
 is "a probe creates nothing" "$(diff "$T/before" "$T/after")" ""
 

@@ -58,8 +58,8 @@ _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BAS
 # claude-launch.
 # shellcheck disable=SC1091
 . "$_LIBDIR/claude-auth.sh"
-# da_refused: the protected folders the enabled features need and macOS
-# refuses, from the same table the switch and grant-fda read.
+# da_report: the protected folders the enabled features need and what macOS
+# answers for them, from the same table the switch and grant-fda read.
 # shellcheck disable=SC1091
 . "$_LIBDIR/disk-access.sh"
 unset _LIBDIR
@@ -112,10 +112,17 @@ feat_on() {
 # it goes first. Each needed folder is asked (lib/disk-access.sh), not "is
 # Full Disk Access on": since macOS 27.3 a grant can be limited to chosen
 # folders (reported), and nothing is said when everything needed is readable.
-_da="$(da_refused)"
-[ -n "$_da" ] && \
-  item "macOS refuses this terminal ${_da%%$'\n'*} -- skipped: ${_da#*$'\n'}" "grant-fda"
-unset _da
+# Where nobody can answer a prompt (a hook, or the run at the end of a switch,
+# which sets DA_ATTENDED=0) some folders are not opened and are listed as that.
+_da="$(da_report)"
+while IFS="$(printf '\t')" read -r state folders skipped; do
+  case "$state" in
+    refused) item "macOS refuses this terminal $folders -- skipped: $skipped" "grant-fda" ;;
+    unanswered) item "macOS did not answer for $folders (a privacy prompt may be waiting); the folders after it were not asked about" "grant-fda --check" ;;
+    unchecked) item "Protected folders not checked from here: $folders" "grant-fda --check    # in a terminal" ;;
+  esac
+done <<< "$_da"
+unset _da state folders skipped
 
 # ── Claude Code itself ───────────────────────────────────────────────────────
 # sc.features.claudeCode sets Claude Code up (settings, hooks, the launcher);

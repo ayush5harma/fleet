@@ -72,31 +72,39 @@ _act_gui_as_user() {
 # act_fda_check: a privacy grant is per app and macOS allows no programmatic
 # one, so ask -- as the user, about each location this Mac's enabled features
 # need (lib/disk-access.sh) -- and say which are refused and what that costs.
-# Silent when none is, whatever else the terminal holds. The pane is opened
-# once, on the first refusal; "once" is the root-owned stamp, and it is cleared
-# when nothing is refused so a later revoke prompts again. The step keeps its
-# name from when it asked for all of Full Disk Access.
+# DA_ATTENDED=0: a switch is root's child, so folders macOS may raise a dialog
+# for are not opened here; `pending`, at the end of the same switch, lists them
+# as not checked. The pane is opened once, on the first refusal; "once" is the
+# root-owned stamp, and it is cleared when nothing is refused so a later revoke
+# prompts again. The step keeps its name from when it asked for all of Full
+# Disk Access.
 act_fda_check() {
-  local stamp="$ACT_ROOT_STATE/fda-prompted" out opened=""
+  local stamp="$ACT_ROOT_STATE/fda-prompted" out tag folders skipped opened="" refused=0
   act_migrate_user_stamp fda-prompted flag
-  out="$(_act_as_user /bin/bash "$ACT_DISK_ACCESS" refused)" || return 1
-  if [ -z "$out" ]; then
-    rm -f "$stamp" 2>/dev/null || true
-    return 0
-  fi
-  if [ "${ACT_ROOT_STATE_OK:-1}" -eq 1 ] && [ ! -f "$stamp" ]; then
-    if _act_gui_as_user /usr/bin/open \
-         "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles" 2>/dev/null; then
-      opened=" (opened the Full Disk Access pane for you)"
-    fi
-    : > "$stamp" 2>/dev/null || true
-  fi
-  echo "  WARNING: macOS refuses this terminal ${out%%$'\n'*} -- skipped: ${out#*$'\n'}."
-  # A pane answers to the tmux binary for macOS privacy, never to the terminal
-  # around it, so the terminal's grant does not reach a switch typed there (21
-  # warnings from this one cause, 2026-12-10). Said every time: the root block
-  # cannot tell whether a pane started it.
-  echo "    grant-fda shows what to allow, then re-run nix-switch; in a tmux pane the terminal's grant does not apply (prefix, d, and use the plain shell).$opened"
+  out="$(_act_as_user /usr/bin/env DA_ATTENDED=0 /bin/bash "$ACT_DISK_ACCESS" report)" || return 1
+  while IFS="$(printf '\t')" read -r tag folders skipped; do
+    case "$tag" in
+      refused)
+        refused=1
+        if [ "${ACT_ROOT_STATE_OK:-1}" -eq 1 ] && [ ! -f "$stamp" ]; then
+          if _act_gui_as_user /usr/bin/open \
+               "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles" 2>/dev/null; then
+            # The link is reported to stop at the top pane on macOS 27.3.
+            opened=" (opened Privacy & Security for you: Full Disk Access)"
+          fi
+          : > "$stamp" 2>/dev/null || true
+        fi
+        echo "  WARNING: macOS refuses this terminal $folders -- skipped: $skipped."
+        # A pane answers to the tmux binary for macOS privacy, never to the
+        # terminal around it, so the terminal's grant does not reach a switch
+        # typed there (21 warnings from this one cause, 2026-12-10). Said every
+        # time: the root block cannot tell whether a pane started it.
+        echo "    grant-fda shows what to allow, then re-run nix-switch; in a tmux pane the terminal's grant does not apply (prefix, d, and use the plain shell).$opened" ;;
+      unanswered)
+        echo "  WARNING: macOS did not answer for $folders; nothing after it was checked (grant-fda --check)." ;;
+    esac
+  done <<< "$out"
+  [ "$refused" -eq 1 ] || rm -f "$stamp" 2>/dev/null || true
   return 0
 }
 

@@ -223,13 +223,10 @@ in {
     # ── Protected folders ─────────────────────────────────────────────────────
     # Several steps below read or write places macOS protects per app (Terminal
     # / iTerm / IDE), and no grant can be given programmatically. So ask about
-    # each one the enabled features need, say which are refused and what that
-    # costs, open the pane once, and stay non-interactive. Never the whole
-    # grant as a proxy: the user's TCC database moved into a SIP-protected
-    # container in macOS 27 (measured 2026-09-07, a warning on every switch),
-    # and since 27.3 a grant can be limited to chosen folders (reported). The
-    # table and the probes are scripts/lib/disk-access.sh; the once-only stamp
-    # is act_fda_check in lib/activation-root.sh.
+    # the ones the enabled features need, say which are refused and what that
+    # costs, open the pane once, and stay non-interactive. The table and the
+    # probes are scripts/lib/disk-access.sh; the once-only stamp is
+    # act_fda_check in lib/activation-root.sh.
     ${actRun "fda-check"} act_fda_check
 
     # ── Publish the fresh-Mac bootstrapper to iCloud ──────────────────────────
@@ -379,7 +376,9 @@ in {
       . ${scriptsDir}/lib/activation-root.sh
       act_root_env ${rootEnv}
       act_publish_root
-      ${actRun "pending-report"} sudo -H -u ${user} bash ${scriptsDir}/pending-setup.sh
+      # DA_ATTENDED=0: `sudo` leaves the terminal on stdin, and a switch must not
+      # raise a macOS prompt (scripts/lib/disk-access.sh).
+      ${actRun "pending-report"} sudo -H -u ${user} env DA_ATTENDED=0 bash ${scriptsDir}/pending-setup.sh
       act_publish_root
 
       # ── The activation completion stamp ────────────────────────────────────

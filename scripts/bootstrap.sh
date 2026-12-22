@@ -239,7 +239,10 @@ have_fda()    { da_full_grant; }
 disk_access_ready() {
   have_fda && return 0
   [ -r "$STATUS_PATHS_ENV" ] && [ -r "$REPO/scripts/lib/disk-access.sh" ] || return 1
-  SC_PATHS_ENV="$STATUS_PATHS_ENV" /bin/bash "$REPO/scripts/lib/disk-access.sh" ready
+  # Unattended, folders macOS may raise a dialog for are not opened, and an
+  # unopened folder is not ready.
+  ( [ -z "${BOOTSTRAP_UNATTENDED:-}" ] || export DA_ATTENDED=0
+    SC_PATHS_ENV="$STATUS_PATHS_ENV" /bin/bash "$REPO/scripts/lib/disk-access.sh" ready )
 }
 have_nix()    { command -v nix >/dev/null 2>&1 || [ -x /nix/var/nix/profiles/default/bin/nix ]; }
 # "The first switch RAN TO THE END", which is what step_switch may skip — not
@@ -698,7 +701,9 @@ step_fda() {
   # in the Apple Account sign-in when this pane opens.
   local i=0
   while [ "$i" -lt "$HANDOVER_WAIT" ]; do
-    disk_access_ready && { ok "granted"; return 0; }
+    # Only the whole grant: asking the folders every 3 s could raise a prompt
+    # each time, and a slow one would stretch the bound.
+    have_fda && { ok "granted"; return 0; }
     sleep 3; i=$((i + 3))
   done
   say "  Still no FDA after $((HANDOVER_WAIT / 60)) minutes — grant it and re-run."; exit 1
@@ -1718,7 +1723,7 @@ step_new_fda() {
   if disk_access_ready; then hdr "Full Disk Access for this terminal"; ok "granted"; return 0; fi
   if choices_given || [ -n "${BOOTSTRAP_UNATTENDED:-}" ]; then
     hdr "Full Disk Access for this terminal"
-    todo "not granted: the switch leaves the defaults macOS protects for later (pending lists them)"
+    todo "not granted: the switch leaves the defaults macOS protects for later (pending lists them); with macosDefaults on the switch also writes Reduce Motion, and a Mac that refuses that write stops there"
     return 0
   fi
   # On a person's own Mac this is asked, never assumed (a newcomer's review,
@@ -1730,10 +1735,11 @@ step_new_fda() {
     say "  Full Disk Access lets the first switch write the settings macOS protects."
     say "  Granting it makes macOS quit this terminal; run the same command again and"
     say "  it resumes. Without it the switch still runs and leaves those settings for"
-    say "  later (pending lists them)."
+    say "  later (pending lists them); with macosDefaults on it also writes Reduce"
+    say "  Motion, and a Mac that refuses that write stops there."
     if ! ask "  Grant it now?"; then
       hdr "Full Disk Access for this terminal"
-      todo "not granted: the switch leaves the defaults macOS protects for later (pending lists them)"
+      todo "not granted: the switch leaves the defaults macOS protects for later (pending lists them); with macosDefaults on the switch also writes Reduce Motion, and a Mac that refuses that write stops there"
       return 0
     fi
   fi
@@ -1811,7 +1817,7 @@ print_status() {
   hdr "Bootstrap status"
   user_ok     && ok "account short name ($EXPECTED_USER)" || todo "account short name is '$(id -un)', the flake declares '$EXPECTED_USER'"
   disk_access_ready && ok "Full Disk Access, or the folders this Mac's features need" \
-              || todo "Full Disk Access, or the folders this Mac's features need (grant-fda lists them)"
+              || todo "Full Disk Access, or the folders this Mac's features need (grant-fda lists them; with macosDefaults on, Reduce Motion needs the whole grant)"
   have_nix    && ok "Determinate Nix"             || todo "Determinate Nix"
   [ -d "$REPO/.git" ] && ok "repo at $REPO"       || todo "repo clone"
   managed     && ok "a switch completed (activation stamp)" \

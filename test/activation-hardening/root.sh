@@ -178,8 +178,10 @@ is "and is removed all the same"             "$(exists "$CACHE/nix-conf.sha")" "
 
 echo "================ 9. the privacy pane is opened once, from a root stamp ======"
 rm -rf "$RS" "$CACHE"; : > "$T/gui.calls"
-SAFARI="$H/Library/Containers/com.apple.Safari/Data/Library/Preferences"
-mkdir -p "$SAFARI"; printf 'x' > "$SAFARI/com.apple.Safari.plist"; chmod 000 "$SAFARI/com.apple.Safari.plist"
+# Messages: a switch opens no folder macOS may raise a dialog for.
+printf "SC_MESSAGES_BACKUP='1'\n" >> "$T/paths.env"
+DB="$H/Library/Messages/chat.db"
+mkdir -p "${DB%/*}"; printf 'x' > "$DB"; chmod 000 "$DB"
 out="$(rootblock 0 0)"
 says "a refusal is reported"                 "$out" "macOS refuses this terminal"
 is "the pane was opened"                     "$(calls gui)" "1"
@@ -190,7 +192,7 @@ rm -f "$RS/fda-prompted"; : > "$CACHE/fda-prompted"   # a previous generation's 
 rootblock 0 0 >/dev/null
 is "a legacy stamp also suppresses the pane" "$(calls gui)" "1"
 is "the legacy stamp is gone"                "$(exists "$CACHE/fda-prompted")" "no"
-chmod 644 "$SAFARI/com.apple.Safari.plist"
+chmod 644 "$DB"
 out="$(rootblock 0 0)"
 case "$out" in *"macOS refuses"*) bad "nothing refused is silent: $out" ;; *) ok "nothing refused is silent" ;; esac
 is "and clears the root stamp"               "$(exists "$RS/fda-prompted")" "no"

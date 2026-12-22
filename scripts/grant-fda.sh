@@ -3,7 +3,9 @@
 #
 #   grant-fda           list the folders and why, say how to grant only those,
 #                       open the pane
-#   grant-fda --check   ask macOS about each one; exit 1 when one is refused
+#   grant-fda --check   ask macOS about each one; exit 1 when one is refused.
+#                       Run it in a terminal: without one, folders macOS may
+#                       raise a dialog for are not opened.
 #
 # macOS does NOT allow granting it programmatically — TCC requires a manual,
 # per-app click by design (no script, `defaults`, or self-installed profile can
@@ -45,7 +47,9 @@ if [ "$check" -eq 1 ]; then
       absent) note="   (not there yet, so nothing to allow)" ;;
       refused) note="   ($what)"; refused=1 ;;
       unanswered) note="   (no answer: a macOS prompt may be waiting)" ;;
-      unproven) state="cannot tell"; note="   (a write; only the whole grant proves it)" ;;
+      unknown) note="   (macOS gave another error; not a refusal it can tell)" ;;
+      unchecked) state="not checked"; note="   (no terminal to answer a prompt, or an earlier one did not answer)" ;;
+      unproven) state="cannot tell"; note="   (Reduce Motion needs the whole grant; no read can prove a folder grant)" ;;
     esac
     printf '  %-11s %s%s\n' "$state" "$(da_short "$folder")" "$note"
   done < <(da_survey)
@@ -70,19 +74,21 @@ if [ -z "$rows" ]; then
   echo "This Mac's enabled features need no protected folder."
 else
   echo "Grant $app access to the folders this Mac's enabled features read or write:"
-  while IFS="$TAB" read -r _ _ _ folder who what; do
-    printf '  %s  for %s; without it: %s\n' "$(da_short "$folder")" "$who" "$what"
+  while IFS="$TAB" read -r _ _ _ _ folder who what; do
+    gone=""; [ -e "$folder" ] || gone="   (not there yet: skip it)"
+    printf '  %s  for %s; without it: %s%s\n' "$(da_short "$folder")" "$who" "$what" "$gone"
   done <<< "$rows"
   echo
-  echo "macOS 27.3 or later: to grant only these, open Full Disk Access, remove $app if it"
-  echo "is listed, add it again with +, pick \"Choose Folder\" and add each folder above."
-  echo "It is then listed under Files & Folders."
-  echo "The whole grant (turn $app on) is the fallback: on older macOS, or when a folder"
-  echo "grant is refused."
+  echo "macOS 27.3 or later is reported to let you grant only these: open Full Disk Access,"
+  echo "remove $app if it is listed, add it again with +, pick \"Choose Folder\" and add"
+  echo "each folder above. It is then listed under Files & Folders."
+  echo "If a folder grant does not work, grant the whole of Full Disk Access (turn $app"
+  echo "on); that is also the way on older macOS."
+  echo "macOS quits the terminal when its grant changes: reopen it."
   case "$rows" in
     *"${TAB}whole${TAB}"*)
-      echo "Reduce Motion cannot be checked without writing it: if a switch stops at"
-      echo "\"Could not write domain com.apple.universalaccess\", grant the whole." ;;
+      echo "Reduce Motion needs the whole grant: a switch refused it stops at"
+      echo "\"Could not write domain com.apple.universalaccess\"." ;;
   esac
   echo "Then: grant-fda --check"
 fi
