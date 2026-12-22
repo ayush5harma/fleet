@@ -43,7 +43,8 @@ after any interruption):
 
 1. Full Disk Access for the terminal, if you grant it (the first switch
    writes defaults macOS protects; without it they wait, and `pending` says
-   so).
+   so; with `macosDefaults` on the switch also writes Reduce Motion, and a Mac
+   that refuses that write stops there).
 2. The Command Line Tools, headlessly where macOS allows it.
 3. Rosetta 2, only if you say yes (installing it accepts Apple's licence).
 4. Determinate Nix, from a version-tagged installer whose SHA-256 is pinned in
@@ -346,25 +347,35 @@ ones depends on the features that are on:
 | `~/Library/Containers/com.apple.Safari` | `safariSettings` | Safari's settings |
 | `~/Library/Containers/com.apple.TextEdit` | `macosDefaults` | TextEdit's plain-text settings |
 | `/Library/Preferences` | `macosDefaults` | turning off Time Machine's new-disk prompt |
-| `~/Library/Preferences` | `macosDefaults` | Reduce Motion; a refusal stops the switch |
+| `~/Library/Preferences` | `macosDefaults` | Reduce Motion; a refusal stops the switch, and only the whole grant is known to cover it |
 | `~/Library/Containers/com.apple.notificationcenterui` | `finderDefaults` | removing desktop widgets |
 | `~/Library/Messages` and its `Attachments` | `messagesBackup` | the Messages backup |
-| this Mac's Google Drive folder | `claudeCode`, `claudeHive`, `filing`, `backups` to Drive, `messagesBackup`, `finderTree` | the artifacts folder, agent memory, filing, the backup copies |
-| iCloud Drive | `icloudFiling`, `bootstrapCopy`, `sshKeySync`, `backups` to iCloud, `safariBridge` or `wblock`, `safariIosExport`, secrets, `finderTree` | the copies and keys the switch takes from or puts there |
-| `~/Desktop`, `~/Documents`, `~/Downloads` | `finderTree.enable` | moving them into the filing tree |
+| this Mac's Google Drive folder | `claudeCode`, `claudeHive`, `filing`, `backups` (whatever the destination), `fleet`, `messagesBackup` when the copy is kept there, `finderTree`, and viewer links beside pages once a viewer is deployed | the artifacts folder and conversation archive, agent memory, filing, the backup copies |
+| iCloud Drive | `icloudFiling` with `filing`, `bootstrapCopy`, `sshKeySync`, `backups` to iCloud, `messagesBackup` when the copy is kept there, `safariBridge` or `wblock`, `safariIosExport`, secrets, `finderTree` | the copies and keys the switch takes from or puts there |
+| `~/Desktop`, `~/Documents` | `finderTree.enable`, until they have become links | moving them into the filing tree |
+| `~/Downloads` | `finderTree.enable` | restoring the inbox |
 
 Nothing here reads Mail's folder, and no launchd job is granted anything.
 
 `grant-fda` lists the folders this Mac needs, with why, and opens the pane.
-`grant-fda --check` asks macOS about each one. The switch and `pending` name
-only the folders macOS refuses and what was skipped because of them, and say
-nothing when everything needed can be read, whether or not the terminal holds
-the whole grant.
+`grant-fda --check`, run in a terminal, asks macOS about each one. A terminal
+holding the whole grant is asked nothing else. Otherwise the switch and
+`pending` name the folders macOS refuses and what was skipped because of them,
+and say nothing when everything needed can be read.
 
-On macOS 27.3 or later, grant only those: in Full Disk Access remove your
-terminal, add it again with **+**, pick **Choose Folder** and add each folder.
-It is then listed under Files & Folders. On older macOS, or when a folder grant
-is refused, turn the whole grant on instead.
+Other apps' containers, Desktop, Documents, Downloads, iCloud Drive and the
+Google Drive folder are kinds macOS normally asks about with a dialog, so they
+are opened only from a terminal somebody is at. A switch and an unattended
+`pending` do not open them, and `pending` lists them as not checked. Whether
+asking about them raises a dialog on a Mac that declined the grant has not been
+measured. Neither has whether macOS can refuse a write where the read it is
+checked with succeeds (TextEdit, Time Machine, the widgets).
+
+macOS 27.3 or later is reported to let you grant only those: in Full Disk
+Access remove your terminal, add it again with **+**, pick **Choose Folder**
+and add each folder. It is then listed under Files & Folders. macOS quits the
+terminal when its grant changes. If a folder grant does not work, or on older
+macOS, turn the whole grant on instead.
 
 Reported about the folder choice and not verified by this project, so check
 with `grant-fda --check`:
@@ -377,8 +388,9 @@ with `grant-fda --check`:
 - whether a folder grant covers another app's container (Safari's, TextEdit's)
   is not known.
 
-Reduce Motion cannot be checked without writing it. A switch that stops at
-"Could not write domain com.apple.universalaccess" needs the whole grant.
+Reduce Motion needs the whole grant: it cannot be checked without writing it,
+and a switch refused it stops at "Could not write domain
+com.apple.universalaccess".
 
 ## Permissions macOS asks for (the consent table)
 
