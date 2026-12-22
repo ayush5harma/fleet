@@ -115,10 +115,10 @@
     # terminal ancestor is its own responsible process already, and by this
     # path TCC sees the bundle id rather than a versioned path. Typed in a
     # pane it is NOT disclaimed; `claude` is the way to start a session there.
-    # `--refresh` since 2026-09-20 (PR review): where no per-version bundle can
-    # be made, a bare `path` answers with Anthropic's bundle as it stands, and
-    # one still hardlinked to the build the updater replaced would run an OLDER
-    # Claude Code, silently. One process does both halves.
+    # `--refresh` since 2026-09-20 (PR review): a bare `path` answers with
+    # Anthropic's bundle as it stands, and one still hardlinked to the build
+    # the updater replaced would run an OLDER Claude Code, silently. One
+    # process does both halves.
     claude-headless = "\"$(claude-tcc path --refresh)\"";
     # Apple Notes holds the Master Plan since 2026-10-16.
     plans          = "open -a Notes";

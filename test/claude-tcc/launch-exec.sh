@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # What claude-launch actually EXECS, and what claude-tcc hands it, on the
-# FALLBACK path: Anthropic's ClaudeCode.app, hardlinked to the current
-# version, which is what a launch gets where no per-version bundle can be made
-# (a volume that cannot clone, a version that was refused). A regular file
-# stands where the bundles/ directory would be, so none can. The per-version
-# bundles have their own suite, version-bundle.sh.
+# DEFAULT path: Anthropic's ClaudeCode.app, hardlinked to the current
+# version, which is what a launch gets unless per-version bundles are opted in,
+# and then too where none can be made (a volume that cannot clone, a version
+# that was refused). A regular file stands where the bundles/ directory would
+# be, so none can. The per-version bundles have their own suite,
+# version-bundle.sh.
 #
 # The whole point of the change this suite guards is that no process this
 # fleet starts has a Claude Code version number in its path, because macOS

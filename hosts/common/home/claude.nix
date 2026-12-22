@@ -118,8 +118,8 @@
 
   # Environment of claude-session-title (scripts/claude-session-title.sh),
   # reaching its hooks as settings.json `env`.
-  # It no longer names the Claude Code executable (2026-12-22): the one a
-  # launch execs is a bundle per version, which the script asks sc_claude_bin
+  # It no longer names the Claude Code executable (2026-12-22): which one a
+  # launch execs is claude-tcc's answer, which the script asks sc_claude_bin
   # for at run time. The merge below still deletes
   # CLAUDE_SESSION_TITLE_CLAUDE_BIN, so the path of Anthropic's bundle that
   # earlier generations set does not stay in a live settings.json and keep the

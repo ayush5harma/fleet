@@ -629,14 +629,15 @@ export CLAUDE_SESSION_MODEL="$session_model"
 #
 # So every exec below runs a ClaudeCode.app executable instead: a bundle whose
 # requirement is identifier + Team ID, so any row it does create is named
-# "Claude Code" and survives every update. Since 2026-12-22 it is a bundle per
-# version whose executable has one name, so that an update and the next launch
-# leave a session already running exactly as it was; the hardlinked bundle
-# used until then did not (claude-tcc's header has the measurements).
+# "Claude Code" and covers every later version. It is Anthropic's bundle,
+# relinked to the current version at each launch, so a session already running
+# can lose its grants when the link moves. A bundle per version, which would
+# keep them, is off unless the owner opts in (claude-tcc's header has both
+# measurements).
 #
-# --refresh, in one process: the bundle of whatever the updater just moved
-# ~/.local/bin/claude to is made ready and its executable answered, so this
-# launcher never keeps the owner on an older build.
+# --refresh, in one process: the bundle is brought to whatever the updater just
+# moved ~/.local/bin/claude to and its executable answered, so this launcher
+# never keeps the owner on an older build.
 #
 # The resolution, the bound and every fallback are `sc_claude_bin` in
 # scripts/lib/claude-bin.sh -- one definition, because every launcher on this

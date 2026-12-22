@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # claude-tcc — keep Claude Code's macOS privacy grants attached to an identity
-# that SURVIVES Claude Code updates.
+# that SURVIVES Claude Code updates, for every session started after one. A
+# session already running can still lose them (THE LIMIT, below).
 #
 # THE PROBLEM: TCC keys a bare (non-bundled) executable by its resolved path
 # (access.client_type = 1), and the native installer repoints
@@ -13,15 +14,37 @@
 # follows the bundle id and the signature, not where the bundle lives (measured
 # 2026-12-22: a second bundle elsewhere was allowed the same read).
 #
-# THE FIX (2026-12-22, macOS 27.4): every launch execs a PER-VERSION bundle,
+# THE LIMIT: Anthropic's bundle executable is a HARDLINK to versions/<x.y.z>,
+# and macOS identifies a hardlinked program by whichever of its names the
+# kernel happens to hold. The privacy daemon's log showed a session with Full
+# Disk Access at 21:06 refused at 21:07, when the next launch had moved the
+# hardlink to a new version and left its file named by the bare version alone;
+# and with no update at all, one `stat` of the bare name changed what a running
+# process was called. A session started before a Claude Code update can lose
+# its grants and has to be restarted.
+#
+# THE EXPERIMENT, OFF BY DEFAULT: a PER-VERSION bundle,
 # bundles/<x.y.z>/ClaudeCode.app, built here once, whose Contents/MacOS/claude
-# is a file with exactly ONE name. It has to be one name: Anthropic's bundle
-# executable is a HARDLINK to versions/<x.y.z>, and macOS identifies a
-# hardlinked program by whichever of its names the kernel happens to hold. The
-# privacy daemon's log showed a session with Full Disk Access at 21:06 refused
-# at 21:07, when the next launch had moved the hardlink and left its file named
-# by the bare version alone; and with no update at all, one `stat` of the bare
-# name changed what a running process was called.
+# is a file with exactly ONE name. That holds the identity across an update,
+# but macOS does not reliably go on running it. Measured 2026-12-22 to 23 on
+# macOS 27.4: built for 2.1.355 at 23:47 (3.75 s, no dialog); used until 23:52
+# with the right privacy identity, protected reads allowed and a `--bg`
+# dispatch working; Claude Code updated itself to 2.1.356 at 00:20; at
+# 01:01:39 the next exec of that bundle was killed (syspolicyd "Terminating
+# process due to Gatekeeper rejection", kernel "ASP: Security policy would not
+# allow process") and the owner got the "damaged, move to Trash" dialog,
+# through which its ClaudeCode.app went to the Trash. Bundles built minutes
+# before use ran fine five times that day, the older version's after the
+# update among them. NOT ESTABLISHED: whether the acceptance from the
+# plain-path run expires, or the update ended it. A launcher cannot ask first:
+# running `--version` from the bundle IS the exec that raises the dialog.
+#
+# OPT IN: a bundle is built and used only while
+# ~/.config/system-config/claude-bundles exists (under XDG_CONFIG_HOME where
+# that is set), and no-claude-bundles beside it wins. Turning it on risks a
+# launch killed by macOS, with that dialog, about an hour after a build. With
+# it off nothing is built, bundles already built are not handed to a launch,
+# and they are pruned like any other old one.
 #
 # HOW ONE IS BUILT, and the order matters: an APFS clone (`/bin/cp -c`: its own
 # inode, no extra disk until the updater deletes the version file, then about
@@ -37,17 +60,14 @@
 # again (clone, plain run, move); if that fails too, launches fall back until
 # the next boot.
 #
-# WHAT A LAUNCH GETS, each step leaving a working one: the per-version bundle;
-# else Anthropic's bundle, relinked to the current version (all this script did
-# before 2026-12-22); else the binary `claude` resolves to. A volume that
-# cannot clone goes straight to the second: `cp -c` there silently makes a
-# full copy (exit 0, measured on HFS+), so it is checked, not tried. While
-# per-version bundles work Anthropic's hardlink is not moved: moving it is what
-# broke the sessions started from it.
-#
-# OFF SWITCH: while ~/.config/system-config/no-claude-bundles exists (under
-# XDG_CONFIG_HOME where that is set), no bundle is built or used and launches
-# get Anthropic's bundle, or the bare binary, as above.
+# WHAT A LAUNCH GETS, each step leaving a working one: the per-version bundle,
+# where opted in; else Anthropic's bundle, relinked to the current version (all
+# this script did before 2026-12-22, and what a Mac that has not opted in
+# gets); else the binary `claude` resolves to. A volume that cannot clone has
+# no per-version bundle: `cp -c` there silently makes a full copy (exit 0,
+# measured on HFS+), so it is checked, not tried. While per-version bundles
+# work Anthropic's hardlink is not moved: moving it is what broke the sessions
+# started from it.
 #
 # WHY THE FLAKE HAS TO DO THIS. Claude Code re-execs itself through the bundle
 # (macDisclaimResponsibility:true, so it stops inheriting the terminal's
@@ -63,9 +83,9 @@
 # Three consequences (measured evidence is in the rule above):
 #   - `claude --bg` re-execs itself through Anthropic's bundle when it was
 #     started from versions/<x.y.z>, relinking that bundle as it goes. So
-#     claude-task dispatches through the per-version executable instead, which
-#     is not under versions/ and is what it then re-execs (read from the code
-#     above; not yet watched on a Mac).
+#     claude-task dispatches through `sc_claude_bin` instead, whose answer is
+#     not under versions/ and is what it then re-execs (a `--bg` dispatch from
+#     a per-version bundle worked, 2026-12-22).
 #   - An INTERACTIVE session never calls z() — it runs under a terminal and
 #     inherits the TERMINAL's grants (Terminal.app, com.apple.Terminal), so it was left alone until 2026-09-20. It is
 #     not any more: inheriting a grant is not the same as never being recorded,
@@ -109,14 +129,15 @@
 # and opens the pane, and the "-" button is the only removal.
 #
 # Subcommands:
-#   refresh   make the current version's bundle ready, or else relink
-#             Anthropic's (idempotent, offline); prunes old bundles
+#   refresh   relink Anthropic's bundle, or where opted in make the current
+#             version's bundle ready (idempotent, offline); prunes old bundles
 #   path      print the executable a launch should exec (--refresh: as refresh
 #             does, in the same process)
 #   status    report the grants, read from the world-readable system TCC.db,
 #             and the per-version bundles
-#   fallback  version, since when and why launches last did not use their
-#             per-version bundle; nothing when they do (`pending` reads it)
+#   fallback  version, since when and why launches that opted in last did not
+#             use their per-version bundle; nothing otherwise (`pending` reads
+#             it)
 #   prune     remove old per-version bundles; list the path-keyed rows and say
 #             how a human removes them
 #   grant     open the macOS 27 panes that still need a human click
@@ -835,7 +856,7 @@ cmd_refresh() {
 
   if bundle_is_anthropic; then
     REFRESH_VERIFIED=1
-    say "claude-tcc: $BUNDLE_ID verified (Team $TEAM_ID) — grants survive updates"
+    say "claude-tcc: $BUNDLE_ID verified (Team $TEAM_ID); grants carry to new versions"
     return 0
   fi
   warn "the bundle's designated requirement does NOT name Team $TEAM_ID."
@@ -1297,10 +1318,10 @@ cmd_grant() {
 }
 
 # THE LAST LOOKUP IS THE BUNDLE'S, on every subcommand and every early return
-# (2026-09-27, a mitigation). It is for processes still running from
-# ANTHROPIC'S bundle: the fallback, sessions from before the per-version
-# bundles, and any Claude Code puts there itself. A per-version executable has
-# one name and needs none of this. Anthropic's bundle executable and
+# (2026-09-27, a mitigation). It is for processes running from ANTHROPIC'S
+# bundle: every launch unless per-version bundles are opted in, and any Claude
+# Code puts there itself. A per-version executable has one name and needs none
+# of this. Anthropic's bundle executable and
 # versions/<x.y.z> are ONE inode, and macOS answers "what is this process's
 # executable" (proc_pidpath, and TCC when a prompt arrives) with one of the
 # two names. Measured on the personal Mac against a running bundle-launched session,
@@ -1322,9 +1343,10 @@ cmd_grant() {
 # thread with no entry of its own is told. It cannot change what a thread
 # that already holds the version name is told, and a `claude` run through the
 # ~/.local/bin symlink or the updater flips the most recent name straight
-# back; the status line re-asserts it on every refresh for that reason. The
-# fix is the per-version bundle (the header). A builtin test, not a fork: the
-# lookup is all that matters, and a missing bundle costs nothing.
+# back; the status line re-asserts it on every refresh for that reason. What
+# would end it is an executable with one name, which is the off-by-default
+# experiment (the header). A builtin test, not a fork: the lookup is all that
+# matters, and a missing bundle costs nothing.
 trap '[ -e "$APP_EXE" ] || :' EXIT
 
 case "${1:-}" in

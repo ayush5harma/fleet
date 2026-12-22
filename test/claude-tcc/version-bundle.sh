@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# What every launch execs: a per-version bundle that claude-tcc builds once
-# and never modifies, whose executable is a file with exactly ONE name (the
-# header of scripts/claude-tcc.sh has the measurements, 2026-12-22).
+# What a launch execs where the owner opted in: a per-version bundle that
+# claude-tcc builds once and never modifies, whose executable is a file with
+# exactly ONE name. Off otherwise (the header of scripts/claude-tcc.sh has the
+# measurements, 2026-12-22 and 23).
 #
 # Held here: what a build leaves (an APFS clone, link count 1, its own inode),
 # the order it is built in (run at a plain path BEFORE it enters a bundle),

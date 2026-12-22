@@ -153,8 +153,8 @@ fi
 
 # ── Claude Code's privacy grants ─────────────────────────────────────────────
 # `claude-tcc` keeps launches on Anthropic's
-# signed bundle identity so a grant survives every update, and what remains is
-# the one click per service SIP will never let a script do. Reads the SYSTEM
+# signed bundle identity so a grant covers every later version, and what remains
+# is the one click per service SIP will never let a script do. Reads the SYSTEM
 # database (-rw-r--r-- root:wheel), so this costs no FDA of its own.
 # ONE LINE PER KIND (2026-09-07: was a line per grant plus a line per stale
 # row, six of ten items on a healthy Mac). Grants macOS 27 cannot read back
