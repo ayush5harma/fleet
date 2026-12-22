@@ -530,7 +530,7 @@ depends on which session the window showed:
 | Close the window, or quit Terminal | Keeps running in the background; `tm` returns to it | Ends, with everything in its panes, unless somebody else is attached to it at that moment: then it is theirs and stays. The tmux server ends it once the window's shell has gone, also when the window had moved to `main` with `tm`. A session whose client was suspended (prefix Ctrl-z) is kept from then on, as a detached one is. Left to the window's own shell, which a closing terminal can cut short: a session given a `client-detached` hook of its own, a `set-hook -g client-detached` without an index in your own tmux.conf (it wipes the server's hook until the next window opens), a shell that takes more than thirty seconds to exit, a tmux at a path with unusual characters. `tmux ls` shows a session left behind |
 | Detach (Ctrl-b `d`) | Keeps running | Keeps running, also after that window is closed: from then on it is an ordinary session (`tmux ls` lists it, `tmux kill-session -t NAME` ends it) |
 | `exit` in the last pane, or Option + `w` on it | Ends | Ends |
-| Log out, restart, shut down | Ends | Ends |
+| Log out, restart, shut down | Ends; rebuilt when Terminal restores its window (below) | Ends; rebuilt when Terminal restores its window (below) |
 
 So long-running work belongs in `main`, or in a session you name yourself
 (`tmux new -s NAME` from a plain shell, `tmux attach -t NAME` to return).
@@ -544,6 +544,36 @@ answers to the one "Claude Code" entry in System Settings (a first prompt per
 service, answered once). A command typed by hand in a pane, and the other
 agent CLIs there, answer to the tmux binary, not to Terminal, so Terminal's
 Full Disk Access does not cover them.
+
+### What comes back after a restart
+
+Terminal still decides which windows come back (macOS's window restoration),
+and each restored window gets its own panes back. Terminal hands a restored
+window the `TERM_SESSION_ID` it had before. The window's session is tagged with
+that id, a launchd agent (`tmux-snapshot save`) writes each tagged session down
+once a minute, and the shell hook rebuilds it (`tmux-snapshot restore`) before
+it would make a new session.
+
+- **Comes back:** the tmux windows, their splits and names, zoom, the active
+  pane, each pane's directory and its last 2000 lines of text, then one line
+  saying when the snapshot was taken and what was running. For Claude Code that
+  is the command that continues the conversation (`claude --resume <id>`, or
+  `claude --continue` when the id is not recorded).
+- **Does not come back:** running programs. Nothing is started again, and what
+  changed in the last minute before the restart can be missing.
+- **Only Terminal windows' sessions.** A session you made yourself
+  (`tmux new -s NAME`, `claude-session`) is not saved. `main` is saved as the
+  session of the window that made it: close that window for good and `main` is
+  not rebuilt by another one. When a window is reopened while the session it
+  had is still alive (Terminal quit and reopened with `main` running), it gets
+  a new session, and the older one stays the one that is saved.
+- **The text is on disk**, under
+  `~/.local/state/system-config/tmux-windows`, readable by you only, with
+  whatever was printed in a pane in it. A snapshot not written for 14 days is
+  deleted. `touch ~/.config/system-config/no-tmux-restore` stops saving and
+  restoring (it deletes nothing; remove the folder for that).
+- A window that cannot be rebuilt starts fresh, says so, and its saved text is
+  copied to a `+failed.<id>` folder beside the others.
 
 ### Pick single pieces
 

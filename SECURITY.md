@@ -149,6 +149,16 @@ report that one of them is unsafe as documented is an ordinary issue.
   confirmed one by one. With `claudeSudoSession` on, approving one
   administrator dialog (it shows the command that asked) gives every program
   running as you password-free sudo for up to an hour.
+- **Terminal pane text on disk** (`terminalTmux`). Once a minute the text of
+  every pane of a Terminal window's tmux session (the last 2000 lines), its
+  directory and the command line running in it are written to
+  `~/.local/state/system-config/tmux-windows`, so a restart can rebuild the
+  window. Whatever was printed or typed there is in those files, a secret
+  included, as is a secret passed as a command-line argument. Directories are
+  0700 and files 0600, nothing is encrypted beyond what FileVault does, a
+  backup of your home directory carries them, and a snapshot not written for
+  14 days is deleted (a closed window's therefore stays up to that long).
+  `touch ~/.config/system-config/no-tmux-restore` stops the saving.
 - **agy without confirmation** (`antigravityCli`). `agy-settings.base.json`
   sets agy to run tools without asking and with its terminal sandbox off.
 - **The Safari bridge** (`safariBridge`, `safariAutomation`). A local server
