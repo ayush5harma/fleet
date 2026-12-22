@@ -329,8 +329,9 @@ cmd_restore() {
   fi
   abort_build
   # The next save writes the new, empty session under this id: keep the text.
+  # Touched: -p carries the snapshot's age, and the next save prunes by it.
   rm -rf "$ROOT/+failed.$key"
-  cp -Rp "$dir" "$ROOT/+failed.$key" &&
+  cp -Rp "$dir" "$ROOT/+failed.$key" && touch "$ROOT/+failed.$key" &&
     printf 'tmux-snapshot: could not restore this window; its saved text is in %s\n' "$ROOT/+failed.$key" >&2
   return 1
 }

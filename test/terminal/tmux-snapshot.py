@@ -451,6 +451,17 @@ def save_safety():
     check("a snapshot not written for 15 days is pruned", not os.path.exists(os.path.join(ROOT, "OLD-WINDOW")), os.listdir(ROOT))
     check("control: one of 13 days stays", os.path.isdir(os.path.join(ROOT, "RECENT-WINDOW")), os.listdir(ROOT))
 
+    # A Mac left off for weeks: the copy kept from a failed restore is new.
+    clone(ID, "OLD-BROKEN")
+    write(os.path.join(ROOT, "OLD-BROKEN/w00005/layout"), "{\n")
+    then = time.time() - 15 * 86400
+    os.utime(os.path.join(ROOT, "OLD-BROKEN"), (then, then))
+    rc, out, err = snap("restore", "OLD-BROKEN")
+    snap("save")
+    check("the copy kept from a failed restore is not pruned with its old snapshot",
+          rc != 0 and os.path.isdir(os.path.join(ROOT, "+failed.OLD-BROKEN"))
+          and not os.path.exists(os.path.join(ROOT, "OLD-BROKEN")), (rc, err, os.listdir(ROOT)))
+
     pane = pane_ids(new)[0]
     say(pane, "i=0; while [ $i -lt 40 ]; do echo row-$i; i=$((i+1)); done; printf 'MARK-''END\\n'; clear() { :; }", "MARK-END")
     snap("save", TMUX_SNAPSHOT_LINES="5")
