@@ -46,7 +46,7 @@ penv() {
     printf "SC_HOST='testhost'\nSC_SYSTEM_REPO='%s'\n" "$REPO"
     printf "SC_MY_DRIVE='%s'\nSC_ICLOUD='%s'\nSC_RESILIENCE_DEST='drive'\n" "$DRIVE" "$ICLOUD"
     printf "SC_MESSAGES_BACKUP='%s'\n" "${2:-1}"
-    printf "SC_ICLOUD_FILING='1'\n"
+    printf "SC_ICLOUD_FILING='1'\nSC_DRIVE_ACCOUNT='owner@example.com'\n"
     if [ "${3:-1}" = 1 ]; then
       printf "SC_DOCUMENTS_TARGET='%s'\nSC_DESKTOP_TARGET='%s'\nSC_FINDER_GATE='%s'\n" \
         "$DRIVE/Documents" "$ICLOUD/Desktop" "$DRIVE"
@@ -76,6 +76,29 @@ says "backups to Drive want the Drive" "$(row drive)" "backups"
 is "and not iCloud" "$(row icloud)" ""
 : > "$REPO/secrets.env.age"
 says "a repository with secrets wants iCloud, where the key is" "$(row icloud)" "secrets"
+rm -f "$REPO/secrets.env.age"
+
+says "claudeCode says the conversation archive goes too" "$(penv "" 0 0; row drive)" "conversation archive"
+# Every job a switch queues that reads the Drive, whatever the backup's
+# destination (resilience-backup --hive-only reads the hive there).
+only() { penv "safariSettings macosDefaults finderDefaults claudeCode claudeHive filing bootstrapCopy sshKeySync safariBridge wblock ${1:-}" 0 0; }
+only; sed -i.bak "s/SC_RESILIENCE_DEST='drive'/SC_RESILIENCE_DEST='icloud'/" "$ENVF"
+says "backups to iCloud still read the hive in the Drive" "$(row drive)" "backups"
+says "and write to iCloud" "$(row icloud)" "backups"
+only backups; is "with backups off nothing is wanted" "$(ids)" ""
+printf "SC_FLEET='1'\n" >> "$ENVF"; says "fleet writes the hive" "$(row drive)" "fleet"
+only backups; STAMP="$H/.cache/system-config/drive-viewer"; mkdir -p "$STAMP"
+is "no recorded viewer: the sidecars cost nothing" "$(row drive)" ""
+echo MYSELF > "$STAMP/personal.access"; says "an owner-only viewer: sidecars" "$(row drive)" "sidecars"
+echo v1 > "$STAMP/personal.signing"; echo ANYONE > "$STAMP/personal.access"
+says "a signing viewer: sidecars" "$(row drive)" "sidecars"
+rm -rf "$STAMP"
+only backups; printf "SC_MESSAGES_BACKUP='1'\nSC_MESSAGES_BACKUP_DIR='%s'\n" "$DRIVE/Messages Backup" >> "$ENVF"
+says "a Messages copy kept in the Drive needs it" "$(row drive)" "messagesBackup"
+is "and not iCloud" "$(row icloud)" ""
+only backups; printf "SC_ICLOUD_FILING='1'\n" >> "$ENVF"
+is "iCloud filing without filing does nothing" "$(row icloud)" ""
+
 
 echo "================ 2. everything readable is silent, without the whole grant ="
 world; penv
@@ -152,6 +175,16 @@ world; penv; mkdir -p "$T/far/in"; rm -rf "$DRIVE"; ln -s "$T/far/in" "$DRIVE"; 
 is "a link to a target that cannot be reached is refused" "$(state drive)" "refused"
 chmod 755 "$T/far"; is "control: reachable, it is readable" "$(state drive)" "readable"
 rm -rf "$T/far"
+
+echo "================ 6c. a converted Desktop is not asked for ==================="
+world; penv
+is "control: a real Desktop and Documents have rows" "$(ids | tr ' ' '\n' | grep -cxE 'desktop|documents')" "2"
+rmdir "$H/Desktop" "$H/Documents"; mkdir -p "$ICLOUD/Desktop" "$DRIVE/Documents"
+ln -s "$ICLOUD/Desktop" "$H/Desktop"; ln -s "$DRIVE/Documents" "$H/Documents"
+chmod 000 "$ICLOUD/Desktop" "$DRIVE/Documents"
+saysnt "no Desktop row once it is a link" "$(ids)" "desktop"
+saysnt "no Documents row once it is a link" "$(ids)" "documents"
+saysnt "and nothing claims they were not moved" "$(da refused)" "not moved"
 
 echo "================ 7. ready: what a gate may accept ==========================="
 world; penv "macosDefaults"; da ready >/dev/null; is "no whole grant, every location readable: ready" "$?" "0"

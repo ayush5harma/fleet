@@ -15,7 +15,7 @@
 #
 # bash 3.2: activation runs it with /bin/bash.
 # Test seams: SC_DA_ROOT goes in front of the /Library paths; SC_PATHS_ENV
-# (paths.sh); DA_TIMEOUT.
+# (paths.sh); DA_TIMEOUT; DRIVE_VIEWER_STAMP_DIR (html-sidecars).
 
 declare -F sc_feature_off >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/paths.sh"
 
@@ -54,6 +54,16 @@ _da_under() {  # _da_under <root> <path>...: one of the paths is inside root
   return 1
 }
 
+# Would the switch's html-sidecars job write anything? Its own gate, from the
+# stamps drive-viewer-deploy leaves. It walks the Drive either way, but with no
+# recorded viewer there is nothing for a refusal to cost.
+_da_viewer() {
+  local dir="${DRIVE_VIEWER_STAMP_DIR:-$HOME/.cache/system-config/drive-viewer}" kind
+  kind="$(sc_account_kind "${SC_DRIVE_ACCOUNT:-}")"
+  [ "$(/usr/bin/head -n 1 "$dir/$kind.access" 2>/dev/null | tr -d '[:space:]')" = MYSELF ] ||
+    [ "$(/usr/bin/head -n 1 "$dir/$kind.signing" 2>/dev/null | tr -d '[:space:]')" = v1 ]
+}
+
 # da_rows: the table, only the rows this Mac's enabled features need. `kind` is
 # file or dir (a read answers), or whole (a write no read can predict, so only
 # the whole grant proves it).
@@ -63,6 +73,7 @@ da_rows() {
   local drive="${SC_MY_DRIVE:-}"
   local icloud="${SC_ICLOUD:-$HOME/Library/Mobile Documents/com~apple~CloudDocs}"
   local docs="${SC_DOCUMENTS_TARGET:-}" desk="${SC_DESKTOP_TARGET:-}" gate="${SC_FINDER_GATE:-}"
+  local copies="${SC_MESSAGES_BACKUP_DIR:-}"
   local _da_who="" _da_what=""
 
   _da_on safariSettings && _da_row safari file \
@@ -89,21 +100,28 @@ da_rows() {
       messagesBackup "Messages attachments are not copied"
   fi
 
+  # The cloud folders: every job a switch queues that reads or writes one
+  # (hosts/common/home/{activation,claude,fleet}.nix, switch-drive-jobs.sh).
   if [ -n "$drive" ]; then
-    _da_on claudeCode && _da_add claudeCode "the artifacts folder is not tidied"
+    # --artifacts and --archive-backfill.
+    _da_on claudeCode && _da_add claudeCode "the artifacts folder is not tidied and the conversation archive is not filled"
     _da_on claudeCode claudeHive && _da_add claudeHive "agent memory is not linked"
     _da_on filing && _da_add filing "filing is skipped"
-    _da_on backups && [ "${SC_RESILIENCE_DEST:-}" = drive ] && _da_add backups "the backup's agent memory is not packed"
-    [ "${SC_MESSAGES_BACKUP:-0}" = 1 ] && _da_add messagesBackup "the Messages copy has nowhere to go"
+    # resilience-backup --hive-only reads the hive here wherever it writes.
+    _da_on backups && _da_add backups "the backup's copy of agent memory is not made"
+    [ "${SC_FLEET:-0}" = 1 ] && _da_add fleet "findings and memory are not exported"
+    _da_viewer && _da_add sidecars "pages get no viewer link"
+    [ "${SC_MESSAGES_BACKUP:-0}" = 1 ] && _da_under "$drive" "$copies/." && _da_add messagesBackup "the Messages copy has nowhere to go"
     _da_under "$drive" "$docs" "$desk" "$gate/." && _da_add finderTree "the Finder tree is not wired"
     [ -z "$_da_who" ] || _da_row drive dir "$drive" "$drive" "$_da_who" "$_da_what"
   fi
 
   _da_who=""; _da_what=""
-  [ "${SC_ICLOUD_FILING:-0}" = 1 ] && _da_add icloudFiling "iCloud filing is skipped"
+  [ "${SC_ICLOUD_FILING:-0}" = 1 ] && _da_on filing && _da_add icloudFiling "iCloud filing is skipped"
   _da_on bootstrapCopy && _da_add bootstrapCopy "the bootstrapper is not copied to iCloud"
   _da_on sshKeySync && _da_add sshKeySync "SSH keys are not restored"
-  _da_on backups && [ "${SC_RESILIENCE_DEST:-}" = icloud ] && _da_add backups "the backup's agent memory is not packed"
+  _da_on backups && [ "${SC_RESILIENCE_DEST:-}" = icloud ] && _da_add backups "the backup's copy of agent memory is not made"
+  [ "${SC_MESSAGES_BACKUP:-0}" = 1 ] && _da_under "$icloud" "$copies/." && _da_add messagesBackup "the Messages copy has nowhere to go"
   if _da_on safariBridge || _da_on wblock; then _da_add "safariBridge or wblock" "the signing identity is not imported"; fi
   [ -n "${SC_SAFARI_EXTENSIONS_DIR:-}" ] && _da_add safariIosExport "the Safari iOS build is not handed over"
   [ -f "${SC_SYSTEM_REPO:-/nonexistent}/secrets.env.age" ] && _da_add secrets "secrets are not restored"
@@ -111,8 +129,10 @@ da_rows() {
   [ -z "$_da_who" ] || _da_row icloud dir "$icloud" "$icloud" "$_da_who" "$_da_what"
 
   # The Finder tree (finderTree.enable) moves what is in these into the cloud.
-  [ -n "$desk" ] && _da_row desktop dir "$HOME/Desktop" "$HOME/Desktop" finderTree "Desktop is not moved into the tree"
-  [ -n "$docs" ] && _da_row documents dir "$HOME/Documents" "$HOME/Documents" finderTree "Documents is not moved into the tree"
+  # Once it has, Desktop and Documents are links and it leaves them alone
+  # (hosts/common/finder-tree.nix), so there is nothing left to allow.
+  [ -n "$desk" ] && [ ! -L "$HOME/Desktop" ] && _da_row desktop dir "$HOME/Desktop" "$HOME/Desktop" finderTree "Desktop is not moved into the tree"
+  [ -n "$docs" ] && [ ! -L "$HOME/Documents" ] && _da_row documents dir "$HOME/Documents" "$HOME/Documents" finderTree "Documents is not moved into the tree"
   [ -n "$gate" ] && _da_row downloads dir "$HOME/Downloads" "$HOME/Downloads" finderTree "the Downloads inbox is not restored"
   return 0
 }
