@@ -24,6 +24,10 @@
 #      tmux-snapshot.py: a window's panes come back after the server has gone,
 #      nothing is half-built or overwritten when they cannot, and the flake
 #      deploys the command and its every-minute agent with the toggle.
+#
+# tmux is required (sections 4 to 8 are about it): without it this fails, it
+# does not skip. python3, jq and /bin/zsh are needed too; without nix the
+# checks on the flake are skipped, and say so.
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 T="$(mktemp -d)"; trap 'tmux -L "terminal-test-$$" kill-server 2>/dev/null; rm -rf "$T"' EXIT
@@ -225,7 +229,7 @@ if command -v tmux >/dev/null 2>&1; then
     echo "  SKIP  nix or the host registry is not available: the generated tmux.conf was not evaluated"
   fi
 else
-  echo "  SKIP  tmux is not installed"
+  bad "tmux is not installed: this suite needs it"
 fi
 
 if [ -x /bin/zsh ]; then

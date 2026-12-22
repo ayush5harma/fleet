@@ -990,8 +990,8 @@ def main():
           '#!/bin/sh\nexec "%s" -L "%s" -f "%s" "$@"\n' % (REAL_TMUX, SOCKET, conf), 0o755)
     os.symlink(SCRIPT, os.path.join(BIN, "tmux-snapshot"))
     if not os.access(REAL_TMUX, os.X_OK):
-        print("  SKIP  tmux is not installed")
-        sys.exit(77)
+        print("  FAIL  tmux is not installed: this suite needs it")
+        sys.exit(1)
     round_trip()
     default_command()
     odd_paths()
