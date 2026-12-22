@@ -82,5 +82,7 @@ reports fresh-Mac readiness. Never erase a Mac as part of an agent task.
 
 `README.md` explains the setup; `docs/quickstart.md` and `docs/secrets.md` go
 deeper.
-Issue and pull request numbers in comments refer to the private repository
-fleet is developed in.
+fleet is developed in this repository. A bare issue or pull request number
+in a comment is from the private repository it was exported from until
+22 December 2026 and cannot be followed; write this repository's own as
+`fleet#12`.

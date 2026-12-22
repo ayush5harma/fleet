@@ -228,6 +228,14 @@ are for route B.
    nix flake check --no-build
    ```
 
+   On a machine that has never built fleet this can stop with
+   `path ... is not valid` (it evaluates read-only, and one filtered source is
+   not in the store yet). Then evaluate the way fleet's CI does:
+
+   ```sh
+   nix eval --json .#checks --apply 'builtins.mapAttrs (_: builtins.mapAttrs (_: c: c.drvPath))'
+   ```
+
    The `bootstrap-block` check fails until the host block in
    `scripts/bootstrap.sh` matches your registry; its error prints the lines to
    paste between `# BEGIN host registry` and `# END host registry`. Paste

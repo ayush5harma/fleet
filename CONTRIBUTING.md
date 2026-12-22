@@ -1,7 +1,9 @@
 # Contributing to fleet
 
-Thank you for looking. fleet is one person's working Mac configuration,
-published so others can build on it, so the bar for a change is that it keeps
+Thank you for looking. fleet started as one person's working Mac
+configuration and is developed here, in the open: the maintainer's own Macs
+run a private fork that merges this repository's `main` and adds only their
+hosts, secrets and work material. So the bar for a change is that it keeps
 working on real Macs: prove it, keep it small, and keep it free of anything
 personal.
 
@@ -18,13 +20,20 @@ personal.
   this repository record why a decision was made and what was measured;
   keep them true when you change the code.
 
-Issue and pull request numbers in code comments (for example "issue #301")
-refer to the private repository fleet is developed in, not to this
-repository's tracker.
+Until 22 December 2026 fleet was developed in a private repository and
+exported here. A bare issue or pull request number in a code comment (for
+example "issue #301", "PR #213") is from that repository and cannot be
+followed; the comment beside it carries the reasoning. Refer to this
+repository's own issues and pull requests as `fleet#12`, so the two cannot be
+confused.
 
 ## Running the checks
 
-From a clone, with Nix installed (no switch needed):
+You do not need a Mac to send a change: every pull request, from a fork too,
+gets the `ci` workflow, whose Linux job lints and evaluates every host and
+whose macOS jobs build the checks and run the offline suites. It uses no
+secret. To run the same things yourself you need Nix, and an Apple-silicon
+Mac for the `aarch64-darwin` builds (no switch needed):
 
 ```sh
 nix flake check --no-build                  # every host and check evaluates
@@ -32,6 +41,14 @@ nix build --no-link .#checks.aarch64-darwin.lint          # statix, deadnix, she
 nix build --no-link .#checks.aarch64-darwin.mcp-registry  # the MCP registry is well formed
 nix build --no-link .#checks.aarch64-darwin.bootstrap-block
 nix build --no-link .#checks.aarch64-darwin.local-bin-libs
+```
+
+A machine that has never built fleet can stop that first command with
+`path ... is not valid`: it evaluates read-only, and one filtered source is
+not in the store yet. Evaluate the way CI's `eval` job does instead:
+
+```sh
+nix eval --json .#checks --apply 'builtins.mapAttrs (_: builtins.mapAttrs (_: c: c.drvPath))'
 ```
 
 On a Mac that has switched, `nix-check` runs the evaluation and the lint and
@@ -109,14 +126,15 @@ request](.github/ISSUE_TEMPLATE/feature_request.md)).
 
 ### The leak check
 
-The maintainer's working copy carries a list of the words that identify its
-owner (host names, accounts, an employer), and a check, `checks.public-tree`
-(`scripts/public-tree-check.sh`), that counts every mention of them in the
-public tree and fails when the count rises. That list is private, so it is
-not in this repository: here `checks.public-tree` passes trivially, and you
-cannot run the real check yourself. It runs when your change is carried into
-the maintainer's tree, and a change that names someone is sent back. Follow
-the rule above and it will pass.
+`scripts/public-tree-check.sh` counts every mention of a list of words that
+identify a person (host names, accounts, an employer) in a tree. The list is
+whoever runs it's own, kept in a `public-tree.json` beside the flake in their
+private fork, so it is not in this repository: here `checks.public-tree`
+passes trivially. The maintainer's clone runs the check from a pre-push hook
+on everything it sends here, and their fork runs it on every merge of this
+repository's `main`. It cannot know your names: keep your own hosts, users
+and accounts out of what you send, and say so in the pull request if a
+fixture needs a real-looking one.
 
 ## Security issues
 
