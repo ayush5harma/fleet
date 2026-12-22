@@ -280,7 +280,7 @@ def round_trip():
           tmux("show-options", "-t", new, "default-size"))
     rc, out, err = snap("save")
     check("the restored session is saved again, with its text",
-          rc == 0 and "MARK-0" in read(os.path.join(ROOT, ID, "w00000/p00000/text")), tree(os.path.join(ROOT, ID)).keys())
+          rc == 0 and "MARK-0" in read(os.path.join(ROOT, ID, "w00001/p00001/text")), tree(os.path.join(ROOT, ID)).keys())
     kill_server()
 
     newer = "/run/current-system/sw/bin/bash"
@@ -330,9 +330,9 @@ def refusals():
         ("a layout tmux refuses", lambda d: write(os.path.join(d, layout), '{"V":2,"L":{\n')),
         ("a layout with fewer panes than were saved",
          lambda d: write(os.path.join(d, layout), '{"V":2,"L":{"t":"p","w":150,"h":40,"x":0,"y":0,"i":0}}\n')),
-        ("a pane's directory missing", lambda d: shutil.rmtree(os.path.join(d, "w00000/p00002"))),
-        ("a pane's text missing", lambda d: os.remove(os.path.join(d, "w00000/p00001/text"))),
-        ("a window's size unreadable", lambda d: write(os.path.join(d, "w00000/width"), "wide\n")),
+        ("a pane's directory missing", lambda d: shutil.rmtree(os.path.join(d, "w00001/p00003"))),
+        ("a pane's text missing", lambda d: os.remove(os.path.join(d, "w00001/p00002/text"))),
+        ("a window's size unreadable", lambda d: write(os.path.join(d, "w00001/width"), "wide\n")),
     ]
     for n, (label, damage) in enumerate(cases):
         key = "DAMAGED-%d" % n
@@ -396,7 +396,7 @@ def save_safety():
         os.remove(count)
     snap("save", TMUX_BIN=closing, AT="999", SID=sid)
     check("control: the same save with nothing closed replaces the snapshot",
-          "MARK-LATER" in read(os.path.join(ROOT, ID, "w00000/p00000/text")))
+          "MARK-LATER" in read(os.path.join(ROOT, ID, "w00001/p00001/text")))
 
     # A pane whose replay has not finished printing has nothing to save yet.
     kill_server()
@@ -416,7 +416,7 @@ def save_safety():
     time.sleep(0.5)
     snap("save")
     check("control: once it has printed, the pane is saved",
-          "MARK-FIFO" in read(os.path.join(ROOT, ID, "w00000/p00000/text")), tree(os.path.join(ROOT, ID)))
+          "MARK-FIFO" in read(os.path.join(ROOT, ID, "w00001/p00001/text")), tree(os.path.join(ROOT, ID)))
 
     # Two sessions under one id (a window restored while its `main` lives on).
     kill_server()
@@ -427,11 +427,11 @@ def save_safety():
     say(pane_ids(old)[0], "printf 'MARK-''OLD\\n'", "MARK-OLD")
     say(pane_ids(new)[0], "printf 'MARK-''NEW\\n'", "MARK-NEW")
     snap("save")
-    text = read(os.path.join(ROOT, ID, "w00000/p00000/text"))
+    text = read(os.path.join(ROOT, ID, "w00001/p00001/text"))
     check("two sessions under one id: the older one keeps the snapshot", "MARK-OLD" in text and "MARK-NEW" not in text, text)
     tmux("kill-session", "-t", old)
     snap("save")
-    text = read(os.path.join(ROOT, ID, "w00000/p00000/text"))
+    text = read(os.path.join(ROOT, ID, "w00001/p00001/text"))
     check("and the other takes it over once that one has ended", "MARK-NEW" in text and "MARK-OLD" not in text, text)
 
     write(OPTOUT, "")
@@ -454,7 +454,7 @@ def save_safety():
     pane = pane_ids(new)[0]
     say(pane, "i=0; while [ $i -lt 40 ]; do echo row-$i; i=$((i+1)); done; printf 'MARK-''END\\n'; clear() { :; }", "MARK-END")
     snap("save", TMUX_SNAPSHOT_LINES="5")
-    lines = read(os.path.join(ROOT, ID, "w00000/p00000/text")).split("\n")
+    lines = read(os.path.join(ROOT, ID, "w00001/p00001/text")).split("\n")
     check("the line limit keeps the last lines only", len(lines) == 6 and lines[-1] == "" and "row-39" in lines
           and "row-30" not in lines, lines)
     check("with the trailing blank lines of the screen trimmed", lines[-2].strip() != "", lines)
@@ -484,7 +484,7 @@ def running():
     pid = next(p for p, c in fg(cl) if c.endswith("claude 3013"))
 
     def note(n):
-        lines = read(os.path.join(ROOT, ID, "w00000/p%05d/note" % n)).split("\n")
+        lines = read(os.path.join(ROOT, ID, "w00001/p%05d/note" % (n + 1))).split("\n")
         return lines[1] if len(lines) > 1 else ""
 
     snap("save")
@@ -696,8 +696,12 @@ def replay_alone():
 
 def main():
     os.makedirs(HOME)
+    # The deployed config's options that decide where a window and a pane can
+    # be put (shell.nix); restore must hold under them, not only the defaults.
+    conf = os.path.join(BASE, "tmux.conf")
+    write(conf, "set -g base-index 1\nsetw -g pane-base-index 1\nset -g renumber-windows on\n")
     write(os.path.join(BIN, "tmux"),
-          '#!/bin/sh\nexec "%s" -L "%s" -f /dev/null "$@"\n' % (REAL_TMUX, SOCKET), 0o755)
+          '#!/bin/sh\nexec "%s" -L "%s" -f "%s" "$@"\n' % (REAL_TMUX, SOCKET, conf), 0o755)
     os.symlink(SCRIPT, os.path.join(BIN, "tmux-snapshot"))
     if not os.access(REAL_TMUX, os.X_OK):
         print("  SKIP  tmux is not installed")
