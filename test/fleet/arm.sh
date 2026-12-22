@@ -43,6 +43,7 @@ tool="$(basename "$0")"
 n=$(( $(cat "$FX/$tool.n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FX/$tool.n"
 {
   printf 'ARGV=%s\n' "$*"
+  printf 'SELF=%s\n' "$0"
   if [ "${CLAUDE_CONFIG_DIR+set}" = set ]; then printf 'CFG=%s\n' "$CLAUDE_CONFIG_DIR"; else printf 'CFG=UNSET\n'; fi
   printf 'ARCHIVE_SKIP=%s\n' "${CLAUDE_ARCHIVE_SKIP-UNSET}"
 } > "$FX/$tool.$n.rec"
@@ -63,6 +64,18 @@ exit "$rc"
 STUB
   chmod +x "$W/bin/$tool"
 done
+# claude-tcc answers what $FX/tcc.path holds; with nothing there the arm keeps
+# the bare name. The stub stands in the way of any real one on PATH.
+cat > "$W/bin/claude-tcc" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$*" >> "$FX/tcc.log"
+cat "$FX/tcc.path" 2>/dev/null
+exit 0
+STUB
+chmod +x "$W/bin/claude-tcc"
+# The executable it names in one section below: the claude recorder elsewhere.
+mkdir -p "$W/bundle"; cp "$W/bin/claude" "$W/bundle/claude"
+unset SC_CLAUDE_BIN AGENT_ARM_CLAUDE_BIN
 cat > "$W/bin/agy-profile" <<'STUB'
 #!/bin/bash
 printf '%s\n' "$*" >> "$FX/agy-profile.log"
@@ -453,6 +466,24 @@ is "an unknown role is a usage error" "$RC" "2"
 arm auto summarise
 is "auto takes the four roles, not fm's" "$RC" "2"
 
+# ---- a Claude delegate runs what every other launch runs --------------------
+reset; route "$CLAUDE_ANSWER"; echo "$W/bundle/claude" > "$FX/tcc.path"
+arm claude explore
+is "routed: the executable claude-tcc answers is what runs" "$(field claude.1 SELF)" "$W/bundle/claude"
+is "asked once, for the launch path" "$(cat "$FX/tcc.log" 2>/dev/null)" "path --refresh"
+is "and it takes the task on stdin" "$(tail -1 "$FX/claude.1.stdin")" "the task text"
+reset; printf 'not json\n' > "$FX/route.json"; echo "$W/bundle/claude" > "$FX/tcc.path"
+arm claude explore
+is "unrouted: the same executable" "$(field claude.1 SELF)" "$W/bundle/claude"
+is "with the task" "$(tail -1 "$FX/claude.1.stdin")" "the task text"
+reset; route '{"tool":"codex","account":"default","model":"gpt-x","fallbacks":[]}'; echo "$W/bundle/claude" > "$FX/tcc.path"
+arm codex review
+is "another tool's arm asks claude-tcc nothing" "$(cat "$FX/tcc.log" 2>/dev/null)" ""
+reset; arm --list
+is "nor does --list" "$(cat "$FX/tcc.log" 2>/dev/null)" ""
+reset; route "$CLAUDE_ANSWER"; echo "$W/bundle/claude" > "$FX/tcc.path"
+( export AGENT_ARM_CLAUDE_BIN="$W/bin/claude"; arm claude explore
+  is "a declared AGENT_ARM_CLAUDE_BIN wins" "$(field claude.1 SELF)" "$W/bin/claude" )
 }
 for ARMSH in bash /bin/bash; do
   echo "=== agent-arm under $ARMSH ==="
