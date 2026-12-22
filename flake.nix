@@ -911,7 +911,7 @@
         # (scripts/public-tree-check.sh --tree ... --expect-zero) do the
         # comparing. Here there is nothing to compare with.
         public-tree = if !(builtins.pathExists ./public-tree.json)
-          then pkgs.runCommand "public-tree-exported" { } "touch $out"
+          then pkgs.runCommand "public-tree-published" { } "touch $out"
           else pkgs.runCommand "public-tree" { nativeBuildInputs = [ pkgs.jq pkgs.perl ]; } ''
           bash ${self}/scripts/public-tree-check.sh --root ${self} \
             --words ${pkgs.writeText "public-tree-words" publicTreeWords}

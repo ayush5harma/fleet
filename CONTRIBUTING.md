@@ -2,8 +2,9 @@
 
 Thank you for looking. fleet started as one person's working Mac
 configuration and is developed here, in the open: the maintainer's own Macs
-run a private fork that merges this repository's `main` and adds only their
-hosts, secrets and work material. So the bar for a change is that it keeps
+run a private fork that merges this repository's `main`, replaces the
+example files with their own and adds their hosts, secrets and work
+material. So the bar for a change is that it keeps
 working on real Macs: prove it, keep it small, and keep it free of anything
 personal.
 
@@ -24,15 +25,16 @@ Until 22 December 2026 fleet was developed in a private repository and
 exported here. A bare issue or pull request number in a code comment (for
 example "issue #301", "PR #213") is from that repository and cannot be
 followed; the comment beside it carries the reasoning. Refer to this
-repository's own issues and pull requests as `fleet#12`, so the two cannot be
+repository's own issues and pull requests as `ayush5harma/fleet#12`, so the two cannot be
 confused.
 
 ## Running the checks
 
 You do not need a Mac to send a change: every pull request, from a fork too,
-gets the `ci` workflow, whose Linux job lints and evaluates every host and
-whose macOS jobs build the checks and run the offline suites. It uses no
-secret. To run the same things yourself you need Nix, and an Apple-silicon
+gets the `ci` workflow (a first-time contributor's run waits for the
+maintainer to approve it). Its Linux job lints and evaluates every host; its
+macOS jobs build the checks a Linux runner cannot and run the offline suites.
+It uses no secret. To run the same things yourself you need Nix, and an Apple-silicon
 Mac for the `aarch64-darwin` builds (no switch needed):
 
 ```sh
@@ -126,15 +128,25 @@ request](.github/ISSUE_TEMPLATE/feature_request.md)).
 
 ### The leak check
 
-`scripts/public-tree-check.sh` counts every mention of a list of words that
-identify a person (host names, accounts, an employer) in a tree. The list is
-whoever runs it's own, kept in a `public-tree.json` beside the flake in their
-private fork, so it is not in this repository: here `checks.public-tree`
-passes trivially. The maintainer's clone runs the check from a pre-push hook
+`scripts/public-tree-check.sh` counts every mention, in a tree, of the words
+that identify a person: the host names, users and accounts of their registry
+and owner file, plus a list in a `public-tree.json` beside the flake for what
+those cannot supply (an employer's name, say). That file lives in a private
+fork, never here, so in this repository `checks.public-tree` passes
+trivially. The maintainer's clone runs the check from a pre-push hook
 on everything it sends here, and their fork runs it on every merge of this
 repository's `main`. It cannot know your names: keep your own hosts, users
 and accounts out of what you send, and say so in the pull request if a
 fixture needs a real-looking one.
+
+If you keep such a fork, mind six paths when you merge `main` into it: the
+registry (`hosts/registry.nix`), the owner file (`hosts/owner.nix`),
+`repos.json`, `CLAUDE.md`, `AGENTS.md` and `hosts/example/` are examples
+here and your real files there. git merges a change to an example into your
+real file without a conflict whenever the two edits touch different lines,
+so put those paths back to your side after every merge and take over by hand
+what applies; the same examples are kept under `template/`, where
+`test/public-template` holds the two copies equal.
 
 ## Security issues
 

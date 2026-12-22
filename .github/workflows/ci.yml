@@ -150,7 +150,7 @@ jobs:
       # off and builds the two-line `fleet` wrapper: 7 s with a warm evaluation
       # cache, from the same clean environment. public-tree (the check behind
       # issue #301) builds scratch trees with invented words: 2 s. public-template
-      # (issue #301) evaluates the exported tree on its stand-ins and the starter
+      # (issue #301) evaluates this tree on its stand-ins and the starter
       # template against it, nix and jq only.
       - name: host-independent suites
         run: |

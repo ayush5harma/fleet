@@ -227,7 +227,7 @@ that for a starter, "fork" means that you need a fork.
 | `CLAUDE.md`, `AGENTS.md`, `.claude/settings.json` | Instructions and permission rules for a coding agent working in this repository. | You use Claude Code, Codex or agy on a fork. Safe to ignore otherwise. |
 | `repos.json` | The repositories `clone-repos` keeps checked out on a Mac; the published file is the example from `template/repos.json`. | You want it to clone your own (fork). |
 | `secrets.env.example` | The template of the encrypted secrets file that `secrets-init` creates. | You set up secrets ([docs/secrets.md](docs/secrets.md)). |
-| `public-tree.json`, `public-tree.baseline` | Not in this repository: a fork that keeps private files beside fleet's lists them, and the words that identify its owner, in these two files, and `scripts/public-tree-check.sh` reads them ([CONTRIBUTING.md](CONTRIBUTING.md), "The leak check"). | You keep a private fork and send changes back. |
+| `public-tree.json`, `public-tree.baseline` | Not in this repository. A fork that keeps private files beside fleet's writes them: which paths are private, and words that identify its owner. `scripts/public-tree-check.sh` reads them ([CONTRIBUTING.md](CONTRIBUTING.md), "The leak check"). | You keep a private fork and send changes back. |
 | `README.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `LICENSE`, `.gitignore` | This file, how to contribute, how to behave, how to report a problem, the licence, and git's ignore list. | You send a change or report a problem. |
 
 ## Roles and toggles
@@ -712,7 +712,7 @@ conduct](CODE_OF_CONDUCT.md) and [SECURITY.md](SECURITY.md). fleet is
 developed in this repository. Until 22 December 2026 it was exported from a
 private one, so a bare issue or pull request number in a code comment (for
 example "issue #301") is from that repository and cannot be followed; this
-repository's own are written `fleet#12`.
+repository's own are written `ayush5harma/fleet#12`.
 
 ## License
 

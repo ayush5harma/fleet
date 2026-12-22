@@ -3,13 +3,23 @@
 #
 #   bash test/public-template/run-all.sh
 #
-# The public repository is this tree minus every "private" path of
-# public-tree.json, with each "standins" source copied onto its target. The
-# flake must evaluate there with nothing of the owner's: no registry, owner
-# file, host folder, repos.json or the private work layer. This builds that tree under
-# mktemp -d (private files are never copied into it, not even to be deleted)
-# and evaluates the example host, then a consumer of the flake: the starter
-# template wired to the scratch tree as its `fleet` input.
+# The flake must evaluate with nothing of an owner's: no real registry, owner
+# file, host folder, repos.json or private layer. Two trees run this suite:
+#
+#   - The public repository, where the stand-ins ARE the root files
+#     (hosts/registry.nix is template/registry.nix and so on). There is no
+#     public-tree.json there; the tree is copied as it is, and section 1 also
+#     checks that each root file still equals its example under template/,
+#     which an export proved byte for byte until 2026-12-22 and nothing has
+#     since.
+#   - A fork that keeps private files beside the shared ones and lists them
+#     in public-tree.json. There the published tree is built under mktemp -d:
+#     this tree minus every "private" path, with each "standins" source
+#     copied onto its target (private files are never copied into it, not
+#     even to be deleted).
+#
+# Either way the example host is evaluated, then a consumer of the flake: the
+# starter template wired to the scratch tree as its `fleet` input.
 #
 # checks.bootstrap-block is NOT evaluated here: scripts/bootstrap.sh's host
 # block follows the registry of the tree it is in, so in a fork whose registry
@@ -34,13 +44,19 @@ X="$T/fleet"
 mkdir -p "$X"
 MANIFEST="$W/public-tree.json"
 
-echo "================ 1. export the public tree with its stand-ins"
-# In the exported tree itself the manifest is gone (it lists the private
-# words) and the stand-ins are already in place: the tree is copied as it is.
+echo "================ 1. the published tree with its stand-ins"
+# In the public repository there is no manifest (it lists a fork owner's
+# private words) and the stand-ins are already in place: the tree is copied
+# as it is, and each root file must equal the example it is a copy of.
 if [ -f "$MANIFEST" ]; then
   jq -r '.private[]' "$MANIFEST" > "$T/private"
 else
-  printf '  SKIP  public-tree.json is not here (this is the exported tree): copied as it is\n'
+  printf '  NOTE  public-tree.json is not here (this is the public tree): copied as it is\n'
+  for pair in registry.nix:hosts/registry.nix owner.nix:hosts/owner.nix repos.json:repos.json \
+              CLAUDE.md:CLAUDE.md AGENTS.md:AGENTS.md hosts/example:hosts/example; do
+    if diff -r "$W/template/${pair%%:*}" "$W/${pair##*:}" >/dev/null 2>&1; then ok "${pair##*:} equals template/${pair%%:*}"
+    else bad "${pair##*:} differs from template/${pair%%:*}: change both, they are one example"; fi
+  done
   : > "$T/private"
   printf '{"private":[],"standins":{}}\n' > "$T/manifest.json"; MANIFEST="$T/manifest.json"
 fi
@@ -69,7 +85,7 @@ else bad "public-tree.json declares no standins"; fi
 leaked=""
 while IFS= read -r p; do [ -e "$X/${p%/}" ] && leaked="$leaked ${p%/}"; done < <(jq -r '.private[]' "$MANIFEST" \
   | grep -vxF -f <(jq -r '(.standins // {}) | .[]' "$MANIFEST"))
-is "no private path is in the export" "$leaked" ""
+is "no private path is in the published tree" "$leaked" ""
 
 echo "================ 2. the example host evaluates"
 names="$("${NIX[@]}" eval --json "path:$X#darwinConfigurations" --apply builtins.attrNames 2>"$T/err")" \

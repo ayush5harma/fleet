@@ -85,4 +85,4 @@ deeper.
 fleet is developed in this repository. A bare issue or pull request number
 in a comment is from the private repository it was exported from until
 22 December 2026 and cannot be followed; write this repository's own as
-`fleet#12`.
+`ayush5harma/fleet#12`.
