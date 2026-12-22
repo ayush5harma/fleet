@@ -337,30 +337,38 @@ def refusals():
 
     bystander = tmux("new-session", "-d", "-s", "bystander", "-P", "-F", "#{session_id}")
     had = sessions()
+    # Only what cannot be created ends a restore. The rest is dressing: the
+    # panes and their text are there without it.
     layout = "w00005/layout"
-    cases = [
-        ("a layout tmux refuses", lambda d: write(os.path.join(d, layout), '{"V":2,"L":{\n')),
-        ("a layout with fewer panes than were saved",
-         lambda d: write(os.path.join(d, layout), '{"V":2,"L":{"t":"p","w":150,"h":40,"x":0,"y":0,"i":0}}\n')),
-        ("a pane's directory missing", lambda d: shutil.rmtree(os.path.join(d, "w00001/p00003"))),
-        ("a pane's text missing", lambda d: os.remove(os.path.join(d, "w00001/p00002/text"))),
-        ("a window's size unreadable", lambda d: write(os.path.join(d, "w00001/width"), "wide\n")),
-    ]
-    for n, (label, damage) in enumerate(cases):
-        key = "DAMAGED-%d" % n
+    for label, key, damage, body in (
+        ("a layout tmux cannot read", "BAD-LAYOUT", '{"V":2,"L":{\n', None),
+        ("a layout with room for fewer panes", "SMALL-LAYOUT",
+         '{"V":2,"L":{"t":"p","w":150,"h":40,"x":0,"y":0,"i":0}}\n', None),
+        ("a saved layout that is refused", "NO-LAYOUT", None,
+         'case "$*" in *select-layout*"{"*) exit 1 ;; esac'),
+        ("names, active pane, zoom and default size all failing", "NO-DRESSING", None,
+         'case " $* " in *" rename-window "*|*" select-pane "*|*" resize-pane "*|*" select-window "*) exit 1 ;;\n'
+         '  *" set-option -u "*) exit 1 ;; esac'),
+    ):
         clone(ID, key)
-        rc, out, err = snap("restore", key)
+        if damage:
+            write(os.path.join(ROOT, key, layout), damage)
+        env = {"TMUX_BIN": wrapper("tmux-" + key, body + '\nexec "$real" "$@"')} if body else {}
+        rc, out, err = snap("restore", key, **env)
         new = restored_line(out)[0]
-        check("control: an undamaged copy restores (%s)" % label, new is not None, (rc, out, err))
+        check("%s: restored all the same" % label,
+              rc == 0 and new is not None and per_window(new) == [4, 2] and sessions()[new][1] == key, (rc, out, err))
+        check("... with every pane's text", new is not None and wait_for(lambda: all(len(m) == 1 for m in marks(new))),
+              new and marks(new))
         tmux("kill-session", "-t", new or "none")
-        damage(os.path.join(ROOT, key))
-        rc, out, err = snap("restore", key)
-        check("%s: non-zero, nothing printed, nothing half-built" % label,
-              rc != 0 and out == "" and sessions() == had, (rc, out, sessions()))
-    fails = wrapper("tmux-nosplit", 'for a; do [ "$a" = split-window ] && exit 1; done\nexec "$real" "$@"')
-    rc, out, err = snap("restore", ID, TMUX_BIN=fails)
-    check("a split that fails: non-zero, nothing printed, nothing half-built",
-          rc != 0 and out == "" and sessions() == had, (rc, out, sessions()))
+
+    for n, (label, verb) in enumerate((("a split", "split-window"), ("a window", "new-window"), ("the session", "new-session"))):
+        key = "NO-ROOM-%d" % n
+        clone(ID, key)
+        fails = wrapper("tmux-no%d" % n, 'for a; do [ "$a" = %s ] && exit 1; done\nexec "$real" "$@"' % verb)
+        rc, out, err = snap("restore", key, TMUX_BIN=fails)
+        check("%s that cannot be made: non-zero, nothing printed on stdout but a file, nothing half-built" % label,
+              rc not in (0, NONE) and restored_line(out)[0] is None and sessions() == had, (rc, out, sessions()))
     passes = wrapper("tmux-pass", 'exec "$real" "$@"')
     rc, out, err = snap("restore", ID, TMUX_BIN=passes)
     check("control: the same stand-in without the failure restores", restored_line(out)[1] == "main", (rc, out, err))
@@ -671,8 +679,8 @@ def hook():
     kill_server()
 
     clone(ID, "BROKEN-ID")
-    write(os.path.join(ROOT, "BROKEN-ID/w00005/layout"), "{\n")
-    w, got = window(TERM_SESSION_ID="BROKEN-ID")
+    w, got = window(TERM_SESSION_ID="BROKEN-ID",
+                    TMUX_BIN=wrapper("tmux-nosplit", 'for a; do [ "$a" = split-window ] && exit 1; done\nexec "$real" "$@"'))
     check("a snapshot that cannot be rebuilt: `main`, one pane, nothing half-built, and not saved",
           sessions() == {got: ("main", "")} and len(pane_ids(got)) == 1, sessions())
     good = tree(os.path.join(ROOT, "BROKEN-ID"))

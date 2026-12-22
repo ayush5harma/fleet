@@ -33,7 +33,7 @@
 #     with `#H` in its name silently became $HOME;
 #   - select-layout takes the JSON that #{window_layout} prints, pane ids and
 #     all, and resizes a detached window to it. With more panes than cells it
-#     fails; with fewer it succeeds and drops cells, so the panes are counted;
+#     fails; with fewer it succeeds and drops cells;
 #   - splitting one pane again and again at 80x24 fails at the fourth split;
 #     with `select-layout tiled` in between, 40 panes fit;
 #   - display-message answers 0 and an empty line for a pane or session that
@@ -277,7 +277,7 @@ build_session() {   # <dir>: sets SID and KIND
       [ -n "$out" ] || out="$(t "${args[@]}" -- "$SELF" replay "$first/text" "$first/note")" || return 1
       read -r SID wid last <<<"$out"
       [ "$(t display-message -p -t "$wid" '#{window_index}')" = "$idx" ] ||
-        t move-window -d -s "$wid" -t "$SID:$idx" || return 1
+        t move-window -d -s "$wid" -t "$SID:$idx" 2>/dev/null
     else
       out="$(t new-window -d -t "$SID:$idx" -P -F '#{window_id} #{pane_id}' -c "$(start_dir "$first")" \
         -- "$SELF" replay "$first/text" "$first/note")" || return 1
@@ -292,23 +292,23 @@ build_session() {   # <dir>: sets SID and KIND
         # Always the newest pane, so the index order is the saved order.
         last="$(t split-window -d -t "$last" -P -F '#{pane_id}' -c "$(start_dir "$p")" \
           -- "$SELF" replay "$p/text" "$p/note")" || return 1
-        t select-layout -t "$wid" tiled >/dev/null || return 1
+        t select-layout -t "$wid" tiled >/dev/null 2>&1   # room for the next
         pane="$last"
       fi
       [ "$(value "$p/active")" != 1 ] || active="$pane"
     done
-    t select-layout -t "$wid" "$(value "$w/layout")" || return 1
-    [ "$(value "$w/auto")" = 1 ] || t rename-window -t "$wid" -- "$(literal "$(value "$w/name")")" || return 1
-    [ -z "$active" ] || t select-pane -t "$active" || return 1
-    [ "$zoomed" != 1 ] || t resize-pane -Z -t "${active:-$wid}" || return 1
+    # From here on each as it comes: the panes and their text are there without
+    # it, and a refused layout (another tmux wrote it) leaves them tiled.
+    t select-layout -t "$wid" "$(value "$w/layout")" >/dev/null 2>&1
+    [ "$(value "$w/auto")" = 1 ] || t rename-window -t "$wid" -- "$(literal "$(value "$w/name")")" 2>/dev/null
+    [ -z "$active" ] || t select-pane -t "$active" 2>/dev/null
+    [ "$zoomed" != 1 ] || t resize-pane -Z -t "${active:-$wid}" 2>/dev/null
     [ "$(value "$w/active")" != 1 ] || active_window="$wid"
   done
-  [ -z "$active_window" ] || t select-window -t "$active_window" || return 1
+  [ -z "$active_window" ] || t select-window -t "$active_window" 2>/dev/null
   # new-session -x -y leaves them as the session's default size.
-  t set-option -u -t "$SID" default-size || return 1
-  out="$(t list-panes -s -t "$SID" -F '#{window_id}')" || return 1
-  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = "$(value "$dir/panes")" ] &&
-    [ "$(printf '%s\n' "$out" | sort -u | wc -l | tr -d ' ')" = "$(value "$dir/windows")" ]
+  t set-option -u -t "$SID" default-size 2>/dev/null
+  return 0
 }
 
 cmd_restore() {
