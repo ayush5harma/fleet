@@ -10,10 +10,15 @@
 #                              sync in the background (clone-repos.sh; the
 #                              previous run's report is printed) -> commit the
 #                              relocked flake.lock
-#   nix-switch --no-update     rebuild exactly what the checkout pins and touch
-#                              NOTHING external: no checkout sync, no input update,
-#                              no daemon upgrade, no tools-update, no repo sync, no
-#                              lock commit. The way to iterate on a local change
+#   nix-switch --no-update     rebuild what the checkout pins: no checkout sync,
+#                              input update, daemon upgrade, tools step, repo sync,
+#                              cache push or lock commit. The way to iterate on a
+#                              local change. Not offline: activation still installs
+#                              the declared vendor apps, and still runs tools-update
+#                              when it last ran over 24 hours ago, a side-project
+#                              input moved, or vault or pymobiledevice3 is missing.
+#                              Warns when flake.lock is over 7 days old or
+#                              Determinate Nix has a newer release
 #   nix-switch --gui-auth      authenticate the root steps through the macOS
 #                              administrator dialog instead of sudo -- automatic
 #                              when there is no terminal to type a password into
@@ -251,8 +256,7 @@ STEP=0
 register_step
 [ "$UPDATE" -eq 1 ] && register_step
 # The binary-cache push (sc.cache.push, hosts/common/cache.nix): a step only
-# on a Mac that turned it on, and like the tools and the repos never on
-# --no-update. Read from the generation that is running, so the switch that
+# on a Mac that turned it on, and like the repos never on --no-update. Read from the generation that is running, so the switch that
 # first turns it on pushes from the next one.
 CACHE_PUSH_ENV="${SC_CACHE_PUSH_ENV:-/etc/system-config/cache-push.env}"
 cache_push_wanted() { [ "$UPDATE" -eq 1 ] && [ -r "$CACHE_PUSH_ENV" ] && [ -r "$REPO/scripts/cache-push.sh" ]; }
@@ -456,9 +460,9 @@ render() {
 # whether or not a component moved, and it is left alone rather than
 # re-capped: PR #68 owns the per-tool blocks, and a cap there is its call.
 #
-# Two narrowings keep that honest. `--no-update` skips the step outright --
-# that flag now means "touch nothing external", which is what makes it the one
-# to reach for while iterating on a local change; `--tools` forces it back on.
+# Two narrowings keep that honest. `--no-update` skips this step -- not every
+# tools run: activation's own entry still applies its 24h and moved-input gates
+# then (2026-12-22) -- and `--tools` forces it back on.
 # And when this switch's OWN activation already ran it minutes ago
 # (home-manager's toolsUpdate entry, which keeps its 24h gate because a bare
 # `darwin-rebuild switch` has no wrapper to do any of this), the stamp it
@@ -488,7 +492,7 @@ tools_wanted() {
   if bash "$REPO/scripts/src-inputs-stamp.sh" changed; then src_moved=1; else src_moved=0; fi
   if [ "$TOOLS" -eq 1 ]; then TOOLS_WHY="forced by --tools"; return 0; fi
   if [ "$UPDATE" -eq 0 ]; then
-    TOOLS_WHY="--no-update touches nothing external (nix-switch --tools refreshes them)"
+    TOOLS_WHY="--no-update runs no tools step of its own; activation runs a stale one (nix-switch --tools forces it)"
     return 1
   fi
   local stamp_m
@@ -515,7 +519,7 @@ tools_plan() {
   fi
 }
 repos_plan() {
-  if [ "$UPDATE" -eq 0 ]; then done_line "would skip: --no-update touches nothing external"; return 0; fi
+  if [ "$UPDATE" -eq 0 ]; then done_line "would skip: --no-update syncs no repository"; return 0; fi
   done_line "would start clone-repos in the background: clone what repos.json declares and is missing, fast-forward what is clean and behind"
 }
 lock_plan() {
@@ -1074,7 +1078,7 @@ fi
 # Everything repos.json declares for this role and host: cloned when missing,
 # fast-forwarded when clean and behind, reported otherwise, never touched when
 # it holds local work (scripts/clone-repos.sh). External, so --no-update skips
-# it like the tools. It runs DETACHED: a fetch per work repository is network
+# it like the tools step. It runs DETACHED: a fetch per work repository is network
 # time the switch has no reason to wait for (40-90 s when it did, PR #213
 # review H1), so this step prints the previous run's report and starts the
 # next; `pending` lists a finished run's failures. Optional in STEP_POLICY: a
@@ -1082,7 +1086,7 @@ fi
 # which also carries the last run's totals.
 banner "Repos"; t=$SECONDS
 if [ "$UPDATE" -eq 0 ]; then
-  done_line "skipped: --no-update touches nothing external"
+  done_line "skipped: --no-update syncs no repository"
 elif [ ! -r "$REPO/scripts/clone-repos.sh" ]; then
   done_line "skipped: this checkout has no scripts/clone-repos.sh"
 else

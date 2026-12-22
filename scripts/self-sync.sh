@@ -4,8 +4,8 @@
 #
 #   self-sync [--repo DIR] [--dry-run]
 #
-# Run by nix-switch first thing (not on --no-update, which touches nothing
-# external). It fast-forwards ONLY when all of these hold, and otherwise
+# Run by nix-switch first thing (not on --no-update, which builds the checkout
+# as it stands). It fast-forwards ONLY when all of these hold, and otherwise
 # prints one WARNING line and leaves the tree exactly as it is, so the switch
 # builds the local tree:
 #

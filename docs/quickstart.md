@@ -265,7 +265,8 @@ are for route B.
    does until you have them).
 
 From now on, `nix-switch` updates the inputs and rebuilds;
-`nix-switch --no-update` rebuilds exactly what the lock pins.
+`nix-switch --no-update` rebuilds exactly what the lock pins; activation still
+installs the declared apps and refreshes stale tools kept outside Nix.
 
 ### Every later Mac: the bootstrapper
 

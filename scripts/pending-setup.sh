@@ -798,7 +798,7 @@ else
 fi
 [ -n "$fresh_say" ] && \
   item "This Mac has stopped getting updates: $fresh_say" \
-       "nix-switch    # the plain one; --no-update is what freezes both"
+       "nix-switch    # the plain one; --no-update never moves the lock"
 unset fresh_lock fresh_max_days fresh_say fresh_lm fresh_days fresh_stamp fresh_tdays
 
 # ── A relocked flake.lock that never reached origin ──────────────────────────

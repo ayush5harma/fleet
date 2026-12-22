@@ -940,8 +940,9 @@ tu_migrations_on && { bash "$_SCRIPTDIR/retire-removed-tools.sh" || true; }
 # "already at the latest version" when it is; the whole step took 19.4 s on a
 # run with nothing to update. That is why it runs here, in this parallel
 # group, rather than in the activation step: it overlaps gcloud and the AWS
-# CLI instead of adding to activation, and `--no-update`, which skips this
-# script, leaves plugins alone like every other external tool. Every
+# CLI instead of adding to activation. Plugins move only when this script
+# runs, like every other external tool (on `--no-update`, only when
+# activation's own gate runs it). Every
 # user-scope plugin, not only the declared ones, since one installed by hand
 # is a tool too. Through sc_claude_bin with CLAUDE_CONFIG_DIR unset, as
 # claude-plugins-ensure does: ~/.claude/plugins is one tree both identities
