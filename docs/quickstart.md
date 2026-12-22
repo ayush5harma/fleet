@@ -367,7 +367,8 @@ by a short label. Its exit status:
   inside one, are refused, not absent);
 - `2`: none is refused, but one could not be told: no answer in time, not
   checked, an error that is not a refusal, or Reduce Motion without the whole
-  grant. The last line names them.
+  grant. The last line names them. Nothing is read after a folder that does
+  not answer, so a refusal behind it also shows as `2`, never as `0`.
 
 A terminal holding the whole grant has one read made, of the privacy database
 that only that grant opens, and every folder is reported readable without being

@@ -46,7 +46,9 @@
 #   disk-access.sh ready     exit 0 when every needed row is readable or
 #                            absent, 1 when one is refused, 2 when none is and
 #                            one could not be told (unanswered, unchecked,
-#                            unknown, unproven)
+#                            unknown, unproven). Nothing is read after a row
+#                            that does not answer, so a refusal behind it is
+#                            not seen and the answer is 2: never 0.
 # `grant-fda --check` exits the same way.
 #
 # DA_ATTENDED=1 or 0 says whether someone is there to answer a prompt; unset,
@@ -131,7 +133,7 @@ da_rows() {
   fi
   if _da_on macosDefaults; then
     _da_row timemachine file quiet "$sys/com.apple.TimeMachine.plist" "$sys" "Time Machine preferences" \
-      macosDefaults "Time Machine's new-disk prompt is not turned off"
+      macosDefaults "Time Machine's new-disk prompt stays on"
     # nix-darwin writes it under set -e before every other step, so a refusal
     # here ends the switch rather than skipping something.
     _da_row reduce-motion whole quiet "$HOME/Library/Preferences/com.apple.universalaccess.plist" "$HOME/Library/Preferences" \
