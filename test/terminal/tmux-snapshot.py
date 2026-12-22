@@ -215,6 +215,25 @@ def build(key=ID, name="main"):
     return sid
 
 
+# The fields of a record in <id>/panes, as tmux-snapshot.sh writes them.
+NAME, WINDOW, WIDTH, LAYOUT, TTY, PATH = 1, 2, 5, 7, 14, 15
+
+
+def edit(key, field, value, window=None):
+    """Rewrites one field of a saved snapshot's records."""
+    path = os.path.join(ROOT, key, "panes")
+    rows = [line.split("\t") for line in read(path).rstrip("\n").split("\n")]
+    for row in rows:
+        if window is None or row[WINDOW] == window:
+            row[field] = value
+    write(path, "".join("\t".join(r) + "\n" for r in rows))
+
+
+def saved(key, n=1):
+    """The saved text of pane n of the first window (both count from 1 here)."""
+    return read(os.path.join(ROOT, key, "1.%d" % n))
+
+
 def clone(key, new):
     shutil.rmtree(os.path.join(ROOT, new), ignore_errors=True)
     shutil.copytree(os.path.join(ROOT, key), os.path.join(ROOT, new))
@@ -281,7 +300,7 @@ def round_trip():
           tmux("show-options", "-t", new, "default-size"))
     rc, out, err = snap("save")
     check("the restored session is saved again, with its text",
-          rc == 0 and "MARK-0" in read(os.path.join(ROOT, ID, "w00001/p00001/text")), tree(os.path.join(ROOT, ID)).keys())
+          rc == 0 and "MARK-0" in saved(ID), tree(os.path.join(ROOT, ID)).keys())
     kill_server()
 
     newer = "/run/current-system/sw/bin/bash"
@@ -291,6 +310,31 @@ def round_trip():
         rc, out, err = snap("save", bash=newer)
         check("and save", rc == 0 and err == "", (rc, err))
         kill_server()
+
+
+def odd_paths():
+    print("================ a tab or a newline in a directory ========================")
+    tabbed, broken = os.path.join(BASE, "work", "ta\tb"), os.path.join(BASE, "work", "new\nline")
+    for d in (tabbed, broken):
+        os.makedirs(d, exist_ok=True)
+    sid = tmux("new-session", "-d", "-P", "-F", "#{session_id}", "-c", tabbed)
+    tmux("split-window", "-d", "-t", sid, "-c", broken)
+    tmux("split-window", "-d", "-t", sid, "-c", BASE)
+    tmux("set-option", "-t", sid, "@sc-term-id", "ODD")
+
+    def cwds(s):
+        return [tmux("display-message", "-p", "-t", p, "#{pane_current_path}") for p in pane_ids(s)]
+
+    wait_for(lambda: sorted(cwds(sid)) == sorted([tabbed, broken, BASE]))
+    before = cwds(sid)
+    snap("save")
+    kill_server()
+    rc, out, err = snap("restore", "ODD")
+    new = restored_line(out)[0]
+    got = cwds(new) if new else []
+    check("the tab comes back, the newline falls back to home, the others are unharmed",
+          got == [HOME if d == broken else d for d in before] and len(got) == 3, (got, err))
+    kill_server()
 
 
 def refusals():
@@ -372,11 +416,10 @@ def refusals():
     had = sessions()
     # Only what cannot be created ends a restore. The rest is dressing: the
     # panes and their text are there without it.
-    layout = "w00005/layout"
     for label, key, damage, body in (
-        ("a layout tmux cannot read", "BAD-LAYOUT", '{"V":2,"L":{\n', None),
+        ("a layout tmux cannot read", "BAD-LAYOUT", '{"V":2,"L":{', None),
         ("a layout with room for fewer panes", "SMALL-LAYOUT",
-         '{"V":2,"L":{"t":"p","w":150,"h":40,"x":0,"y":0,"i":0}}\n', None),
+         '{"V":2,"L":{"t":"p","w":150,"h":40,"x":0,"y":0,"i":0}}', None),
         ("a saved layout that is refused", "NO-LAYOUT", None,
          'case "$*" in *select-layout*"{"*) exit 1 ;; esac'),
         ("names, active pane, zoom and default size all failing", "NO-DRESSING", None,
@@ -385,7 +428,7 @@ def refusals():
     ):
         clone(ID, key)
         if damage:
-            write(os.path.join(ROOT, key, layout), damage)
+            edit(key, LAYOUT, damage, window="5")
         env = {"TMUX_BIN": wrapper("tmux-" + key, body + '\nexec "$real" "$@"')} if body else {}
         rc, out, err = snap("restore", key, **env)
         new = restored_line(out)[0]
@@ -394,6 +437,33 @@ def refusals():
         check("... with every pane's text", new is not None and wait_for(lambda: all(len(m) == 1 for m in marks(new))),
               new and marks(new))
         tmux("kill-session", "-t", new or "none")
+
+    clone(ID, "NO-TEXT")
+    os.remove(os.path.join(ROOT, "NO-TEXT", "1.2"))
+    rc, out, err = snap("restore", "NO-TEXT")
+    new = restored_line(out)[0]
+    check("a pane's text missing: restored, that pane without it",
+          new is not None and per_window(new) == [4, 2]
+          and wait_for(lambda: sorted(len(m) for m in marks(new)) == [0, 1, 1, 1, 1, 1]), (rc, err, new and marks(new)))
+    tmux("kill-session", "-t", new or "none")
+    clone(ID, "NO-CWD")
+    edit("NO-CWD", PATH, os.path.join(BASE, "gone"))
+    rc, out, err = snap("restore", "NO-CWD")
+    new = restored_line(out)[0]
+    check("a directory that has gone: that pane starts in the home directory",
+          new is not None and wait_for(lambda: {p[3] for w in shape(new) for p in w[5]} == {HOME}), new and shape(new))
+    tmux("kill-session", "-t", new or "none")
+
+    for label, key, spoil in (
+        ("no records at all", "NO-RECORDS", lambda d: os.remove(os.path.join(d, "panes"))),
+        ("records that are not records", "GARBAGE", lambda d: write(os.path.join(d, "panes"), "not a record\n")),
+        ("a window size tmux refuses", "BAD-SIZE", lambda d: edit("BAD-SIZE", WIDTH, "wide")),
+    ):
+        clone(ID, key)
+        spoil(os.path.join(ROOT, key))
+        rc, out, err = snap("restore", key)
+        check("%s: not restored, nothing half-built" % label,
+              rc not in (0, NONE) and restored_line(out)[0] is None and sessions() == had, (rc, out, sessions()))
 
     for n, (label, verb) in enumerate((("a split", "split-window"), ("a window", "new-window"), ("the session", "new-session"))):
         key = "NO-ROOM-%d" % n
@@ -446,7 +516,7 @@ def save_safety():
         os.remove(count)
     snap("save", TMUX_BIN=closing, AT="999", SID=sid)
     check("control: the same save with nothing closed replaces the snapshot",
-          "MARK-LATER" in read(os.path.join(ROOT, ID, "w00001/p00001/text")))
+          "MARK-LATER" in saved(ID))
 
     # A pane whose replay has not finished printing has nothing to save yet.
     kill_server()
@@ -466,7 +536,7 @@ def save_safety():
     time.sleep(0.5)
     snap("save")
     check("control: once it has printed, the pane is saved",
-          "MARK-FIFO" in read(os.path.join(ROOT, ID, "w00001/p00001/text")), tree(os.path.join(ROOT, ID)))
+          "MARK-FIFO" in saved(ID), tree(os.path.join(ROOT, ID)))
 
     kill_server()
     new = tmux("new-session", "-d", "-P", "-F", "#{session_id}")
@@ -522,10 +592,11 @@ def save_safety():
     pane = pane_ids(new)[0]
     say(pane, "i=0; while [ $i -lt 40 ]; do echo row-$i; i=$((i+1)); done; printf 'MARK-''END\\n'; clear() { :; }", "MARK-END")
     snap("save", TMUX_SNAPSHOT_LINES="5")
-    lines = read(os.path.join(ROOT, ID, "w00001/p00001/text")).split("\n")
-    check("the line limit keeps the last lines only", len(lines) == 6 and lines[-1] == "" and "row-39" in lines
+    lines = saved(ID).split("\n")
+    check("the line limit keeps the last lines only, and the line under them",
+          len(lines) == 7 and lines[-1] == "" and "-- snapshot of 2" in lines[-2] and "row-39" in lines
           and "row-30" not in lines, lines)
-    check("with the trailing blank lines of the screen trimmed", lines[-2].strip() != "", lines)
+    check("with the trailing blank lines of the screen trimmed", lines[-3].strip() != "", lines)
     kill_server()
 
 
@@ -552,8 +623,9 @@ def running():
     pid = next(p for p, c in fg(cl) if c.endswith("claude 3013"))
 
     def note(n):
-        lines = read(os.path.join(ROOT, ID, "w00001/p%05d/note" % (n + 1))).split("\n")
-        return lines[1] if len(lines) > 1 else ""
+        line = saved(ID, n + 1).rstrip("\n").split("\n")[-1].replace("\x1b[0m", "")
+        assert "-- snapshot of 2" in line, line
+        return line.partition(", was running: ")[2]
 
     snap("save")
     check("an idle shell: nothing was running", note(0) == "", note(0))
@@ -677,7 +749,7 @@ def hook():
     before = shape(sid)
     snap("save")
     clone(ID, "SECOND-ID")
-    write(os.path.join(ROOT, "SECOND-ID/name"), "0\n")   # a window's own, not a `main`
+    edit("SECOND-ID", NAME, "0")   # a window's own, not a `main`
     kill_server()
 
     w, got = window(TERM_SESSION_ID=ID)
@@ -819,6 +891,7 @@ def main():
         print("  SKIP  tmux is not installed")
         sys.exit(77)
     round_trip()
+    odd_paths()
     refusals()
     shutil.rmtree(ROOT, ignore_errors=True)
     save_safety()

@@ -2,35 +2,41 @@
 # tmux-snapshot: keep what each Terminal window's tmux session held, and build
 # it again after the tmux server has gone (sc.features.terminalTmux).
 #
-#   tmux-snapshot save             every live session tagged @sc-term-id
-#   tmux-snapshot restore <id>     rebuild that window's session, detached
-#   tmux-snapshot replay <text> <note>    what each rebuilt pane starts with
+#   tmux-snapshot save            every live session tagged @sc-term-id
+#   tmux-snapshot restore <id>    rebuild that window's session, detached
+#   tmux-snapshot replay <file>   what each rebuilt pane starts with
 #
 # WHY (2026-12-22). Plain Terminal brings its windows back after a restart with
 # their text and directories. With tmux in between, the server is gone, so each
-# reopened window got an empty new session: splits, windows, directories and
-# scrollback were lost. Terminal gives a RESTORED window the TERM_SESSION_ID it
-# had before (/etc/zshrc_Apple_Terminal, "Resume Support"), so the session is
-# keyed by that id: Terminal keeps deciding which windows come back, and each
-# gets its own panes. A window opened for a command has a new id and no
-# snapshot, so terminal-tmux.zsh's rule that a new window never attaches a
-# session that exists is untouched.
+# reopened window got an empty new session. Terminal gives a RESTORED window the
+# TERM_SESSION_ID it had before (/etc/zshrc_Apple_Terminal, "Resume Support"),
+# so a session is keyed by that id: Terminal keeps deciding which windows come
+# back, and each gets its own panes. A window opened for a command has a new id
+# and nothing saved, so terminal-tmux.zsh's rule that a new window never
+# attaches a session that exists is untouched.
 #
 # NOTHING IS RE-RUN. A pane gets its saved text and a line naming what ran
-# there, then an ordinary login shell: a restored Claude Code session would
-# start working by itself, and text Terminal types into the window could reach
-# it.
+# there, then a shell: a restored Claude Code session would start working by
+# itself, and text Terminal types into the window could reach it.
 #
-# The text of every pane is kept under
-# ${XDG_STATE_HOME:-~/.local/state}/system-config/tmux-windows, readable by the
-# owner only. `touch ~/.config/system-config/no-tmux-restore` stops both the
+# A SNAPSHOT MAY BE THE ONLY COPY OF THAT TEXT, so only one that was read whole
+# replaces another, a session made because a restore was refused or failed is
+# never saved over it (the status below), and a restore gives up only when a
+# session, window or pane cannot be made.
+#
+# Kept under ${XDG_STATE_HOME:-~/.local/state}/system-config/tmux-windows/<id>:
+# `panes`, one tab-separated record per pane (the path last), and each pane's
+# text in <window>.<pane>; readable by the owner only, deleted 14 days after
+# the last save. `touch ~/.config/system-config/no-tmux-restore` stops both the
 # saving and the restoring.
 #
 # Measured with tmux 3.8, 2026-12-22, on a private server:
 #   - without -u a client that has no locale (a launchd agent) is answered with
 #     `_` for every non-ASCII character and tab of a format;
-#   - -c, -n and rename-window expand formats, so a `#` is doubled: a directory
-#     with `#H` in its name silently became $HOME;
+#   - tab and newline are refused in session and window names and come raw in a
+#     pane's path;
+#   - -c, -n, -s and rename-window expand formats, so a `#` is doubled: a
+#     directory with `#H` in its name silently became $HOME;
 #   - select-layout takes the JSON that #{window_layout} prints, pane ids and
 #     all, and resizes a detached window to it. With more panes than cells it
 #     fails; with fewer it succeeds and drops cells;
@@ -39,10 +45,10 @@
 #   - display-message answers 0 and an empty line for a pane or session that
 #     has gone; capture-pane and list-panes fail.
 #
-# TMUX_BIN, XDG_STATE_HOME, TMUX_SNAPSHOT_LINES and tmux's own TMUX_TMPDIR come
-# from the environment (the tests run on a private server). Nothing here is
-# exported and umask changes in `save` alone: `restore` can be what starts the
-# server, and every pane would inherit them.
+# TMUX_BIN, XDG_STATE_HOME, XDG_CONFIG_HOME, TMUX_SNAPSHOT_LINES and tmux's own
+# TMUX_TMPDIR come from the environment (the tests run on a private server).
+# Nothing here is exported and umask changes in `save` alone: `restore` can be
+# what starts the server, and every pane would inherit them.
 set -uo pipefail
 
 TMUX_BIN="${TMUX_BIN:-tmux}"
@@ -56,6 +62,13 @@ PRUNE_DAYS=14
 # be there, and saving an empty session under its id would destroy it.
 NONE=4
 case "$0" in /*) SELF="$0" ;; *) SELF="$PWD/$0" ;; esac
+TAB=$'\t'
+# The order every `read` of a record follows. `=` keeps an empty window name a
+# field: `read` folds tabs that touch into one.
+printf -v RECORD '%s\t' '#{window_activity}' '#{session_name}' '#{window_index}' '#{window_active}' \
+  '#{window_zoomed_flag}' '#{window_width}' '#{window_height}' '#{window_layout}' '#{automatic-rename}' \
+  '=#{window_name}' '#{pane_index}' '#{pane_active}' '#{pane_id}' '#{pane_pid}' '#{pane_tty}' '#{pane_current_path}'
+RECORD="${RECORD%"$TAB"}"
 
 t() { "$TMUX_BIN" -u "$@"; }
 
@@ -71,12 +84,12 @@ valid_id() {
 
 # ── save ─────────────────────────────────────────────────────────────────────
 
-trim_text() {   # <file>: trailing spaces and blank lines off, the last lines
+trim_text() {   # stdin: trailing spaces and blank lines off, the last lines
   LC_ALL=C awk '
     { sub(/ +$/, ""); line[NR] = $0; s = $0
       gsub(/\033\[[0-9;:]*m/, "", s); gsub(/[ \t]/, "", s)
       if (s != "") last = NR }
-    END { for (i = 1; i <= last; i++) print line[i] }' "$1" | tail -n "$LINES_KEPT"
+    END { for (i = 1; i <= last; i++) print line[i] }' | tail -n "$LINES_KEPT"
 }
 
 # The session id Claude Code recorded for a live process, or nothing: each
@@ -133,57 +146,36 @@ running_in() {   # <pane pid> <pane tty>
   printf '%s' "${note:0:1000}"
 }
 
-PANE_FMT='#{window_id} #{window_index} #{window_active} #{window_zoomed_flag} #{window_width} #{window_height} #{pane_id} #{pane_index} #{pane_active} #{pane_pid} #{pane_tty}'
-
 # Fills <dir> with one session. 1: a capture failed or the session changed
 # under it; 2: a pane has not finished replaying. Either way the caller drops
 # <dir>.
-capture_session() {   # <session id> <dir>
-  local sid="$1" tmp="$2" panes ids taken w p nw=0 np=0 note rc
-  local win widx wact wzoom ww wh pane pidx pact ppid tty
-  panes="$(t list-panes -s -t "$sid" -F "$PANE_FMT" 2>/dev/null)" || return 1
-  [ -n "$panes" ] || return 1
-  ids="$(printf '%s\n' "$panes" | awk '{ print $7 }')"
+capture_session() {   # <session id> <dir> <records>
+  local sid="$1" dir="$2" ids="" taken widx pidx pane ppid tty note rc
   taken="$(date '+%Y-%m-%d %H:%M')"
-  t display-message -p -t "$sid" '#{session_name}' >"$tmp/name" 2>/dev/null || return 1
-  while read -r win widx wact wzoom ww wh pane pidx pact ppid tty <&3; do
-    w="$tmp/w$(printf '%05d' "$widx")"
-    if [ ! -d "$w" ]; then
-      mkdir "$w" || return 1
-      nw=$((nw + 1))
-      printf '%s\n' "$widx" >"$w/index" && printf '%s\n' "$wact" >"$w/active" &&
-        printf '%s\n' "$wzoom" >"$w/zoomed" && printf '%s\n' "$ww" >"$w/width" &&
-        printf '%s\n' "$wh" >"$w/height" &&
-        t display-message -p -t "$win" '#{window_name}' >"$w/name" 2>/dev/null &&
-        t display-message -p -t "$win" '#{window_layout}' >"$w/layout" 2>/dev/null &&
-        t display-message -p -t "$win" '#{automatic-rename}' >"$w/auto" 2>/dev/null || return 1
-    fi
-    p="$w/p$(printf '%05d' "$pidx")"
-    mkdir "$p" || return 1
-    np=$((np + 1))
-    printf '%s\n' "$pact" >"$p/active" || return 1
-    t display-message -p -t "$pane" '#{pane_current_path}' >"$p/path" 2>/dev/null || return 1
-    t capture-pane -p -e -J -S "-$LINES_KEPT" -t "$pane" >"$p/raw" 2>/dev/null || return 1
-    trim_text "$p/raw" >"$p/text" || return 1
-    rm -f "$p/raw"
+  while IFS="$TAB" read -r _ _ widx _ _ _ _ _ _ _ pidx _ pane ppid tty _ <&3; do
+    case "$tty" in /dev/*) ;; *) continue ;; esac   # the rest of a path with a newline
+    ids="$ids$pane"$'\n'
     rc=0
     note="$(running_in "$ppid" "$tty")" || rc=$?
     [ "$rc" -ne 2 ] || return 2
-    printf '%s\n' "$taken" ${note:+"$note"} >"$p/note" || return 1
-  done 3<<<"$panes"
+    { t capture-pane -p -e -J -S "-$LINES_KEPT" -t "$pane" 2>/dev/null | trim_text &&
+      printf '\033[0m\033[2m-- snapshot of %s%s\033[0m\n' "$taken" "${note:+, was running: $note}"
+    } >"$dir/$widx.$pidx" || return 1
+  done 3<<<"$3"
   # A window being closed while it is read must not leave a part of itself
   # where a whole snapshot was.
-  [ "$(t list-panes -s -t "$sid" -F '#{pane_id}' 2>/dev/null)" = "$ids" ] || return 1
-  printf '%s\n' "$nw" >"$tmp/windows" && printf '%s\n' "$np" >"$tmp/panes"
+  [ "$(t list-panes -s -t "$sid" -F '#{pane_id}' 2>/dev/null)"$'\n' = "$ids" ] || return 1
+  printf '%s\n' "$3" >"$dir/panes"
 }
 
 # Written beside the snapshot and swapped in only when whole. `+` is in no
 # acceptable id, so these names cannot be a window's.
 save_session() {   # <session id> <terminal id>
-  local tmp="$ROOT/+new.$2.$$" old="$ROOT/+old.$2.$$" dir="$ROOT/$2" rc=0
+  local tmp="$ROOT/+new.$2.$$" old="$ROOT/+old.$2.$$" dir="$ROOT/$2" rc=0 rows
+  rows="$(t list-panes -s -t "$1" -F "$RECORD" 2>/dev/null)" && [ -n "$rows" ] || return 1
   rm -rf "$tmp"
   mkdir "$tmp" || return 1
-  capture_session "$1" "$tmp" || rc=$?
+  capture_session "$1" "$tmp" "$rows" || rc=$?
   if [ "$rc" -eq 0 ]; then
     [ ! -e "$dir" ] || mv "$dir" "$old" || rc=1
   fi
@@ -219,29 +211,6 @@ cmd_save() {
 
 # ── restore ──────────────────────────────────────────────────────────────────
 
-is_number() { case "$1" in '' | *[!0-9]*) return 1 ;; esac; }
-value() { cat "$1" 2>/dev/null; }
-
-# Everything restore reads is there and in range, before anything is built.
-readable_snapshot() {   # <dir>
-  local d="$1" w p f nw=0 np=0 here
-  for f in name windows panes; do [ -f "$d/$f" ] || return 1; done
-  for w in "$d"/w[0-9]*; do
-    [ -d "$w" ] || return 1
-    nw=$((nw + 1)); here=0
-    for f in index width height; do is_number "$(value "$w/$f")" || return 1; done
-    for f in name active zoomed auto; do [ -f "$w/$f" ] || return 1; done
-    [ -s "$w/layout" ] || return 1
-    for p in "$w"/p[0-9]*; do
-      for f in active path text note; do [ -f "$p/$f" ] || return 1; done
-      here=$((here + 1))
-    done
-    [ "$here" -gt 0 ] || return 1
-    np=$((np + here))
-  done
-  [ "$nw" = "$(value "$d/windows")" ] && [ "$np" = "$(value "$d/panes")" ]
-}
-
 # A value tmux will take as it is: `#` would be expanded as a format, and a
 # final `;` read as the end of the command.
 literal() {
@@ -250,69 +219,62 @@ literal() {
   printf '%s' "$v"
 }
 
-start_dir() {   # <pane dir>: the saved directory, or home when it has gone
-  local d
-  d="$(value "$1/path")"
-  [ -n "$d" ] && [ -d "$d" ] || d="$HOME"
-  literal "$d"
-}
-
 SID=""
 KIND=own
 abort_build() { [ -z "$SID" ] || t kill-session -t "$SID" 2>/dev/null; SID=""; }
 
-build_session() {   # <dir>: sets SID and KIND
-  local dir="$1" w p first wid last pane out idx name zoomed active active_window=""
-  local -a args
-  for w in "$dir"/w[0-9]*; do
-    first=""
-    for p in "$w"/p[0-9]*; do first="$p"; break; done
-    idx="$(value "$w/index")"
-    if [ -z "$SID" ]; then
-      args=(new-session -d -P -F '#{session_id} #{window_id} #{pane_id}'
-        -x "$(value "$w/width")" -y "$(value "$w/height")" -c "$(start_dir "$first")")
-      name="$(value "$dir/name")"
-      out=""
-      # Under its name when that is free, in one atomic creation; a number is
-      # tmux's own, not a name to ask for.
-      case "$name" in *[!0-9]*)
-        out="$(t "${args[@]}" -s "$(literal "$name")" -- "$SELF" replay "$first/text" "$first/note" 2>/dev/null)" || out="" ;;
-      esac
-      # What closing the window may end goes by what was saved, not by who got
-      # the name: a `main` outlived its window before the restart.
-      [ "$name" != main ] || KIND=main
-      [ -n "$out" ] || out="$(t "${args[@]}" -- "$SELF" replay "$first/text" "$first/note")" || return 1
-      read -r SID wid last <<<"$out"
-      [ "$(t display-message -p -t "$wid" '#{window_index}')" = "$idx" ] ||
-        t move-window -d -s "$wid" -t "$SID:$idx" 2>/dev/null
+# The window build_session has just filled, from its locals. Each as it comes:
+# the panes and their text are there without it, and a refused layout (another
+# tmux wrote it) leaves them tiled.
+dress() {
+  [ -n "$wid" ] || return 0
+  t select-layout -t "$wid" "$layout" >/dev/null 2>&1
+  [ "$auto" = 1 ] || t rename-window -t "$wid" -- "$(literal "${wname#=}")" 2>/dev/null
+  [ -z "$active" ] || t select-pane -t "$active" 2>/dev/null
+  [ "$zoomed" != 1 ] || t resize-pane -Z -t "${active:-$wid}" 2>/dev/null
+  [ "$front" != 1 ] || front_window="$wid"
+}
+
+build_session() {   # <dir>: sets SID and KIND; 1 when something cannot be made
+  local dir="$1" rows out name widx wact wzoom ww wh wlay wauto wn pidx pact tty path
+  local cur="" wid="" last="" layout="" auto="" wname="" zoomed="" front="" active="" front_window=""
+  local -a args run
+  rows="$(cat "$dir/panes" 2>/dev/null)" || return 1
+  while IFS="$TAB" read -r _ name widx wact wzoom ww wh wlay wauto wn pidx pact _ _ tty path <&3; do
+    case "$tty" in /dev/*) ;; *) continue ;; esac
+    [ -d "$path" ] || path="$HOME"
+    path="$(literal "$path")"
+    run=("$SELF" replay "$dir/$widx.$pidx")
+    if [ "$widx" = "$cur" ]; then
+      # Always the newest pane, so the index order is the saved order.
+      last="$(t split-window -d -t "$last" -P -F '#{pane_id}' -c "$path" -- "${run[@]}")" || return 1
+      t select-layout -t "$wid" tiled >/dev/null 2>&1   # room for the next
     else
-      out="$(t new-window -d -t "$SID:$idx" -P -F '#{window_id} #{pane_id}' -c "$(start_dir "$first")" \
-        -- "$SELF" replay "$first/text" "$first/note")" || return 1
-      read -r wid last <<<"$out"
-    fi
-    active=""
-    zoomed="$(value "$w/zoomed")"
-    for p in "$w"/p[0-9]*; do
-      if [ "$p" = "$first" ]; then
-        pane="$last"
+      dress
+      cur="$widx" layout="$wlay" auto="$wauto" wname="$wn" zoomed="$wzoom" front="$wact" active=""
+      if [ -n "$SID" ]; then
+        out="$(t new-window -d -t "$SID:$widx" -P -F '#{window_id} #{pane_id}' -c "$path" -- "${run[@]}")" || return 1
+        read -r wid last <<<"$out"
       else
-        # Always the newest pane, so the index order is the saved order.
-        last="$(t split-window -d -t "$last" -P -F '#{pane_id}' -c "$(start_dir "$p")" \
-          -- "$SELF" replay "$p/text" "$p/note")" || return 1
-        t select-layout -t "$wid" tiled >/dev/null 2>&1   # room for the next
-        pane="$last"
+        args=(new-session -d -P -F '#{session_id} #{window_id} #{pane_id}' -x "$ww" -y "$wh" -c "$path")
+        out=""
+        # Under its name when that is free, in one atomic creation; a number
+        # is tmux's own, not a name to ask for.
+        case "$name" in *[!0-9]*) out="$(t "${args[@]}" -s "$(literal "$name")" -- "${run[@]}" 2>/dev/null)" || out="" ;; esac
+        [ -n "$out" ] || out="$(t "${args[@]}" -- "${run[@]}")" || return 1
+        read -r SID wid last <<<"$out"
+        # What closing the window may end goes by what was saved, not by who
+        # got the name: a `main` outlived its window before the restart.
+        [ "$name" != main ] || KIND=main
+        [ "$(t display-message -p -t "$wid" '#{window_index}')" = "$widx" ] ||
+          t move-window -d -s "$wid" -t "$SID:$widx" 2>/dev/null
       fi
-      [ "$(value "$p/active")" != 1 ] || active="$pane"
-    done
-    # From here on each as it comes: the panes and their text are there without
-    # it, and a refused layout (another tmux wrote it) leaves them tiled.
-    t select-layout -t "$wid" "$(value "$w/layout")" >/dev/null 2>&1
-    [ "$(value "$w/auto")" = 1 ] || t rename-window -t "$wid" -- "$(literal "$(value "$w/name")")" 2>/dev/null
-    [ -z "$active" ] || t select-pane -t "$active" 2>/dev/null
-    [ "$zoomed" != 1 ] || t resize-pane -Z -t "${active:-$wid}" 2>/dev/null
-    [ "$(value "$w/active")" != 1 ] || active_window="$wid"
-  done
-  [ -z "$active_window" ] || t select-window -t "$active_window" 2>/dev/null
+    fi
+    [ "$pact" != 1 ] || active="$last"
+  done 3<<<"$rows"
+  [ -n "$SID" ] || return 1
+  dress
+  [ -z "$front_window" ] || t select-window -t "$front_window" 2>/dev/null
   # new-session -x -y leaves them as the session's default size.
   t set-option -u -t "$SID" default-size 2>/dev/null
   return 0
@@ -329,8 +291,7 @@ cmd_restore() {
   [ -d "$dir" ] || return "$NONE"
   [ ! -e "$OPTOUT" ] || return 1
   trap 'abort_build; exit 1' HUP INT TERM
-  if readable_snapshot "$dir" && build_session "$dir" &&
-    t set-option -t "$SID" @sc-term-id "$key"; then
+  if build_session "$dir" && t set-option -t "$SID" @sc-term-id "$key"; then
     printf '%s %s\n' "$SID" "$KIND"
     return 0
   fi
@@ -345,27 +306,17 @@ cmd_restore() {
 # ── replay ───────────────────────────────────────────────────────────────────
 
 cmd_replay() {
-  local text="$1" note="$2" taken="" was="" sh
+  local sh="${SHELL:-/bin/zsh}"
   # Ctrl-C or Ctrl-\ stops the printing, not the pane; exec resets the trap.
   trap : INT QUIT
-  [ ! -r "$text" ] || [ -d "$text" ] || cat -- "$text"
-  if [ -r "$note" ] && [ ! -d "$note" ]; then
-    { IFS= read -r taken; IFS= read -r was; } <"$note"
-  fi
-  taken="${taken//[[:cntrl:]]/}"
-  was="${was//[[:cntrl:]]/}"
-  [ -z "$taken" ] || printf '\033[0m\033[2m-- snapshot of %s%s\033[0m\n' "$taken" "${was:+, was running: $was}"
-  sh="${SHELL:-/bin/zsh}"
-  [ -x "$sh" ] && [ ! -d "$sh" ] || sh=/bin/zsh
-  [ -x "$sh" ] || sh=/bin/sh
-  shopt -s execfail
+  [ ! -r "$1" ] || [ -d "$1" ] || cat -- "$1"
+  [ -f "$sh" ] && [ -x "$sh" ] || sh=/bin/zsh
   exec -l "$sh"
-  exec -l /bin/sh
 }
 
 case "${1:-}" in
   save)    cmd_save ;;
   restore) cmd_restore "${2:-}" ;;
-  replay)  cmd_replay "${2:-}" "${3:-}" ;;
-  *)       printf 'usage: tmux-snapshot save | restore <id> | replay <text-file> <note-file>\n' >&2; exit 2 ;;
+  replay)  cmd_replay "${2:-}" ;;
+  *)       printf 'usage: tmux-snapshot save | restore <id> | replay <file>\n' >&2; exit 2 ;;
 esac
