@@ -283,8 +283,9 @@ cmd_restore() {
   fi
   abort_build
   # stderr is lost behind the session, so the hook shows this in its pane.
-  printf 'tmux-snapshot: this window could not be rebuilt, and is not saved.\nIts saved text is in %s\n' \
-    "$dir" >"$dir/why" && printf '%s\n' "$dir/why"
+  # In a subshell: a umask set here would reach the server and its panes.
+  (umask 077; printf 'tmux-snapshot: this window could not be rebuilt, and is not saved.\nIts saved text is in %s\n' \
+    "$dir" >"$dir/why") && printf '%s\n' "$dir/why"
   return 1
 }
 
