@@ -314,11 +314,14 @@ cmd_restore() {
 # ── replay ───────────────────────────────────────────────────────────────────
 
 cmd_replay() {
-  local sh="${SHELL:-/bin/zsh}"
+  local sh="${SHELL:-/bin/zsh}" own
   # Ctrl-C or Ctrl-\ stops the printing, not the pane; exec resets the trap.
   trap : INT QUIT
   [ ! -r "$1" ] || [ -d "$1" ] || cat -- "$1"
   [ -f "$sh" ] && [ -x "$sh" ] || sh=/bin/zsh
+  # Where a new pane would end up, started the way tmux starts it.
+  own="$(t show-options -gqv default-command 2>/dev/null)"
+  [ -z "$own" ] || exec "$sh" -c "$own"
   exec -l "$sh"
 }
 

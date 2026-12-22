@@ -398,6 +398,21 @@ def locked():
     kill_server()
 
 
+def default_command():
+    print("================ a restored pane ends where a new one would ================")
+    kill_server()
+    conf = os.path.join(BASE, "tmux.conf")
+    plain = read(conf)
+    for label, line, expect in (("with a default-command: in it", "set -g default-command 'exec env SC_DC=yes /bin/sh'\n", "DC-yes."),
+                                ("control: without one: a shell", "", "DC-.")):
+        write(conf, plain + line)
+        rc, out, err = snap("restore", ID)
+        new = restored_line(out)[0]
+        check(label, new is not None and say(pane_ids(new)[0], "echo DC-$SC_DC.", expect), (out, err, new and show(pane_ids(new)[0])))
+        kill_server()
+    write(conf, plain)
+
+
 def odd_paths():
     print("================ a tab or a newline in a directory ========================")
     tabbed, broken = os.path.join(BASE, "work", "ta\tb"), os.path.join(BASE, "work", "new\nline")
@@ -978,6 +993,7 @@ def main():
         print("  SKIP  tmux is not installed")
         sys.exit(77)
     round_trip()
+    default_command()
     odd_paths()
     refusals()
     shutil.rmtree(ROOT, ignore_errors=True)
