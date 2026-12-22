@@ -199,6 +199,8 @@ check "it tells the owner what to do once" 'grep -q "agent-screen selftest" <<<"
 
 echo "2. the same pin again"
 : > "$STUB/calls"
+# The remote answers with the commit that is installed.
+git -C "$REMOTES/$SLUG" branch -q -f atpin "$PIN1"; git -C "$REMOTES/$SLUG" symbolic-ref HEAD refs/heads/atpin
 run
 check "exit 0, and no second build" '[ "$RC" = 0 ] && [ "$(builds)" = 1 ]'
 check "a current run warns about nothing" '! grep -q WARNING <<<"$OUT"'
@@ -206,6 +208,9 @@ check "no clone, no codesign" '! cloned && ! calls | grep -qE "^codesign --force
 check "says it is current" 'grep -q "already current" <<<"$OUT"'
 rm -f "$T/home/.local/bin/agentic-screens"; run
 check "a missing link is restored without a build" '[ -L "$T/home/.local/bin/agentic-screens" ] && [ "$(builds)" = 1 ]'
+# Back to a remote that answers nothing, with no newest commit remembered, so
+# the pin file decides again.
+remote_head off; rm -f "$ST/latest"
 
 echo "3. the pin moves"
 printf '%s\n' "$PIN2" > "$T/pin"
@@ -215,8 +220,8 @@ check "the shim moved with it" 'grep -q "shim v2" "$T/home/.local/share/system-c
 printf '%s\n' "$PIN1" > "$T/pin"; touch "$STUB/session-running"; run
 check "a running session: skipped (75), the installed app untouched, no build" \
   '[ "$RC" = 75 ] && [ "$(builds)" = 2 ] && [ "$(cat "$ST/installed")" = "$PIN2" ] && [ "$(result_status)" = skipped ]'
-check "the skip is a warning naming the tool and the reason, for the switch summary (2026-12-22)" \
-  'grep -q "WARNING: Agentic Screens: .*session is running" <<<"$OUT"'
+check "a wait for a running session says why and is not a warning (2026-12-22)" \
+  'grep -q "session is running" <<<"$OUT" && ! grep -q "WARNING: .*session is running" <<<"$OUT"'
 rm -f "$STUB/session-running"
 
 echo "4. no toolchain"
@@ -270,6 +275,11 @@ check "the same answer again: current, no second build" '[ "$RC" = 0 ] && [ "$(b
 remote_head off; run
 check "no answer (the remote has no HEAD): stays on the newest commit it saw, never rebuilds the older pin" \
   '[ "$RC" = 0 ] && [ "$(builds)" = 1 ] && [ "$(cat "$ST/installed")" = "$PIN2" ] && grep -q "already current" <<<"$OUT"'
+check "and an installed app that was not checked is a warning, whatever answered nothing" \
+  'grep -q "WARNING: Agentic Screens: newest commit not asked for (offline?)" <<<"$OUT"'
+: > "$T/behind"; TU_BEHIND_FILE="$T/behind" run
+check "under tools-update it is a name in the one not-updated line, not a warning of its own" \
+  '[ "$(cat "$T/behind")" = agentic-screens ] && grep -q "newest commit not asked for" <<<"$OUT" && ! grep -q WARNING <<<"$OUT"'
 printf '<html>rate limited</html>\n' > "$STUB/ls-remote-says"; run
 check "an answer that is not a commit changes nothing" '[ "$RC" = 0 ] && [ "$(builds)" = 1 ] && [ "$(cat "$ST/latest")" = "$PIN2" ]'
 # Every shape below has a 40-hex somewhere or 40 hex digits in it, and none is

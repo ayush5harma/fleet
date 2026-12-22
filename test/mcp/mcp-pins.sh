@@ -97,8 +97,11 @@ echo "2. nothing to trust"
 fresh; answer npm-apple-mcp "$ABOVE_APPLE"; run
 check "no answer for the others: they stay at the floor, the one answered moves" \
   '[ "$(rec apple-mcp)" = "$ABOVE_APPLE" ] && [ ! -e "$T/home/.cache/system-config/mcp-pin-mcp-server-apple-events" ] && grep -q "gave no usable version" <<<"$OUT"'
-check "each one left behind is a warning naming the package, for the switch summary (2026-12-22)" \
-  '[ "$(grep -c "WARNING: .*gave no usable version" <<<"$OUT")" = 3 ] && grep -q "WARNING: prometheus-mcp-server " <<<"$OUT" && ! grep -q "WARNING: apple-mcp " <<<"$OUT"'
+check "one warning names every package left behind, for the switch summary (2026-12-22)" \
+  '[ "$(grep -c WARNING <<<"$OUT")" = 1 ] && grep -q "WARNING: mcp pins: .*prometheus-mcp-server" <<<"$OUT" && ! grep WARNING <<<"$OUT" | grep -q apple-mcp'
+: > "$T/behind"; TU_BEHIND_FILE="$T/behind" run
+check "under tools-update they are one name in its not-updated line" \
+  '[ "$(cat "$T/behind")" = "mcp pins" ] && ! grep -q WARNING <<<"$OUT"'
 fresh; answer npm-apple-mcp '<html>503</html>'; run
 check "a garbled answer changes nothing" '[ ! -e "$T/home/.cache/system-config/mcp-pin-apple-mcp" ] && [ "$(gens)" = 0 ]'
 fresh; answer npm-apple-mcp "$(bump "$APPLE_FLOOR")-beta.1"; run

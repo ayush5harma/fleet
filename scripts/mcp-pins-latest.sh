@@ -78,7 +78,7 @@ newest() {
   rm -f "$tmp"
 }
 
-moved=0
+moved=0 unasked=""
 while IFS=$'\t' read -r pkg reg floor; do
   mcp_pin_is_version "$floor" || { warn "$pkg: the floor '$floor' is not x.y.z -- skipped"; continue; }
   file="$(mcp_pin_cache_file "$pkg")"
@@ -87,7 +87,8 @@ while IFS=$'\t' read -r pkg reg floor; do
   latest="$(newest "$pkg" "$reg")"
   rm -f "$CACHE_DIR/mcp-pin.tmp.$$"
   if [ -z "$latest" ]; then
-    warn "$pkg $current: the $reg registry gave no usable version, so it stays"
+    say "$pkg $current: the $reg registry gave no usable version, so it stays"
+    unasked="${unasked:+$unasked, }$pkg"
     continue
   fi
   if ! mcp_pin_at_least "$latest" "$floor"; then
@@ -108,6 +109,15 @@ while IFS=$'\t' read -r pkg reg floor; do
     warn "$pkg $current: could not write $file"
   fi
 done <<<"$rows"
+
+# One line for all of them, and under tools-update a name in its one line.
+if [ -n "$unasked" ]; then
+  if [ -n "${TU_BEHIND_FILE:-}" ]; then
+    echo "mcp pins" >>"$TU_BEHIND_FILE"
+  else
+    warn "mcp pins: no usable version for $unasked, so they stay"
+  fi
+fi
 
 if [ "$moved" = 1 ]; then
   if bash "$GENERATOR" ${host:+"$host"} >"$CACHE_DIR/mcp-pins-latest.log" 2>&1; then

@@ -40,10 +40,28 @@ tu_fail() {   # tu_fail <step name>
 tu_failed_line() {
   [ "$fail" -eq 0 ] || echo "WARNING: tools-update: failed step(s): ${fail_steps:-unnamed}"
 }
-# A tool left as it is for any cause but a toggle that is off says so on a
-# line with WARNING in it, naming the tool and the reason (2026-12-22): that
-# word is what puts a line in nix-switch's summary, and the offline and
-# unbuildable skips never reached it. The line does not set `fail`.
+# A tool left as it is for any cause but a toggle that is off reaches
+# nix-switch's summary (2026-12-22): the word WARNING is what puts a line there,
+# and the offline and unbuildable skips had none. Neither sets `fail`. What
+# could not be asked for -- a release that did not resolve, an upgrade that
+# could not fetch -- shares ONE line: offline, nearly every tool is left behind
+# at once, and a warning each pushed the failed steps out of the eight lines the
+# summary shows. The names are a file because the parallel group's steps are
+# subshells and the MCP and agentic-screens scripts are processes.
+tu_behind() {   # tu_behind <name> <what happened>
+  if [ -n "${TU_BEHIND_FILE:-}" ]; then
+    # "error:" would put this detail in the summary beside the one line.
+    printf '  %s\n' "${2//error:/error -}"
+    printf '%s\n' "$1" >>"$TU_BEHIND_FILE"
+  else
+    printf '  WARNING: %s\n' "$2"
+  fi
+}
+tu_behind_line() {
+  [ -s "${TU_BEHIND_FILE:-}" ] || return 0
+  awk '!seen[$0]++ { names = names (n++ ? ", " : "") $0 }
+       END { printf "WARNING: tools-update: %d not updated (offline?): %s\n", n, names }' "$TU_BEHIND_FILE"
+}
 # Track a side-project app whose build was SKIPPED rather than attempted, which
 # is NOT a failure (no Xcode yet, a paths.env that predates the variable) and so
 # never sets `fail`. It still has to stop the input stamp advancing: the stamp's
@@ -139,6 +157,10 @@ if sc_feature_off toolsUpdate; then
   echo "tools-update: off (sc.features.toolsUpdate) -- nothing installed outside Nix"
   exit 0
 fi
+
+# Exported so the parallel steps and the child scripts add to the one list.
+TU_BEHIND_FILE="$(mktemp "${TMPDIR:-/tmp}/tools-behind.XXXXXX")" || TU_BEHIND_FILE=""
+export TU_BEHIND_FILE
 
 # Home Manager's activation PATH is store-only; seed the Nix profile
 # locations (and the system tail, for curl/tar/codesign/pkgutil/xcrun) so the
@@ -436,7 +458,7 @@ if [ "${SC_CODEX_CLI:-0}" = "1" ]; then
       # skip, never a failure: activation only stamps its 24h cache on exit 0,
       # so failing here would re-run the whole external-tools pass on every
       # switch (the toolbox block below carries the same reasoning at length).
-      echo "  WARNING: Could not resolve the latest codex release (offline?) — leaving codex at ${CX_HAVE:-not installed}"
+      tu_behind codex "Could not resolve the latest codex release (offline?) — leaving codex at ${CX_HAVE:-not installed}"
     elif [ "$CX_HAVE" = "$CX_WANT" ] && [ -x "$CX_BIN" ]; then
       echo "  codex $CX_HAVE is current"
     else
@@ -568,7 +590,7 @@ if [ "${SC_ANTIGRAVITY_CLI:-0}" = "1" ]; then
       # skip, never a failure: activation only stamps the 24h cache on exit 0,
       # so failing here would re-run the whole external-tools pass on every
       # switch (the toolbox block above carries the same reasoning at length).
-      echo "  WARNING: Could not read the agy release manifest (offline?) — leaving agy at ${AGY_HAVE:-not installed}"
+      tu_behind agy "Could not read the agy release manifest (offline?) — leaving agy at ${AGY_HAVE:-not installed}"
     elif [ "$AGY_HAVE" = "$AGY_WANT" ]; then
       echo "  agy $AGY_HAVE is current"
     else
@@ -652,7 +674,7 @@ if [ -z "$LATEST" ] || [ "$LATEST" = "null" ]; then
   # spends one) would leave the stamp unwritten forever and re-run the whole
   # external-tools pass on EVERY switch. Offline is an expected state here, so
   # it is a clean skip: the toolbox is simply left at its current version.
-  echo "  WARNING: Could not determine latest toolbox version (offline or rate-limited?) — skipping toolbox"
+  tu_behind toolbox "Could not determine latest toolbox version (offline or rate-limited?) — skipping toolbox"
 elif [ -n "$TB_HAVE" ] && [ "$TB_HAVE" = "${LATEST#v}" ]; then
   # SKIP-IF-CURRENT (2026-09-21): this block had none, so every run downloaded a 100 MB-odd
   # binary, ad-hoc-signed it and replaced a byte-identical copy. Measured on
@@ -723,7 +745,7 @@ gcloud_latest=$(curl -fsS --max-time 20 https://dl.google.com/dl/cloudsdk/channe
   | /usr/bin/plutil -extract version raw -o - - 2>/dev/null || true)
 gcloud_have=$(cat "$GCLOUD_DIR/VERSION" 2>/dev/null || true)
 [ -n "$gcloud_latest" ] || [ ! -x "$GCLOUD_DIR/bin/gcloud" ] \
-  || echo "  WARNING: gcloud: the release channel gave no version (offline?), so ${gcloud_have:-the installed SDK} was not checked against it"
+  || tu_behind gcloud "gcloud: the release channel gave no version (offline?), so ${gcloud_have:-the installed SDK} was not checked against it"
 if [ -x "$GCLOUD_DIR/bin/gcloud" ] && [ -n "$gcloud_latest" ] && [ "$gcloud_have" = "$gcloud_latest" ]; then
   echo "  gcloud $gcloud_have is the current release"
 elif [ -x "$GCLOUD_DIR/bin/gcloud" ] \
@@ -802,7 +824,7 @@ if [ -n "$AWS_HAVE" ] && [ "$AWS_HAVE" = "$AWS_WANT" ]; then
   echo "  aws-cli $AWS_HAVE already current -> $AWS_DIR"
 elif [ -z "$AWS_WANT" ] && [ -n "$AWS_HAVE" ]; then
   # Offline / rate-limited but already installed — keep what we have.
-  echo "  WARNING: Could not determine latest aws-cli (offline?) -- keeping installed $AWS_HAVE"
+  tu_behind aws-cli "Could not determine latest aws-cli (offline?) -- keeping installed $AWS_HAVE"
 else
   ATMP=$(mktemp -d)
   # Security review r3, M1 (2026-12-05): the pkg is expanded, not installed,
@@ -969,8 +991,8 @@ log=$(mktemp "${TMPDIR:-/tmp}/tu-plugins.XXXXXX") || return 1
 rc=0; bounded_capture 300 1 "$log" "$bin" plugin marketplace update || rc=$?
 if [ "$rc" -ne 0 ]; then
   # Offline is an expected state and a clean skip (the toolbox's reasoning).
-  echo "  WARNING: could not refresh the plugin marketplaces (exit $rc; offline?) -- plugins left as they are"
-  tail -2 "$log" | sed 's/^/    /'; rm -f "$log"; return 0
+  tu_behind plugins "could not refresh the plugin marketplaces (exit $rc; offline?) -- plugins left as they are"
+  tail -2 "$log" | sed 's/error:/error -/g; s/^/    /'; rm -f "$log"; return 0
 fi
 for p in "${plugins[@]}"; do
   rc=0; bounded_capture 150 1 "$log" "$bin" plugin update "$p" --scope user --json || rc=$?
@@ -1062,6 +1084,12 @@ if ! tu_feature_on safariBridge; then
 elif [ -z "${SC_SRC_CLAUDE_SAFARI:-}" ] || [ ! -d "${SC_SRC_CLAUDE_SAFARI:-}" ]; then
   echo "  WARNING: Claude for Safari: source not found (SC_SRC_CLAUDE_SAFARI absent from /etc/system-config/paths.env) — skipping"
   skipped=1
+elif [ -f "$HOME/.local/state/system-config/signing-deferred" ]; then
+  # A fresh Mac's first switch (scripts/lib/local-codesign.sh, LCS_DEFER_FILE):
+  # the build signs with a keychain identity, so it waits for bootstrap's
+  # second switch rather than raising a keychain dialog nobody is watching.
+  echo "  deferred: bootstrap builds it in its second switch, after codesign is given the signing keys"
+  skipped=1
 elif ! xcrun --find safari-web-extension-converter >/dev/null 2>&1; then
   # The remedy is the developer DIRECTORY, not opening the app (2026-09-12):
   # bootstrap installs the Command Line Tools first, so `xcode-select -p` keeps
@@ -1075,12 +1103,6 @@ elif ! xcrun --find safari-web-extension-converter >/dev/null 2>&1; then
   else
     echo "  WARNING: Claude for Safari: needs the full Xcode (not installed yet; nix-switch fetches it, or xcode-signin) — skipping"
   fi
-  skipped=1
-elif [ -f "$HOME/.local/state/system-config/signing-deferred" ]; then
-  # A fresh Mac's first switch (scripts/lib/local-codesign.sh, LCS_DEFER_FILE):
-  # the build signs with a keychain identity, so it waits for bootstrap's
-  # second switch rather than raising a keychain dialog nobody is watching.
-  echo "  deferred: bootstrap builds it in its second switch, after codesign is given the signing keys"
   skipped=1
 elif ! sc_src_workdir claude-for-safari "$SC_SRC_CLAUDE_SAFARI"; then
   echo "  could not materialise a writable copy of $SC_SRC_CLAUDE_SAFARI — skipping"
@@ -1233,7 +1255,7 @@ elif command -v uv >/dev/null 2>&1; then
     echo "  caliper-eval $CALIPER_CUR present"
     # uv's own reason on the one line the summary keeps; the run is not failed.
     _cal_out="$(uv tool upgrade caliper-eval 2>&1)" \
-      || echo "  WARNING: caliper: upgrade failed, still $CALIPER_CUR: $(printf '%s\n' "$_cal_out" | grep -v '^[[:space:]]*$' | tail -n 1)"
+      || tu_behind caliper "caliper: upgrade failed, still $CALIPER_CUR: $(printf '%s\n' "$_cal_out" | grep -v '^[[:space:]]*$' | tail -n 1)"
     unset _cal_out
   else
     uv tool install caliper-eval >/dev/null 2>&1 \
@@ -1394,7 +1416,7 @@ _vault_new="$(curl_retry 30 https://api.releases.hashicorp.com/v1/releases/vault
 case "$(uname -m)" in arm64) _vault_arch=arm64 ;; *) _vault_arch=amd64 ;; esac
 if [ -z "$_vault_new" ]; then
   if [ -n "$_vault_cur" ]; then
-    echo "  WARNING: vault: could not read the latest release from releases.hashicorp.com — keeping vault $_vault_cur"
+    tu_behind vault "vault: could not read the latest release from releases.hashicorp.com — keeping vault $_vault_cur"
   else
     echo "  WARNING: could not read the latest vault release, and none is installed"; tu_fail "vault"
   fi
@@ -1473,7 +1495,7 @@ gh_release_bin() {   # <name> <owner/repo> <asset> <version-arg> [team-id]
     -o /dev/null -w '%{url_effective}' 2>/dev/null | sed 's|.*/tag/||')
   want=${tag#v}
   if ! [[ "$want" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)*$ ]]; then
-    echo "  WARNING: could not resolve the latest $name release (offline?) — keeping ${have:-none installed}"
+    tu_behind "$name" "could not resolve the latest $name release (offline?) — keeping ${have:-none installed}"
     [ -n "$have" ] || return 1
     return 0
   fi
@@ -1485,7 +1507,7 @@ gh_release_bin() {   # <name> <owner/repo> <asset> <version-arg> [team-id]
     | jq -r --arg a "$asset" '.assets[]? | select(.name == $a) | .digest // empty' 2>/dev/null \
     | sed -n 's/^sha256:\([0-9a-f]\{64\}\)$/\1/p')
   if [ -z "$dig" ]; then
-    echo "  WARNING: no sha256 digest from GitHub for $name $want (rate-limited?) — keeping ${have:-none installed}"
+    tu_behind "$name" "no sha256 digest from GitHub for $name $want (rate-limited?) — keeping ${have:-none installed}"
     rm -rf "$tmp"; return 1
   fi
   if ! download_parallel 900 "https://github.com/$repo/releases/download/$tag/$asset" "$tmp/$asset"; then
@@ -1630,5 +1652,7 @@ fi
 # Propagate partial failures so activation.nix only stamps a clean run (the
 # offline/rate-limited toolbox case above is deliberately NOT a failure — see
 # the comment there; treating it as one would defeat the 24h stamp entirely).
+tu_behind_line
+rm -f "${TU_BEHIND_FILE:-}"
 tu_failed_line
 exit "$fail"

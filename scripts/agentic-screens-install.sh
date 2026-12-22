@@ -158,14 +158,9 @@ pin="$(grep -E '^[0-9a-f]{40}$' "$PIN_FILE" 2>/dev/null | head -n 1)"
 # this checkout) ls-remote reads that repository's own configuration.
 LATEST="$STATE_DIR/latest"
 head_sha=""
-unasked=""
-if ! command -v "$GIT" >/dev/null 2>&1; then
-  unasked="git is not installed"
-elif mkdir -p "$STATE_DIR" 2>/dev/null; then
+if command -v "$GIT" >/dev/null 2>&1 && mkdir -p "$STATE_DIR" 2>/dev/null; then
   if bounded_capture "${AS_LATEST_TIMEOUT:-15}" 0.2 "$LATEST.tmp" "${PGIT[@]}" -C / ls-remote "$REMOTE/$REPO" HEAD; then
     head_sha="$(sed -nE 's/^([0-9a-f]{40})[[:space:]]+HEAD$/\1/p' "$LATEST.tmp" 2>/dev/null | head -n 1)"
-  else
-    unasked="offline?"
   fi
   rm -f "$LATEST.tmp"
 fi
@@ -174,8 +169,14 @@ if [ -n "$head_sha" ]; then
 else
   # Only for an app that is installed: without one the steps below build or
   # skip, and say so themselves.
-  if [ -n "$unasked" ] && [ -d "$APP" ]; then
-    say "WARNING: Agentic Screens: newest commit not asked for ($unasked) -- $REPO not checked"
+  if [ -d "$APP" ]; then
+    # Under tools-update this joins its one "not updated" line.
+    if [ -n "${TU_BEHIND_FILE:-}" ]; then
+      echo agentic-screens >>"$TU_BEHIND_FILE"
+      say "Agentic Screens: newest commit not asked for (offline?) -- $REPO not checked"
+    else
+      say "WARNING: Agentic Screens: newest commit not asked for (offline?) -- $REPO not checked"
+    fi
   fi
   head_sha="$(grep -E '^[0-9a-f]{40}$' "$LATEST" 2>/dev/null | head -n 1)"
 fi
@@ -218,7 +219,7 @@ fi
 # Replacing the bundle under a running session would leave its helper on the
 # old inode with the new one beside it.
 if [ -d "$APP" ] && "$PGREP" -f "$APP/Contents/MacOS/agentic-screens _helper" >/dev/null 2>&1; then
-  skip "an agent screen session is running; the next switch after it ends takes the update"
+  skip_by_design "an agent screen session is running; the next switch after it ends takes the update"
 fi
 
 command -v "$GIT" >/dev/null 2>&1 || skip "git is not installed, so the repository cannot be fetched"

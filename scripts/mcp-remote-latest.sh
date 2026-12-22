@@ -75,7 +75,13 @@ fi
 rm -f "$CACHE.tmp"
 
 if [ -z "$latest" ]; then
-  warn "mcp-remote $current: the registry gave no version, so it stays"
+  # Under tools-update this joins its one "not updated" line.
+  if [ -n "${TU_BEHIND_FILE:-}" ]; then
+    echo mcp-remote >>"$TU_BEHIND_FILE"
+    say "mcp-remote $current: the registry gave no version, so it stays"
+  else
+    warn "mcp-remote $current: the registry gave no version, so it stays"
+  fi
   exit 0
 fi
 if ! at_least "$latest" "$floor"; then

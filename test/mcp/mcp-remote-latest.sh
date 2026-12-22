@@ -67,6 +67,9 @@ echo "2. nothing to trust"
 rm -f "$STUB/answer"; run
 check "no answer: the cache and the configs stay" '[ "$RC" = 0 ] && [ "$(cat "$CACHE")" = "$ABOVE2" ] && [ "$(gens)" = 2 ] && grep -q "gave no version" <<<"$OUT"'
 check "it is a warning naming mcp-remote, for the switch summary (2026-12-22)" 'grep -q "WARNING: mcp-remote .*gave no version" <<<"$OUT"'
+: > "$T/behind"; TU_BEHIND_FILE="$T/behind" run
+check "under tools-update it is a name in the one not-updated line" \
+  '[ "$(cat "$T/behind")" = mcp-remote ] && grep -q "gave no version" <<<"$OUT" && ! grep -q WARNING <<<"$OUT"'
 printf '<html>503</html>\n' > "$STUB/answer"; run
 check "a garbled answer changes nothing" '[ "$(cat "$CACHE")" = "$ABOVE2" ] && [ "$(gens)" = 2 ]'
 echo "$((MAJOR + 2)).0.0-beta.1" > "$STUB/answer"; run
