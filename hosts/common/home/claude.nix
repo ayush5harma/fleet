@@ -118,11 +118,12 @@
 
   # Environment of claude-session-title (scripts/claude-session-title.sh),
   # reaching its hooks as settings.json `env`.
-  #  - Both hosts: the Claude Code executable for its inner titling call, the
-  #    same ClaudeCode.app path sc_claude_bin (scripts/lib/claude-bin.sh)
-  #    resolves for the archive titler, so a TCC prompt names the bundle and
-  #    not a versions/<x.y.z> path an update deletes. The script falls back to
-  #    `claude` on PATH when it is missing.
+  # It no longer names the Claude Code executable (2026-12-22): the one a
+  # launch execs is a bundle per version, which the script asks sc_claude_bin
+  # for at run time. The merge below still deletes
+  # CLAUDE_SESSION_TITLE_CLAUDE_BIN, so the path of Anthropic's bundle that
+  # earlier generations set does not stay in a live settings.json and keep the
+  # inner call on a build nothing updates.
   # The work host used to add CLAUDE_SESSION_JIRA, CLAUDE_SESSION_JIRA_PROJECTS
   # and CLAUDE_SESSION_JIRA_DEFAULT_PROJECT here (sc.features.sessionJira,
   # removed 2026-11-30). The merge below still deletes those three keys, and
@@ -132,7 +133,6 @@
   # switched past this change.
   sessionTitleEnv = {
     env = {
-      CLAUDE_SESSION_TITLE_CLAUDE_BIN = "${userHome}/.local/share/claude/ClaudeCode.app/Contents/MacOS/claude";
       # The launcher's placeholder name (derive_name + unique_name in
       # scripts/claude-launch.sh): <repo>@<branch>, the branch possibly with
       # `/`, and a -N suffix when the name was taken. Lets a session that
