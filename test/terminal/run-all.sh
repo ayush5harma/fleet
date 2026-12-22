@@ -34,6 +34,28 @@ is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$2')"; f
 says(){ case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 -- no '$3' in: $2" ;; esac; }
 saysnt(){ case "$2" in *"$3"*) bad "$1 -- '$3' is in: $2" ;; *) ok "$1" ;; esac; }
 
+# What the flake makes with terminalTmux forced one way or the other, as JSON.
+# Forced, because a tree's one declared host may have it either way: the
+# example host here has it off, so the tmux.conf check failed and no check of
+# the toggle being on could run (measured 2026-12-22 at a74daca).
+nix_here=0 with_toggle="" without_toggle=""
+if command -v nix >/dev/null 2>&1 && [ "${TERMINAL_TEST_NIX:-1}" = 1 ] && . "$ROOT/test/lib/hosts.sh"; then
+  nix_here=1
+  wiring() {  # wiring <true|false>
+    nix eval --json "$ROOT#darwinConfigurations.\"$REG_ANY\"" --apply "s: let
+        hm = (s.extendModules { modules = [ ({ lib, ... }: { sc.features.terminalTmux = lib.mkForce $1; }) ]; }).config.home-manager.users.\"$REG_USER\";
+        a = hm.launchd.agents;
+      in {
+        init = hm.programs.zsh.initContent;
+        tmux = (hm.home.file.\".config/tmux/tmux.conf\" or { text = \"\"; }).text;
+        agent = if a ? tmux-snapshot then let c = a.tmux-snapshot.config; in [ a.tmux-snapshot.enable c.Label c.StartInterval c.StandardOutPath (builtins.elemAt c.ProgramArguments 1) ] else false;
+        deployed = hm.home.file ? \".local/bin/tmux-snapshot\";
+      }" 2>/dev/null
+  }
+  with_toggle="$(wiring true)"
+  without_toggle="$(wiring false)"
+fi
+
 GEN="$ROOT/scripts/terminal-profile.py"
 DEFS="$ROOT/scripts/terminal-defaults.sh"
 KEYS="$ROOT/hosts/common/home/tmux-keys.conf"
@@ -181,8 +203,8 @@ if command -v tmux >/dev/null 2>&1; then
     case "$listing" in *" $k "*) bad "$k is bound, but zsh or Claude Code uses it" ;; *) ok "$k is left alone" ;; esac
   done
   # The full config as the flake generates it, when nix can evaluate it.
-  if command -v nix >/dev/null 2>&1 && [ "${TERMINAL_TEST_NIX:-1}" = 1 ] && . "$ROOT/test/lib/hosts.sh"; then
-    full="$(nix eval --raw "$ROOT#darwinConfigurations.\"$REG_ANY\".config.home-manager.users.\"$REG_USER\".home.file.\".config/tmux/tmux.conf\".text" 2>/dev/null)"
+  if [ -n "$with_toggle" ]; then
+    full="$(printf '%s' "$with_toggle" | jq -r .tmux)"
     if [ -n "$full" ]; then
       printf '%s\n' "$full" > "$T/tmux.conf"
       full_list="$(tmux -L "$L" -f "$T/tmux.conf" start-server \; list-keys -T root \; show -g terminal-overrides 2>&1)"
@@ -214,28 +236,18 @@ if [ -x /bin/zsh ]; then
   # The wiring: with the toggle on the hook is the LAST thing ~/.zshrc does
   # (it runs tmux in the foreground, so anything after it would wait for the
   # detach); with it off, it is not there at all.
-  if command -v nix >/dev/null 2>&1 && [ "${TERMINAL_TEST_NIX:-1}" = 1 ] && . "$ROOT/test/lib/hosts.sh"; then
-    cfg="$ROOT#darwinConfigurations.\"$REG_ANY\".config"
-    on="$(nix eval "$cfg.sc.features.terminalTmux" 2>/dev/null)"
-    init="$(nix eval --raw "$cfg.home-manager.users.\"$REG_USER\".programs.zsh.initContent" 2>/dev/null)"
+  if [ -n "$with_toggle" ] && [ -n "$without_toggle" ]; then
+    init="$(printf '%s' "$with_toggle" | jq -r .init)"
     last="$(printf '%s\n' "$init" | grep -v '^[[:space:]]*$' | tail -1)"
-    if [ -z "$init" ]; then
-      bad "could not evaluate the generated zsh init"
-    elif [ "$on" = true ]; then
-      is "toggle on: the hook is the last line of the generated zsh init" "$last" "unfunction _sc_terminal_tmux 2>/dev/null"
-    else
-      saysnt "toggle off: the generated zsh init has no hook" "$init" "_sc_terminal_tmux"
-    fi
-    hm="$cfg.home-manager.users.\"$REG_USER\""
-    agent="$(nix eval --json "$hm.launchd.agents" --apply 'a: if a ? tmux-snapshot then let c = a.tmux-snapshot.config; in [ a.tmux-snapshot.enable c.Label c.StartInterval c.StandardOutPath (builtins.elemAt c.ProgramArguments 1) ] else false' 2>/dev/null)"
-    deployed="$(nix eval "$hm.home.file" --apply 'f: f ? ".local/bin/tmux-snapshot"' 2>/dev/null)"
-    if [ "$on" = true ]; then
-      is "toggle on: the agent saves every minute, under the owner's label prefix" "$agent" "[true,\"$REG_LABEL_PREFIX.tmux-snapshot\",60,\"/dev/null\",\"save\"]"
-      is "toggle on: the command is deployed" "$deployed" "true"
-    else
-      is "toggle off: no snapshot agent" "$agent" "false"
-      is "toggle off: the command is not deployed" "$deployed" "false"
-    fi
+    is "toggle on: the hook is the last line of the generated zsh init" "$last" "unfunction _sc_terminal_tmux 2>/dev/null"
+    saysnt "toggle off: the generated zsh init has no hook" "$(printf '%s' "$without_toggle" | jq -r .init)" "_sc_terminal_tmux"
+    is "toggle on: the agent saves every minute, under the owner's label prefix" \
+      "$(printf '%s' "$with_toggle" | jq -c .agent)" "[true,\"$REG_LABEL_PREFIX.tmux-snapshot\",60,\"/dev/null\",\"save\"]"
+    is "toggle on: the command is deployed" "$(printf '%s' "$with_toggle" | jq -r .deployed)" "true"
+    is "toggle off: no snapshot agent" "$(printf '%s' "$without_toggle" | jq -c .agent)" "false"
+    is "toggle off: the command is not deployed" "$(printf '%s' "$without_toggle" | jq -r .deployed)" "false"
+  elif [ "$nix_here" = 1 ]; then
+    bad "could not evaluate what the flake makes with the toggle on and off"
   else
     echo "  SKIP  nix or the host registry is not available: the generated zsh init was not evaluated"
   fi
