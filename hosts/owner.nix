@@ -35,9 +35,7 @@
   timeZone    = "Europe/London";
   # What the bootstrap clones into, under the home directory, and from where.
   # In the published tree this file is the tree's own owner file, so repoUrl is
-  # the published repository itself: scripts/public-sync.sh and
-  # scripts/public-export.sh take the public address and the release commit's
-  # name from it. A fork changes both lines to its own.
+  # the published repository itself. A fork changes both lines to its own.
   repoDir     = "Github/fleet";
   repoUrl     = "https://github.com/ayush5harma/fleet.git";
   git = {

@@ -442,15 +442,15 @@ is     "a dotted entry that holds no word allows nothing and exits 3" "$rc" "3"
 allow '[ "com.drakemaster.tool/x" ]'; run
 is     "a dotted entry with any other character exits 3" "$rc" "3"
 
-echo "================ 28. stand-ins: a public file the export puts where a private one was"
-# "standins" maps a public source to the path it takes in the exported tree
-# (scripts/public-export.sh copies it there after deleting the private
-# paths). The sources are public files like any other and are counted; what
-# the check refuses is a mapping the export could not carry out safely: a
-# source that is private or missing (the export would publish nothing, or a
+echo "================ 28. stand-ins: a public file that stands where a private one was"
+# "standins" maps a public source to the path it takes in the published tree
+# (the export that copied it there was retired on 2026-12-22; the mapping
+# still says which example stands for which private file). The sources are public files like any other and are counted; what
+# the check refuses is a mapping that could not be carried out safely: a
+# source that is private or missing (nothing would be published, or a
 # private file), a file standing in for a directory or the reverse, a target
-# outside the tree, or a target that is already public (the export would
-# overwrite published content without anyone seeing it in the diff).
+# outside the tree, or a target that is already public (published content
+# would be overwritten without anyone seeing it in the diff).
 stand() { printf '{ "private": [ "hosts/Wyvern/", "docs/notes/", "registry.nix" ], "words": [ "acmecorp" ], "standins": %s }\n' "$1" > "$R/public-tree.json"; }
 fresh; mkdir -p "$R/template/hosts/example"
 printf 'example = { user = "you"; };\n' > "$R/template/registry.nix"
@@ -502,9 +502,9 @@ is     "two stand-ins for one target exit 3" "$rc" "3"
 rm -rf "$R/template/other.nix" "$R/emptydir"
 stand '{ "template/registry.nix": "registry.nix" }'; run
 is     "a stand-in for a private file still passes" "$rc" "0"
-echo "================ 29. --tree DIR --expect-zero: an exported tree names no one"
-# scripts/public-export.sh scans the tree it wrote with this checkout's
-# manifest and words. There is no baseline to compare with and no private
+echo "================ 29. --tree DIR --expect-zero: a published tree names no one"
+# A tree about to be published is scanned with this checkout's manifest and
+# words (a maintainer's pre-push hook does it). There is no baseline to compare with and no private
 # path to skip: every file under DIR counts, .git aside.
 fresh; X="$T/export"; rm -rf "$X"; mkdir -p "$X/scripts" "$X/.git"
 printf 'echo hello\n' > "$X/scripts/a.sh"
@@ -532,11 +532,11 @@ mkdir -p "$R/template"; printf 'x\n' > "$R/template/registry.nix"
 stand '{ "template/registry.nix": "registry.nix" }'
 printf 'x\n' > "$X/registry.nix"; mkdir -p "$X/template"; printf 'x\n' > "$X/template/registry.nix"
 run --tree "$X" --expect-zero
-is     "a stand-in in place in the exported tree is no error" "$rc" "0"
+is     "a stand-in in place in the published tree is no error" "$rc" "0"
 rm -rf "$X/registry.nix" "$X/template" "$R/template"
 printf 'ab\0cd\n' > "$X/scripts/icon.bin"
 run --tree "$X" --expect-zero
-is     "a binary file in an exported tree fails" "$rc" "1"
+is     "a binary file in a published tree fails" "$rc" "1"
 says   "... and is named"                 "$out" "BINARY  scripts/icon.bin"
 rm "$X/scripts/icon.bin"
 run --tree "$X" --update

@@ -70,7 +70,8 @@ you are expected to read and trim them.
   shipped `personal` role does (it needs a Cachix token in `secrets.env.age`).
   What it pushes is filtered: nothing whose licence forbids redistribution,
   and nothing that names a person or a Mac.
-- **Public inputs.** `flake.nix` has fourteen inputs. Twelve come from
+- **Public inputs.** `flake.nix` names fifteen inputs from fourteen sources
+  (`nixpkgs-android` follows `nixpkgs`). Twelve come from
   GitHub (four of them repositories under `ayush5harma`) and two from
   FlakeHub (`determinate`, `flake-schemas`); none needs a login, and
   `flake.lock` pins each. A starter names this repository in
@@ -226,7 +227,7 @@ that for a starter, "fork" means that you need a fork.
 | `CLAUDE.md`, `AGENTS.md`, `.claude/settings.json` | Instructions and permission rules for a coding agent working in this repository. | You use Claude Code, Codex or agy on a fork. Safe to ignore otherwise. |
 | `repos.json` | The repositories `clone-repos` keeps checked out on a Mac; the published file is the example from `template/repos.json`. | You want it to clone your own (fork). |
 | `secrets.env.example` | The template of the encrypted secrets file that `secrets-init` creates. | You set up secrets ([docs/secrets.md](docs/secrets.md)). |
-| `public-tree.json`, `public-tree.baseline` | Only in the maintainer's private repository, not in this one: the leak check that decides which paths stay private and what the export that produces this public tree may contain. | Never, here. |
+| `public-tree.json`, `public-tree.baseline` | Not in this repository. A fork that keeps private files beside fleet's writes them: which paths are private, and words that identify its owner. `scripts/public-tree-check.sh` reads them ([CONTRIBUTING.md](CONTRIBUTING.md), "The leak check"). | You keep a private fork and send changes back. |
 | `README.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `LICENSE`, `.gitignore` | This file, how to contribute, how to behave, how to report a problem, the licence, and git's ignore list. | You send a change or report a problem. |
 
 ## Roles and toggles
@@ -715,10 +716,11 @@ home. [CONTRIBUTING.md](CONTRIBUTING.md) lists what to run for a change.
 ## Contributing and security
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), the [code of
-conduct](CODE_OF_CONDUCT.md) and [SECURITY.md](SECURITY.md). Issue
-and pull request numbers in code comments (for example "issue #301") refer to
-the private repository fleet is developed in, not to this repository's
-tracker.
+conduct](CODE_OF_CONDUCT.md) and [SECURITY.md](SECURITY.md). fleet is
+developed in this repository. Until 22 December 2026 it was exported from a
+private one, so a bare issue or pull request number in a code comment (for
+example "issue #301") is from that repository and cannot be followed; this
+repository's own are written `ayush5harma/fleet#12`.
 
 ## License
 

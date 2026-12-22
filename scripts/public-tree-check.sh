@@ -10,7 +10,7 @@
 #   public-tree-check --list          print "<mentions>\t<path>" for every file that names the owner
 #                                     (but one declared in "expected" at its exact count)
 #   public-tree-check --tree DIR --expect-zero
-#                                     every file under DIR (an exported tree) names no one:
+#                                     every file under DIR (a published tree) names no one:
 #                                     no baseline, no private paths, exit 1 on any mention
 #
 # WHY (2026-12-03, issue #301). The owner wants this configuration published
@@ -34,11 +34,12 @@
 #                         is then not counted while it holds exactly that many.
 #                         "standins" (optional): "<public source>": "<path>",
 #                         a public example file (or directory, both sides
-#                         ending in "/") the export copies to <path> after
-#                         deleting the private paths, so the published flake
-#                         still evaluates. Its sources are counted like any
-#                         public file; a mapping the export could not carry
-#                         out safely exits 3.
+#                         ending in "/") that takes the place of <path> in
+#                         the published tree, where the private paths are
+#                         absent, so the published flake still evaluates.
+#                         Its sources are counted like any public file; a
+#                         mapping that could not be carried out safely
+#                         exits 3.
 #   public-tree.baseline  "<mentions>\t<path>" for every public file that
 #                         still matches, sorted by path.
 # Both are private themselves, like everything they name.
@@ -54,9 +55,11 @@
 # A word cut by a line continuation (a backslash and a line end) is found whole.
 #
 # --tree DIR scans DIR instead of this checkout, with this checkout's
-# manifest and registry: it is how scripts/public-export.sh proves the tree
-# it wrote names no one (2026-12-04). There every file counts, a private path
-# included (the export must not hold one, and skipping it would hide it), and
+# manifest and registry: it is how a tree about to be published is proved to
+# name no one (an export script until 2026-12-22; since then a maintainer's
+# pre-push hook on their clone of the public repository, run from their
+# private fork). There every file counts, a private path
+# included (a published tree must not hold one, and skipping it would hide it), and
 # .git is left out. --expect-zero compares with nothing instead of the
 # baseline: any mention fails, and only the count and the path are printed,
 # never the line; a word in a file NAME still shows in its path.
@@ -107,8 +110,8 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$ROOT" ] || ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [ -n "$TREE" ]; then
-  # Only the proof of an exported tree: a baseline written or rewritten from
-  # another directory would be the wrong tree's (export review, finding 2).
+  # Only the proof of a published tree: a baseline written or rewritten from
+  # another directory would be the wrong tree's.
   [ "$MODE" = zero ] || die "--tree goes with --expect-zero only"
   [ -d "$TREE" ] || die "--tree $TREE is not a directory"
   TREE="$(cd "$TREE" && pwd)"
@@ -125,16 +128,18 @@ jq -e '(.private | type == "array") and (.words | type == "array")
   || die "$MANIFEST needs \"private\" and \"words\", each a list of strings"
 jq -e '(.allowed // []) | type == "array" and all(.[]; type == "string")' "$MANIFEST" >/dev/null 2>&1 \
   || die "$MANIFEST: \"allowed\" must be a list of strings"
-# The export (scripts/public-export.sh) deletes the private paths and copies
-# each stand-in source onto its target, so a path that climbs out of the tree
-# or a file mapped onto a directory would write somewhere nobody reviewed.
+# A stand-in mapping says which public example takes a private file's place
+# in the published tree (the export that carried it out was retired on
+# 2026-12-22; test/public-template still builds that tree from it), so a path
+# that climbs out of the tree or a file mapped onto a directory would write
+# somewhere nobody reviewed.
 jq -e 'def rel: type == "string" and length > 0 and (test("[\t\n\r]") | not) and (startswith("/") | not)
          and (rtrimstr("/") | split("/") | all(. != "" and . != "." and . != ".."));
        (.standins // {}) | type == "object"
        and all(to_entries[]; (.key | rel) and (.value | rel)
                              and ((.key | endswith("/")) == (.value | endswith("/"))))' \
   "$MANIFEST" >/dev/null 2>&1 \
-  || die "$MANIFEST: \"standins\" must be an object of \"<public source>\": \"<path in the export>\", each a relative path inside the tree (no empty, \".\" or \"..\" part), a directory on both sides (a trailing \"/\") or a file on both"
+  || die "$MANIFEST: \"standins\" must be an object of \"<public source>\": \"<path in the published tree>\", each a relative path inside the tree (no empty, \".\" or \"..\" part), a directory on both sides (a trailing \"/\") or a file on both"
 # The count is bounded so that what reaches the shell's arithmetic below is
 # always digits (jq prints 1e300 as it was written), and a path is one line of
 # text: an empty one, or one with a tab or a line end, would be skipped or
@@ -246,10 +251,11 @@ awk '
 
 # ── Stand-ins ────────────────────────────────────────────────────────────────
 # A source is published as it is, so it must be a public file (or a directory
-# holding some); a target must not be public already, or the export would
-# replace published content with no diff to show it.
-# An exported tree (--tree) has its stand-ins in place by design, and the
-# export checks each one byte for byte; the rules are for the source tree.
+# holding some); a target must not be public already, or building the
+# published tree would replace published content with no diff to show it.
+# A published tree (--tree) has its stand-ins in place by design
+# (test/public-template checks each against its example there); the rules
+# are for the source tree.
 if [ -n "$TREE" ]; then
   : > "$T/standins"
 else
@@ -270,7 +276,7 @@ while IFS="$TAB" read -r src dst; do
     if [ -d "$ROOT/$src" ]; then die "standins: $src is a directory; write it as $src/ and its target with a trailing / too"; fi
     die "standins: $src is not in the tree"
   fi
-  if under "$dst" "$T/public"; then die "standins: $dst is already public; the export would overwrite it with $src"; fi
+  if under "$dst" "$T/public"; then die "standins: $dst is already public; $src would overwrite it in the published tree"; fi
   # A file target that is a directory here would take the file INTO it.
   case "$dst" in */) ;; *) if [ -d "$ROOT/$dst" ]; then die "standins: $dst is a directory; a file cannot stand in for it"; fi ;; esac
   # A target strictly under a private folder would publish a path of it
@@ -292,7 +298,7 @@ if [ -s "$T/targets" ] && [ -n "$(sort "$T/targets" | uniq -d)" ]; then
 fi
 # An exported tree may hold no binary file: the count below reads a file with
 # a NUL as its path only, and UTF-16 text, an image's text chunk or a
-# compressed file would carry a word past it (export review, finding 1).
+# compressed file would carry a word past it.
 if [ -n "$TREE" ]; then
   ( cd "$TREE" && tr '\n' '\0' < "$T/public" | xargs -0 perl -e '
       for my $f (@ARGV) { next if -l $f; open my $h, "<:raw", $f or die "cannot read $f: $!\n";
@@ -300,7 +306,7 @@ if [ -n "$TREE" ]; then
     || die "cannot read every file under $TREE"
   if [ -s "$T/binary" ]; then
     sed 's/^/  BINARY  /' "$T/binary"
-    echo "public-tree-check: an exported tree holds no binary file; its words could not be checked" >&2
+    echo "public-tree-check: a published tree holds no binary file; its words could not be checked" >&2
     exit 1
   fi
 fi

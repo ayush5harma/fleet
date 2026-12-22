@@ -48,9 +48,9 @@
   # order. `active` stays the flake's own caches alone: it is what the first
   # switch fetches from as root and what a push compares against.
   daemonCaches = active ++ devenv ++ cfg.community;
-  # The private repository's leak-check words (public-tree.json, which the
-  # export leaves out) are private words here too: what may not be named in
-  # the public tree may not go to a public cache either.
+  # A fork's leak-check words (its public-tree.json; the public repository
+  # has none) are private words here too: what may not be named in the
+  # public tree may not go to a public cache either.
   manifest = ../../public-tree.json;
   manifestWords = lib.optionals (builtins.pathExists manifest) ((lib.importJSON manifest).words or [ ]);
   words = lib.unique (fleet.privateWords { hosts = hostRegistry; inherit owner; }
