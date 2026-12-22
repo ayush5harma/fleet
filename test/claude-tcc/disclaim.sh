@@ -8,10 +8,9 @@
 # launcher therefore starts ClaudeCode.app's executable through a helper that
 # makes it its own responsible process. Three things are held here:
 #
-#   1. the decision (`sc_claude_disclaim`): Anthropic's bundle and the
-#      per-version bundles under Claude Code's own directory and nothing else,
-#      the opt-out, the helper seam, and that a missing helper is an unchanged
-#      launch;
+#   1. the decision (`sc_claude_disclaim`): the bundle path and only the
+#      bundle path, the opt-out, the helper seam, and that a missing helper is
+#      an unchanged launch;
 #   2. the call sites, driven for real against a helper stub that records its
 #      arguments and then execs them: claude-launch's session, naming,
 #      remote-control (both branches) and --dry-run paths, and claude-team;
@@ -43,12 +42,9 @@ hasnt() { case "$2" in *"$3"*) bad "$1 ('$3' is in: $2)" ;; *) ok "$1" ;; esac; 
 
 mkdir -p "$T/bin" "$T/home" "$T/root/versions" "$T/proj dir"
 export HOME="$T/home"
-# The launcher's library has to agree with the stubbed claude-tcc about where
-# Claude Code's directory is.
-export CLAUDE_TCC_ROOT="$T/root"
 # shellcheck source=guard.sh
 . "$(dirname "${BASH_SOURCE[0]}")/guard.sh"
-guard_claude_root "$CLAUDE_TCC_ROOT" "$HOME/.local/share/claude"
+guard_claude_root "$T/root" "$HOME/.local/share/claude"
 unset XDG_CACHE_HOME CLAUDE_TCC_INHERIT
 # The helper is for a session inside tmux: this world is one unless a case
 # says otherwise. Nothing here talks to a tmux server.
@@ -120,47 +116,35 @@ decide() {   # decide <bin> -- prints what sc_claude_disclaim chose, or "none"
   bash -c '. "$1"; sc_claude_disclaim "$2"; printf "%s\n" "${SC_CLAUDE_DISCLAIM:-none}"' _ \
     "$W/scripts/lib/claude-bin.sh" "$1"
 }
-APPEXE="$T/root/ClaudeCode.app/Contents/MacOS/claude"
-PV="$T/root/bundles/2.1.0/ClaudeCode.app/Contents/MacOS/claude"
-is "Anthropic's bundle executable is started through the helper" \
-   "$(decide "$APPEXE")" "$SC_DISCLAIM_EXEC"
-is "so is a per-version bundle's"          "$(decide "$PV")" "$SC_DISCLAIM_EXEC"
-# Each look-alike differs from one of the two above in one thing.
-is "the same shape outside bundles/ is not" "$(decide "${PV/\/bundles\//\/bundles-old\/}")" "none"
-is "nor under versions/"                    "$(decide "${PV/\/bundles\//\/versions\/}")" "none"
-is "nor a bundles/ under another root"      "$(decide "${PV/\/root\//\/elsewhere\/}")" "none"
-is "nor Anthropic's shape under another root" "$(decide "${APPEXE/\/root\//\/elsewhere\/}")" "none"
-is "nor one directory deeper than a version" "$(decide "${PV/\/2.1.0\//\/2.1.0\/x\/}")" "none"
-is "nor a bundle still being built"         "$(decide "${PV/\/2.1.0\//\/.building.12\/}")" "none"
-is "nor another app inside a version"       "$(decide "${PV/ClaudeCode.app/Other.app}")" "none"
-is "with no root named, the one under HOME is the root" \
-   "$(unset CLAUDE_TCC_ROOT; decide "$T/home/.local/share/claude/bundles/2.1.0/ClaudeCode.app/Contents/MacOS/claude")" \
-   "$SC_DISCLAIM_EXEC"
+is "the bundle executable is started through the helper" \
+   "$(decide "/Users/x/.local/share/claude/ClaudeCode.app/Contents/MacOS/claude")" "$SC_DISCLAIM_EXEC"
+is "so is a per-version bundle's" \
+   "$(decide "/Users/x/.local/share/claude/bundles/2.1.0/ClaudeCode.app/Contents/MacOS/claude")" "$SC_DISCLAIM_EXEC"
 is "a bare claude is not"                 "$(decide claude)" "none"
 is "a versions/<x.y.z> fallback is not"   "$(decide "/Users/x/.local/share/claude/versions/2.1.341")" "none"
 is "a Nix store claude is not"            "$(decide "/nix/store/abc-claude-code/bin/claude")" "none"
 is "another app's claude is not"          "$(decide "/Applications/Other.app/Contents/MacOS/claude")" "none"
 is "no argument is not"                   "$(decide "")" "none"
 is "outside tmux the bundle is not either: a plain window keeps the terminal's grants" \
-   "$(unset TMUX; decide "$APPEXE")" "none"
+   "$(unset TMUX; decide "/x/ClaudeCode.app/Contents/MacOS/claude")" "none"
 is "an empty TMUX is outside tmux" \
-   "$(TMUX="" decide "$APPEXE")" "none"
+   "$(TMUX="" decide "/x/ClaudeCode.app/Contents/MacOS/claude")" "none"
 is "CLAUDE_TCC_INHERIT=1 keeps the old behaviour" \
-   "$(CLAUDE_TCC_INHERIT=1 decide "$APPEXE")" "none"
+   "$(CLAUDE_TCC_INHERIT=1 decide "/x/ClaudeCode.app/Contents/MacOS/claude")" "none"
 is "CLAUDE_TCC_INHERIT=0 does not" \
-   "$(CLAUDE_TCC_INHERIT=0 decide "$APPEXE")" "$SC_DISCLAIM_EXEC"
+   "$(CLAUDE_TCC_INHERIT=0 decide "/x/ClaudeCode.app/Contents/MacOS/claude")" "$SC_DISCLAIM_EXEC"
 is "an empty seam means no helper" \
-   "$(SC_DISCLAIM_EXEC="" decide "$APPEXE")" "none"
+   "$(SC_DISCLAIM_EXEC="" decide "/x/ClaudeCode.app/Contents/MacOS/claude")" "none"
 is "a helper that is not there means no helper" \
-   "$(SC_DISCLAIM_EXEC="$T/no-such-helper" decide "$APPEXE")" "none"
+   "$(SC_DISCLAIM_EXEC="$T/no-such-helper" decide "/x/ClaudeCode.app/Contents/MacOS/claude")" "none"
 is "a relative helper is refused (a launch may cd first)" \
-   "$(cd "$T/helper" && SC_DISCLAIM_EXEC="disclaim-exec" decide "$APPEXE")" "none"
+   "$(cd "$T/helper" && SC_DISCLAIM_EXEC="disclaim-exec" decide "/x/ClaudeCode.app/Contents/MacOS/claude")" "none"
 is "with no seam, the helper on PATH is used" \
-   "$(unset SC_DISCLAIM_EXEC; PATH="$T/helper:$PATH" decide "$APPEXE")" \
+   "$(unset SC_DISCLAIM_EXEC; PATH="$T/helper:$PATH" decide "/x/ClaudeCode.app/Contents/MacOS/claude")" \
    "$T/helper/disclaim-exec"
 : > "$T/not-exec"
 is "a helper that is not executable means no helper" \
-   "$(SC_DISCLAIM_EXEC="$T/not-exec" decide "$APPEXE")" "none"
+   "$(SC_DISCLAIM_EXEC="$T/not-exec" decide "/x/ClaudeCode.app/Contents/MacOS/claude")" "none"
 
 echo
 echo "================ claude-launch: a session runs through the helper ================"

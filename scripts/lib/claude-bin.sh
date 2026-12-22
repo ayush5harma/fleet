@@ -154,13 +154,15 @@ sc_claude_bin() {
 # session happens to run, a phone included. Nothing was measured for a session
 # over ssh or mosh outside tmux, so nothing is changed for it.
 #
-# ONLY FOR CLAUDE CODE'S BUNDLES: Anthropic's, and the per-version ones, both
-# under Claude Code's own directory (CLAUDE_TCC_ROOT, the same test seam as
-# claude-tcc's). sc_claude_bin answers one of those paths only after
-# claude-tcc verified the signature and that it starts; every other answer of
-# it (a bare `claude`, a `versions/<x.y.z>` fallback, a Nix or npm install)
-# has no stable identity of its own, and disclaiming for it would trade
-# inherited grants for rows keyed to a path the next update deletes.
+# ONLY FOR THE BUNDLE. sc_claude_bin answers a path ending this way only
+# after claude-tcc verified the bundle's signature and that it starts; every
+# other answer of it (a bare `claude`, a `versions/<x.y.z>` fallback, a Nix or
+# npm install) has no stable identity of its own, and disclaiming for it would
+# trade inherited grants for rows keyed to a path the next update deletes.
+# The test is on the path's shape, so a per-version bundle passes it, and a
+# caller that hands in another bundle's path gets the helper too; what identity
+# that program then has is decided by macOS from its code signature, not by
+# this test.
 #
 # CLAUDE_TCC_INHERIT=1 keeps the old behaviour for one launch or one shell
 # (the session answers to whatever started it). SC_DISCLAIM_EXEC names the
@@ -169,17 +171,12 @@ sc_claude_bin() {
 # Without it: PATH, then the system profile, because launchd and activation
 # run with a PATH that has neither (see the header above).
 sc_claude_disclaim() {
-  local h v root="${CLAUDE_TCC_ROOT:-${HOME:-}/.local/share/claude}"
+  local h
   SC_CLAUDE_DISCLAIM=""
   [ "${CLAUDE_TCC_INHERIT:-}" = 1 ] && return 0
   [ -n "${TMUX:-}" ] || return 0
   case "${1:-}" in
-    "$root"/ClaudeCode.app/Contents/MacOS/claude) ;;
-    "$root"/bundles/*/ClaudeCode.app/Contents/MacOS/claude)
-      # `*` matches slashes too: exactly one version directory, and not a
-      # build in progress (a dot name).
-      v="${1#"$root"/bundles/}"
-      case "${v%/ClaudeCode.app/Contents/MacOS/claude}" in ''|.*|*/*) return 0 ;; esac ;;
+    */ClaudeCode.app/Contents/MacOS/claude) ;;
     *) return 0 ;;
   esac
   if [ -n "${SC_DISCLAIM_EXEC+x}" ]; then
