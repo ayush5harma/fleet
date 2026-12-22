@@ -13,7 +13,15 @@
 # own path.
 #
 # Both ASSERT, so this runner's exit status is theirs:
-#   launch-exec.sh        claude-launch's exec target on every path it takes:
+#   version-bundle.sh     the per-version bundles every launch execs: a clone
+#                         with one name, run at a plain path before it enters a
+#                         bundle, left alone by an update, refused and removed
+#                         when it does not start, two builds at once, pruning
+#                         against a live process, status and grant, and the
+#                         fallback on a volume that cannot clone (an HFS+
+#                         image)
+#   launch-exec.sh        the FALLBACK path (Anthropic's hardlinked bundle),
+#                         claude-launch's exec target on every path it takes:
 #                         the bundle rather than versions/<x.y.z>, the new
 #                         version after an update moved the symlink, the
 #                         naming and /color paths (driven under a real pty,
@@ -65,7 +73,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 # and /usr/bin, the way a login shell here does.
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-ASSERTING="launch-exec.sh call-sites.sh disclaim.sh prune-and-pending.sh last-lookup.sh privacy-pane.sh tmp-sweep.sh"
+ASSERTING="version-bundle.sh launch-exec.sh call-sites.sh disclaim.sh prune-and-pending.sh last-lookup.sh privacy-pane.sh tmp-sweep.sh"
 LOGDIR="$(mktemp -d)"
 # Exit 77 = the suite could not run here (a tool it needs is missing): shown as
 # SKIPPED, not a failure, and the runner then exits 77 unless something failed.

@@ -91,7 +91,17 @@ chmod 755 "$T/helper/disclaim-exec"
 export SC_DISCLAIM_EXEC="$T/helper/disclaim-exec"
 
 export PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# What a launch execs here: the per-version bundle, or Anthropic's on a temp
+# volume that cannot clone.
 BUNDLE="$T/root/ClaudeCode.app/Contents/MacOS/claude"
+if /bin/df -T apfs "$T" >/dev/null 2>&1; then
+  BUNDLE="$T/root/bundles/1.0.0/ClaudeCode.app/Contents/MacOS/claude"
+else
+  echo "NOTE: this temp directory cannot clone (not APFS): the bundle here is Anthropic's"
+fi
+# A bundle already built is not checked for its signature again, and a refused
+# version stays refused: forget both whenever `genuine` changes.
+forget_bundles() { rm -rf "$T/root/bundles"; }
 cd "$T/proj dir" || exit 1
 
 launch()  { : > "$HLOG"; bash "$LAUNCH" "$@" 2>"$T/err"; }
@@ -187,11 +197,11 @@ echo
 echo "================ what is never started through the helper ================"
 # An unverifiable bundle: the launcher falls back to the version-named binary,
 # which has no stable identity to answer with.
-rm -f "$T/genuine"
+rm -f "$T/genuine"; forget_bundles
 out="$(launch -p hello)"
 has "an unverified bundle falls back to the resolved binary" "$out" "RAN FROM $T/root/versions/1.0.0"
 is  "and that binary is not disclaimed"        "$(helper_calls)" "0"
-: > "$T/genuine"
+: > "$T/genuine"; forget_bundles
 out="$(CLAUDE_TCC_INHERIT=1 launch -p hello)"
 has "CLAUDE_TCC_INHERIT=1: the bundle still runs" "$out" "RAN FROM $BUNDLE"
 is  "without the helper"                       "$(helper_calls)" "0"
@@ -236,7 +246,7 @@ has "and inside tmux a session is the tmux binary's"         "$out" "inside tmux
 out="$(CLAUDE_TCC_INHERIT=1 st)"
 has "the opt-out is named as the reason"                     "$out" "CLAUDE_TCC_INHERIT=1 is set here"
 # A bundle that is not there: the launchers run the raw binary, with no helper.
-rm -f "$T/genuine"
+rm -f "$T/genuine"; forget_bundles
 out="$(st)"
 has "no bundle: the report does not promise its identity"    "$out" "no session answers to it until the bundle is there and starts"
 hasnt "in so many words"                                     "$out" "start inside tmux"

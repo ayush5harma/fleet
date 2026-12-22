@@ -10,7 +10,8 @@
 # reads the real exec target rather than the source text, and each is run
 # twice: once with a verifiable bundle (the answer must be the bundle) and
 # once with none (the answer must be the binary PATH resolves to, and the
-# script must still work).
+# script must still work). The bundle is the per-version one; on a temp volume
+# that cannot clone it is Anthropic's, the fallback.
 #
 # Nothing here touches the real ~/.local/share/claude, the real TCC database,
 # the real Claude Code or any cloud: HOME, PATH and CLAUDE_TCC_ROOT are all
@@ -30,12 +31,19 @@ hasnt() { case "$2" in *"$3"*) bad "$1 ('$3' is in: $2)" ;; *) ok "$1" ;; esac; 
 export HOME="$T/home"
 mkdir -p "$HOME/.local/bin" "$T/root/versions" "$T/bin" "$T/work"
 BUNDLE="$T/root/ClaudeCode.app/Contents/MacOS/claude"
+if /bin/df -T apfs "$T" >/dev/null 2>&1; then
+  BUNDLE="$T/root/bundles/9.9.9/ClaudeCode.app/Contents/MacOS/claude"
+else
+  echo "NOTE: this temp directory cannot clone (not APFS): the bundle here is Anthropic's"
+fi
 CALLS="$T/calls.log"
 
 # The stub records the path it was started from, one line per call, and
 # answers the few subcommands these scripts read.
 cat > "$T/root/versions/9.9.9" <<EOF
 #!/bin/sh
+# claude-tcc's own check of a bundle: answered, and not logged as a call site.
+[ "\$1" = "--version" ] && { printf '9.9.9 (Claude Code)\n'; exit 0; }
 printf 'RAN %s ARGS %s\n' "\$0" "\$*" >> "$CALLS"
 case "\$1" in
   agents) printf '[]\n' ;;
@@ -88,8 +96,8 @@ run_site() {
 # takes it away. With no bundle the answer must be the resolved binary --
 # which is the versions/ path here, i.e. exactly what these scripts ran before
 # this change, so nothing is worse off.
-with_bundle()    { : > "$T/genuine"; }
-without_bundle() { rm -f "$T/genuine"; rm -rf "$T/root/ClaudeCode.app"; }
+with_bundle()    { : > "$T/genuine"; rm -rf "$T/root/bundles"; }
+without_bundle() { rm -f "$T/genuine"; rm -rf "$T/root/ClaudeCode.app" "$T/root/bundles"; }
 
 both() {   # both <name> <command...>
   local name="$1"; shift
@@ -246,7 +254,7 @@ fi
 # And a kill mid-relink must not leave a second name for the binary inside
 # the bundle; every refresh sweeps them.
 with_bundle
-env CLAUDE_TCC_ROOT="$T/root" bash "$W/scripts/claude-tcc.sh" refresh >/dev/null 2>&1 || true
+mkdir -p "$T/root/ClaudeCode.app/Contents/MacOS"
 : > "$T/root/ClaudeCode.app/Contents/MacOS/claude.tmp.99999"
 env CLAUDE_TCC_ROOT="$T/root" bash "$W/scripts/claude-tcc.sh" refresh >/dev/null 2>&1 || true
 if [ -e "$T/root/ClaudeCode.app/Contents/MacOS/claude.tmp.99999" ]; then
