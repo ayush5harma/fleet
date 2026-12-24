@@ -12,6 +12,9 @@
 # headless-scoping.sh only reads the scripts. Nothing here reaches the network,
 # Safari, or ~/.mcp-auth, and nothing needs the age key.
 #
+# Since 2026-12-25 Groww is back on mcp-remote in Claude Code: it accepts no
+# return address the native client can use (scripts/generate-mcp-config.sh).
+#
 #   generated-config.sh    the generated CLAUDE CODE config carries no
 #                          mcp-remote for atlassian / indmoney / growwmcp on
 #                          either host, registers each as a native remote entry

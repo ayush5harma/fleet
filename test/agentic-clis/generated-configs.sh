@@ -251,7 +251,7 @@ else
   jq -e '.mcpServers.dashboards.command' "$AGY" >/dev/null 2>&1 \
     && ok "agy/dashboards: stdio through the launcher, so no token is in the file" \
     || bad "agy/dashboards: not a stdio server"
-  jq -e '.mcpServers.atlassian.args[-1] == "https://mcp.atlassian.com/v2/mcp" and .mcpServers.growwmcp.args[-2] == "https://mcp.groww.in/mcp" and .mcpServers.indmoney.args[-1] == "https://mcp.indmoney.com/mcp"' "$AGY" >/dev/null 2>&1 \
+  jq -e '.mcpServers.atlassian.args[-1] == "https://mcp.atlassian.com/v2/mcp" and .mcpServers.growwmcp.args[2] == "https://mcp.groww.in/mcp" and .mcpServers.indmoney.args[-1] == "https://mcp.indmoney.com/mcp"' "$AGY" >/dev/null 2>&1 \
     && ok "agy: OAuth proxy URLs retain their shared cache keys" \
     || bad "agy: OAuth proxy URL/cache spelling changed"
 fi
@@ -310,6 +310,17 @@ jq -e '.mcpServers["atlassian-mcp-server"].args[-1] == "https://mcp.atlassian.co
 jq -e '.mcpServers.indmoney | .type == "http" and .url == "https://mcp.indmoney.com/mcp"' "$CC_CAT/indmoney.json" >/dev/null 2>&1 \
   && ok "claude catalog: an unflagged remote server stays a native http entry" \
   || bad "claude catalog: indmoney.json is not the native remote entry"
+# Pinned scopes (2026-12-25): without them Claude Code asks for whatever the
+# server advertises today, with the client it registered earlier.
+jq -e '.mcpServers.indmoney.oauth == {scopes: "portfolio:read market:read"}' "$CC_CAT/indmoney.json" >/dev/null 2>&1 \
+  && ok "claude catalog: indmoney.json pins the read scopes and nothing else" \
+  || bad "claude catalog: indmoney.json does not pin its scopes"
+# Groww takes one local return address, http://localhost:52155/oauth/callback,
+# and Claude Code's own client always answers on /callback (2026-12-25).
+jq -e '.mcpServers.growwmcp | .type == "stdio" and (has("url") | not)
+    and .args == ["-y", "mcp-remote@0.17.2", "https://mcp.groww.in/mcp", "52155", "--skip-issuer-metadata-validation", "--auth-timeout", "300"] and (.env | has("MCP_REMOTE_CONFIG_DIR"))' "$CC_CAT/growwmcp.json" >/dev/null 2>&1 \
+  && ok "claude catalog: growwmcp.json is the mcp-remote entry on Groww's fixed port, in the shared folder" \
+  || bad "claude catalog: growwmcp.json is not the mcp-remote entry on port 52155"
 
 # ── 2. The work host: nothing at all ─────────────────────────────────────────
 H2="$(gen off "$WORK_HOST" 0 0)"
@@ -674,10 +685,10 @@ jq -e '.mcpServers.atlassian.args[-1] == "https://mcp.atlassian.com/v2/mcp"' "$T
   && ok "agy: Atlassian proxy is on the v2 endpoint" \
   || bad "agy: Atlassian proxy is not on the v2 endpoint"
 grep -A5 '^\[mcp_servers.growwmcp\]$' "$T/home-on/.codex/config.toml" | grep -q 'command = ' \
-  && grep -A5 '^\[mcp_servers.growwmcp\]$' "$T/home-on/.codex/config.toml" | grep -Eq 'args = \["-y",[[:space:]]*"mcp-remote@0.17.2",[[:space:]]*"https://mcp.groww.in/mcp",[[:space:]]*"52155"\]' \
+  && grep -A5 '^\[mcp_servers.growwmcp\]$' "$T/home-on/.codex/config.toml" | grep -Eq 'args = \["-y",[[:space:]]*"mcp-remote@0.17.2",[[:space:]]*"https://mcp.groww.in/mcp",[[:space:]]*"52155",[[:space:]]*"--skip-issuer-metadata-validation",[[:space:]]*"--auth-timeout",[[:space:]]*"300"\]' \
   && ok "codex: Groww uses the shared proxy cache instead of broken native OAuth" \
   || bad "codex: Groww proxy override missing"
-jq -e '.mcpServers.growwmcp.args == ["-y", "mcp-remote@0.17.2", "https://mcp.groww.in/mcp", "52155"]' \
+jq -e '.mcpServers.growwmcp.args == ["-y", "mcp-remote@0.17.2", "https://mcp.groww.in/mcp", "52155", "--skip-issuer-metadata-validation", "--auth-timeout", "300"]' \
   "$T/home-on/.config/system-config/mcp/agy/all.json" >/dev/null 2>&1 \
   && ok "Groww proxy launches without an npm install prompt in agy" \
   || bad "Groww proxy npm flags or cache URL drifted"

@@ -37,6 +37,9 @@
 #     The name is the subagent's, so it is a label and unique on each host;
 #   - `single_sign_in` (a boolean) is only meaningful on a remote server whose
 #     `url` the generator turns into the shared mcp-remote stdio entry;
+#   - `oauth` (only `scopes`, a non-empty string) pins what Claude Code asks for
+#     when it signs in to a remote server itself, so it means nothing on one
+#     that mcp-remote signs in to;
 #   - `deny_tools` (a list of non-empty tool names) is the tools the Claude
 #     settings floor denies for that server; Codex receives it as
 #     `disabled_tools`;
@@ -147,6 +150,10 @@ let
       "a tool is in both `allow_tools` and `deny_tools`"
     ++ lib.optional (s ? allow_basis && !(isNonEmptyString s.allow_basis))
       "`allow_basis` must be a non-empty string (why this server's tools are or are not approved)"
+    ++ lib.optional (s ? oauth && !(builtins.isAttrs s.oauth && lib.attrNames s.oauth == [ "scopes" ] && isNonEmptyString s.oauth.scopes))
+      "`oauth` must be an object holding only `scopes`, a non-empty string (space-separated, as Claude Code takes it)"
+    ++ lib.optional (s ? oauth && (kind != "remote" || s ? claude || (s.single_sign_in or false) == true))
+      "`oauth` needs kind \"remote\" and a native Claude Code entry (no `claude` block, no `single_sign_in`)"
     ++ lib.optional (s ? single_sign_in && !(builtins.isBool s.single_sign_in))
       "`single_sign_in` must be a boolean"
     ++ lib.optional ((s.single_sign_in or false) == true && !(kind == "remote" && isNonEmptyString (s.url or null)))

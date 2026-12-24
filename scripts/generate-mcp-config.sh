@@ -324,8 +324,9 @@ MCP_PINS_JSON="$(mcp_pins_json "$SYSTEM_CONFIG_DIR/mcp-package-floors.json")" ||
 #
 # All three already speak streamable HTTP and answer an unauthenticated POST
 # with a 401 + WWW-Authenticate, which is the discovery the native client
-# needs -- mcp-remote was only ever proxying them. Groww is the one with a
-# wrinkle: https://mcp.groww.in/mcp answers 307 to the TRAILING-SLASH form, so
+# needs -- mcp-remote was only ever proxying them (Groww is the exception found
+# on 2026-12-25, below). Its second wrinkle:
+# https://mcp.groww.in/mcp answers 307 to the TRAILING-SLASH form, so
 # the native entry names /mcp/ directly rather than relying on a POST redirect
 # being followed with its body intact. Atlassian is on /v2/mcp for every
 # client since 2026-11-30 (Atlassian removes /v1/mcp on 2027-03-01); that move
@@ -333,6 +334,32 @@ MCP_PINS_JSON="$(mcp_pins_json "$SYSTEM_CONFIG_DIR/mcp-package-floors.json")" ||
 # re-authorises once. The agy and Codex Groww entries keep the slashless URL on
 # purpose: the md5 of the URL IS the mcp-remote cache key, so
 # changing it there would strand that cached grant.
+#
+# Groww left this list on 2026-12-25: its native sign-in cannot succeed. Groww
+# answers every client registration with one fixed client, whose only local
+# return address is http://localhost:52155/oauth/callback, whatever address was
+# asked for. Claude Code always answers on /callback (its callbackPort moves the
+# port, not the path), so the consent page ends in "Invalid redirect URL".
+# mcp-remote on port 52155 is that address exactly, so the registry gives
+# Claude Code the entry Codex and agy already had, and one consent serves all
+# three. It stays off by default, so a session starts it only where it was
+# enabled; there, an expired grant can open a browser page.
+#
+# All three entries carry --skip-issuer-metadata-validation. api.groww.in serves
+# metadata whose issuer is https://groww.in, and mcp-remote refuses that: the
+# move to 0.17.2 on 2026-12-02 had cut Groww off in Codex and agy unnoticed
+# (measured with 0.19.0: "expected https://api.groww.in/, received
+# https://groww.in"). --authorization-server, which keeps the check, has nothing
+# to name: https://groww.in answers 404 for the document. The flag drops that one
+# comparison for Groww alone; PKCE, state and TLS stay. --auth-timeout 300: the
+# default 30 seconds is shorter than a login with a one-time code.
+#
+# INDmoney pins its scopes (`oauth.scopes`, the same day). Unpinned, Claude Code
+# asks for every scope the server advertises today with the client it registered
+# before; INDmoney had added scopes since, and refused the sign-in ("Client was
+# not registered with scope market:read"). The pinned two are the read ones, and
+# what INDmoney gives a client that names none. A registration older than the
+# pin is cleared once per login with `claude mcp logout indmoney`.
 ATLASSIAN_MCP_URL="https://mcp.atlassian.com/v2/mcp"
 INDMONEY_MCP_URL="https://mcp.indmoney.com/mcp"
 GROWW_MCP_URL="https://mcp.groww.in/mcp/"
@@ -427,6 +454,9 @@ REGISTRY=$(jq -c --arg host "$HOSTNAME_ARG" --arg role "$ROLE_ARG" "${JQ_ARGS[@]
   # clients in. Claude keeps the registry server name, so its permission rules
   # still match. Everything else keeps the launch it always had.
   #
+  # A `claude`, `agy` or `codex` block on a server is its launch entry in that
+  # client and wins over the rest. Groww has all three (see GROWW_MCP_URL).
+  #
   # A bearer server is a stdio `proxy` entry in every client: a native remote
   # entry can only hold a static header, which would be the token itself.
   #
@@ -439,7 +469,8 @@ REGISTRY=$(jq -c --arg host "$HOSTNAME_ARG" --arg role "$ROLE_ARG" "${JQ_ARGS[@]
   def triple: {command:.command,args:.args,env:.env};
   def proxied: {command:$npx,args:["-y",$mcp_remote,.url]};
   def launches:
-    {claude: (if .single_sign_in == true then proxied
+    {claude: (if .claude then (.claude | triple)
+              elif .single_sign_in == true then proxied
               elif .kind == "remote" then null
               elif .kind == "bearer" then (.proxy | triple)
               else triple end),
@@ -492,7 +523,7 @@ REGISTRY=$(jq -c --arg host "$HOSTNAME_ARG" --arg role "$ROLE_ARG" "${JQ_ARGS[@]
 CATALOG_CLAUDE=$(jq -cn --argjson r "$REGISTRY" '
   $r.servers | map(select(.id != "computer-use") | {key:.id, value:{name:(.names.claude // .id), on:.default_on, entry:
     (if .launch.claude then (.launch.claude + {type:"stdio"}) | with_entries(select(.value != null))
-     else {type:"http",url:(.urls.claude // .url)} end)}}) | from_entries')
+     else {type:"http",url:(.urls.claude // .url)} + (if .oauth then {oauth:.oauth} else {} end) end)}}) | from_entries')
 CATALOG_AGY=$(jq -cn --argjson r "$REGISTRY" '
   $r.servers | map({key:.id, value:{name:(.names.agy // .id), on:.default_on, entry:
     (if .launch.agy then .launch.agy | with_entries(select(.value != null))

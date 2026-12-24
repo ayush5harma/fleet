@@ -74,6 +74,19 @@ if [ -z "$out" ]; then pass "headless false is accepted"; else fail "headless fa
 out=$(problems "$(fixture headlessnum "$(ONE ',"headless":1')")")
 expect "a number is not a boolean either" "$out" '`headless` must be a boolean'
 
+echo "== oauth"
+out=$(problems "$(fixture oastdio "$(ONE ',"oauth":{"scopes":"a:read"}')")")
+expect "oauth needs a native remote server" "$out" '`oauth` needs kind "remote"'
+REMOTE() { printf '{"policy":{"approval":"approve"},"servers":[{"id":"a","kind":"remote","url":"u","purpose":"p",%s%s}]}' "$SIG" "$1"; }
+for bad_oauth in '"a:read"' '{}' '{"scopes":""}' '{"scopes":["a:read"]}' '{"scopes":"a:read","clientSecret":"x"}'; do
+  out=$(problems "$(fixture oabad "$(REMOTE ",\"oauth\":$bad_oauth")")")
+  expect "oauth refuses $bad_oauth" "$out" '`oauth` must be an object holding only `scopes`'
+done
+out=$(problems "$(fixture oaclaude "$(REMOTE ',"oauth":{"scopes":"a:read"},"claude":{"command":"c","args":[]}')")")
+expect "oauth is refused beside an entry that never signs in natively" "$out" '`oauth` needs kind "remote"'
+out=$(problems "$(fixture oaok "$(REMOTE ',"oauth":{"scopes":"a:read b:read"}')")")
+if [ -z "$out" ]; then pass "pinned scopes on a remote server have no problems"; else fail "pinned scopes: $out"; fi
+
 echo "== single_sign_in"
 out=$(problems "$(fixture ssibool "$(ONE ',"single_sign_in":"yes"')")")
 expect "single_sign_in must be a boolean" "$out" '`single_sign_in` must be a boolean'
