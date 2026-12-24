@@ -29,13 +29,28 @@
       "kind": "remote",
       "url": "https://mcp.groww.in/mcp/",
       "oauth_resource": "https://mcp.groww.in/",
+      "claude": {
+        "command": "$npx",
+        "args": [
+          "-y",
+          "$mcp_remote",
+          "https://mcp.groww.in/mcp",
+          "52155",
+          "--skip-issuer-metadata-validation",
+          "--auth-timeout",
+          "300"
+        ]
+      },
       "agy": {
         "command": "$npx",
         "args": [
           "-y",
           "$mcp_remote",
           "https://mcp.groww.in/mcp",
-          "52155"
+          "52155",
+          "--skip-issuer-metadata-validation",
+          "--auth-timeout",
+          "300"
         ]
       },
       "codex": {
@@ -44,7 +59,10 @@
           "-y",
           "$mcp_remote",
           "https://mcp.groww.in/mcp",
-          "52155"
+          "52155",
+          "--skip-issuer-metadata-validation",
+          "--auth-timeout",
+          "300"
         ]
       },
       "after": "prometheus"
@@ -66,6 +84,9 @@
       "disabled_by_default": true,
       "kind": "remote",
       "url": "https://mcp.indmoney.com/mcp",
+      "oauth": {
+        "scopes": "portfolio:read market:read"
+      },
       "agy": {
         "command": "$npx",
         "args": [
