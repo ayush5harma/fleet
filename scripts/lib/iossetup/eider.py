@@ -27,7 +27,7 @@ from . import secrets
 from .device import Device
 from .manifest import Manifest
 from .signing import certificates_dir, decode_profile
-from .util import SetupError, Ui, expand, variables
+from .util import SetupError, Ui, ensure_local, expand, variables
 
 SETUP_NAME = "EiderSetup.json"
 RESULT_NAME = "EiderSetup.result.json"
@@ -38,6 +38,7 @@ REMOTE = "Documents/"
 
 
 def _b64(path: Path) -> str:
+    ensure_local(path)
     return base64.b64encode(path.read_bytes()).decode("ascii")
 
 
