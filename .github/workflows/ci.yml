@@ -253,17 +253,17 @@ jobs:
           sudo "$(command -v nix)" profile add --profile /nix/var/nix/profiles/default \
             --inputs-from . nixpkgs#bash
           /nix/var/nix/profiles/default/bin/bash --version | head -1
-      # flake-publish and bootstrap/own-flake (added 2026-12-26): git on scratch
-      # repositories, a stub nix and a scratch HOME; no iCloud, no network.
-      # Measured on a Mac: 124 and 85 checks, under a minute each; not yet on a
-      # runner.
+      # flake-publish, own-flake and bootstrap/own-flake (added 2026-12-26):
+      # git on scratch repositories, a stub nix and a scratch HOME; no iCloud,
+      # no network. Measured on a Mac: 124, 138 and 86 checks, under a minute
+      # each; not yet on a runner.
       # ios-setup (added 2026-12-26): the phone, the keychain, codesign, xcrun
       # and Mail are stubs under mktemp -d. Measured on a Mac under `env -i`
       # with the system python3 and /bin/bash 3.2: 108 s; not yet on a runner.
       - name: more offline suites
         run: |
           rc=0
-          for s in activation-hardening arg-parsing artifact-publish audio-route chrome-web-apps code-signing credentials custom-manifest disk-cleanup flake-publish fleet-init installer-bundle-id installer-copy-apps installer-file-version installer-host-manifest installer-root-home installer-root-interpreters installer-run-ipa installer-trust ios-setup lib-resolution parallel-steps skip-handling ssh-config ssh-sync-stamp stamp switch-drive-jobs switch-warm toggles xcode-archive; do
+          for s in activation-hardening arg-parsing artifact-publish audio-route chrome-web-apps code-signing credentials custom-manifest disk-cleanup flake-publish fleet-init installer-bundle-id installer-copy-apps installer-file-version installer-host-manifest installer-root-home installer-root-interpreters installer-run-ipa installer-trust ios-setup lib-resolution own-flake parallel-steps skip-handling ssh-config ssh-sync-stamp stamp switch-drive-jobs switch-warm toggles xcode-archive; do
             echo "::group::test/$s"
             # 77 = skipped for a missing tool: here the tools are installed above, so a skip proved nothing.
             # `|| st=$?`: the step runs under `bash -e`.

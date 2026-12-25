@@ -25,9 +25,9 @@
       # ./app-sources.json, when you write one, adds to or changes fleet's
       # app list; ./hosts/<name>/app-sources.json is one Mac's own.
       appSources = ./app-sources.json;
-      # ./repos.json, when you write one, is the repository manifest the
-      # modules read (fleet's own is the default).
-      # reposFile = ./repos.json;
+      # ./repos.json, when you write one, is the repository list clone-repos
+      # and the modules read (fleet's own until then).
+      reposFile = ./repos.json;
       # A generation records THIS repository's revision, not fleet's.
       rev = self.rev or self.dirtyRev or "dirty";
       shortRev = self.shortRev or "dirty";

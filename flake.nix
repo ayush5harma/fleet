@@ -183,7 +183,14 @@
     mkFleet = fleetArgs: checkFleetArgs fleetArgs (let
       hostsDir = fleetArgs.hostsDir or ./hosts;
       rolesDir = fleetArgs.rolesDir or ./hosts/roles;
-      reposFile = fleetArgs.reposFile or ./repos.json;
+      # Like appSources: the caller's file once it exists, fleet's until then,
+      # so a flake can name ./repos.json before writing one and the modules
+      # read the same list clone-repos does (2026-12-26: the starter left the
+      # argument commented out, and a repos.json written without uncommenting
+      # it was cloned from but not read by the modules).
+      reposFile =
+        if fleetArgs ? reposFile && builtins.pathExists fleetArgs.reposFile then fleetArgs.reposFile
+        else ./repos.json;
       registryName = fleetArgs.registryName or "hosts/registry.nix";
       ownerName = fleetArgs.ownerName or "hosts/owner.nix";
       rev = fleetArgs.rev or self.rev or self.dirtyRev or "dirty";
@@ -718,6 +725,12 @@
         # its own repository at that path and gets a store copy instead.
         ownCheckout = fleetArgs.ownCheckout or false;
         scriptsDir = "${self}/scripts";
+        # This host's own folder, in the caller's hostsDir when there is one.
+        # It may not exist. A module that reads a per-host file takes it from
+        # here, never from a path beside itself: that is fleet's tree, where a
+        # flake built on this one has no folder (2026-12-26, the Claude skill
+        # keep-list of such a host was silently not applied).
+        hostDir = hostsDir + "/${host.name}";
         paths = mkPaths host;
       };
 

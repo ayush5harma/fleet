@@ -778,7 +778,7 @@ git commit -m "My Macs"</code></pre></div>
       <tr><td><code>hosts/&lt;hostname&gt;/app-sources.json</code></td><td>No</td><td>Vendor apps for one Mac (<a href="#own-apps">format</a>).</td></tr>
       <tr><td><code>roles/&lt;role&gt;.nix</code></td><td>No</td><td>Toggles for every Mac of one kind (<a href="#roles">roles</a>).</td></tr>
       <tr><td><code>app-sources.json</code></td><td>No</td><td>Vendor apps for every Mac, added to fleet's list; keys read <code>common/&lt;file&gt;</code>.</td></tr>
-      <tr><td><code>repos.json</code></td><td>No</td><td>Repositories <code>clone-repos</code> keeps under <code>~/Github</code>. Without it, fleet's example file is read. Uncomment <code>reposFile</code> in <code>flake.nix</code> so the modules read yours too.</td></tr>
+      <tr><td><code>repos.json</code></td><td>No</td><td>Repositories <code>clone-repos</code> keeps under <code>~/Github</code>. Without it, fleet's example file is read. The starter's <code>flake.nix</code> already names it, so the modules read the same list.</td></tr>
       <tr><td><code>secrets.env.age</code></td><td>No</td><td>Your credentials, encrypted; <code>secrets-init</code> makes it (<a href="#secrets">secrets</a>).</td></tr>
     </tbody>
   </table></div>
@@ -795,7 +795,7 @@ git commit -m "My Macs"</code></pre></div>
       hostsDir = ./hosts;
       rolesDir = ./roles;
       appSources = ./app-sources.json;
-      <span class="c"># reposFile = ./repos.json;       uncomment once you write one</span>
+      reposFile = ./repos.json;         <span class="c"># optional file; fleet's list until you write it</span>
       rev = self.rev or self.dirtyRev or "dirty";
       shortRev = self.shortRev or "dirty";
     };

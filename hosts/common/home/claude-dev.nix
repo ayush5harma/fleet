@@ -25,7 +25,7 @@
 # source of truth and the copy is a floor. Skipped, with a line on stderr, when
 # the hive is unmounted (a dangling link is not a directory), so an offline
 # Drive never fails a rebuild.
-{ lib, pkgs, inputs, userHome, scriptsDir, osConfig, ... }: let
+{ lib, pkgs, inputs, userHome, scriptsDir, hostDir, osConfig, ... }: let
   inherit (import ../activation-steps.nix { inherit lib; }) actRun;
   # Pinned skill packs, each a checkout shaped as a Claude Code plugin.
   packs = [ inputs.agentSkills eccPlugin ];
@@ -80,7 +80,8 @@
   # file until 2026-12-03).
   #
   # PER HOST, and only for a host that has measured itself: the filter applies
-  # when this host's folder (networking.hostName, the registry key) has that
+  # when this host's folder (`hostDir`: hosts/<registry key>/, in the caller's
+  # hostsDir for a flake built on this one) has that
   # file, and then keeps its names plus `always` and NOTHING another host
   # measured. A host
   # with no file keeps the whole pack exactly as before this filter existed, so
@@ -91,8 +92,7 @@
   # through the Skill tool. To bring one back: add its name to `always` and
   # switch.
   skillsKeep = builtins.fromJSON (builtins.readFile ../../../claude-skills-keep.json);
-  hostName = osConfig.networking.hostName;
-  ownKeepFile = ../.. + "/${hostName}/claude-skills-keep.json";
+  ownKeepFile = hostDir + "/claude-skills-keep.json";
   eccFiltered = builtins.pathExists ownKeepFile;
   ownUsage = if eccFiltered then builtins.fromJSON (builtins.readFile ownKeepFile) else { };
   keepNames = kind:

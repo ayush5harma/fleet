@@ -17,7 +17,7 @@
 # CLAUDE_HIVE_DIR / ARCHIVE_DRIVE_DIR still wins:
 #     [ -r /etc/system-config/paths.env ] && . /etc/system-config/paths.env
 #     HIVE="${CLAUDE_HIVE_DIR:-${SC_HIVE_DIR:-$fallback}}"
-{ lib, pkgs, paths, owner, hostname, username, config, sideProjects, scriptsDir, ... }:
+{ lib, pkgs, paths, owner, hostname, username, config, sideProjects, scriptsDir, bootstrapScript, ... }:
 let
   # The toggles older than the catalogue, each rendered (or acted on) through
   # a line or a module of its own, and fleet, which is SC_FLEET.
@@ -275,6 +275,13 @@ in
     # a sibling script or scripts/lib after a switch reads this instead of
     # looking under the checkout.
     SC_SCRIPTS_DIR='${scriptsDir}'
+    # bootstrap.sh as this generation renders it, with this flake's hosts
+    # and clone path. In a flake of one's own the copy under SC_SCRIPTS_DIR
+    # still carries fleet's example host, so a hint names this one. Empty
+    # with sc.features.bootstrapCopy off: the rendering exists only where
+    # the published copy is wanted, and a registry with several users has
+    # none (test/catalogue caught an unconditional line on 2026-12-26).
+    SC_BOOTSTRAP='${lib.optionalString config.sc.features.bootstrapCopy "${bootstrapScript}"}'
     # Where scripts/flake-publish.sh writes the checkout's bundle; empty with
     # sc.features.flakeBundle off, and the script then does nothing.
     SC_FLAKE_BUNDLE='${lib.optionalString config.sc.features.flakeBundle paths.flakeBundle}'

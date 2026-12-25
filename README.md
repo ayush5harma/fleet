@@ -266,7 +266,7 @@ The template's file, which you rarely edit. Without its comments:
       hostsDir = ./hosts;
       rolesDir = ./roles;
       appSources = ./app-sources.json;
-      # reposFile = ./repos.json;       # uncomment once you write one
+      reposFile = ./repos.json;         # optional file; fleet's list until you write it
       rev = self.rev or self.dirtyRev or "dirty";
       shortRev = self.shortRev or "dirty";
     };
@@ -430,7 +430,8 @@ an example. Do not list this folder in it.
 }
 ```
 
-Uncomment `reposFile` in `flake.nix` so that the modules read it too.
+The starter's `flake.nix` already names it (`reposFile = ./repos.json;`), so
+`clone-repos` and the modules read the same list.
 [`template/repos.json`](template/repos.json) shows the two optional keys,
 `sides` and `cloneEveryScope`.
 

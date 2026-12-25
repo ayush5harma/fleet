@@ -1679,12 +1679,22 @@ if feat_on safariBridge && [ -d "$as_app" ]; then
   else
     IFS=$'\t' read -r _ st_code st_reason < "$st_file" || true
     if [ -n "${st_code:-}" ] && [ "$st_code" != 0 ] && ! { [ "$st_code" = 15 ] && [ "$as_grants_missing" = 1 ]; }; then
+      # In a flake of one's own, fleet's copy of bootstrap.sh carries fleet's
+      # example host and clone path: the generation's rendering is the one
+      # that knows this Mac (paths.env, SC_BOOTSTRAP), and a generation that
+      # renders none (sc.features.bootstrapCopy off) has no walk-through to
+      # name.
+      st_fix="bash $(sc_fleet_scripts "${SC_SYSTEM_REPO:-<your checkout>}")/bootstrap.sh --auths   # then: agent-screen selftest"
+      if sc_own_flake "${SC_SYSTEM_REPO:-}"; then
+        if [ -n "${SC_BOOTSTRAP:-}" ]; then st_fix="bash $SC_BOOTSTRAP --auths   # then: agent-screen selftest"
+        else st_fix="agent-screen selftest"; fi
+      fi
       item "Agent screens: the last selftest failed (exit $st_code): ${st_reason:-no reason recorded}" \
-           "bash $(sc_fleet_scripts "${SC_SYSTEM_REPO:-<your checkout>}")/bootstrap.sh --auths   # then: agent-screen selftest"
+           "$st_fix"
     fi
   fi
 fi
-unset as_app as_result as_tcc as_kind as_why as_id as_pair as_auth as_missing as_grants_missing st_file st_code st_reason
+unset as_app as_result as_tcc as_kind as_why as_id as_pair as_auth as_missing as_grants_missing st_file st_code st_reason st_fix
 
 # ── Tailscale personal tailnet (personal role) ───────────────────────────────
 # hosts/common/tailscale.nix installs tailscaled when sc.features.tailscale is
