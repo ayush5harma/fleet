@@ -18,9 +18,11 @@ To see what it would do without changing any setting on the device:
 ios-setup --dry-run
 ```
 
-A dry run still reads the device. If you have turned on notification or Mail
-settings, it also starts WebDriverAgent and opens pages in Settings to read
-them, and it opens Mail on the Mac to list your accounts.
+A dry run still reads the device over USB. It does not start WebDriverAgent:
+for notifications and Mail it says how many apps or options it would look at.
+To read what each of those would change, which opens pages in Settings (and
+Mail on the Mac, to list your accounts), ask for that stage:
+`ios-setup notifications apply --dry-run` or `ios-setup mail --dry-run`.
 
 `ios-setup` is on your `PATH` on a Mac that runs fleet with the toggle on. From
 a plain clone of the repository, use `python3 scripts/ios-setup.py` wherever
@@ -96,7 +98,8 @@ Open `manifest.json` and:
 - Give each `custom` app a `path`, or make sure an entry in `sources` or a
   folder in `ipa_dirs` provides it.
 - Add `signing.certificates_dir` if you have any app to sign. `capture` does
-  not add it and there is no default:
+  not add it. Without it, `IOS_SETUP_CERTIFICATES_DIR` is used, and on fleet
+  the folder `signing-import` reads:
 
 ```json
 {
@@ -229,9 +232,10 @@ Each entry is an object, or a string as shorthand:
 | `${ICLOUD}/Apps/App.ipa` or any other path ending `.ipa` | `source: ipa` |
 | `com.example.app` | `source: custom` with that `bundle_id` |
 
-A `url` entry is only installed once it also has a `bundle_id`, so that an
-installed copy can be recognised. The string form and `ios-setup add
-<address>` cannot give one: write the object form, or add it afterwards.
+A `url` entry without a `bundle_id` is downloaded on every run, because only
+the file itself says which app it is; it is then installed if the device does
+not have that version. Give it a `bundle_id` (the object form) and a run that
+finds the app installed downloads nothing.
 
 | Field | Meaning | Default |
 | --- | --- | --- |
@@ -271,7 +275,7 @@ What each source means:
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `certificates_dir` | none | Folder of `.mobileprovision` files (and the `.p12` for Eider) |
+| `certificates_dir` | `IOS_SETUP_CERTIFICATES_DIR`, then fleet's `SC_SIGNING_CERTIFICATES_DIR` | Folder of `.mobileprovision` files (and the `.p12` for Eider) |
 | `identity` | none | Limit signing to one identity: its SHA-1, or its exact name in the keychain |
 | `profile` | none | Use this one profile file instead of searching the folder |
 | `extensions` | `"keep-covered"` | Keep app extensions a profile covers, or `"remove"` to remove all, including a watch app |
@@ -1027,11 +1031,11 @@ To drop items or groups and add your own:
     "skip": ["watch", "standby"],
     "extra": [
       {
-        "id": "mail-swipes",
-        "group": "input",
-        "title": "Set Mail's swipe actions",
-        "where": "Mail",
-        "why": "They are not in Settings, so no tool can set them",
+        "id": "focus-filters",
+        "group": "notifications",
+        "title": "Give the Work Focus its Mail and Calendar filters",
+        "where": "Settings > Focus > Work > Focus Filters",
+        "why": "A filter hides the other accounts while the Focus is on",
         "devices": ["iphone"]
       }
     ],
@@ -1157,9 +1161,8 @@ your own labels in `settings` and `choices`, but the account count and the
 mirrored switches use fixed English names, so set `mirror` to `false` and use
 `mail send`.
 
-Swipe actions have no row in Mail's settings on iOS 27.4. Set them by hand. The
-shipped checklist has no item for this; the example above under [The
-checklist](#the-checklist) adds one.
+Swipe actions have no row in Mail's settings on iOS 27.4. Set them by hand; the
+shipped checklist has the item `mail-swipe` for it.
 
 ## WebDriverAgent
 
@@ -1299,16 +1302,9 @@ Two options move the folders:
 | `sc.iosSetup.dir` | `SC_IOS_SETUP_DIR` | `Documents/[90] System/iOS Setup` in iCloud Drive |
 | `sc.iosSetup.backupDir` | `SC_IOS_BACKUP_DIR` | `[05] Backups/[02] iOS Devices` in this Mac's Google Drive. No default on a Mac whose Drive is the work account's |
 
-Fleet also declares `SC_SIGNING_CERTIFICATES_DIR`. `ios-setup` does not use it
-by itself; name it in your manifest:
-
-```json
-{
-  "signing": {
-    "certificates_dir": "${SC_SIGNING_CERTIFICATES_DIR}"
-  }
-}
-```
+Fleet also declares `SC_SIGNING_CERTIFICATES_DIR`, the folder `signing-import`
+reads. `ios-setup` uses it when the manifest has no `signing.certificates_dir`,
+so on fleet there is nothing to add.
 
 ## Environment variables
 
