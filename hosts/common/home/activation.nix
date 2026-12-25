@@ -228,7 +228,7 @@ in {
       # devToolchains off, and a tool it will never install would otherwise
       # force the whole step on every switch.
       _toolsMissing=0
-      for _t in ${lib.concatStringsSep " " (lib.optional osConfig.sc.features.cloudClis "vault" ++ lib.optional osConfig.sc.features.devToolchains "pymobiledevice3")}; do
+      for _t in ${lib.concatStringsSep " " (lib.optional osConfig.sc.features.cloudClis "vault" ++ lib.optional (osConfig.sc.features.devToolchains || osConfig.sc.features.iosSetup) "pymobiledevice3")}; do
         [ -x "${userHome}/.local/bin/$_t" ] || _toolsMissing=1
       done
       if [ "$_nsDriver" -eq 1 ]; then

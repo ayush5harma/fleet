@@ -1,0 +1,602 @@
+{
+ "_comment": [
+  "The settings no tool can make on a device nobody supervises, as a list ios-setup walks you through.",
+  "Paths were read on iOS 26 and 27 (December 2026); Settings search finds one that has moved.",
+  "Add your own in settings.extra, or drop one by id or a whole group in settings.skip."
+ ],
+ "format": "ios-setup-checklist",
+ "version": 1,
+ "groups": [
+  {
+   "id": "recover",
+   "title": "What a restore does not bring back"
+  },
+  {
+   "id": "security",
+   "title": "Security"
+  },
+  {
+   "id": "notifications",
+   "title": "Focus and notifications"
+  },
+  {
+   "id": "home",
+   "title": "Home Screen, Lock Screen and controls"
+  },
+  {
+   "id": "input",
+   "title": "Text and input"
+  },
+  {
+   "id": "continuity",
+   "title": "Working across your devices"
+  },
+  {
+   "id": "icloud",
+   "title": "iCloud and account recovery"
+  },
+  {
+   "id": "shortcuts",
+   "title": "Shortcuts"
+  },
+  {
+   "id": "performance",
+   "title": "Speed and battery"
+  },
+  {
+   "id": "privacy",
+   "title": "Privacy, Safari and defaults"
+  },
+  {
+   "id": "watch",
+   "title": "Apple Watch"
+  },
+  {
+   "id": "ipad",
+   "title": "iPad"
+  }
+ ],
+ "items": [
+  {
+   "id": "esim-before-erase",
+   "group": "recover",
+   "title": "Move the eSIM off the old phone before erasing it",
+   "where": "Old phone nearby during setup, or Settings > Cellular > Add eSIM > Transfer From Nearby iPhone",
+   "why": "A backup never carries an eSIM; an erased phone cannot hand its line over, and the carrier has to issue it again",
+   "devices": [
+    "iphone"
+   ]
+  },
+  {
+   "id": "face-id",
+   "group": "recover",
+   "title": "Set up Face ID or Touch ID again",
+   "where": "Settings > Face ID & Passcode",
+   "why": "Biometrics are never in a backup"
+  },
+  {
+   "id": "wallet-cards",
+   "group": "recover",
+   "title": "Add payment cards to Wallet again",
+   "where": "Wallet > +",
+   "why": "Cards are bound to the device's secure element and are removed by an erase"
+  },
+  {
+   "id": "bank-binding",
+   "group": "recover",
+   "title": "Sign in to banking and payment apps and re-register the device",
+   "where": "Each app",
+   "why": "Many bind to the device and to the SIM, and re-verify by SMS after a restore",
+   "devices": [
+    "iphone"
+   ]
+  },
+  {
+   "id": "authenticators",
+   "group": "recover",
+   "title": "Open each authenticator app and confirm its codes are there",
+   "where": "Each app",
+   "why": "Some keep their secrets out of backups; find out before the old phone is gone"
+  },
+  {
+   "id": "bluetooth-pairings",
+   "group": "recover",
+   "title": "Pair the car, hearing devices and accessories that do not use iCloud",
+   "where": "Settings > Bluetooth",
+   "why": "AirPods come back through iCloud; most other accessories do not"
+  },
+  {
+   "id": "passcode-strong",
+   "group": "security",
+   "title": "Use a passcode of six digits or more, or letters and digits",
+   "where": "Settings > Face ID & Passcode > Change Passcode > Passcode Options",
+   "why": "Everything else on this list rests on the passcode"
+  },
+  {
+   "id": "auto-lock",
+   "group": "security",
+   "title": "Set Auto-Lock to 30 seconds or 1 minute",
+   "where": "Settings > Display & Brightness > Auto-Lock",
+   "why": "An unlocked phone left on a table stays open for as long as this allows"
+  },
+  {
+   "id": "stolen-device-protection",
+   "group": "security",
+   "title": "Turn on Stolen Device Protection",
+   "where": "Settings > Face ID & Passcode > Stolen Device Protection",
+   "why": "Someone who has watched you type the passcode cannot then change the Apple Account password or turn off Find My",
+   "devices": [
+    "iphone"
+   ]
+  },
+  {
+   "id": "locked-access",
+   "group": "security",
+   "title": "Review what works from the Lock Screen",
+   "where": "Settings > Face ID & Passcode > Allow Access When Locked",
+   "why": "Reply with Message, Return Missed Calls, Wallet and accessories each work without unlocking unless turned off"
+  },
+  {
+   "id": "find-my",
+   "group": "security",
+   "title": "Turn on Find My with Find My network and Send Last Location",
+   "where": "Settings > [your name] > Find My",
+   "why": "It is how a lost device is located, locked or erased, from iCloud.com or another device"
+  },
+  {
+   "id": "app-lock",
+   "group": "security",
+   "title": "Require Face ID for the apps that hold money, messages or documents",
+   "where": "Touch and hold the app icon > Require Face ID",
+   "why": "Protects them when you hand over an unlocked phone"
+  },
+  {
+   "id": "emergency-sos",
+   "group": "security",
+   "title": "Check Emergency SOS and its contacts",
+   "where": "Settings > Emergency SOS; Health > Medical ID",
+   "why": "Holding the side button with a volume button calls for help, and also turns Face ID off until the passcode is typed"
+  },
+  {
+   "id": "erase-data",
+   "group": "security",
+   "title": "Decide on Erase Data after 10 failed passcode attempts",
+   "where": "Settings > Face ID & Passcode > Erase Data",
+   "why": "Sensible when iCloud Backup is on; unwise where a child can reach the phone"
+  },
+  {
+   "id": "backup-encryption",
+   "group": "security",
+   "title": "Keep computer backups encrypted",
+   "where": "`ios-setup backup` turns it on",
+   "why": "An unencrypted backup leaves out passwords and Health data and is readable by anyone who gets the files",
+   "probe": "backup_encrypted"
+  },
+  {
+   "id": "focus-share",
+   "group": "notifications",
+   "title": "Share Focus across your devices",
+   "where": "Settings > Focus > Share Across Devices",
+   "why": "One switch silences the phone, the watch, the iPad and the Mac together",
+   "sync": "icloud"
+  },
+  {
+   "id": "focus-modes",
+   "group": "notifications",
+   "title": "Set up the Focus modes you will use, with the people and apps each lets through",
+   "where": "Settings > Focus",
+   "why": "A Focus you tuned once is one tap; an untuned one gets turned off"
+  },
+  {
+   "id": "focus-schedule",
+   "group": "notifications",
+   "title": "Give each Focus a schedule, and Sleep its own",
+   "where": "Settings > Focus > [a Focus] > Set a Schedule; Health > Sleep",
+   "why": "A Focus that starts by itself is the only kind that lasts"
+  },
+  {
+   "id": "focus-screens",
+   "group": "notifications",
+   "title": "Link a Lock Screen and a Home Screen page to each Focus",
+   "where": "Settings > Focus > [a Focus] > Customise Screens",
+   "why": "Work apps disappear outside work without deleting anything"
+  },
+  {
+   "id": "focus-filters",
+   "group": "notifications",
+   "title": "Add Focus filters for Mail, Calendar, Messages and Safari",
+   "where": "Settings > Focus > [a Focus] > Focus Filters",
+   "why": "Hides the accounts and tab groups that do not belong to the Focus"
+  },
+  {
+   "id": "scheduled-summary",
+   "group": "notifications",
+   "title": "Send low-value apps to a Scheduled Summary",
+   "where": "Settings > Notifications > Scheduled Summary",
+   "why": "They arrive twice a day in one bundle; `ios-setup notifications apply` handles the per-app switches"
+  },
+  {
+   "id": "notification-previews",
+   "group": "notifications",
+   "title": "Show notification previews only when unlocked",
+   "where": "Settings > Notifications > Show Previews",
+   "why": "Message text and one-time codes stay off a locked screen"
+  },
+  {
+   "id": "home-layout",
+   "group": "home",
+   "title": "Check the Home Screen after the layout is written",
+   "where": "On the device",
+   "why": "Gaps, hidden pages and the Today View are not part of a layout write; only a backup restores those"
+  },
+  {
+   "id": "today-view",
+   "group": "home",
+   "title": "Rebuild the Today View (the page left of the first)",
+   "where": "Swipe right on the first page > Edit",
+   "why": "No tool can read or write it; a backup restore is the only thing that brings it back"
+  },
+  {
+   "id": "widgy-library",
+   "group": "home",
+   "title": "Restore your Widgy widgets and assign each to its slot",
+   "where": "Widgy > Manage; then touch and hold a widget > Edit Widget",
+   "why": "A layout write can move a Widgy widget that exists; which design a slot shows is stored inside Widgy"
+  },
+  {
+   "id": "lock-screen",
+   "group": "home",
+   "title": "Set up Lock Screen wallpapers and their widgets",
+   "where": "Touch and hold the Lock Screen > Customise",
+   "why": "Lock Screens are not readable over USB; they return only with a backup"
+  },
+  {
+   "id": "control-center",
+   "group": "home",
+   "title": "Arrange Control Center and the Lock Screen controls",
+   "where": "Swipe down from the top right > touch and hold",
+   "why": "The controls you use daily belong on the first page"
+  },
+  {
+   "id": "action-button",
+   "group": "home",
+   "title": "Choose what the Action button does",
+   "where": "Settings > Action Button",
+   "why": "A Shortcut there can open a menu of several actions",
+   "devices": [
+    "iphone"
+   ]
+  },
+  {
+   "id": "standby",
+   "group": "home",
+   "title": "Set up StandBy",
+   "where": "Settings > StandBy",
+   "why": "A charging phone on its side becomes a clock, a photo frame or a widget pair",
+   "devices": [
+    "iphone"
+   ]
+  },
+  {
+   "id": "text-replacement",
+   "group": "input",
+   "title": "Check that text replacements arrived",
+   "where": "Settings > General > Keyboard > Text Replacement",
+   "why": "They sync through iCloud and are the cheapest speed-up there is",
+   "sync": "icloud"
+  },
+  {
+   "id": "keyboards",
+   "group": "input",
+   "title": "Add your keyboards and dictation languages",
+   "where": "Settings > General > Keyboard > Keyboards",
+   "why": "Switching language on the fly needs each keyboard added once"
+  },
+  {
+   "id": "back-tap",
+   "group": "input",
+   "title": "Assign Back Tap",
+   "where": "Settings > Accessibility > Touch > Back Tap",
+   "why": "Two or three taps on the back can run a Shortcut or take a screenshot",
+   "devices": [
+    "iphone"
+   ]
+  },
+  {
+   "id": "autofill-codes",
+   "group": "input",
+   "title": "Turn on deleting verification codes after use",
+   "where": "Settings > General > AutoFill & Passwords > Delete After Use",
+   "why": "Keeps Messages and Mail free of one-time codes"
+  },
+  {
+   "id": "mail-swipe",
+   "group": "input",
+   "title": "Set Mail's swipe actions the way the Mac has them",
+   "where": "Not in Settings > Apps > Mail on iOS 27.4; search Settings for Swipe, or look in Mail's own menu",
+   "why": "Swipe left and right are muscle memory; `ios-setup mail` sets the other Mail options but cannot reach this one"
+  },
+  {
+   "id": "handoff",
+   "group": "continuity",
+   "title": "Turn on Handoff and the shared clipboard",
+   "where": "Settings > General > AirPlay & Continuity > Handoff",
+   "why": "Copy on one device, paste on another; pick up an app where you left it"
+  },
+  {
+   "id": "iphone-mirroring",
+   "group": "continuity",
+   "title": "Set up iPhone Mirroring on the Mac",
+   "where": "On the Mac: the iPhone Mirroring app",
+   "why": "Use the phone, and get its notifications, without picking it up",
+   "devices": [
+    "iphone"
+   ]
+  },
+  {
+   "id": "calls-other-devices",
+   "group": "continuity",
+   "title": "Allow calls and text forwarding on your other devices",
+   "where": "Settings > Apps > Phone > Calls on Other Devices; Settings > Apps > Messages > Text Message Forwarding",
+   "why": "SMS codes and calls reach the Mac and the iPad",
+   "devices": [
+    "iphone"
+   ]
+  },
+  {
+   "id": "airdrop",
+   "group": "continuity",
+   "title": "Set AirDrop to Contacts Only",
+   "where": "Settings > General > AirDrop",
+   "why": "Everyone invites files from strangers"
+  },
+  {
+   "id": "auto-unlock",
+   "group": "continuity",
+   "title": "Let Apple Watch unlock the iPhone and the Mac",
+   "where": "Settings > Face ID & Passcode > Unlock with Apple Watch",
+   "why": "Turn it off when travelling: a watch on your wrist then unlocks a phone in someone else's hand",
+   "devices": [
+    "iphone"
+   ]
+  },
+  {
+   "id": "icloud-backup",
+   "group": "icloud",
+   "title": "Turn on iCloud Backup",
+   "where": "Settings > [your name] > iCloud > iCloud Backup",
+   "why": "The computer backup this tool makes is as old as its last run; iCloud's is nightly",
+   "probe": "icloud_backup"
+  },
+  {
+   "id": "icloud-apps",
+   "group": "icloud",
+   "title": "Check everything under Saved to iCloud",
+   "where": "Settings > [your name] > iCloud > See All",
+   "why": "Messages, Health, Passwords, Notes and Home sync only when switched on",
+   "sync": "icloud"
+  },
+  {
+   "id": "recovery-contact",
+   "group": "icloud",
+   "title": "Add a recovery contact, or create a recovery key",
+   "where": "Settings > [your name] > Sign-In & Security > Account Recovery",
+   "why": "Without one, a forgotten Apple Account password means days of waiting"
+  },
+  {
+   "id": "advanced-data-protection",
+   "group": "icloud",
+   "title": "Decide on Advanced Data Protection",
+   "where": "Settings > [your name] > iCloud > Advanced Data Protection",
+   "why": "End-to-end encrypts backups, Photos and Notes; recovery then depends entirely on your contact or key"
+  },
+  {
+   "id": "photos-second-copy",
+   "group": "icloud",
+   "title": "Keep a second copy of your photos outside iCloud",
+   "where": "A Mac with Download Originals, or another service",
+   "why": "iCloud Photos is a sync, not a backup: a deletion goes everywhere"
+  },
+  {
+   "id": "shortcuts-run",
+   "group": "shortcuts",
+   "title": "Check that personal automations still run without asking",
+   "where": "Shortcuts > Automation > [each] > Run Immediately",
+   "why": "Whether automations return after a restore has differed between iOS versions; look once"
+  },
+  {
+   "id": "shortcuts-watch",
+   "group": "shortcuts",
+   "title": "Choose the Shortcuts that show on Apple Watch",
+   "where": "Shortcuts > [a shortcut] > Details > Show on Apple Watch",
+   "devices": [
+    "iphone"
+   ]
+  },
+  {
+   "id": "bg-refresh",
+   "group": "performance",
+   "title": "Keep Background App Refresh only for apps that must be current when opened",
+   "where": "Settings > General > Background App Refresh",
+   "why": "Each allowed app wakes in the background; the `background_refresh` key of a notification profile sets it per app"
+  },
+  {
+   "id": "location-while-using",
+   "group": "performance",
+   "title": "Set location to While Using for all but navigation, weather and Find My",
+   "where": "Settings > Privacy & Security > Location Services",
+   "why": "Always-on location is the commonest avoidable battery drain"
+  },
+  {
+   "id": "low-power-off",
+   "group": "performance",
+   "title": "Leave Low Power Mode and Limit Frame Rate off",
+   "where": "Settings > Battery; Settings > Accessibility > Motion",
+   "why": "Both trade responsiveness for battery, and Low Power Mode pauses background fetch and mail"
+  },
+  {
+   "id": "haptic-touch",
+   "group": "performance",
+   "title": "Set Haptic Touch to Fast",
+   "where": "Settings > Accessibility > Touch > Haptic Touch",
+   "why": "Menus and previews open sooner"
+  },
+  {
+   "id": "charge-limit",
+   "group": "performance",
+   "title": "Set a charge limit of 80 to 90 per cent",
+   "where": "Settings > Battery > Charging",
+   "why": "Slows battery ageing on a phone that spends its day on a charger",
+   "devices": [
+    "iphone"
+   ]
+  },
+  {
+   "id": "storage-headroom",
+   "group": "performance",
+   "title": "Keep at least a tenth of the storage free",
+   "where": "Settings > General > iPhone Storage",
+   "why": "A nearly full device slows down and cannot update",
+   "probe": "storage_headroom"
+  },
+  {
+   "id": "analytics-off",
+   "group": "performance",
+   "title": "Turn off sharing analytics",
+   "where": "Settings > Privacy & Security > Analytics & Improvements",
+   "why": "Stops the daily diagnostic uploads"
+  },
+  {
+   "id": "motion-transparency",
+   "group": "performance",
+   "title": "Decide on Reduce Motion and Reduce Transparency",
+   "where": "Settings > Accessibility > Motion; Display & Text Size",
+   "why": "Both make an older device feel quicker, and both change how iOS looks; leave off on a current one"
+  },
+  {
+   "id": "tracking-off",
+   "group": "privacy",
+   "title": "Turn off Allow Apps to Request to Track",
+   "where": "Settings > Privacy & Security > Tracking",
+   "why": "Every app is refused by default"
+  },
+  {
+   "id": "default-apps",
+   "group": "privacy",
+   "title": "Choose default apps",
+   "where": "Settings > Apps > Default Apps",
+   "why": "Browser, mail, messaging, calling, passwords and more are each a choice"
+  },
+  {
+   "id": "passkeys",
+   "group": "privacy",
+   "title": "Check passwords and passkeys arrived, and pick the AutoFill source",
+   "where": "Settings > General > AutoFill & Passwords",
+   "why": "A restore from an encrypted backup carries the keychain; iCloud Keychain carries it without one",
+   "sync": "icloud"
+  },
+  {
+   "id": "safari-profiles",
+   "group": "privacy",
+   "title": "Set up Safari profiles and extensions",
+   "where": "Settings > Apps > Safari",
+   "why": "Profiles keep work and personal history, cookies and extensions apart",
+   "sync": "icloud"
+  },
+  {
+   "id": "screen-time",
+   "group": "privacy",
+   "title": "Set Downtime and app limits if you use them",
+   "where": "Settings > Screen Time",
+   "why": "Shared across devices when Share Across Devices is on",
+   "sync": "icloud"
+  },
+  {
+   "id": "sms-filter",
+   "group": "privacy",
+   "title": "Filter messages from unknown senders",
+   "where": "Settings > Apps > Messages > Unknown & Spam",
+   "why": "Keeps promotional SMS out of the main list",
+   "devices": [
+    "iphone"
+   ]
+  },
+  {
+   "id": "unknown-callers",
+   "group": "privacy",
+   "title": "Screen or silence unknown callers",
+   "where": "Settings > Apps > Phone",
+   "why": "Unknown numbers are asked their name, or go straight to voicemail",
+   "devices": [
+    "iphone"
+   ]
+  },
+  {
+   "id": "watch-pair",
+   "group": "watch",
+   "title": "Pair the Apple Watch from its backup",
+   "where": "Watch app",
+   "why": "The watch backs up to the iPhone; the iPhone's backup carries it",
+   "devices": [
+    "iphone"
+   ]
+  },
+  {
+   "id": "watch-notifications",
+   "group": "watch",
+   "title": "Trim which apps notify on the watch",
+   "where": "Watch app > Notifications",
+   "why": "Mirroring every phone alert to the wrist is the default",
+   "devices": [
+    "iphone"
+   ]
+  },
+  {
+   "id": "watch-faces",
+   "group": "watch",
+   "title": "Restore watch faces and tie them to Focus modes",
+   "where": "Watch app > Face Gallery; Settings > Focus",
+   "devices": [
+    "iphone"
+   ]
+  },
+  {
+   "id": "watch-apps",
+   "group": "watch",
+   "title": "Choose which apps install on the watch",
+   "where": "Watch app > General > Automatic App Install",
+   "devices": [
+    "iphone"
+   ]
+  },
+  {
+   "id": "ipad-windowing",
+   "group": "ipad",
+   "title": "Choose the windowing mode",
+   "where": "Settings > Multitasking & Gestures",
+   "why": "Full-screen apps, windowed apps or Stage Manager",
+   "devices": [
+    "ipad"
+   ]
+  },
+  {
+   "id": "ipad-pencil",
+   "group": "ipad",
+   "title": "Set Apple Pencil gestures",
+   "where": "Settings > Apple Pencil",
+   "devices": [
+    "ipad"
+   ]
+  },
+  {
+   "id": "ipad-universal-control",
+   "group": "ipad",
+   "title": "Turn on Universal Control and Sidecar",
+   "where": "Settings > General > AirPlay & Continuity",
+   "why": "One keyboard and pointer across the Mac and the iPad",
+   "devices": [
+    "ipad"
+   ]
+  }
+ ]
+}

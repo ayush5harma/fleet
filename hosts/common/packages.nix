@@ -76,6 +76,11 @@ in {
                             # install-apps runs `mas get` as root (mas 7 needs it;
                             # it uses the console user's App Store session);
                             # activation hands it over as MAS_BIN (activation.nix)
+    ] ++ lib.optionals on.iosSetup [
+      # ios-setup's device tools (scripts/ios-setup.py). Three install tools
+      # on purpose: it tries them in turn and believes only the device's own
+      # app list. ipatool is used only when a manifest opts in to it.
+      libimobiledevice libusbmuxd ideviceinstaller go-ios ipatool
     ] ++ lib.optionals on.devToolchains [
       libimobiledevice libusbmuxd
       ifuse                 # mount an iOS device's FS over FUSE; needs macFUSE at runtime

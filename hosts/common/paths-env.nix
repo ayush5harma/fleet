@@ -227,6 +227,14 @@ in
     # Mac had no identity, so wBlock was never built and Claude for Safari
     # stayed ad hoc after bootstrap.
     SC_SIGNING_CERTIFICATES_DIR='${paths.signingCertificates}'
+    ${lib.optionalString config.sc.features.iosSetup ''
+      # ios-setup: where the owner's manifest lives and where device backups
+      # are packed to. The backup line is absent on a host with no folder
+      # for one, and `ios-setup backup` then says so instead of guessing.
+      SC_IOS_SETUP_DIR='${if config.sc.iosSetup.dir != null then config.sc.iosSetup.dir else paths.iosSetup}'
+      ${lib.optionalString ((if config.sc.iosSetup.backupDir != null then config.sc.iosSetup.backupDir else paths.iosBackups) != "")
+        "SC_IOS_BACKUP_DIR='${if config.sc.iosSetup.backupDir != null then config.sc.iosSetup.backupDir else paths.iosBackups}'"}
+    ''}
     ${lib.optionalString config.sc.features.safariIosExport ''
       # The hand-off folder for the Claude for Safari iOS build. Consumers take
       # it from the flake instead of spelling an iCloud path.

@@ -1,0 +1,107 @@
+{
+  "_comment": [
+    "The base every device starts from. Your own manifest.json, in the folder `ios-setup status` names,",
+    "is merged over this: a key you set replaces the one here, null removes it. docs/ios-setup.md has every key."
+  ],
+  "version": 1,
+  "appstore": {
+    "_comment": "method `ipatool` downloads App Store apps with your Apple Account. Off by default: read docs/ios-setup.md, App Store apps, first.",
+    "method": "none",
+    "country": "us",
+    "canary": true,
+    "parallel": 3
+  },
+  "eider": {
+    "bundle_id": "io.github.ayush5harma.EideriOS",
+    "handover": false
+  },
+  "backup": {
+    "keep": 1,
+    "keep_local": false,
+    "part_size_mb": 2048
+  },
+  "settings": {
+    "notifications": {
+      "_comment": [
+        "Which notification profile an app gets: its own `notify`, then `apps` here, then `dock_folders`,",
+        "then its App Store category, then `default`. `keep` leaves an app alone. A phone call that arrives",
+        "through the system call screen (WhatsApp, FaceTime, Teams) rings whatever its app's profile says."
+      ],
+      "enabled": false,
+      "default": "quiet",
+      "dock_folders": "badges",
+      "profiles": {
+        "alerts": {
+          "allow": true,
+          "lock_screen": true,
+          "notification_center": true,
+          "banners": true,
+          "sounds": true,
+          "badges": true
+        },
+        "badges": {
+          "allow": true,
+          "lock_screen": false,
+          "notification_center": false,
+          "banners": false,
+          "sounds": false,
+          "badges": true
+        },
+        "quiet": {
+          "allow": true,
+          "lock_screen": false,
+          "notification_center": true,
+          "banners": false,
+          "sounds": false,
+          "badges": false
+        },
+        "off": {
+          "allow": false
+        }
+      },
+      "categories": {
+        "Social Networking": "badges",
+        "Finance": "alerts",
+        "Navigation": "alerts",
+        "Travel": "alerts",
+        "Food & Drink": "alerts",
+        "Medical": "alerts",
+        "Business": "quiet",
+        "Productivity": "quiet",
+        "Health & Fitness": "quiet",
+        "Shopping": "quiet",
+        "Utilities": "quiet",
+        "Lifestyle": "quiet",
+        "Weather": "quiet",
+        "Developer Tools": "quiet",
+        "Education": "quiet",
+        "Reference": "off",
+        "Books": "off",
+        "News": "off",
+        "Magazines & Newspapers": "off",
+        "Entertainment": "off",
+        "Games": "off",
+        "Music": "off",
+        "Photo & Video": "off",
+        "Sports": "off",
+        "Graphics & Design": "off",
+        "Stickers": "off"
+      },
+      "apps": {
+        "_comment": "Apps whose App Store category says the wrong thing about how they notify.",
+        "com.tinyspeck.chatlyio": "badges",
+        "com.microsoft.skype.teams": "badges",
+        "com.hammerandchisel.discord": "badges",
+        "com.google.Gmail": "badges",
+        "com.microsoft.Office.Outlook": "badges",
+        "com.readdle.smartemail": "badges",
+        "com.google.Authenticator": "alerts",
+        "com.microsoft.azureauthenticator": "alerts",
+        "com.authy": "alerts",
+        "com.duosecurity.DuoMobile": "alerts",
+        "com.okta.mobile": "alerts",
+        "us.zoom.videomeetings": "alerts"
+      }
+    }
+  }
+}

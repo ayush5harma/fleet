@@ -62,6 +62,7 @@
       skillPacks = lib.mkDefault true;
       fleet = lib.mkDefault true;
       devToolchains = lib.mkDefault true;
+      iosSetup = lib.mkDefault true;
       macosDefaults = lib.mkDefault true;
       safariSettings = lib.mkDefault true;
       networkTuning = lib.mkDefault true;

@@ -752,6 +752,14 @@ TypeScript; `devToolchains` supplies the Python, Ruby and TypeScript servers.
 and tmux from a phone or tablet ("Terminal and tmux" below). `bash
 test/fleet/run-all.sh` runs fleet's offline suite.
 
+## Setting up an iPhone or iPad
+
+`ios-setup` brings a new or wiped device back to a declared state over USB:
+your own apps, the Home Screen, profiles, notification and Mail options,
+backup and restore. Turn it on with `sc.features.iosSetup`, or run
+`python3 scripts/ios-setup.py` from a plain checkout.
+[`docs/ios-setup.md`](docs/ios-setup.md) has the manifest format and the limits.
+
 ## Secrets
 
 Credentials live in `secrets.env.age`, encrypted with
