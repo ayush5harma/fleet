@@ -27,6 +27,16 @@
 # the switch), then the remaining one-time sign-ins in the same sitting, and
 # a second switch only if Drive was mounted too late for the first.
 #
+# TWO SHAPES OF CLONE (2026-12-26). The clone is either fleet itself (a fork),
+# which carries scripts/nix-switch.sh, or a flake of the owner's own that
+# takes fleet as an input (template/starter/): then every fleet-owned file
+# (scripts, the shared app-sources.json) is read from that input's copy in the
+# Nix store, the owner's files from the clone, and the switch is fleet's
+# nix-switch with SC_SYSTEM_REPO naming the clone (find_fleet). A private
+# flake needs no git host: flake-publish keeps a git bundle beside the
+# published copy of this script, and the clone step takes it when no remote is
+# declared or the remote fails.
+#
 # IDEMPOTENT and resumable: every step detects "already done" and skips, so
 # re-running after an interruption just continues. That matters at the Full
 # Disk Access step in particular — macOS force-quits the terminal when FDA is
@@ -65,7 +75,8 @@ set -u
 #                       pty that never sees the pipe's EOF, with the switch
 #                       already done behind it.
 #   BOOTSTRAP_REPO_URL  clone from somewhere other than the private GitHub
-#                       remote (a local bare repo the VM can reach, say).
+#                       remote (a local bare repo the VM can reach, say, or a
+#                       git bundle file).
 #   BOOTSTRAP_HOST_STEPS the hand-over steps this Mac declares, for tests: a
 #                       comma list of mdm and chrome-apps (empty for none).
 #                       Set, it is host_has()'s whole answer.
@@ -144,6 +155,12 @@ REPO_URL_DEFAULT="https://github.com/ayush5harma/fleet.git"
 # END host registry
 REPO="$HOME/$REPO_DIR"
 REPO_URL="${BOOTSTRAP_REPO_URL:-$REPO_URL_DEFAULT}"
+# The copy that is running: the flake's bundle sits beside the published one.
+SCRIPT_PATH="$0"
+# Fleet's tree, set by find_fleet: the clone itself, or the clone's flake input.
+FLEET=""
+# What a hint says to run the sign-in chain again (name_hints, below).
+AUTHS_CMD="bootstrap --auths"
 # A Mac the registry does not declare is refused with this one line: its
 # entry has to exist before a switch can build anything for it.
 UNDECLARED_HINT="This Mac is not declared in hosts/registry.nix; add it first: README.md, 'Adding a machine' (https://github.com/ayush5harma/fleet#adding-a-machine)."
@@ -445,7 +462,8 @@ step_icloud() {
     while [ ! -d "$ICLOUD" ] && [ "$i" -lt "$HANDOVER_WAIT" ]; do sleep 5; i=$((i + 5)); done
     [ -d "$ICLOUD" ] || { say "  still no iCloud Drive after $((HANDOVER_WAIT / 60)) min -- sign in, then re-run."; exit 1; }
   fi
-  local agekey sshdir g=0
+  local agekey sshdir g=0 bundle=""
+  if have_bundle; then bundle=1; fi
   # A Mac whose fleet keeps no secrets (a fork's or a starter flake's first
   # Mac) has neither the key nor the SSH folder, and the switch needs neither.
   # iCloud lists a folder's entries well before it delivers their bytes, so a
@@ -455,7 +473,8 @@ step_icloud() {
   if ! icloud_has_secrets; then
     say "  No age key and no SSH folder in $ICLOUD_SYSTEM: this Mac has no secrets"
     say "  yet, and the switch needs none. The clone must then be reachable without"
-    say "  an SSH key (an https repoUrl). To keep secrets later, run secrets-init on"
+    say "  an SSH key (an https repoUrl, or the flake's bundle beside this script)."
+    say "  To keep secrets later, run secrets-init on"
     say "  this first Mac: it makes the key and secrets.env.age. A later Mac takes"
     say "  the key from iCloud, never a second secrets-init, which would make a new"
     say "  key that cannot read the file."
@@ -471,6 +490,7 @@ step_icloud() {
   # The credentials the first switch restores, asked for now so they are local
   # by then: activation restores without waiting on iCloud.
   /usr/bin/brctl download "$ICLOUD_SYSTEM/Credentials" >/dev/null 2>&1 || true
+  [ -z "$bundle" ] || /usr/bin/brctl download "$(sibling_bundle)" >/dev/null 2>&1 || true
   materialise "$agekey" "$HANDOVER_WAIT" || {
     # A key that arrived under the OTHER spelling while we waited still counts.
     agekey="$(ic_pick age-key.txt)"
@@ -478,8 +498,13 @@ step_icloud() {
   }
   # Either key type does (step_ssh seeds both); the folder itself may still be
   # syncing on a fresh Mac, so its absence is waited out like the key's.
-  local sshkey="" i=0
-  while [ -z "$sshkey" ] && [ "$i" -lt "$HANDOVER_WAIT" ]; do
+  # A clone from a bundle needs no SSH key, so a missing one is a note there
+  # and never stops the run; the key still serves every other repository, so it
+  # is waited for and seeded as before. Only when no remote is declared at all
+  # is the wait cut to the listing grace.
+  local sshkey="" i=0 bound=$HANDOVER_WAIT
+  if [ -n "$bundle" ] && { [ -z "${REPO_URL:-}" ] || [ -f "${REPO_URL:-}" ]; }; then bound=${SECRETS_GRACE:-180}; fi
+  while [ -z "$sshkey" ] && [ "$i" -lt "$bound" ]; do
     sshdir="$(ic_pick SSH)"
     for k in id_ed25519 id_rsa; do [ -e "$sshdir/$k" ] && { sshkey=$k; break; }; done
     if [ -z "$sshkey" ]; then
@@ -488,9 +513,17 @@ step_icloud() {
     fi
   done
   [ "$i" -gt 0 ] && printf '\n'
+  if [ -n "$sshkey" ] && materialise "$sshdir/$sshkey" "$bound"; then
+    ok "age key + SSH key present with real bytes"
+    return 0
+  fi
+  if [ -n "$bundle" ]; then
+    todo "no usable SSH key in $(ic_pick SSH): the flake is cloned from its bundle without one; other repositories need it -- copy one there from an existing Mac"
+    ok "age key present"
+    return 0
+  fi
   [ -n "$sshkey" ] || { say "no SSH key in $(ic_pick SSH) (id_ed25519 or id_rsa) — copy one there from an existing Mac, then re-run."; exit 1; }
-  materialise "$sshdir/$sshkey" "$HANDOVER_WAIT" || { say "SSH/$sshkey never materialised — check iCloud sync, then re-run."; exit 1; }
-  ok "age key + SSH key present with real bytes"
+  say "SSH/$sshkey never materialised — check iCloud sync, then re-run."; exit 1
 }
 
 # Google Drive for Desktop, installed HERE when absent -- from Google's own
@@ -568,7 +601,7 @@ step_rosetta() {
   if sudo softwareupdate --install-rosetta --agree-to-license && rosetta_ok; then
     ok "installed"
   else
-    todo "Rosetta did not install -- x86_64-only apps will not open. Retry: bash $REPO/scripts/bootstrap.sh --rosetta"
+    todo "Rosetta did not install -- x86_64-only apps will not open. Retry: $(self_cmd) --rosetta"
   fi
   return 0
 }
@@ -888,6 +921,76 @@ checkout_ref() {
   ok "checked out $REF ($(git_c -C "$REPO" rev-parse --short HEAD 2>/dev/null))"
 }
 
+# ── Fleet's tree, and the user's files ───────────────────────────────────────
+# jq: /usr/bin/jq on the macOS this flake builds; nixpkgs' otherwise (these
+# callers run after step_nix).
+jq_c() {
+  if command -v jq >/dev/null 2>&1; then jq "$@"
+  else "$(nix_bin)" shell nixpkgs#jq -c jq "$@"; fi
+}
+# A clone that is a flake of the owner's own: fleet's scripts are not in it.
+own_flake() { [ -f "$REPO/flake.nix" ] && [ ! -f "$REPO/scripts/nix-switch.sh" ]; }
+fleet_has() { [ -n "$1" ] && [ -f "$1/scripts/nix-switch.sh" ]; }
+# find_fleet [offline]: set FLEET. The clone when it carries the scripts; else
+# what the last switch declared (SC_SCRIPTS_DIR in paths.env, so --status and
+# --auths evaluate nothing); else, before a first switch, the clone's flake
+# input that carries them -- whatever that input is called. `nix flake archive`
+# fetches every input and prints its store path (measured with Determinate Nix
+# 3.25.0, lazy trees on, 2026-12-26: the printed paths exist on disk). The lock
+# is not written: the switch writes its own. `offline` stops before nix.
+# Asked again whenever the remembered tree has gone: an archived input is no
+# GC root until a switch builds against it.
+find_fleet() {
+  local d out p
+  fleet_has "$FLEET" && return 0
+  FLEET=""
+  if fleet_has "$REPO"; then FLEET="$REPO"; return 0; fi
+  d="$(declared SC_SCRIPTS_DIR)"
+  if fleet_has "${d%/scripts}"; then FLEET="${d%/scripts}"; return 0; fi
+  [ "${1:-}" != offline ] && [ -f "$REPO/flake.nix" ] || return 1
+  out="$("$(nix_bin)" --extra-experimental-features 'nix-command flakes' \
+    flake archive --json --no-write-lock-file "$REPO")" || return 1
+  # The input named fleet first, then any direct input, then theirs.
+  for p in $(printf '%s' "$out" | jq_c -r '(.inputs // {}) | (.fleet.path?, (.[] | .path?), (.[] | .. | objects | .path?)) | strings'); do
+    fleet_has "$p" && { FLEET="$p"; return 0; }
+  done
+  return 1
+}
+need_fleet() {
+  find_fleet && return 0
+  say "Cannot find fleet: neither $REPO nor any of its flake inputs has scripts/nix-switch.sh (fix what nix reported above, if anything), then re-run."
+  return 1
+}
+
+# The path a hint names for this script. A fork's own checkout when it is
+# there; a flake of the owner's own has no copy of it, so the one every switch
+# publishes to iCloud, else the file that is running.
+self_path() {
+  local p="$ICLOUD/Documents/[03] Reference Docs/bootstrap.sh" d
+  if ! own_flake && [ -f "$REPO/scripts/bootstrap.sh" ]; then printf '%s' "$REPO/scripts/bootstrap.sh"
+  elif [ -f "$p" ]; then printf '%s' "$p"
+  elif [ -f "$SCRIPT_PATH" ] && d="$(cd "$(dirname "$SCRIPT_PATH")" 2>/dev/null && pwd)"; then
+    printf '%s/%s' "$d" "$(basename "$SCRIPT_PATH")"
+  else printf '%s' "$REPO/scripts/bootstrap.sh"; fi
+}
+self_cmd() {   # `bash <that path>`, quoted only where a shell needs it
+  local p; p="$(self_path)"
+  case "$p" in *[!A-Za-z0-9/._-]*) printf 'bash "%s"' "$p" ;; *) printf 'bash %s' "$p" ;; esac
+}
+name_hints() { if own_flake; then AUTHS_CMD="$(self_cmd) --auths"; fi; }
+
+# The flake's bundle beside this script: <name of the checkout>.bundle, what
+# flake-publish writes there. Prints nothing when there is none.
+sibling_bundle() {
+  local d f
+  [ -f "${SCRIPT_PATH:-}" ] || return 0
+  d="$(cd "$(dirname "$SCRIPT_PATH")" 2>/dev/null && pwd)" || return 0
+  f="$d/${REPO_DIR##*/}.bundle"
+  if [ -f "$f" ]; then printf '%s' "$f"; fi
+}
+# Whether the clone can come from a bundle, so without any SSH key.
+have_bundle() { [ -n "$(sibling_bundle)" ] || [ -f "${REPO_URL:-}" ]; }
+
 # No BOOTSTRAP_REF and a clone that already exists: a re-run, usually after a
 # failed switch. Fast-forward it with the switch's own sync (self-sync.sh: a
 # clean main tracking origin/main, fast-forward only; anything else is one
@@ -897,23 +1000,64 @@ checkout_ref() {
 # the vendor had deleted from its CDN).
 sync_clone() {
   [ -z "$REF" ] || return 0
-  [ -r "$REPO/scripts/self-sync.sh" ] || return 0
+  local tree="$REPO"
+  if [ ! -r "$tree/scripts/self-sync.sh" ]; then
+    find_fleet || return 0
+    tree="$FLEET"
+  fi
+  [ -r "$tree/scripts/self-sync.sh" ] || return 0
   if command -v git >/dev/null 2>&1; then
-    bash "$REPO/scripts/self-sync.sh" --repo "$REPO"
+    bash "$tree/scripts/self-sync.sh" --repo "$REPO"
   else
-    nix shell nixpkgs#git -c bash "$REPO/scripts/self-sync.sh" --repo "$REPO"
+    nix shell nixpkgs#git -c bash "$tree/scripts/self-sync.sh" --repo "$REPO"
   fi 2>&1 | sed 's/^/  /'
+  # The pull may have moved flake.lock: forget the tree, so a Mac that has never
+  # switched archives the new lock. A switched one keeps what it declared, the
+  # same older nix-switch a day-to-day update runs.
+  [ "$tree" = "$REPO" ] || FLEET=""
 }
 
+# clone_from <remote or bundle file>. A bundle in iCloud is waited for first
+# (git's read of an evicted file blocks), and stays `origin`, which is what a
+# later `git fetch origin` reads.
+clone_from() {
+  if [ -f "$1" ]; then
+    materialise "$1" 240 || { say "  $1 never materialised — check iCloud sync."; return 1; }
+  fi
+  GIT_SSH_COMMAND='ssh -o StrictHostKeyChecking=accept-new' git_c clone "$1" "$REPO"
+}
 step_clone() {
   hdr "Repo clone"
   if [ -d "$REPO/.git" ]; then ok "$REPO"; checkout_ref; sync_clone; return 0; fi
   mkdir -p "$HOME/Github"
-  GIT_SSH_COMMAND='ssh -o StrictHostKeyChecking=accept-new' \
-    git_c clone "$REPO_URL" "$REPO" || {
-      say "  Clone failed (SSH key not yet accepted on GitHub?) — fix and re-run."; exit 1; }
-  ok "cloned to $REPO"
+  local bundle
+  bundle="$(sibling_bundle)"
+  if [ -n "$REPO_URL" ] && clone_from "$REPO_URL"; then
+    ok "cloned to $REPO"
+  elif [ -n "$bundle" ] && [ "$bundle" != "$REPO_URL" ]; then
+    if [ -n "$REPO_URL" ]; then say "  Clone from $REPO_URL failed; using the bundle beside this script instead."
+    else say "  No remote is declared (owner.repoUrl): using the bundle beside this script."; fi
+    clone_from "$bundle" || { say "  Clone from $bundle failed — fix and re-run."; exit 1; }
+    ok "cloned to $REPO from the bundle $bundle"
+    [ -z "$REPO_URL" ] || say "  origin is the bundle; to go back to the remote: git -C $REPO remote set-url origin $REPO_URL"
+  elif [ -f "$REPO_URL" ]; then
+    say "  Clone from $REPO_URL failed — fix and re-run."; exit 1
+  elif [ -n "$REPO_URL" ]; then
+    say "  Clone failed (SSH key not yet accepted on GitHub?) — fix and re-run."; exit 1
+  else
+    say "  No remote is declared (owner.repoUrl) and no ${REPO_DIR##*/}.bundle is beside this script:"
+    say "  run the copy in iCloud that has it beside it, or set BOOTSTRAP_REPO_URL."; exit 1
+  fi
   checkout_ref
+}
+
+# A fork's clone is fleet and nothing is said; a flake of one's own names the
+# input it was found in, before anything needs it.
+step_fleet() {
+  if own_flake; then hdr "fleet, this flake's input"; fi
+  need_fleet || exit 1
+  [ "$FLEET" = "$REPO" ] || ok "$FLEET"
+  name_hints
 }
 
 pick_host() {
@@ -985,10 +1129,67 @@ pick_host() {
 # runs the same command in a Terminal and this waits for the session, then
 # for that download to finish.
 XCODE_CACHE="$HOME/.cache/system-config/installers"
-xcode_wanted() {  # the host's manifest has an xcodes entry, and no Xcode yet
-  [ -d /Applications/Xcode.app ] && return 1
-  [ -f "$REPO/app-sources.json" ] || return 1
-  grep -q '"resolver": "xcodes"' "$REPO/app-sources.json"
+# BOOTSTRAP_XCODE_APP exists for the offline suite and nothing sets it.
+XCODE_APP="${BOOTSTRAP_XCODE_APP:-/Applications/Xcode.app}"
+# Where the merged manifest is written, alone in its folder so the installer
+# pipeline finds no further layer beside it to fold in twice.
+BOOT_MANIFEST="$HOME/.cache/system-config/bootstrap-manifest/app-sources.json"
+
+# This Mac's apps as the switch will read them: the shared manifest (fleet's),
+# the host's own file and the owner's layer (app-sources.custom.json in a fork,
+# app-sources.json in a flake of one's own). The rules are
+# merge_manifest_layers' (scripts/lib/installers.sh), restated because this
+# must work from a clone before any switch; test/bootstrap/own-flake.sh holds
+# the two equal. A file that does not parse drops out alone.
+manifest_host() {
+  local h="${HOST:-}"
+  [ -n "$h" ] || h="$(scutil --get LocalHostName 2>/dev/null || hostname -s)"
+  printf '%s' "$h"
+}
+shared_manifest() {
+  if own_flake; then [ -z "$FLEET" ] || printf '%s' "$FLEET/app-sources.json"
+  else printf '%s' "$REPO/app-sources.json"; fi
+}
+user_layer() {
+  if ! own_flake; then printf '%s' "$REPO/app-sources.custom.json"
+  # flake.nix (customLayer): without one of the caller's, fleet's own.
+  elif [ -f "$REPO/app-sources.json" ] || [ -z "$FLEET" ]; then printf '%s' "$REPO/app-sources.json"
+  else printf '%s' "$FLEET/app-sources.custom.json"; fi
+}
+manifest_part() {   # manifest_part <file>: its .apps object, or nothing
+  [ -f "$1" ] || return 0
+  jq_c -c 'if (.apps | type) == "object" then .apps else {} end' "$1" 2>/dev/null
+}
+manifest_merged() {   # manifest_merged <host>: {"apps": {...}} on stdout
+  local shared host_apps layer
+  shared="$(manifest_part "$(shared_manifest)")"
+  host_apps="$(manifest_part "$REPO/hosts/$1/app-sources.json")"
+  layer="$(manifest_part "$(user_layer)")"
+  jq_c -n --arg h "$1" --argjson s "${shared:-null}" --argjson o "${host_apps:-null}" --argjson c "${layer:-null}" '
+    (($s // {}) + (($o // {}) | with_entries(.key = $h + "/" + .key))) as $base
+    | (($c // {}) | if all(.[]; type == "object") then . else {} end
+       | with_entries(.value |=
+           (reduce ("url", "path", "sha256") as $k (.; if .[$k] == "" then del(.[$k]) else . end)
+            | if (.resolver // "") != "" then .
+              elif (.url // "") != "" then . + {resolver: "direct"}
+              elif (.path // "") != "" then . + {resolver: "file"}
+              else . end))) as $custom
+    | {apps: (($base * $custom) | with_entries(select((.key | startswith("common/")) or (.key | startswith($h + "/")))))}'
+}
+
+xcode_wanted() {  # this Mac's apps have an xcodes entry, and no Xcode yet
+  [ -d "$XCODE_APP" ] && return 1
+  manifest_merged "$(manifest_host)" | jq_c -e 'any(.apps[]; .resolver == "xcodes")' >/dev/null 2>&1
+}
+# The manifest xcode-signin is given. It reads that one file's entries, so a
+# fork's shared list stays the answer while it has Xcode in it; anywhere else
+# (a host's own file, the owner's layer, a flake of one's own) the merged one.
+xcode_manifest() {
+  if ! own_flake && grep -q '"resolver": "xcodes"' "$REPO/app-sources.json" 2>/dev/null; then
+    printf '%s' "$REPO/app-sources.json"; return 0
+  fi
+  mkdir -p "${BOOT_MANIFEST%/*}" && manifest_merged "$(manifest_host)" >"$BOOT_MANIFEST" || return 1
+  printf '%s' "$BOOT_MANIFEST"
 }
 # Printed for a Terminal the person opens themselves, which on a fresh Mac
 # may predate the Nix install and have no `nix` on PATH (measured 2026-09-13:
@@ -1002,8 +1203,15 @@ xcode_wanted() {  # the host's manifest has an xcodes entry, and no Xcode yet
 # bash -c '. nix-daemon.sh; command -v nix'` reproduces it). The sourcing
 # stays for the tools the script itself calls once inside the shell.
 xcode_signin_cmd() {
-  printf '. /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh; /nix/var/nix/profiles/default/bin/nix shell --inputs-from "%s" "%s#darwinConfigurations.%s.pkgs.xcodes" nixpkgs#jq nixpkgs#bash -c bash "%s/scripts/xcode-signin.sh" "%s/app-sources.json" "%s"' \
-    "$REPO" "$REPO" "$HOST" "$REPO" "$REPO" "$XCODE_CACHE"
+  local m host_env=""
+  m="$(xcode_manifest)"
+  # The merged list keys this Mac's apps by its declared name, which it does
+  # not carry until the first switch renames it.
+  [ "$m" = "$REPO/app-sources.json" ] || host_env="SC_HOST=$HOST "
+  # --inputs-from fleet: its lock pins nixpkgs, where a flake of one's own has
+  # fleet as its only input.
+  printf '. /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh; %s/nix/var/nix/profiles/default/bin/nix shell --inputs-from "%s" "%s#darwinConfigurations.%s.pkgs.xcodes" nixpkgs#jq nixpkgs#bash -c bash "%s/scripts/xcode-signin.sh" "%s" "%s"' \
+    "$host_env" "${FLEET:-$REPO}" "$REPO" "$HOST" "${FLEET:-$REPO}" "$m" "$XCODE_CACHE"
 }
 # When xcodes itself cannot pass Apple's gate -- Apple retired the endpoint
 # every xcodes release fetched its service key from on 2026-09-10 (a 404 whose
@@ -1015,12 +1223,16 @@ xcode_manual_hint() {
   say "  If xcodes cannot sign in (Apple's sign-in service changes; a fresh"
   say "  xcodes release usually follows), download the xip yourself from"
   say "    https://developer.apple.com/download/all/?q=Xcode"
-  say "  and name it in $REPO/app-sources.custom.json:"
+  local layer="$REPO/app-sources.custom.json"
+  if own_flake; then layer="$REPO/app-sources.json"; fi
+  say "  and name it in $layer:"
   say '    {"apps": {"common/Xcode_27_beta.xip": {"path": "~/Downloads/<the file>.xip"}}}'
+  if own_flake; then say "  (then git add that file: the flake reads only what git tracks)."; fi
   say "  The switch installs it from there (install-apps, the file resolver)."
 }
 step_xcode() {
   hdr "Apple ID for Xcode"
+  need_fleet || return 0
   if ! xcode_wanted; then ok "nothing to sign in for (Xcode installed, or no xcodes entry for this host)"; return 0; fi
   if xcodes_ok; then ok "Apple session stored -- the switch fetches and installs Xcode"; return 0; fi
   if [ -n "${BOOTSTRAP_UNATTENDED:-}" ]; then
@@ -1050,8 +1262,8 @@ step_xcode() {
   say "  and a two-factor code, keeps the session in the login keychain, and"
   say "  downloads Xcode (about 3 GB) so the first switch installs it."
   if ask "  Sign in now?"; then
-    nix shell --inputs-from "$REPO" "$REPO#darwinConfigurations.$HOST.pkgs.xcodes" nixpkgs#jq nixpkgs#bash \
-      -c bash "$REPO/scripts/xcode-signin.sh" "$REPO/app-sources.json" "$XCODE_CACHE" \
+    SC_HOST="$HOST" nix shell --inputs-from "$FLEET" "$REPO#darwinConfigurations.$HOST.pkgs.xcodes" nixpkgs#jq nixpkgs#bash \
+      -c bash "$FLEET/scripts/xcode-signin.sh" "$(xcode_manifest)" "$XCODE_CACHE" \
       || { say "  (the sign-in or download did not complete -- the switch installs everything but Xcode; xcode-signin retries any time)"; xcode_manual_hint; }
   else
     todo "Xcode sign-in skipped -- the switch installs everything but Xcode; xcode-signin later, then nix-switch"
@@ -1063,9 +1275,21 @@ step_xcode() {
 # /etc preflight and the activation in one root block, takes the maintenance
 # lock, and never relocks or upgrades Determinate. SC_HOST hands it the host
 # picked here, because a fresh Mac still carries Setup Assistant's name.
+# In a flake of one's own it is fleet's nix-switch, told which flake to build:
+# before a first switch no paths.env says so. On a Mac that another flake
+# built (a fork it is leaving, say) paths.env names that one, and nix-switch
+# reads the file after the environment, so SC_SYSTEM_REPO alone would build
+# the old clone (measured 2026-12-26 with --dry-run on such a Mac): run from
+# the clone, --this-checkout is what makes it the target there too.
 do_switch() (
   pick_host
-  cd "$REPO" && SC_HOST="$HOST" bash "$REPO/scripts/nix-switch.sh" --no-update
+  need_fleet || exit 1
+  cd "$REPO" || exit 1
+  if [ "$FLEET" = "$REPO" ]; then
+    SC_HOST="$HOST" bash "$FLEET/scripts/nix-switch.sh" --no-update
+  else
+    SC_SYSTEM_REPO="$REPO" SC_HOST="$HOST" bash "$FLEET/scripts/nix-switch.sh" --this-checkout --no-update
+  fi
 )
 
 # Whether this host's Drive mounts were there when this run's switch ran (or was
@@ -1107,9 +1331,9 @@ auth_step() {  # auth_step <label> <check-fn|-> <action-fn>
   local label=$1 check=$2 action=$3
   if [ "$check" != "-" ] && "$check"; then ok "$label"; return 0; fi
   if ask "  $label — do it now?"; then
-    "$action" || say "  (step returned non-zero — 'bootstrap --auths' retries any time)"
+    "$action" || say "  (step returned non-zero — '$AUTHS_CMD' retries any time)"
   else
-    todo "$label (skipped — 'bootstrap --auths' offers it again)"
+    todo "$label (skipped — '$AUTHS_CMD' offers it again)"
   fi
 }
 
@@ -1155,14 +1379,9 @@ act_adobe()    {
 # entry's bundle present; a host with no mas entries has nothing to do here.
 mas_apps_missing() {
   command -v jq >/dev/null 2>&1 || return 0   # pre-Nix: nothing installable yet either
-  local h a; h=$(scutil --get LocalHostName 2>/dev/null || hostname -s)
-  # The shared manifest, then this Mac's own file beside its host folder
-  # (scripts/lib/installers.sh, merge_manifest_layers, is the reader the
-  # switch uses; this one only needs the bundle names, before Nix exists).
-  {
-    jq -r --arg h "$h" '.apps | to_entries[] | select(.value.resolver == "mas") | select(.key | startswith("common/") or startswith($h + "/")) | .value.produces[]?' "$REPO/app-sources.json" 2>/dev/null
-    jq -r '(.apps // {})[] | select(.resolver == "mas") | .produces[]?' "$REPO/hosts/$h/app-sources.json" 2>/dev/null
-  } | while IFS= read -r a; do [ -n "$a" ] && [ ! -d "/Applications/$a" ] && echo "$a"; done
+  local a
+  manifest_merged "$(manifest_host)" | jq -r '.apps[] | select(.resolver == "mas") | .produces[]?' 2>/dev/null \
+    | while IFS= read -r a; do [ -n "$a" ] && [ ! -d "/Applications/$a" ] && echo "$a"; done
 }
 # The marker install-apps leaves is stale once every bundle it names exists
 # (installed by hand from the App Store, say): then only the bundles count.
@@ -1176,7 +1395,8 @@ act_xcode()    {
   # only the pre-switch fallback.
   # shellcheck disable=SC1091
   [ -r /etc/system-config/paths.env ] && . /etc/system-config/paths.env
-  bash "$REPO/scripts/xcode-signin.sh" "$REPO/app-sources.json" "${SC_INSTALLERS_CACHE:-$HOME/.cache/system-config/installers}"
+  need_fleet || return 1
+  bash "$FLEET/scripts/xcode-signin.sh" "$(xcode_manifest)" "${SC_INSTALLERS_CACHE:-$HOME/.cache/system-config/installers}"
 }
 act_warm()     { mcp-auth-warm; }
 # Claude Code's privacy grants. Without this they attach to
@@ -1352,7 +1572,8 @@ act_chrome_profile() {
 # at a start with the profile in place, so a Chrome left running from before
 # the approval is quit (asked first) and the script launches it windowless.
 chrome_apps_ok() {
-  bash "$REPO/scripts/chrome-web-apps.sh" --check "$CHROME_APPS_TSV" >/dev/null 2>&1
+  find_fleet || return 1
+  bash "$FLEET/scripts/chrome-web-apps.sh" --check "$CHROME_APPS_TSV" >/dev/null 2>&1
 }
 act_chrome_apps() {
   if pgrep -xq "Google Chrome"; then
@@ -1360,10 +1581,11 @@ act_chrome_apps() {
     osascript -e 'quit app "Google Chrome"' >/dev/null 2>&1 || true
     local i=0; while pgrep -xq "Google Chrome" && [ "$i" -lt 30 ]; do sleep 1; i=$((i + 1)); done
   fi
-  bash "$REPO/scripts/chrome-web-apps.sh" "$CHROME_APPS_TSV" "$CHROME_APPS_PROFILE"
+  need_fleet || return 1
+  bash "$FLEET/scripts/chrome-web-apps.sh" "$CHROME_APPS_TSV" "$CHROME_APPS_PROFILE"
   local -a names=(); local n
   while IFS=$'\t' read -r n _; do [ -n "$n" ] && names+=("$n"); done <"$CHROME_APPS_TSV"
-  bash "$REPO/scripts/chrome-web-app-icons.sh" "${names[@]}" >/dev/null 2>&1 || true
+  bash "$FLEET/scripts/chrome-web-app-icons.sh" "${names[@]}" >/dev/null 2>&1 || true
   chrome_apps_ok
 }
 
@@ -1538,9 +1760,14 @@ step_final() {
   # every plain nix-switch keeps them current from here on (issue #200). The
   # script tolerates being offline and stays on bash 3.2; jq comes from the
   # generation the switch just installed.
-  if [ -r "$REPO/scripts/clone-repos.sh" ]; then
+  find_fleet || true
+  if [ -r "${FLEET:-$REPO}/scripts/clone-repos.sh" ]; then
+    # clone-repos reads the repos.json beside its own scripts folder; in a
+    # flake of one's own that is fleet's, so the owner's is named.
+    local -a repos_args=()
+    if own_flake && [ -f "$REPO/repos.json" ]; then repos_args=(--manifest "$REPO/repos.json"); fi
     hdr "Repositories: cloning what repos.json declares for this Mac into ~/Github"
-    if PATH="/run/current-system/sw/bin:$PATH" bash "$REPO/scripts/clone-repos.sh"; then
+    if PATH="/run/current-system/sw/bin:$PATH" bash "${FLEET:-$REPO}/scripts/clone-repos.sh" ${repos_args[@]+"${repos_args[@]}"}; then
       ok "repositories in place under ~/Github"
     else
       say "  some repositories could not be cloned — see above; re-run: clone-repos"
@@ -1581,7 +1808,7 @@ tcc_q() {
   local pid i
   local -a cmd
   if command -v claude-tcc >/dev/null 2>&1; then cmd=(claude-tcc "$@")
-  elif [ -r "$REPO/scripts/claude-tcc.sh" ]; then cmd=(bash "$REPO/scripts/claude-tcc.sh" "$@")
+  elif [ -r "${FLEET:-$REPO}/scripts/claude-tcc.sh" ]; then cmd=(bash "${FLEET:-$REPO}/scripts/claude-tcc.sh" "$@")
   else return 127; fi
   # Its own process group (perl setpgrp, as lib/proc.sh's bounded_capture), so
   # the bound kills a hung grandchild too: killing only the parent left the
@@ -1611,7 +1838,7 @@ perm_row() {
       *) missing="${missing:+$missing, }${pair#*:} (never asked)" ;;
     esac
   done
-  if [ -z "$missing" ]; then ok "$label"; else todo "$label -- $missing: bootstrap --auths"; fi
+  if [ -z "$missing" ]; then ok "$label"; else todo "$label -- $missing: ${AUTHS_CMD:-bootstrap --auths}"; fi
 }
 # Claude Code's grants, one row per client, from claude-tcc's porcelain:
 # granted rows make the [done] line, missing and denied ones the todo. An
@@ -1644,7 +1871,7 @@ print_permissions() {
     if [ -r "$AGENT_SCREEN_VERDICT" ]; then
       IFS="$(printf '\t')" read -r at code reason < "$AGENT_SCREEN_VERDICT" || true
       if [ "${code:-}" = 0 ]; then ok "agent screens (the last agent-screen selftest passed, $(/bin/date -r "${at:-0}" '+%Y-%m-%d' 2>/dev/null))"
-      else todo "agent screens: the last selftest failed (code ${code:-?}: ${reason:-no reason}) -- bootstrap --auths"; fi
+      else todo "agent screens: the last selftest failed (code ${code:-?}: ${reason:-no reason}) -- ${AUTHS_CMD:-bootstrap --auths}"; fi
     else
       say "  [ ?  ] agent screens: 'agent-screen selftest' checks them (it opens a screen, so not from here)"
     fi
@@ -1795,13 +2022,15 @@ run_new_mac() {
 }
 
 print_status() {
+  find_fleet offline || true   # never an evaluation: --status changes nothing
+  name_hints
   hdr "Bootstrap status"
   user_ok     && ok "account short name ($EXPECTED_USER)" || todo "account short name is '$(id -un)', the flake declares '$EXPECTED_USER'"
   have_fda    && ok "Full Disk Access"            || todo "Full Disk Access"
   have_nix    && ok "Determinate Nix"             || todo "Determinate Nix"
   [ -d "$REPO/.git" ] && ok "repo at $REPO"       || todo "repo clone"
   managed     && ok "a switch completed (activation stamp)" \
-              || todo "first switch (no activation stamp for the current generation yet: bash $REPO/scripts/bootstrap.sh --switch)"
+              || todo "first switch (no activation stamp for the current generation yet: $(self_cmd) --switch)"
   # From here a line appears only for what this Mac's last switch declared
   # (feat_off, app_skipped and drive_wanted above); before a first switch
   # nothing is known and every line is printed.
@@ -1829,7 +2058,7 @@ print_status() {
     adobe_ok  && ok "Adobe Creative Cloud signed in" || todo "open Creative Cloud and sign in"
   fi
   clt_ok      && ok "Xcode Command Line Tools"    || todo "xcode-select --install"
-  rosetta_ok  && ok "Rosetta 2"                   || todo "Rosetta 2: bash $REPO/scripts/bootstrap.sh --rosetta"
+  rosetta_ok  && ok "Rosetta 2"                   || todo "Rosetta 2: $(self_cmd) --rosetta"
   if host_has mdm; then
     if mdm_ok; then ok "MDM enrollment profile"
     elif [ -f "$(mdm_profile_path)" ]; then todo "MDM enrollment profile: open \"$(mdm_profile_path)\", then System Settings > General > Device Management"
@@ -1849,7 +2078,7 @@ print_status() {
 
 case "${1:-}" in
   --status) print_status; exit 0 ;;
-  --auths)  rm -f "$SIGN_DEFER"; run_auths; run_after_switch; exit 0 ;;
+  --auths)  rm -f "$SIGN_DEFER"; find_fleet || true; name_hints; run_auths; run_after_switch; exit 0 ;;
   # One more switch (do_switch), from here so a fresh Mac needs no shell
   # restart before `nix-switch` is on its PATH.
   --switch) HOST=""; do_switch; exit $? ;;
@@ -1899,6 +2128,7 @@ step_rosetta
 step_nix
 step_ssh
 step_clone
+step_fleet
 step_xcode
 step_drive wait
 step_switch

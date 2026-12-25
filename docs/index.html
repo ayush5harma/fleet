@@ -227,7 +227,7 @@
   <p class="standfirst">
     fleet sets up a Mac from a repository: packages, macOS settings, apps, background jobs, shell,
     secrets, and three agentic coding CLIs, all declared once and rebuilt the same way on every Mac
-    you own. You choose what it turns on and skip the rest, keep your own values in three small files,
+    you own. You choose what it turns on and skip the rest, keep your own values in a few small files,
     and switch. One tab per question, each with the mechanism rather than a list of names.
   </p>
   <div class="chips">
@@ -269,7 +269,7 @@
     <div class="what"><span class="k">Modular by toggles.</span> Shared modules never test a hostname or a role name. They read options such as <code>sc.features.tailscale</code>, which a role sets as a default and one Mac can override. A preset (minimal, recommended, everything) is a starting set of toggles; you add and remove from there.</div>
     <div class="use">Pick at bootstrap with <code>fleet-init</code>, or edit the choices block later. <a class="go" href="#pn-choose">Choose &rarr;</a></div>
     <div class="what"><span class="k">Yours to customise.</span> Your identity lives in <code>owner.nix</code>, your Macs in <code>registry.nix</code>, one Mac's own settings in <code>hosts/&lt;name&gt;/</code>. Keep fleet as a flake input and hold only those files, or fork the whole repository.</div>
-    <div class="use">Two routes, the same modules. <a class="go" href="#pn-customise">Customise &rarr;</a></div>
+    <div class="use">Two routes, the same modules. <a class="go" href="#own-flake">The files you create &rarr;</a></div>
     <div class="what"><span class="k">Fast on a new Mac.</span> A public binary cache exists for what fleet's Macs build, so a new Mac can download instead of compiling. It is off until you opt in, because trusting a cache is a choice; a Mac the cache does not suit builds locally and can push what it built for the next one.</div>
     <div class="use"><a class="go" href="#pn-cache">Cache &rarr;</a></div>
   </div>
@@ -453,13 +453,15 @@
       <p><a class="go" href="#pn-fresh">Fresh Mac &rarr;</a></p>
     </div>
   </div>
-  <div class="codecard"><h4>By hand, with Determinate Nix installed</h4><pre><code>mkdir my-macs &amp;&amp; cd my-macs
-nix flake init -t github:ayush5harma/fleet       <span class="c"># owner.nix, registry.nix, hosts/my-mac/</span>
-git init &amp;&amp; git add -A
+  <div class="codecard"><h4>By hand, with Determinate Nix installed</h4><pre><code>mkdir -p ~/Github/my-macs &amp;&amp; cd ~/Github/my-macs
+nix flake init -t github:ayush5harma/fleet       <span class="c"># flake.nix, owner.nix, registry.nix, hosts/my-mac/</span>
+git init -b main &amp;&amp; git add -A
 <span class="c"># edit owner.nix and registry.nix; rename hosts/my-mac to hosts/&lt;hostname&gt;; git add -A again</span>
 nix run .#init                                    <span class="c"># optional: fleet-init picks a preset, toggles and apps</span>
 nix flake lock &amp;&amp; git add flake.lock
+git commit -m "My Macs"
 sudo nix run .#darwin-rebuild -- switch --flake .#&lt;hostname&gt;</code></pre></div>
+  <p class="note">What each of those files holds, how to keep the folder, and how a new Mac gets it back: <a href="#own-flake">your own settings</a>.</p>
 </section>
 </div><!-- /home -->
 
@@ -476,8 +478,8 @@ sudo nix run .#darwin-rebuild -- switch --flake .#&lt;hostname&gt;</code></pre><
     <div class="what"><span class="k">Unattended, through the bootstrapper.</span> For a Mac its registry does not declare, <code>bootstrap.sh</code> runs the chooser and passes your environment through, so a fresh Mac can be set up with no prompt at all.</div>
     <div class="use"><code>BOOTSTRAP_PRESET</code>, <code>BOOTSTRAP_ENABLE</code>, <code>BOOTSTRAP_DISABLE</code>, <code>BOOTSTRAP_SKIP_APPS</code>.</div>
     <div class="what"><span class="k">Later: edit the choices block.</span> The answers live in <code>hosts/&lt;host&gt;/default.nix</code> between two marker lines. Change a line and switch; or re-run <code>fleet-init</code>, which edits only that block and leaves the rest of the file alone.</div>
-    <div class="use"><code>nix-switch</code> (a fork) or the <code>darwin-rebuild</code> line (a starter flake).</div>
-    <div class="what"><span class="k">For every Mac of one kind: a role.</span> A role module sets toggles as defaults for every Mac carrying that label; <code>personal</code> and <code>work</code> ship as examples. In a fork you can add your own label.</div>
+    <div class="use"><code>nix-switch</code>, in a flake of your own as in a fork.</div>
+    <div class="what"><span class="k">For every Mac of one kind: a role.</span> A role module sets toggles as defaults for every Mac carrying that label; <code>personal</code> and <code>work</code> ship as examples. You can add your own label, in a flake of your own or in a fork.</div>
     <div class="use"><a class="go" href="#roles">Roles &rarr;</a></div>
   </div>
 
@@ -513,8 +515,8 @@ sudo nix run .#darwin-rebuild -- switch --flake .#&lt;hostname&gt;</code></pre><
     <p><code>modernCli</code> <code>nixGc</code></p></div>
   <div class="panel preset"><h3>recommended</h3><p class="num">16</p><p class="note">What most people want on a Mac of their own; the bootstrap&#x27;s default.</p>
     <p><code>claudeCode</code> <code>skillPacks</code> <code>fleet</code> <code>claudeRouter</code> <code>devToolchains</code> <code>modernCli</code> <code>nixGc</code> <code>macosDefaults</code> <code>macosDock</code> <code>macosTrackpad</code> <code>macosScreenshots</code> <code>finderDefaults</code> <code>windowShortcuts</code> <code>terminalProfile</code> <code>networkTuning</code> <code>safariSettings</code></p></div>
-  <div class="panel preset"><h3>everything</h3><p class="num">53</p><p class="note">Every toggle on, as the maintainer&#x27;s own Macs run.</p>
-    <p><code>androidSdk</code> <code>antigravityCli</code> <code>appInstallers</code> <code>audioRoute</code> <code>backups</code> <code>bootstrapCopy</code> <code>claudeAutoApprove</code> <code>claudeCode</code> <code>claudeHive</code> <code>claudeRouter</code> <code>claudeSudoSession</code> <code>cloudClis</code> <code>codexCli</code> <code>devToolchains</code> <code>devenvCache</code> <code>diskCleanup</code> <code>downloadsSweep</code> <code>filing</code> <code>finderDefaults</code> <code>fleet</code> <code>icloudFiling</code> <code>icloudMirror</code> <code>iosSetup</code> <code>isoTools</code> <code>macosDefaults</code> <code>macosDock</code> <code>macosScreenshots</code> <code>macosTrackpad</code> <code>mailRules</code> <code>mcpConfigs</code> <code>menubarApps</code> <code>messagesBackup</code> <code>migrations</code> <code>modernCli</code> <code>networkTuning</code> <code>nixGc</code> <code>nixTrustedUser</code> <code>remoteShell</code> <code>safariAutomation</code> <code>safariBridge</code> <code>safariIosExport</code> <code>safariSettings</code> <code>skillPacks</code> <code>sshKeySync</code> <code>sudoTouchId</code> <code>tailscale</code> <code>terminalProfile</code> <code>terminalTmux</code> <code>terraform</code> <code>toolsUpdate</code> <code>watchIdSudo</code> <code>wblock</code> <code>windowShortcuts</code></p></div>
+  <div class="panel preset"><h3>everything</h3><p class="num">54</p><p class="note">Every toggle on, as the maintainer&#x27;s own Macs run.</p>
+    <p><code>androidSdk</code> <code>antigravityCli</code> <code>appInstallers</code> <code>audioRoute</code> <code>backups</code> <code>bootstrapCopy</code> <code>claudeAutoApprove</code> <code>claudeCode</code> <code>claudeHive</code> <code>claudeRouter</code> <code>claudeSudoSession</code> <code>cloudClis</code> <code>codexCli</code> <code>devToolchains</code> <code>devenvCache</code> <code>diskCleanup</code> <code>downloadsSweep</code> <code>filing</code> <code>finderDefaults</code> <code>flakeBundle</code> <code>fleet</code> <code>icloudFiling</code> <code>icloudMirror</code> <code>iosSetup</code> <code>isoTools</code> <code>macosDefaults</code> <code>macosDock</code> <code>macosScreenshots</code> <code>macosTrackpad</code> <code>mailRules</code> <code>mcpConfigs</code> <code>menubarApps</code> <code>messagesBackup</code> <code>migrations</code> <code>modernCli</code> <code>networkTuning</code> <code>nixGc</code> <code>nixTrustedUser</code> <code>remoteShell</code> <code>safariAutomation</code> <code>safariBridge</code> <code>safariIosExport</code> <code>safariSettings</code> <code>skillPacks</code> <code>sshKeySync</code> <code>sudoTouchId</code> <code>tailscale</code> <code>terminalProfile</code> <code>terminalTmux</code> <code>terraform</code> <code>toolsUpdate</code> <code>watchIdSudo</code> <code>wblock</code> <code>windowShortcuts</code></p></div>
 </div>
 <div class="tablewrap"><table class="wide cat">
   <thead><tr><th>Toggle</th><th>Group</th><th>Default</th><th>In presets</th><th>What it adds</th></tr></thead>
@@ -537,6 +539,7 @@ sudo nix run .#darwin-rebuild -- switch --flake .#&lt;hostname&gt;</code></pre><
     <tr id="ft-bootstrapCopy"><td class="nw"><code>bootstrapCopy</code></td><td class="nw">cloud</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>Every switch republishes bootstrap.sh into iCloud (<code>paths.bootstrapCopy</code>), so a fresh Mac can start from a copy it can reach before Git.</td></tr>
     <tr id="ft-downloadsSweep"><td class="nw"><code>downloadsSweep</code></td><td class="nw">cloud</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>A watcher that moves whatever settles in ~/Downloads (and a finished Desktop item) into this Mac's Google Drive <code>Downloads</code> folder.</td></tr>
     <tr id="ft-filing"><td class="nw"><code>filing</code></td><td class="nw">cloud</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>The cloud filing system: every switch reconciles this Mac's Google Drive (and iCloud with <code>icloudFiling</code>) into the numbered folder tree, a watcher sweeps ~/Downloads into it, and a weekly sweep tidies it.</td></tr>
+    <tr id="ft-flakeBundle"><td class="nw"><code>flakeBundle</code></td><td class="nw">cloud</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>Every nix-switch publishes this Mac's checkout of the flake into iCloud beside bootstrap.sh (<code>paths.flakeBundle</code>): one git bundle, which a fresh Mac clones and another Mac fetches, and a readable snapshot of the same commit. <span class="note">Needs <code>bootstrapCopy</code>.</span></td></tr>
     <tr id="ft-icloudFiling"><td class="nw"><code>icloudFiling</code></td><td class="nw">cloud</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>iCloud Drive is part of this Mac's filing: its Documents tree is a filing root every switch reconciles beside this Mac's own Drive, and its Downloads folder (where an iPhone's Safari saves) is swept like ~/Downloads. <span class="note">Needs <code>filing</code>.</span></td></tr>
     <tr id="ft-icloudMirror"><td class="nw"><code>icloudMirror</code></td><td class="nw">cloud</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>The one-way iCloud -&gt; Drive document mirror: its command and its daily agent.</td></tr>
     <tr id="ft-messagesBackup"><td class="nw"><code>messagesBackup</code></td><td class="nw">cloud</td><td><span class="st auto">off</span></td><td><span class="st move">everything</span></td><td>The Messages backup (scripts/messages-backup.sh): a dated copy of chat.db and the non-media attachments into this host's own Drive on every switch, plus an incremental imessage-exporter transcript beside it.</td></tr>
@@ -637,8 +640,8 @@ sudo nix run .#darwin-rebuild -- switch --flake .#&lt;hostname&gt;</code></pre><
       <h3>Before you start</h3>
       <ul>
         <li>An Apple-silicon Mac (the bootstrapper refuses Intel) on macOS 27, and an administrator account.</li>
-        <li>For a fork of the whole repository: iCloud signed in, with Desktop &amp; Documents Folders off, because the flake links those two folders into a filing tree of its own. A Mac the registry does not declare goes to <code>fleet-init</code> instead and needs no iCloud, Drive or secrets.</li>
-        <li>For a second Mac of an existing set: the age key and an SSH key in iCloud Drive under <code>Documents/[90] System/</code>. With neither, it waits <code>BOOTSTRAP_SECRETS_GRACE</code> seconds (180) for iCloud to list them, then carries on without secrets.</li>
+        <li>For a Mac your registry declares, in a fork or in a flake of your own: iCloud signed in. Where that Mac turns on the Finder filing tree, leave Desktop &amp; Documents Folders off, because the flake links those two folders into a tree of its own. A Mac the registry does not declare goes to <code>fleet-init</code> instead and needs no iCloud, Drive or secrets.</li>
+        <li>For a second Mac of an existing set: the age key and an SSH key in iCloud Drive under <code>Documents/[90] System/</code>. With neither, it waits <code>BOOTSTRAP_SECRETS_GRACE</code> seconds (180) for iCloud to list them, then carries on without secrets. A flake <a href="#own-flake-keep">kept as a bundle</a> is cloned without an SSH key.</li>
         <li>Installing Nix: the Determinate installer creates a "Nix Store" APFS volume and edits <code>/etc/synthetic.conf</code> and <code>/etc/fstab</code> (the bootstrapper writes the <code>nix</code> line of <code>synthetic.conf</code> itself, first). If macOS cannot create <code>/nix</code> on this boot it asks "Restart now?", and the default is yes, so pressing return restarts the Mac (<code>BOOTSTRAP_UNATTENDED</code> answers no). Run the same command again afterwards.</li>
         <li>Full Disk Access: on a Mac of your own the bootstrapper asks first, and "no" goes on without it (the switch still runs, and <code>pending</code> lists the settings left for later). On yes it opens the pane and waits for you (30 minutes by default, <code>BOOTSTRAP_HANDOVER_WAIT</code>). Granting it makes macOS quit the Terminal window, which ends the script: reopen Terminal and run the same command again, and it resumes.</li>
       </ul>
@@ -652,7 +655,7 @@ bash bootstrap.sh
 BOOTSTRAP_PRESET=recommended BOOTSTRAP_DISABLE=tailscale \
 BOOTSTRAP_SKIP_APPS=Zoom bash bootstrap.sh</code></pre></div>
       <p class="note">The stock command fetches fleet's own bootstrapper from <code>ayush5harma/fleet</code>, the default of <code>BOOTSTRAP_FLEET</code>; a fork puts its own address in the <code>curl</code> line. Read the script before you run it: it asks for your password along the way. The address follows the <code>main</code> branch; to run exactly what you read on another day, put a commit id in place of <code>main</code> and pass the same commit as <code>BOOTSTRAP_FLEET=github:ayush5harma/fleet/&lt;commit&gt;</code>. There are no tagged releases yet.</p>
-      <p class="note">Where <code>sc.features.bootstrapCopy</code> is on, every switch also publishes the current bootstrapper into iCloud Drive (<code>Documents/[03] Reference Docs/bootstrap.sh</code>), so the next Mac of a fork can run it from there.</p>
+      <p class="note">Where <code>sc.features.bootstrapCopy</code> is on, every switch also publishes the current bootstrapper into iCloud Drive (<code>Documents/[03] Reference Docs/bootstrap.sh</code>), so the next Mac in your registry can run it from there. The copy carries your own host list, from a flake of your own as from a fork (<a href="#own-flake-restore">get it back</a>).</p>
     </div>
   </div>
 </section>
@@ -664,7 +667,7 @@ BOOTSTRAP_SKIP_APPS=Zoom bash bootstrap.sh</code></pre></div>
     <div class="phase"><div class="head"><span class="eyebrow">Identify</span><b>The account and the host</b></div><p>Checks that the account it runs from is the user the registry declares (nothing can repair that later: every path starts at <code>/Users/&lt;user&gt;</code>), then picks the host: by name, or by asking which declared Mac this is. A Mac the registry does not declare goes to the chooser, <code>fleet-init</code>, which writes a flake of your own with your choices.</p></div>
     <div class="phase you"><div class="head"><span class="eyebrow">You, once</span><b>Every human step up front</b></div><p>Lists the sign-ins and grants it will wait for, in order, so one switch can wire everything instead of two: iCloud, Full Disk Access for the terminal, the Google Drive accounts the host declares.</p></div>
     <div class="phase"><div class="head"><span class="eyebrow">Machine</span><b>Tools</b></div><ul><li>Command Line Tools (git, the Swift compiler a few small apps need).</li><li>Rosetta (<code>--rosetta</code> retries it alone).</li><li>Determinate Nix and its daemon. Exit status 75 means "restart this Mac, then run me again": macOS could not create <code>/nix</code> on this boot.</li></ul></div>
-    <div class="phase"><div class="head"><span class="eyebrow">Keys and clone</span><b>SSH, the repository, Xcode</b></div><p>Restores <code>~/.ssh</code> from iCloud and fixes its modes, clones your fork to the <code>repoDir</code> your owner file names, and offers the Xcode sign-in so the first switch can install it. A switch that installs Xcode may show an Apple sign-in dialog and open a Terminal window for it, and waits up to fifteen minutes before carrying on.</p></div>
+    <div class="phase"><div class="head"><span class="eyebrow">Keys and clone</span><b>SSH, the repository, Xcode</b></div><p>Restores <code>~/.ssh</code> from iCloud and fixes its modes, clones your repository (your own flake, or your fork) to the <code>repoDir</code> your owner file names, from <code>repoUrl</code> or from the bundle beside the script, and offers the Xcode sign-in so the first switch can install it. A switch that installs Xcode may show an Apple sign-in dialog and open a Terminal window for it, and waits up to fifteen minutes before carrying on.</p></div>
     <div class="phase"><div class="head"><span class="eyebrow">Switch</span><b>The first build, pinned</b></div><p>Runs <code>nix-switch --no-update</code>: exactly what <code>flake.lock</code> pins, never a flake update on a machine that has not yet proved itself on the lock. It asks for your password once and renames the Mac to its registry key.</p></div>
     <div class="phase you"><div class="head"><span class="eyebrow">You, once</span><b>The one-time sign-ins</b></div><p>Walks each remaining sign-in and privacy pane (<code>--auths</code> repeats it), switches once more only if a Drive account mounted after the first switch, takes the first resilience snapshot, and ends with <code>pending</code>.</p></div>
   </div>
@@ -673,6 +676,7 @@ bash ~/Github/fleet/scripts/bootstrap.sh --auths    <span class="c"># the one-ti
 bash ~/Github/fleet/scripts/bootstrap.sh --switch   <span class="c"># one more lock-pinned switch</span>
 secrets-doctor
 pending</code></pre></div>
+  <p class="note">A flake of your own holds no <code>scripts/</code> folder: run the iCloud copy of <code>bootstrap.sh</code> with the same flags.</p>
 </section>
 
 <section id="first-mac">
@@ -681,8 +685,9 @@ pending</code></pre></div>
   <p>A Mac the registry does not declare needs no set that already exists: the bootstrapper sends it to <code>fleet-init</code>, which writes a flake of your own in <code>~/Github/my-macs</code> and asks for no iCloud, Drive or secrets (<code>bash bootstrap.sh --init</code> goes straight there). The two routes below do the same by hand; <a href="https://github.com/ayush5harma/fleet/blob/main/docs/quickstart.md">docs/quickstart.md</a> has every command.</p>
   <div class="cols">
     <div class="panel fleet">
-      <h3>Route A: the starter</h3>
-      <p>Install Determinate Nix, <code>nix flake init -t github:ayush5harma/fleet</code>, fill in <code>owner.nix</code> and <code>registry.nix</code>, optionally choose features with <code>nix run .#init</code>, <code>git add -A</code>, lock as yourself with <code>nix flake lock &amp;&amp; git add flake.lock</code>, and switch with <code>sudo nix run .#darwin-rebuild -- switch --flake .#&lt;hostname&gt;</code>, so your own lock decides the revision.</p>
+      <h3>Route A: a flake of your own</h3>
+      <p>Install Determinate Nix, <code>nix flake init -t github:ayush5harma/fleet</code>, fill in <code>owner.nix</code> and <code>registry.nix</code>, optionally choose features with <code>nix run .#init</code>, <code>git add -A</code>, lock as yourself with <code>nix flake lock &amp;&amp; git add flake.lock</code>, commit, and switch with <code>sudo nix run .#darwin-rebuild -- switch --flake .#&lt;hostname&gt;</code>, so your own lock decides the revision.</p>
+      <p><a class="go" href="#own-flake">Every file, explained &rarr;</a></p>
     </div>
     <div class="panel fleet">
       <h3>Route B: a fork</h3>
@@ -718,17 +723,139 @@ pending</code></pre></div>
 <section id="routes">
   <h2>Make it yours</h2>
   <div class="rule"></div>
-  <p class="lede">fleet is one person's working configuration, published as a base. Everything personal is in three small files with invented examples; everything else reads them. Pick how much of fleet you want to own.</p>
+  <p class="lede">fleet is one person's working configuration, published as a base. Everything personal is in a few small files with invented examples; everything else reads them. Pick how much of fleet you want to own.</p>
   <div class="tablewrap"><table class="wide">
-    <thead><tr><th></th><th>Starter flake (fleet as an input)</th><th>Fork</th></tr></thead>
+    <thead><tr><th></th><th>A flake of your own (fleet as an input)</th><th>Fork</th></tr></thead>
     <tbody>
-      <tr><td class="nw"><span class="k">You keep</span></td><td><code>owner.nix</code>, <code>registry.nix</code>, <code>hosts/&lt;host&gt;/</code></td><td>The whole repository</td></tr>
-      <tr><td class="nw"><span class="k">Updates</span></td><td><code>nix flake update fleet</code> moves fleet and everything it pins</td><td>Merge upstream when you choose to</td></tr>
+      <tr><td class="nw"><span class="k">You keep</span></td><td><a href="#own-flake">A small folder</a>: <code>flake.nix</code>, <code>flake.lock</code>, <code>owner.nix</code>, <code>registry.nix</code> and what you override</td><td>The whole repository</td></tr>
+      <tr><td class="nw"><span class="k">Updates</span></td><td><code>nix-switch</code> (or <code>nix flake update fleet</code>) moves fleet and everything it pins</td><td>Merge upstream when you choose to</td></tr>
       <tr><td class="nw"><span class="k">Change shared modules</span></td><td>No (override per host, or point the input at a fork)</td><td>Yes</td></tr>
       <tr><td class="nw"><span class="k">Your own role labels</span></td><td><code>roles/&lt;label&gt;.nix</code> in your flake; a file named like one of fleet's roles replaces it</td><td><code>hosts/roles/&lt;label&gt;.nix</code></td></tr>
-      <tr><td class="nw"><span class="k">Upkeep commands</span></td><td>The <code>darwin-rebuild</code> line</td><td><code>nix-switch</code>, <code>tools-update</code>, <code>clone-repos</code>, <code>bootstrap.sh</code></td></tr>
+      <tr><td class="nw"><span class="k">Upkeep commands</span></td><td><code>nix-switch</code>, <code>nix-check</code>, <code>tools-update</code>, <code>clone-repos</code>, <code>bootstrap.sh</code></td><td>The same</td></tr>
     </tbody>
   </table></div>
+</section>
+
+<section id="own-flake">
+  <h2>Your own settings: the files you create</h2>
+  <div class="rule"></div>
+  <p class="lede">A flake is a folder with a <code>flake.nix</code> that Nix builds from, and a <code>flake.lock</code> that records the exact version of everything it takes in. Yours holds your settings and none of fleet's code. Keep it in git and the same folder rebuilds your Macs later. The lock pins what Nix builds; vendor apps and the tools kept outside Nix are fetched at their newest version.</p>
+
+  <h3 id="own-flake-create">1. Create the folder</h3>
+  <div class="cols three">
+    <div class="panel you">
+      <h3>One command</h3>
+      <p>For a Mac that may not have Nix yet. <code>bash bootstrap.sh --init</code> (<a href="#fresh-before">fetch it first</a>) installs Nix, asks what you want, writes <code>~/Github/my-macs</code>, locks it and switches.</p>
+    </div>
+    <div class="panel you">
+      <h3>With Nix installed</h3>
+      <p>In an empty folder under your home folder, <code>nix run github:ayush5harma/fleet#init</code> writes the same files, runs <code>git init</code> and locks. It does not switch.</p>
+    </div>
+    <div class="panel you">
+      <h3>By hand</h3>
+      <p><code>nix flake init -t github:ayush5harma/fleet</code> copies the template, and you edit it (the commands are below).</p>
+    </div>
+  </div>
+  <p>After either of the first two, read <code>owner.nix</code> and <code>registry.nix</code>: the values are filled in from your account and not verified. <code>repoUrl</code> is a placeholder: replace it, or delete the line. Then <code>git commit</code>, which neither does for you.</p>
+  <div class="codecard"><h4>By hand</h4><pre><code>mkdir -p ~/Github/my-macs &amp;&amp; cd ~/Github/my-macs
+nix flake init -t github:ayush5harma/fleet
+mv hosts/my-mac hosts/&lt;hostname&gt;       <span class="c"># then edit owner.nix and registry.nix</span>
+git init -b main &amp;&amp; git add -A
+nix flake lock &amp;&amp; git add flake.lock   <span class="c"># as yourself, so that root does not own the lock</span>
+git commit -m "My Macs"</code></pre></div>
+  <p class="note">In a folder the template has already filled, <code>nix run github:ayush5harma/fleet#init</code> adds this Mac to <code>registry.nix</code> and <code>hosts/</code> and writes your choices there. It leaves <code>owner.nix</code> and the example <code>my-mac</code> for you to change.</p>
+
+  <h3 id="own-flake-files">2. The files, one by one</h3>
+  <div class="tablewrap"><table class="cards">
+    <thead><tr><th>File</th><th>Needed</th><th>What it is for</th></tr></thead>
+    <tbody>
+      <tr><td><code>flake.nix</code></td><td>Yes</td><td>Takes fleet in and builds your Macs with <code>fleet.lib.mkFleet</code>. You rarely edit it.</td></tr>
+      <tr><td><code>flake.lock</code></td><td>Written by Nix</td><td>The exact revision of fleet, and of what fleet pins, that your Macs are built from. Commit it.</td></tr>
+      <tr><td><code>registry.nix</code></td><td>Yes</td><td>One entry for each Mac (<a href="#registry">fields</a>).</td></tr>
+      <tr><td><code>owner.nix</code></td><td>Yes</td><td>What is true of you on every Mac (<a href="#owner">fields</a>).</td></tr>
+      <tr><td><code>hosts/&lt;hostname&gt;/default.nix</code></td><td>No</td><td>One Mac's system settings and toggles.</td></tr>
+      <tr><td><code>hosts/&lt;hostname&gt;/home.nix</code></td><td>No</td><td>One Mac's user settings (Home Manager).</td></tr>
+      <tr><td><code>hosts/&lt;hostname&gt;/app-sources.json</code></td><td>No</td><td>Vendor apps for one Mac (<a href="#own-apps">format</a>).</td></tr>
+      <tr><td><code>roles/&lt;role&gt;.nix</code></td><td>No</td><td>Toggles for every Mac of one kind (<a href="#roles">roles</a>).</td></tr>
+      <tr><td><code>app-sources.json</code></td><td>No</td><td>Vendor apps for every Mac, added to fleet's list; keys read <code>common/&lt;file&gt;</code>.</td></tr>
+      <tr><td><code>repos.json</code></td><td>No</td><td>Repositories <code>clone-repos</code> keeps under <code>~/Github</code>. Without it, fleet's example file is read. Uncomment <code>reposFile</code> in <code>flake.nix</code> so the modules read yours too.</td></tr>
+      <tr><td><code>secrets.env.age</code></td><td>No</td><td>Your credentials, encrypted; <code>secrets-init</code> makes it (<a href="#secrets">secrets</a>).</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">A flake reads only files git tracks, so <code>git add</code> every new file.</p>
+  <div class="codecard"><h4>flake.nix (the template's, without its comments)</h4><pre><code>{
+  inputs.fleet.url = "github:ayush5harma/fleet";
+
+  outputs = { self, fleet, ... }: let
+    mine = fleet.lib.mkFleet {
+      registry = import ./registry.nix;
+      owner = import ./owner.nix;
+      registryName = "registry.nix";    <span class="c"># the names an error message uses</span>
+      ownerName = "owner.nix";
+      hostsDir = ./hosts;
+      rolesDir = ./roles;
+      appSources = ./app-sources.json;
+      <span class="c"># reposFile = ./repos.json;       uncomment once you write one</span>
+      rev = self.rev or self.dirtyRev or "dirty";
+      shortRev = self.shortRev or "dirty";
+    };
+  in {
+    inherit (mine) darwinConfigurations;
+    apps = builtins.mapAttrs (system: ours: (fleet.apps.${system} or { }) // ours) mine.apps;
+  };
+}</code></pre></div>
+  <div class="codecard"><h4>hosts/my-mac/default.nix and home.nix</h4><pre><code><span class="c"># default.nix: a file you write replaces fleet's shared one, so it imports it</span>
+{ inputs, ... }: {
+  imports = [ inputs.self.darwinModules.default ];   <span class="c"># inputs.self is fleet</span>
+  sc.features.claudeCode = true;
+  sc.features.bootstrapCopy = true;   <span class="c"># keep bootstrap.sh in iCloud for the next fresh Mac</span>
+}
+
+<span class="c"># home.nix</span>
+{ inputs, pkgs, ... }: {
+  imports = [ inputs.self.homeModules.default ];
+  home.packages = [ pkgs.hello ];     <span class="c"># any Home Manager option</span>
+}</code></pre></div>
+  <div class="codecard"><h4>repos.json</h4><pre><code>{
+  "repos": {
+    "common": { "notes": "git@github.com:you/notes.git" },
+    "my-mac": { "site": "https://github.com/you/site.git" }
+  }
+}</code></pre></div>
+
+  <h3 id="own-flake-switch">3. Check it, switch, and change it later</h3>
+  <div class="codecard"><h4>The first switch</h4><pre><code>cd ~/Github/my-macs
+nix eval .#darwinConfigurations.&lt;hostname&gt;.system.drvPath   <span class="c"># builds nothing; an error names the file and field</span>
+sudo nix run .#darwin-rebuild -- switch --flake .#&lt;hostname&gt;</code></pre></div>
+  <div class="codecard"><h4>Every later change</h4><pre><code>nix-check                 <span class="c"># every Mac in the registry still evaluates</span>
+nix-switch --no-update    <span class="c"># activate exactly what flake.lock pins</span>
+git commit -am "What changed and why"
+nix-switch                <span class="c"># also move fleet and the rest to their newest versions</span></code></pre></div>
+  <p class="note">The commands act on the folder <code>repoDir</code> names, with fleet's scripts from the revision your lock pins. If <code>nix-switch</code> stops because a file under <code>scripts/</code> is missing, this Mac runs an older fleet: <code>nix flake update fleet</code>, then switch once with the <code>darwin-rebuild</code> line.</p>
+
+  <h3 id="own-flake-keep">4. Keep it somewhere</h3>
+  <div class="cols">
+    <div class="panel ok">
+      <h3>A private git remote</h3>
+      <p>Name it in <code>repoUrl</code> and push. For an SSH address, keep a key it accepts in <code>Documents/[90] System/SSH/</code> in iCloud Drive, where a fresh Mac looks for it.</p>
+    </div>
+    <div class="panel warn">
+      <h3>No git host</h3>
+      <p>Leave <code>repoUrl</code> out, turn on <code>sc.features.bootstrapCopy</code> and <code>sc.features.flakeBundle</code>, commit and run <code>nix-switch</code>. Each <code>nix-switch</code> then publishes the last commit into <code>Documents/[03] Reference Docs/</code> in iCloud Drive: <code>my-macs.bundle</code>, which a fresh Mac clones and another Mac fetches, and <code>my-macs/</code>, a readable snapshot. Only committed work is published; <code>pending</code> says when the copy is behind.</p>
+      <p>The first switch, made with <code>darwin-rebuild</code> or <code>--init</code>, does not publish the bundle.</p>
+      <p><strong>Key and ciphertext share one account.</strong> The bundle holds <code>secrets.env.age</code> if you have one, and the age key that opens it is also in iCloud Drive. To keep them apart, use a private git remote and leave <code>flakeBundle</code> off.</p>
+    </div>
+  </div>
+
+  <h3 id="own-flake-restore">5. Get it back on a fresh or erased Mac</h3>
+  <div class="ladder">
+    <div class="step"><span class="n">1</span><div><b><code>bootstrap.sh</code>, from iCloud</b><span class="why">Sign the Mac in to iCloud and run the copy your own switches left there. It knows the Macs in your registry, and the account's short name must equal <code>user</code>.</span></div></div>
+    <div class="step"><span class="n">2</span><div><b>Nix, then your settings</b><span class="why">It installs Determinate Nix and clones your folder from <code>repoUrl</code>, or from the bundle beside the script when there is no remote or the clone fails.</span></div></div>
+    <div class="step"><span class="n">3</span><div><b>fleet, from GitHub</b><span class="why">Your <code>flake.lock</code> names the revision, so the modules and scripts are the ones you last locked.</span></div></div>
+    <div class="step"><span class="n">4</span><div><b>Switch</b><span class="why">The first build of exactly what the lock pins, then the one-time sign-ins and <code>pending</code>.</span></div></div>
+  </div>
+  <div class="codecard"><h4>On the new Mac</h4><pre><code>bash "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Documents/[03] Reference Docs/bootstrap.sh"</code></pre></div>
+  <p class="note">This needs <code>bootstrapCopy</code> on, which also means every Mac in one registry shares one <code>user</code>. The script asks for Full Disk Access and waits for Google Drive to be signed in with the accounts that Mac declares (<code>BOOTSTRAP_DRIVE_WAIT=0</code> skips the wait). Without the copy: install Determinate Nix, clone the folder to the place <code>repoDir</code> names (from your remote, or <code>git clone my-macs.bundle</code>), and run the first-switch line in it.</p>
 </section>
 
 <section id="owner">
@@ -738,12 +865,21 @@ pending</code></pre></div>
     <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
     <tbody>
       <tr><td><code>labelPrefix</code></td><td>Reverse-DNS prefix of every launchd job (<code>&lt;prefix&gt;.tmux-server</code>). Pick one you will keep: changing it renames every job.</td></tr>
-      <tr><td><code>workAccount</code></td><td>The Google account for an employer's material. With no employer, any address of yours that no host uses as its <code>personalAccount</code>.</td></tr>
+      <tr><td><code>workAccount</code></td><td>Optional: the Google account for an employer's material. Left out, nothing is mounted or filed for one.</td></tr>
       <tr><td><code>timeZone</code></td><td>A tz identifier in the spelling <code>systemsetup</code> accepts.</td></tr>
-      <tr><td><code>repoDir</code>, <code>repoUrl</code></td><td>Where your clone lives (relative to home) and the remote a fresh Mac clones from.</td></tr>
+      <tr><td><code>repoDir</code></td><td>Where your flake or fork lives, relative to home.</td></tr>
+      <tr><td><code>repoUrl</code></td><td>Optional: the remote a fresh Mac clones from. Left out, there is no git host (<a href="#own-flake-keep">keep it somewhere</a>).</td></tr>
       <tr><td><code>git</code></td><td><code>name</code> and <code>email</code> of your commits.</td></tr>
+      <tr><td><code>sshKey</code></td><td>Optional: a private key under <code>~/</code> that SSH offers; commits are signed with its <code>.pub</code>.</td></tr>
     </tbody>
   </table></div>
+  <div class="codecard"><h4>owner.nix</h4><pre><code>{
+  labelPrefix = "com.example.you";   <span class="c"># reverse DNS</span>
+  timeZone    = "Europe/London";
+  repoDir     = "Github/my-macs";
+  repoUrl     = "git@github.com:you/my-macs.git";   <span class="c"># optional</span>
+  git         = { name = "You"; email = "you@example.com"; };
+}</code></pre></div>
 </section>
 
 <section id="registry">
@@ -763,7 +899,7 @@ pending</code></pre></div>
   <ol class="steps">
     <li>Add its entry to <code>registry.nix</code> from a Mac that already runs the flake.</li>
     <li>Optionally add <code>hosts/&lt;name&gt;/default.nix</code> and <code>home.nix</code> for what only this Mac needs, and <code>git add</code> them: a flake sees tracked files only.</li>
-    <li>Run <code>nix flake check</code>; in a fork its <code>bootstrap-block</code> check prints the host lines to paste into <code>scripts/bootstrap.sh</code>.</li>
+    <li>In a fork, run <code>nix flake check</code>: its <code>bootstrap-block</code> check prints the host lines to paste into <code>scripts/bootstrap.sh</code>. A flake of your own has nothing to paste; run <code>nix-check</code>.</li>
     <li>Commit and push, switch a configured Mac (with <code>bootstrapCopy</code> on, it republishes the bootstrapper), then run the bootstrapper on the new one.</li>
   </ol>
 </section>
@@ -771,7 +907,7 @@ pending</code></pre></div>
 <section id="roles">
   <h2>Roles</h2>
   <div class="rule"></div>
-  <p>A role is a label in the registry and, when a file has its name, an ordinary module every Mac with that label imports. Everything in it is a default. In a starter flake the file is <code>roles/&lt;label&gt;.nix</code> beside <code>registry.nix</code>.</p>
+  <p>A role is a label in the registry and, when a file has its name, an ordinary module every Mac with that label imports. Everything in it is a default. In a flake of your own the file is <code>roles/&lt;label&gt;.nix</code> beside <code>registry.nix</code>.</p>
   <div class="codecard"><h4>hosts/roles/studio.nix (a fork)</h4><pre><code>{ lib, ... }: {
   sc.features = {
     codexCli = lib.mkDefault true;
@@ -790,7 +926,7 @@ pending</code></pre></div>
     <div class="use">Modules receive <code>owner</code>, <code>paths</code>, <code>hostname</code>, <code>username</code>, <code>userHome</code> and <code>inputs</code>.</div>
     <div class="what"><span class="k">Packages.</span> Add to <code>environment.systemPackages</code> or <code>home.packages</code>. A package of your own: <code>pkgs.callPackage ./my-tool.nix { }</code> in the host module.</div>
     <div class="use">nixpkgs comes from fleet's lock, with unfree packages allowed.</div>
-    <div class="what"><span class="k">Overlays.</span> In a fork, <code>overlays/default.nix</code> is applied to the one package set every host uses. A starter flake receives that package set ready-made, so build its own packages with <code>callPackage</code> as above.</div>
+    <div class="what"><span class="k">Overlays.</span> In a fork, <code>overlays/default.nix</code> is applied to the one package set every host uses. A flake of your own receives that package set ready-made, so build its own packages with <code>callPackage</code> as above.</div>
     <div class="use"><code>nix build .#&lt;name&gt;</code> for a fork's own packages.</div>
     <div class="what"><span class="k">A new toggle (fork).</span> Declare it in <code>hosts/common/sc.nix</code> with a description, gate the module on it, set it in a role, and run <code>scripts/public-page-build.sh</code> so this page lists it.</div>
     <div class="use"><code>bash test/public-page/run-all.sh</code> fails until it is listed.</div>
@@ -826,9 +962,9 @@ pending</code></pre></div>
   <h2>Secrets</h2>
   <div class="rule"></div>
   <div class="rows">
-    <div class="what"><span class="k">Two halves.</span> <code>secrets.env.age</code>, the ciphertext, is committed beside <code>flake.nix</code>; <code>age-key.txt</code>, the key, lives in iCloud Drive and never in the repository, the store or a log. Neither service alone can read your secrets.</div>
+    <div class="what"><span class="k">Two halves.</span> <code>secrets.env.age</code>, the ciphertext, is committed beside <code>flake.nix</code>; <code>age-key.txt</code>, the key, lives in iCloud Drive and never in the repository, the store or a log. With a git remote, neither service alone can read your secrets. <code>sc.features.flakeBundle</code> changes that: it copies the committed ciphertext into the same iCloud Drive as the key (<a href="#own-flake-keep">keep it somewhere</a>).</div>
     <div class="use"><code>secrets-init</code> creates both; <code>secrets-edit</code> edits; <code>secrets-doctor</code> checks.</div>
-    <div class="what"><span class="k">Without any.</span> A fork starts with no secrets file and switches anyway: the switch says so, and <code>pending</code> keeps one item until you create them.</div>
+    <div class="what"><span class="k">Without any.</span> A fork, or a flake of your own, starts with no secrets file and switches anyway: the switch says so, and <code>pending</code> keeps one item until you create them.</div>
     <div class="use"><code>secrets-edit --set-stdin KEY</code> keeps a value off the command line.</div>
     <div class="what"><span class="k">Local-only credential files.</span> A tool login a flake cannot recreate (an <code>.npmrc</code>, say) is declared in <code>sc.credentials</code>, captured into the secrets file and restored on a new Mac by <code>sync-credentials</code>.</div>
     <div class="use"><a href="https://github.com/ayush5harma/fleet/blob/main/docs/secrets.md">docs/secrets.md</a></div>
@@ -1038,7 +1174,7 @@ pending</code></pre></div>
 <section id="switch">
   <h2>nix-switch, step by step</h2>
   <div class="rule"></div>
-  <p class="lede">One command updates, builds and activates the Mac you are on. It asks for your password once, first, shows one live line per step, and saves everything to <code>~/.cache/system-config/nix-switch.log</code>.</p>
+  <p class="lede">One command updates, builds and activates the Mac you are on. It asks for your password once, first, shows one live line per step, and saves everything to <code>~/.cache/system-config/nix-switch.log</code>. The checkout it builds is the clone <code>repoDir</code> names: fleet, a fork, or <a href="#own-flake">a flake of your own</a>.</p>
   <ol class="steps">
     <li>Fast-forward this checkout from <code>origin/main</code> when that is safe.</li>
     <li><code>nix flake update</code>: every input to its latest revision.</li>
@@ -1048,6 +1184,7 @@ pending</code></pre></div>
     <li><code>tools-update</code>, where <code>toolsUpdate</code> is on: the tools kept outside Nix, and the small apps built from side projects.</li>
     <li>Start the repository sync in the background (<code>clone-repos</code>).</li>
     <li>Commit the <code>flake.lock</code> that just worked (<code>relock-commit</code>), so the other Macs get the same lock.</li>
+    <li>With <code>flakeBundle</code> on, publish the checkout's last commit into iCloud Drive.</li>
     <li><code>pending</code>: what a person must still do.</li>
   </ol>
   <div class="tablewrap"><table class="cards">
@@ -1084,16 +1221,16 @@ pending</code></pre></div>
   <div class="tablewrap"><table class="cards">
     <thead><tr><th>What</th><th>How it moves</th></tr></thead>
     <tbody>
-      <tr><td>nixpkgs, nix-darwin, Home Manager, skill packs, side projects</td><td>A plain <code>nix-switch</code> updates the lock and commits it once the switch worked; <code>nix flake update &lt;input&gt;</code> moves one. In a starter flake, <code>nix flake update fleet</code>.</td></tr>
+      <tr><td>nixpkgs, nix-darwin, Home Manager, skill packs, side projects</td><td>A plain <code>nix-switch</code> updates the lock and commits it once the switch worked; <code>nix flake update &lt;input&gt;</code> moves one. In a flake of your own that moves fleet, which brings everything it pins, and any input you declare yourself.</td></tr>
       <tr><td>Claude Code, Codex, agy, gcloud, the AWS CLI</td><td><code>tools-update</code>, run by every plain switch where <code>sc.features.toolsUpdate</code> is on; with it off, nothing here installs them.</td></tr>
       <tr><td>Vendor apps and Xcode</td><td>Every switch fetches and installs a changed build (an Xcode install may show an Apple sign-in dialog and a Terminal window, and waits up to fifteen minutes); <code>update-apps</code> and <code>install-apps</code> by hand; <code>installer-refresh</code> pre-fetches weekly.</td></tr>
-      <tr><td>Repositories you work in</td><td><code>clone-repos</code> keeps those <code>repos.json</code> lists cloned and current, never touching local work.</td></tr>
+      <tr><td>Repositories you work in</td><td><code>clone-repos</code> keeps those <code>repos.json</code> lists (your flake's own file, when it has one) cloned and current, never touching local work.</td></tr>
     </tbody>
   </table></div>
 </section>
 
 <section id="iphone">
-  <h2>Setting up an iPhone or iPad</h2>
+  <h2>Setting up an iPhone or iPad: the files you create</h2>
   <div class="rule"></div>
   <p class="lede">With <code>sc.features.iosSetup</code> on, one command on the Mac brings a wiped or new iPhone or iPad back to a state you declare. What it should have is a manifest of your own, layered like <code>app-sources.json</code>: a base that ships here, your <code>manifest.json</code>, and a block per device. The manifest lives outside this repository, because it names what you own.</p>
   <div class="codecard"><pre><code>ios-setup capture                 <span class="c"># write a manifest and a layout from the phone you want to copy</span>
@@ -1107,15 +1244,59 @@ ios-setup checklist --walk        <span class="c"># the settings no tool can mak
   <div class="tablewrap"><table class="cards">
     <thead><tr><th>Stage</th><th>What happens</th></tr></thead>
     <tbody>
+      <tr><td>Profiles</td><td>Your <code>.mobileconfig</code> profiles that the device does not have are sent one at a time, and you approve each in Settings.</td></tr>
       <tr><td>Apps</td><td>A custom <code>.ipa</code> (a path, an address, a scanned folder, or an AltStore-format source) is checked against its published SHA-256, signed for the device with the developer certificate <code>signing-import</code> keeps in the keychain, and installed over USB by the first of three tools that works. An install counts only when the device lists the app afterwards. App Store apps are listed with their links; downloading them with <code>ipatool</code> is opt-in (<code>appstore.method</code>), off by default.</td></tr>
-      <tr><td>Eider</td><td>The on-device installer is handed the same sources, certificate and app records, in one file it deletes after reading.</td></tr>
+      <tr><td>Eider</td><td>Only with <code>eider.handover</code>: the on-device installer is handed the same sources, certificate and app records, in one file it deletes after reading.</td></tr>
       <tr><td>Home Screen</td><td>The Dock, pages, folders and existing widgets are written back from a captured layout, in the one form that does not spill the App Library onto the pages, after a snapshot and a confirmation, and read back.</td></tr>
       <tr><td>Settings</td><td>Per-app notification profiles (<code>alerts</code>, <code>badges</code>, <code>quiet</code>, <code>off</code>) chosen by the app's kind, set through WebDriverAgent by reading each control before and after touching it. The shipped profiles only quieten, an app whose notifications are off stays off and is listed, and <code>ios-setup notifications undo</code> puts every change back. Everything else is a checklist that remembers what is done.</td></tr>
       <tr><td>Mail</td><td>The Mac's Mail accounts become one configuration profile that holds no password, and the options with the same meaning on both are mirrored.</td></tr>
-      <tr><td>Backup and restore</td><td>The device's own encrypted backup, made on local disk, packed into parts with a SHA-256 each, copied to the declared folder and read back. A password is never a command-line argument.</td></tr>
+      <tr><td>Backup and restore</td><td>Separate commands, not part of a run. The device's own encrypted backup, made on local disk, packed into parts with a SHA-256 each, copied to the declared folder and read back. A password is never a command-line argument.</td></tr>
     </tbody>
   </table></div>
-  <p class="note">Nothing touches a device until you run the command, and every write asks first. A widget cannot be created by a layout write, and the Today View, Lock Screen, gaps and hidden pages return only with a backup. The tools are open source (<code>pymobiledevice3</code>, <code>libimobiledevice</code>, <code>go-ios</code>, <code>ipatool</code>), and the command is standard-library Python that also runs from a plain checkout. <code>docs/ios-setup.md</code> has every manifest key.</p>
+  <p class="note">The stages run in the order above, and one that fails does not stop the later ones. Nothing touches a device until you run the command; a layout write, a restore and turning on backup encryption ask first. A widget cannot be created by a layout write, and the Today View, Lock Screen, gaps and hidden pages return only with a backup. The tools are open source (<code>pymobiledevice3</code>, <code>libimobiledevice</code>, <code>go-ios</code>, <code>ipatool</code>), and the command is standard-library Python that also runs from a plain checkout. It installs from the App Store only if you opt in.</p>
+  <h3 id="iphone-files">The files</h3>
+  <div class="tablewrap"><table class="cards">
+    <thead><tr><th>File or folder</th><th>Needed</th><th>What it holds, and who writes it</th></tr></thead>
+    <tbody>
+      <tr><td>The setup folder</td><td>Yes</td><td>The first of <code>--dir</code>, <code>IOS_SETUP_DIR</code>, <code>SC_IOS_SETUP_DIR</code> in <code>/etc/system-config/paths.env</code> (on fleet, <code>Documents/[90] System/iOS Setup</code> in iCloud Drive by default) and <code>~/.config/ios-setup</code>. <code>ios-setup doctor</code> prints it.</td></tr>
+      <tr><td><code>manifest.json</code></td><td>Yes</td><td><code>capture</code> writes it, then you edit it. Keys: <code>apps</code>, <code>appstore</code>, <code>sources</code>, <code>ipa_dirs</code>, <code>signing</code>, <code>eider</code>, <code>layout</code>, <code>layout_options</code>, <code>profiles</code>, <code>backup</code>, <code>settings</code> (with <code>settings.notifications</code>), <code>mail</code>, <code>devices</code>.</td></tr>
+      <tr><td><code>layout-iphone.json</code>, <code>layout-ipad.json</code></td><td>For the layout stage</td><td>One Home Screen. <code>capture</code> writes it and overwrites it each time.</td></tr>
+      <tr><td><code>.mobileconfig</code> files</td><td>No</td><td>Profiles as their issuer gives them to you (Wi-Fi, VPN), listed in <code>profiles</code>.</td></tr>
+      <tr><td>A folder of <code>.ipa</code> files</td><td>For your own apps</td><td>Yours. Listed in <code>ipa_dirs</code>, or named one by one in <code>apps</code>.</td></tr>
+      <tr><td>A certificates folder</td><td>To sign apps</td><td>Yours: a <code>.mobileprovision</code> that names the device, and the certificate as a <code>.p12</code>.</td></tr>
+      <tr><td>A backup folder</td><td>For backups</td><td><code>backup.dir</code>, or on fleet <code>sc.iosSetup.backupDir</code>. <code>ios-setup backup</code> writes it.</td></tr>
+      <tr><td><code>IOS_BACKUP_PASSWORD</code>, <code>SIGNING_P12_PASSWORD</code></td><td>When asked for</td><td>Read from the environment, fleet's encrypted secrets, the login keychain or a prompt. Never put one in the manifest.</td></tr>
+      <tr><td><code>ios-setup.json</code>, <code>ios-checklist.json</code></td><td>Shipped</td><td>The defaults your manifest is layered over, and the settings checklist, at the repository root. You do not edit them.</td></tr>
+    </tbody>
+  </table></div>
+  <div class="codecard"><h4>manifest.json (every name is made up)</h4><pre><code>{
+  "version": 1,
+  "apps": {
+    "Example Reader": "https://apps.apple.com/app/id123456789",
+    "Field Notes": "${ICLOUD}/Apps/FieldNotes.ipa"
+  },
+  "signing": { "certificates_dir": "${ICLOUD}/Certificates" },
+  "layout": { "iphone": "layout-iphone.json" },
+  "profiles": ["${SETUP_DIR}/wifi.mobileconfig"],
+  "backup": { "dir": "${ICLOUD}/iOS Backups" }
+}</code></pre></div>
+  <div class="codecard"><h4>layout-iphone.json (normally written by capture)</h4><pre><code>{
+  "format": "ios-setup-layout",
+  "version": 1,
+  "dock": ["com.apple.mobilephone", "com.apple.mobilesafari"],
+  "pages": [["com.apple.mobilecal", { "folder": "Work", "pages": [["com.example.notes"]] }]]
+}</code></pre></div>
+
+  <h3 id="iphone-start">From nothing to a prepared folder</h3>
+  <ol class="steps">
+    <li>On fleet, set <code>sc.features.iosSetup = true;</code> and switch; <code>pymobiledevice3</code> comes with it where <code>toolsUpdate</code> is on, else <code>uv tool install pymobiledevice3</code>. Without fleet, clone the repository and run <code>python3 scripts/ios-setup.py</code>.</li>
+    <li>Connect the device you want to copy, unlock it and tap Trust.</li>
+    <li><code>ios-setup doctor</code>, then <code>ios-setup capture</code>.</li>
+    <li>Edit <code>manifest.json</code>.</li>
+    <li><code>ios-setup --dry-run</code>, then <code>ios-setup</code>.</li>
+    <li>For a reset or a new device: connect, trust, and run <code>ios-setup</code> with the same folder.</li>
+  </ol>
+  <p class="note">Apps you sign need Developer Mode on the device, and the notification and Mail options need WebDriverAgent. The full reference is <a href="https://github.com/ayush5harma/fleet/blob/main/docs/ios-setup.md">docs/ios-setup.md</a>.</p>
 </section>
 
 <section id="rollback">
@@ -1150,6 +1331,7 @@ git revert &lt;commit&gt; &amp;&amp; nix-switch --no-update   <span class="c"># 
     <tr><td class="nw"><code>installer-refresh</code></td><td>Pre-fetch changed vendor app builds into the local installer cache.</td></tr>
     <tr><td class="nw"><code>ios-setup</code></td><td>Bring an iPhone or iPad to the state your manifest declares (<a href="#iphone">what it does</a>).</td></tr>
     <tr><td class="nw"><code>clone-repos</code></td><td>Keep the repositories <code>repos.json</code> declares cloned and current.</td></tr>
+    <tr><td class="nw"><code>flake-publish</code></td><td>Publish the checkout's last commit into iCloud Drive as a git bundle and a snapshot, where <code>flakeBundle</code> is on (<a href="#own-flake-keep">keep it somewhere</a>).</td></tr>
     <tr><td class="nw"><code>git-wip-backup</code></td><td>Snapshot git work no remote holds (unpushed branches, stashes, uncommitted files) into Drive.</td></tr>
     <tr><td class="nw"><code>resilience-backup</code></td><td>Weekly snapshot of what lives only on this Mac, to the declared destination.</td></tr>
     <tr><td class="nw"><code>erase-readiness</code></td><td>What this Mac would lose if it were erased now; read-only.</td></tr>

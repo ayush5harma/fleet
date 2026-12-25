@@ -174,9 +174,12 @@
     #             a caller's file of the same name replaces a shipped one
     #   appSources  the caller's own app manifest, layered over this flake's
     #             app-sources.json the way app-sources.custom.json is (add an
-    #             app, change a field, null removes one); with it, or with a
-    #             hostsDir of the caller's own, each hosts/<name>/
-    #             app-sources.json there is read as that host's manifest
+    #             app, change a field, a null field removes that field; a
+    #             whole app is left out with sc.apps.skip, not with null,
+    #             which makes the installer ignore the entire layer); with
+    #             it, or with a hostsDir of the caller's own, each
+    #             hosts/<name>/app-sources.json there is read as that host's
+    #             manifest
     mkFleet = fleetArgs: checkFleetArgs fleetArgs (let
       hostsDir = fleetArgs.hostsDir or ./hosts;
       rolesDir = fleetArgs.rolesDir or ./hosts/roles;
@@ -203,11 +206,14 @@
       # work account, the time zone, where the clone lives, the git identity.
       # Modules receive it as the `owner` argument. Checked here for the same
       # reason the registry is: one named error at eval, not an attribute miss.
-      ownerFields = [ "labelPrefix" "timeZone" "repoDir" "repoUrl" "git" ];
+      ownerFields = [ "labelPrefix" "timeZone" "repoDir" "git" ];
       # May be left out (or null, like workAccount): with no sshKey nothing here names an SSH key, and with
       # no workAccount (left out, null or "": 2026-12-13) there is no employer
       # Drive: modules see "" and every path built from it is "".
-      ownerOptional = [ "sshKey" "workAccount" ];
+      # repoUrl too (2026-12-26): a flake kept without a git host has no
+      # remote to name, and bootstrap.sh then clones the bundle published
+      # beside it (sc.features.flakeBundle).
+      ownerOptional = [ "sshKey" "workAccount" "repoUrl" ];
       validateOwner = o: let
         matches = re: v: builtins.isString v && builtins.match re v != null;
         problems =
@@ -360,7 +366,7 @@
           ''HOST_EXTRA_STEPS="${lib.concatStringsSep " " extraSteps}"''
           ''EXPECTED_USER="${lib.head users}"''
           ''REPO_DIR="${owner.repoDir}"''
-          ''REPO_URL_DEFAULT="${owner.repoUrl}"''
+          ''REPO_URL_DEFAULT="${owner.repoUrl or ""}"''
         ];
       bootstrapSource = builtins.readFile ./scripts/bootstrap.sh;
       bootstrapText = let
@@ -614,6 +620,13 @@
         # before anything else exists (2026-09-19; <iCloud>/Configuration until
         # then, the one thing that folder still held).
         bootstrapCopy    = "${icloudDocs}/[03] Reference Docs/bootstrap.sh";
+        # The flake's own checkout as ONE file, beside that copy
+        # (sc.features.flakeBundle, scripts/flake-publish.sh; 2026-12-26). A
+        # flake kept without a git host has no other copy off the Mac, and
+        # bootstrap.sh looks for this file next to itself when the owner file
+        # names no remote. Named after the checkout so two flakes can share
+        # the folder.
+        flakeBundle      = "${icloudDocs}/[03] Reference Docs/${baseNameOf owner.repoDir}.bundle";
         # The work Mac's MDM enrollment profile, beside that copy: only a person
         # can approve a profile, so bootstrap and `pending` name it. bootstrap.sh
         # carries the file name too (it runs before the flake); a test pins both.

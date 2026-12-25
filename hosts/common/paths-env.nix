@@ -17,7 +17,7 @@
 # CLAUDE_HIVE_DIR / ARCHIVE_DRIVE_DIR still wins:
 #     [ -r /etc/system-config/paths.env ] && . /etc/system-config/paths.env
 #     HIVE="${CLAUDE_HIVE_DIR:-${SC_HIVE_DIR:-$fallback}}"
-{ lib, pkgs, paths, owner, hostname, username, config, sideProjects, ... }:
+{ lib, pkgs, paths, owner, hostname, username, config, sideProjects, scriptsDir, ... }:
 let
   # The toggles older than the catalogue, each rendered (or acted on) through
   # a line or a module of its own, and fleet, which is SC_FLEET.
@@ -269,6 +269,15 @@ in
     SC_FILING_TIDY_APPLY='${if config.sc.filing.tidyApply then "1" else "0"}'
     SC_INSTALLERS_CACHE='${paths.installersCache}'
     SC_SYSTEM_REPO='${paths.systemRepo}'
+    # fleet's scripts for THIS generation. SC_SYSTEM_REPO is the flake's
+    # checkout, and only a fork of fleet has scripts/ inside it: a flake that
+    # takes fleet as an input does not (2026-12-26), so a command that needs
+    # a sibling script or scripts/lib after a switch reads this instead of
+    # looking under the checkout.
+    SC_SCRIPTS_DIR='${scriptsDir}'
+    # Where scripts/flake-publish.sh writes the checkout's bundle; empty with
+    # sc.features.flakeBundle off, and the script then does nothing.
+    SC_FLAKE_BUNDLE='${lib.optionalString config.sc.features.flakeBundle paths.flakeBundle}'
     # The reverse-DNS prefix of every launchd job the flake declares
     # (hosts/owner.nix), for a script that addresses one by its label.
     SC_LABEL_PREFIX='${owner.labelPrefix}'

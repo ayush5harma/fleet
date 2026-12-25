@@ -63,10 +63,22 @@ _LIBDIR="$SCRIPT_DIR/lib"
 . "$_LIBDIR/proc.sh"
 # shellcheck source=lib/claude-bin.sh
 . "$_LIBDIR/claude-bin.sh"
+# Absent only in a checkout older than this script, reached through the
+# SC_SYSTEM_REPO fallback above (test/agent-arm/deployed-layout.sh).
+# shellcheck source=lib/checkout-layout.sh
+[ ! -r "$_LIBDIR/checkout-layout.sh" ] || . "$_LIBDIR/checkout-layout.sh"
 unset _LIBDIR
 
 RANKING="${MODEL_BRAIN_FILE:-$SCRIPT_DIR/../model-brain.json}"
-[ -r "$RANKING" ] || [ -z "${SC_SYSTEM_REPO:-}" ] || RANKING="$SC_SYSTEM_REPO/model-brain.json"
+# Else fleet's file: the checkout's, or for a flake of your own (and for the
+# copy in ~/.local/bin) the one in the fleet tree it was installed from.
+if [ ! -r "$RANKING" ]; then
+  if command -v sc_fleet_file >/dev/null 2>&1; then
+    RANKING="$(sc_fleet_file model-brain.json "${SC_SYSTEM_REPO:-}")"
+  elif [ -n "${SC_SYSTEM_REPO:-}" ]; then
+    RANKING="$SC_SYSTEM_REPO/model-brain.json"
+  fi
+fi
 CACHE_DIR="${MODEL_BRAIN_CACHE_DIR:-$HOME/.cache/system-config/model-brain}"
 TTL="${MODEL_BRAIN_TTL:-86400}"
 UNVERIFIED_TTL="${MODEL_BRAIN_UNVERIFIED_TTL:-3600}"

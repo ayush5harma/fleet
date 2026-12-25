@@ -7,7 +7,7 @@
 # malformed field) and hands it to every module as the `owner` argument, so a
 # shared module takes a value from here and never spells one.
 #
-# Fields (all required, except workAccount and sshKey):
+# Fields (all required, except workAccount, repoUrl and sshKey):
 #   labelPrefix   reverse-DNS prefix of every launchd job the flake declares
 #                 ("<prefix>.tmux-server"). Scripts read the same value as
 #                 SC_LABEL_PREFIX from /etc/system-config/paths.env. Changing
@@ -21,9 +21,12 @@
 #                 exists.
 #   repoDir       where your clone of this repository lives, relative to the
 #                 home directory.
-#   repoUrl       the remote a fresh Mac clones this repository from
-#                 (scripts/bootstrap.sh; BOOTSTRAP_REPO_URL overrides it):
-#                 your fork's URL. No password in it.
+#   repoUrl       optional: the remote a fresh Mac clones this repository
+#                 from (scripts/bootstrap.sh; BOOTSTRAP_REPO_URL overrides
+#                 it): your fork's URL, or your own flake's. No password in
+#                 it. Left out, the flake has no git host and a fresh Mac
+#                 clones the bundle sc.features.flakeBundle keeps in iCloud
+#                 beside the published bootstrap.sh.
 #   git           the commit identity, `name` and `email`, nothing else.
 #   sshKey        optional: your SSH private key's path, written with a
 #                 leading "~/" ("~/.ssh/id_ed25519"). Named, it is the key

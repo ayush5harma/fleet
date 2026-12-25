@@ -4,6 +4,11 @@
   # fleet pins nixpkgs, nix-darwin and home-manager in its own flake.lock;
   # `nix flake update fleet` moves all of them at once.
   inputs.fleet.url = "github:ayush5harma/fleet";
+  # To move one of them on your own schedule instead, declare it here and
+  # make fleet follow it; `nix flake update` (and so `nix-switch`) then moves
+  # it whether or not fleet's lock has:
+  #   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+  #   inputs.fleet.inputs.nixpkgs.follows = "nixpkgs";
 
   outputs = { self, fleet, ... }: let
     mine = fleet.lib.mkFleet {

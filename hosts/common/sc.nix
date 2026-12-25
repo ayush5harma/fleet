@@ -608,6 +608,12 @@ in {
         Every switch republishes bootstrap.sh into iCloud (`paths.bootstrapCopy`),
         so a fresh Mac can start from a copy it can reach before Git.
       '';
+      flakeBundle = toggle false ''
+        Every nix-switch publishes this Mac's checkout of the flake into iCloud
+        beside bootstrap.sh (`paths.flakeBundle`): one git bundle, which a
+        fresh Mac clones and another Mac fetches, and a readable snapshot of
+        the same commit. For a flake of your own that has no git host.
+      '';
       terraform = toggle false ''
         HashiCorp terraform from nixpkgs (licensed BSL, built locally).
       '';

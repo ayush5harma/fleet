@@ -193,7 +193,7 @@ echo "== do_switch: the first switch is nix-switch --no-update, with the picked 
 FR="$T/fake-repo"; mkdir -p "$FR/scripts"
 printf '#!/bin/bash\necho "args=$* host=$SC_HOST pwd=$PWD" > "%s/switch-called"\n' "$T" > "$FR/scripts/nix-switch.sh"
 lift_sub() { awk -v n="$1" '$0 ~ "^"n"\\(\\) \\(" {p=1} p {print} p && /^\)/ {exit}' "$BS"; }
-{ lift pick_host; lift_sub do_switch; } > "$T/sw.sh"
+{ lift pick_host; grep '^fleet_has() ' "$BS"; lift find_fleet; lift need_fleet; lift_sub do_switch; } > "$T/sw.sh"
 grep -q '^do_switch() (' "$T/sw.sh" && ok "lifted do_switch" || bad "lifted do_switch"
 rm -f "$T/switch-called"
 env PATH="$STUBS:$PATH" bash -c "say() { :; }; REPO='$FR'; HOST=workhost; . '$T/sw.sh'; do_switch" >/dev/null 2>&1

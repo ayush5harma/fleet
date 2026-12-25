@@ -22,7 +22,7 @@ lift() { awk -v n="$1" '$0 ~ "^"n"\\(\\) \\{" {p=1} p {print} p && /^}/ {exit}' 
 {
   echo 'say() { printf "%s\n" "$*"; }; hdr() { printf "== %s ==\n" "$*"; }'
   echo 'ok() { printf "  [done] %s\n" "$*"; }'
-  for f in git_c checkout_ref sync_clone step_clone; do lift "$f"; done
+  for f in git_c checkout_ref sync_clone sibling_bundle materialise clone_from step_clone; do lift "$f"; done
 } > "$T/lib.sh"
 for f in git_c checkout_ref sync_clone step_clone; do
   grep -q "^$f() {" "$T/lib.sh" && ok "lifted $f" || bad "lifted $f"
