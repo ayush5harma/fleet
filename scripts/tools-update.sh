@@ -1333,7 +1333,11 @@ echo "==> pymobiledevice3"
 # packages.nix carried it inside the devToolchains list (an iOS device tool,
 # beside libimobiledevice and ifuse) until it moved here, so that toggle is
 # the one that covers it. sc.nix's own description does not name it.
-if sc_feature_off devToolchains; then
+# ios-setup drives a device through it, so that toggle keeps it as well. It is
+# read from its own paths.env line, present only where it is on: a name
+# missing from SC_FEATURES_OFF reads as "on" under a paths.env written before
+# the toggle existed, and would install this on every such Mac (2026-12-26).
+if sc_feature_off devToolchains && [ -z "${SC_IOS_SETUP_DIR:-}" ]; then
   echo "  off (sc.features.devToolchains) — skipping"
 elif command -v uv >/dev/null 2>&1; then
   _pmd3_ver() { uv tool list 2>/dev/null | sed -nE 's/^pymobiledevice3 v?(.*)$/\1/p'; }

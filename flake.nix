@@ -659,6 +659,15 @@
         # [05] on the personal one). The 2026-10-21 ops run used the work path.
         gitWip = "${myDrive}/${if driveAccount == workAccount then "[04]" else "[05]"} Backups/[01] Git WIP";
 
+        # ios-setup (scripts/ios-setup.py, sc.features.iosSetup). Its manifest
+        # names what a person has on their phone, so it lives in iCloud Drive
+        # beside the certificates it signs with, never in this repository.
+        # A device backup holds the keychain and every app's data: it goes to
+        # this host's Drive only where that is not the work account's, and a
+        # host on the work Drive gets no default (sc.iosSetup.backupDir sets one).
+        iosSetup = "${icloudSystem}/iOS Setup";
+        iosBackups = if driveAccount == workAccount then "" else "${myDrive}/[05] Backups/[02] iOS Devices";
+
         # The WORK account's work area is always [01]: it is that Drive's primary
         # area and its system numbers from there.
         workTree  = ifAccount workAccount "${workMyDrive}/[01] Work";

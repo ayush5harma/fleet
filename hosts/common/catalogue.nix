@@ -58,6 +58,7 @@
 
     # ── Packages ──
     devToolchains = { group = "packages"; probe = bin "go"; };
+    iosSetup = { group = "packages"; probe = localBin "ios-setup"; };
     modernCli = { group = "packages"; probe = bin "rg"; };
     cloudClis = { group = "packages"; probe = bin "kubectl"; };
     terraform = { group = "packages"; probe = bin "terraform"; };

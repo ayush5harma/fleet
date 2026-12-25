@@ -138,6 +138,27 @@ in {
         role module here is only a label and never warns.
       '';
     };
+    iosSetup = {
+      dir = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = ''
+          Folder holding the owner's ios-setup manifest (manifest.json, the
+          layout files). Unset, it is "iOS Setup" in the machine-owned area of
+          iCloud Drive. It names what a person has on their phone, so it is
+          never a path inside this repository.
+        '';
+      };
+      backupDir = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = ''
+          Folder `ios-setup backup` packs encrypted device backups into.
+          Unset, it is this host's Drive's Backups area, and nothing at all on
+          a host whose Drive is the work account's.
+        '';
+      };
+    };
     features = {
       icloudFiling = toggle false ''
         iCloud Drive is part of this Mac's filing: its Documents tree is a
@@ -393,6 +414,15 @@ in {
         device tools (libimobiledevice,
         ifuse, scrcpy). With `toolsUpdate` on as well, pymobiledevice3 is
         installed from PyPI as a uv tool, at its newest release.
+      '';
+      iosSetup = toggle false ''
+        `ios-setup`: brings an iPhone or iPad back to a declared state from
+        this Mac in one command (custom apps signed and installed, Home
+        Screen layout, profiles, per-app notification settings, the Mac's
+        Mail accounts, an encrypted backup). Installs ideviceinstaller,
+        go-ios and ipatool beside libimobiledevice; with `toolsUpdate` on,
+        pymobiledevice3 as well. Nothing touches a device until the command
+        is run. docs/ios-setup.md.
       '';
       modernCli = toggle true ''
         Modern replacements for the classic command-line tools: ripgrep, fd,

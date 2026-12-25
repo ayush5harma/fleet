@@ -11,6 +11,19 @@
 { lib, pkgs, userHome, scriptsDir, sideProjects, osConfig, ... }: let
   fleetBin = import ./fleet-bin.nix { inherit pkgs scriptsDir; };
   fleetOn = osConfig.sc.fleet.enable;
+  # ios-setup names its interpreter and its device tools by store path, for
+  # the reason fleet-bin.nix gives: it must find them under any PATH. A
+  # variable already set wins, which is how the test suite points it at stubs.
+  iosSetupBin = pkgs.writeTextFile {
+    name = "ios-setup";
+    destination = "/bin/ios-setup";
+    executable = true;
+    text = ''
+      #!/bin/sh
+      export IOS_SETUP_TOOL_PATH="''${IOS_SETUP_TOOL_PATH:-${lib.makeBinPath [ pkgs.ideviceinstaller pkgs.go-ios pkgs.ipatool pkgs.libusbmuxd ]}}"
+      exec ${pkgs.python3}/bin/python3 ${scriptsDir}/ios-setup.py "$@"
+    '';
+  };
 
   # Which sc.features toggle (hosts/common/sc.nix) owns a deployed file; a
   # path not listed is core. Same shape as services.nix: the entries keep
@@ -151,6 +164,7 @@ in {
     # purpose: fleet-hook.sh decides in shell, with builtins, whether Python is
     # needed at all. fleet-session-end is the SessionEnd export.
     ".local/bin/fleet"                  = lib.mkIf fleetOn { source = "${fleetBin}/bin/fleet"; executable = true; };
+    ".local/bin/ios-setup"              = lib.mkIf on.iosSetup { source = "${iosSetupBin}/bin/ios-setup"; executable = true; };
     ".local/bin/fleet-hook"             = lib.mkIf fleetOn { source = "${scriptsDir}/fleet-hook.sh"; executable = true; };
     ".local/bin/fleet-session-end"      = lib.mkIf fleetOn { source = "${scriptsDir}/fleet-session-end.sh"; executable = true; };
     # One agy account = agy started with HOME set to a folder of its own; the
