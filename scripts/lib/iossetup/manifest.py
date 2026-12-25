@@ -54,7 +54,7 @@ DEFAULTS: Dict[str, Any] = {
         "checklists": [],
         "skip": [],
         "extra": [],
-        "notifications": {"enabled": False, "default": "keep", "dock_folders": None, "profiles": {},
+        "notifications": {"enabled": False, "default": "keep", "dock_folders": None, "turn_on": False, "profiles": {},
                           "categories": {}, "apps": {}},
         "automation": {"wda_bundle_id": None, "labels": {}},
     },

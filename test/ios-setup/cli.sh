@@ -97,6 +97,13 @@ says "asking for --device" "$out" "name one with --device"
 out="$(ios_setup status --device 00000002)"; says "a UDID's end picks one" "$out" "testpad"
 python3 -c 'from harness import *; put("usbmux.json", [usb_entry()])'
 
+# ── The notification commands parse, and say when there is nothing to do ────
+out="$(ios_setup notifications undo)"; is "notifications undo with nothing on record exits 0" "$?" "0"
+says "and says there is nothing to put back" "$out" "nothing to put back"
+out="$(ios_setup notifications apply --turn-on --app "Store App")"
+says "notifications apply takes --turn-on, and without WebDriverAgent leaves the app to the person" \
+  "$out" "WebDriverAgent is not available"
+
 # ── A dry run of the checklist ──────────────────────────────────────────────
 ios_setup -n checklist --done face-id >/dev/null
 [ ! -e "$W/state/00000000-0000000000000001/checklist.json" ] && ok "checklist --done records nothing in a dry run" \

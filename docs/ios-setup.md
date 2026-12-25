@@ -140,7 +140,8 @@ A run does not make a backup. `ios-setup backup` does.
 | `ios-setup layout apply [<file>]` | Write a layout |
 | `ios-setup layout restore <snapshot>` | Put back the layout saved before a write |
 | `ios-setup notifications plan` | Show which profile each app gets and why |
-| `ios-setup notifications apply` | Set them. `--all` revisits apps already set, `--app <id or name>` limits it |
+| `ios-setup notifications apply` | Set them. `--all` revisits apps already set, `--app <id or name>` limits it, `--turn-on` also switches on an app that is off |
+| `ios-setup notifications undo` | Put back what `apply` changed, for every app or for `--app` |
 | `ios-setup checklist` | Show what is left. `--walk`, `--done`, `--skip-item`, `--reopen` |
 | `ios-setup mail` | Carry over the Mac's Mail accounts and options |
 | `ios-setup mail send` | Send the accounts profile even if the device already shows accounts |
@@ -819,22 +820,50 @@ apply it:
 ios-setup notifications plan
 ios-setup notifications apply --dry-run
 ios-setup notifications apply
+ios-setup notifications undo
 ```
 
-`plan` only reads. `apply` works whether or not `enabled` is set.
+`plan` only reads. `apply` works whether or not `enabled` is set. `undo` puts
+back what `apply` changed.
 
-The shipped profiles:
+The shipped profiles. An empty cell is a control the profile does not name,
+and so does not touch:
 
 | Profile | Allowed | Lock screen | Notification Center | Banners | Sounds | Badges |
 | --- | --- | --- | --- | --- | --- | --- |
-| `alerts` | yes | yes | yes | yes | yes | yes |
+| `alerts` | yes | | | | | |
 | `badges` | yes | no | no | no | no | yes |
-| `quiet` | yes | no | yes | no | no | no |
+| `quiet` | yes | no | | no | no | no |
 | `off` | no | | | | | |
 
+So the shipped profiles only quieten: `alerts` marks an app you rely on and
+changes nothing about how it alerts, and `quiet` leaves the Notification
+Center as it is. The one control they switch on is the badge of a `badges` app.
 `keep` is built in and means leave the app alone. A call that arrives through
 the system call screen (WhatsApp, FaceTime, Teams) rings whatever its app's
 profile says.
+
+#### An app that is off stays off
+
+Notifications that are off for an app on the device are a choice somebody
+made, so `apply` leaves that app off whatever its profile says, counts it, and
+names it:
+
+```
+  3 changed, 40 already right, 28 off on the device and left off, ...
+  left off, alerts: Example Bank, Example Air
+  left off, quiet: 26 app(s)
+```
+
+Read the first of those lines: these are apps of a kind you may not want to
+miss. To switch one on and give it its profile:
+
+```sh
+ios-setup notifications apply --turn-on --app "Example Bank"
+```
+
+`"turn_on": true` under `settings.notifications` does the same for every run.
+The delivery of an app (immediate, or the scheduled summary) is never changed.
 
 The first rule that applies decides an app's profile:
 
@@ -918,7 +947,29 @@ them again. To redo one app:
 ios-setup notifications apply --all --app com.example.parcels
 ```
 
-Leave the device alone while this runs.
+An app does not have every control: one that never asked to play sounds has no
+Sounds switch. A missing control is passed over. A pane with none of the
+controls above is reported, because that means the labels are in another
+language.
+
+Leave the device alone while this runs, and keep it from locking: about seven
+seconds an app. If it stops (the device locked, the cable moved), run the same
+command again; it goes on from where it stopped.
+
+#### Undo
+
+Each control `apply` changes is recorded with the value it had, in
+`~/.local/state/ios-setup/<udid>/notifications.json`. `undo` puts those values
+back and forgets them:
+
+```sh
+ios-setup notifications undo --dry-run
+ios-setup notifications undo --app Example
+ios-setup notifications undo
+```
+
+The record holds the value from before the first change, so applying twice and
+undoing once returns an app to how you had it. It lives on this Mac only.
 
 #### Other languages
 
@@ -1112,6 +1163,21 @@ checklist](#the-checklist) adds one.
 
 ## WebDriverAgent
 
+Three things were learned from the first runs on a real phone (iOS 27.4,
+2026-12-26), and the code and its tests now hold them:
+
+- A row with a switch is itself a switch as wide as the row. A tap on its
+  middle lands on the label and changes nothing, so the nameless switch inside
+  it is tapped.
+- An alert-style button that is off reports no value, so its selected state is
+  read.
+- An app's page shows its title before its rows, so a missing row is believed
+  only once the page has stopped growing.
+
+Every control is read, tapped at most once in a run, and read again.
+`test/ios-setup/wda.sh` runs all of it against a Settings app that does not
+exist.
+
 [WebDriverAgent](https://github.com/appium/WebDriverAgent) is the open-source
 test runner that Appium uses to drive iPhones. `ios-setup` uses it to read and
 set switches in Settings. It does not build or sign it: you install it once per
@@ -1251,12 +1317,14 @@ by itself; name it in your manifest:
 | `IOS_SETUP_DIR` | The setup folder, when `--dir` is not given |
 | `IOS_SETUP_DEVICE` | The device to use, when `--device` is not given |
 | `IOS_SETUP_BACKUP_DIR` | Backup folder, when the manifest has no `backup.dir` |
+| `IOS_SETUP_CERTIFICATES_DIR` | Folder of the signing certificate and profiles, when the manifest has no `signing.certificates_dir` |
 | `IOS_SETUP_BASE` | Another base file instead of the shipped `ios-setup.json` |
 | `IOS_SETUP_STATE_DIR` | State: snapshots, answers, logs. Default `~/.local/state/ios-setup` |
 | `IOS_SETUP_CACHE_DIR` | Downloads and staged backups. Default `~/.cache/ios-setup` |
 | `IOS_SETUP_TOOL_PATH` | Folders searched for tools before `PATH` |
 | `IOS_SETUP_<NAME>` | Path of one tool, for example `IOS_SETUP_IPATOOL`, or `IOS_SETUP_IOS` for go-ios |
 | `IOS_SETUP_PMD3_PYTHON` | The Python that `pymobiledevice3` runs in |
+| `IOS_SETUP_WDA_URL` | A WebDriverAgent that is already running, as `http://127.0.0.1:<port>`. It is used as it is, and neither started nor shut down |
 | `IOS_SETUP_OFFLINE` | `1` stops source reads and App Store lookups. Cached lookups are still used |
 | `IOS_SETUP_NO_SECRET_STORES` | `1` skips fleet's secrets and the keychain |
 | `IOS_SETUP_ALLOW_FILE_URLS` | `1` allows `file:` addresses in downloads. For the test suite |

@@ -232,10 +232,43 @@ def _wait(wda: Wda, predicate: str, timeout: float = 4.0) -> List[str]:
         time.sleep(0.3)
 
 
-def apply_app(wda: Wda, row: Dict[str, Any], labels: Dict[str, str], dry_run: bool) -> Dict[str, str]:
-    """Bring one app to its profile. Returns control -> outcome."""
+def _notifications_row(wda: Wda, row_label: str) -> List[str]:
+    """The Notifications row of an app's page. An app that never asked to
+    notify has none, and that is believed only once the page has stopped
+    growing: Settings draws an app's page in steps, and a read made as soon as
+    the title showed found no rows on a page that had one (measured
+    2026-12-26)."""
+    predicate = (f"type == 'XCUIElementTypeButton' AND (label == {wda.quote(row_label)} "
+                 f"OR label BEGINSWITH {wda.quote(row_label + ',')})")
+    counts: List[int] = []
+    deadline = time.monotonic() + 6.0
+    while True:
+        rows = wda.find(predicate)
+        if rows:
+            return rows
+        counts.append(len(wda.find("type == 'XCUIElementTypeButton'")))
+        settled = len(counts) >= 3 and counts[-1] > 1 and counts[-1] == counts[-2] == counts[-3]
+        if settled or time.monotonic() >= deadline:
+            return []
+        time.sleep(0.4)
+
+
+def _app_name(app: Dict[str, Any], bundle: str) -> str:
+    return str(app.get("CFBundleDisplayName") or app.get("CFBundleName") or bundle).strip("\u200e ")
+
+
+PROBLEMS = ("unreadable", "stuck")
+
+
+def apply_app(wda: Wda, row: Dict[str, Any], labels: Dict[str, str], dry_run: bool, turn_on: bool = False,
+              outcome: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """Bring one app to what `row["want"]` names. Fills and returns control ->
+    outcome: `already`, `changed`, `would`, `left off`, `not offered`,
+    `unreadable`, `stuck`, or a sentence that starts with `skipped` or `none`.
+    The caller's `outcome` is filled as it goes, so what was changed is known
+    even when WebDriverAgent fails half way."""
     want = row["want"]
-    outcome: Dict[str, str] = {}
+    outcome = {} if outcome is None else outcome
     wda.terminate(SETTINGS)
     wda.open_url("App-prefs:" + row["bundle_id"])
     # Wait for this app's own title: Settings shows a bar (its root's, or the
@@ -243,9 +276,18 @@ def apply_app(wda: Wda, row: Dict[str, Any], labels: Dict[str, str], dry_run: bo
     bars = _wait(wda, f"type == 'XCUIElementTypeNavigationBar' AND name ENDSWITH {wda.quote(row['name'])}", 6.0) \
         or wda.find("type == 'XCUIElementTypeNavigationBar'")
     title = str(wda.attribute(bars[0], "name") or "").strip("\u200e ") if bars else ""
+    apps_list = labels.get("apps_list") or "Apps"
+    if title == apps_list != row["name"]:
+        # Settings, started cold with an address, sometimes stops at its Apps
+        # list although it knows the app (GitHub, 2026-12-26). Asked again
+        # while it is running, it goes there.
+        wda.open_url("App-prefs:" + row["bundle_id"])
+        bars = _wait(wda, f"type == 'XCUIElementTypeNavigationBar' AND name ENDSWITH {wda.quote(row['name'])}", 4.0) \
+            or wda.find("type == 'XCUIElementTypeNavigationBar'")
+        title = str(wda.attribute(bars[0], "name") or "").strip("\u200e ") if bars else ""
     # Settings answers an unknown bundle id with its Apps list, so the page
     # is trusted only when its title is this app's own name.
-    if title != row["name"] and title == (labels.get("apps_list") or "Apps"):
+    if title != row["name"] and title == apps_list:
         # Settings does not open every app by its identifier (a sideloaded
         # one, measured 2026-12-26); from its Apps list the row is taken only
         # when exactly one carries the name.
@@ -256,22 +298,28 @@ def apply_app(wda: Wda, row: Dict[str, Any], labels: Dict[str, str], dry_run: bo
             bars = _wait(wda, f"type == 'XCUIElementTypeNavigationBar' AND name ENDSWITH {wda.quote(row['name'])}", 5.0)
             title = str(wda.attribute(bars[0], "name") or "").strip("\u200e ") if bars else title
         elif len(named) > 1:
-            return {"page": f"skipped: {len(named)} apps are named {row['name']} and Settings does not open this one "
-                            "by its identifier; set it by hand"}
+            outcome["page"] = (f"skipped: {len(named)} apps are named {row['name']} and Settings does not open this one "
+                               "by its identifier; set it by hand")
+            return outcome
     if title != row["name"]:
-        return {"page": f"skipped: Settings opened `{title or 'nothing'}`, not {row['name']}"}
+        outcome["page"] = f"skipped: Settings opened `{title or 'nothing'}`, not {row['name']}"
+        return outcome
 
     def label(key: str) -> str:
         return labels.get(key) or CONTROLS[key][0]
 
+    def put(key: str) -> str:
+        result = wda.set_toggle(label(key), bool(want[key]), CONTROLS[key][1], dry_run)
+        # Not every app has every control: one that never asked for sounds has no Sounds switch.
+        outcome[key] = "not offered" if result == "absent" else result
+        return outcome[key]
+
     for key in (k for k in CONTROLS if CONTROLS[k][2] == "app" and k in want):
-        outcome[key] = wda.set_toggle(label(key), bool(want[key]), CONTROLS[key][1], dry_run)
+        put(key)
     wanted = [k for k in CONTROLS if CONTROLS[k][2] == "notifications" and k in want]
     if not wanted:
         return outcome
-    row_label = labels.get("notifications_row") or NOTIFICATIONS_ROW
-    rows = wda.find(f"type == 'XCUIElementTypeButton' AND (label == {wda.quote(row_label)} "
-                    f"OR label BEGINSWITH {wda.quote(row_label + ',')})")
+    rows = _notifications_row(wda, labels.get("notifications_row") or NOTIFICATIONS_ROW)
     if len(rows) != 1:
         outcome["notifications"] = "none: the app has not asked to send notifications yet"
         return outcome
@@ -280,78 +328,211 @@ def apply_app(wda: Wda, row: Dict[str, Any], labels: Dict[str, str], dry_run: bo
     if not _wait(wda, f"type == 'XCUIElementTypeSwitch' AND label == {wda.quote(label('allow'))}"):
         outcome["notifications"] = "skipped: the Notifications pane did not open"
         return outcome
-    for key in wanted:
-        if key != "allow" and want.get("allow") is False:
-            continue  # with notifications off, the pane hides the rest
-        result = wda.set_toggle(label(key), bool(want[key]), CONTROLS[key][1], dry_run)
-        if key == "allow" and result == "changed" and want["allow"]:
-            _wait(wda, f"type == 'XCUIElementTypeSwitch' AND label == {wda.quote(label('badges'))}")
-        outcome[key] = result
+    master = wda.toggle(label("allow"))
+    allowed = wda.is_on(master) if master else None
+    if allowed is None:
+        outcome["allow"] = "unreadable"
+        return outcome
+    if want.get("allow") is False:
+        put("allow")
+        return outcome  # with notifications off, the pane shows nothing else
+    if not allowed:
+        # Off is a choice somebody made on the device, and the first full run
+        # on a phone in use (2026-12-26) would have switched 13 of its first
+        # 18 apps back on. So it stays off unless the run was told otherwise.
+        if not (turn_on and want.get("allow")):
+            outcome["allow"] = "left off"
+            return outcome
+        if put("allow") != "changed":
+            return outcome  # a dry run cannot read the controls that only show once it is on
+        time.sleep(1.0)     # the pane grows its other controls
+    elif "allow" in want:
+        outcome["allow"] = "already"
+    rest = [k for k in wanted if k != "allow"]
+    for key in rest:
+        put(key)
+    if rest and all(outcome[k] == "not offered" for k in rest):
+        known = [k for k in CONTROLS if CONTROLS[k][2] == "notifications" and k != "allow"]
+        if not any(wda.toggle(label(k), CONTROLS[k][1]) for k in known):
+            outcome["pane"] = ("skipped: none of the controls this tool knows is on the pane (another language or "
+                               "iOS version: name them in settings.automation.labels)")
     return outcome
 
 
+def _drive(manifest: Manifest, device: Device, ui: Ui, rows: List[Dict[str, Any]], turn_on: bool,
+           each, env=None) -> int:
+    """Visit each app in Settings and hand its outcome to `each(row, outcome)`.
+    Returns how many apps were not visited at all."""
+    automation = manifest["settings"].get("automation", {})
+    labels = automation.get("labels", {})
+    dry_run = device.runner.dry_run
+    with Wda(device, ui, automation.get("wda_bundle_id"), env) as wda:
+        if not wda.start():
+            ui.todo(f"{len(rows)} app(s) need their notification settings set; WebDriverAgent is not available, "
+                    "so `ios-setup notifications plan` lists them to set by hand")
+            return len(rows)
+        if wda.locked():
+            ui.todo("unlock the device and run `ios-setup notifications apply` again")
+            return len(rows)
+        ui.info(f"{'checking' if dry_run else 'setting'} {len(rows)} app(s); leave the device alone until this ends")
+        revivals = 0
+        for index, row in enumerate(rows):
+            first: Dict[str, str] = {}
+            try:
+                outcome = apply_app(wda, row, labels, dry_run, turn_on, first)
+            except WdaError as exc:
+                # One more try on a fresh page: an element can go stale while a
+                # page redraws, and WebDriverAgent itself can stop answering.
+                if not wda.alive():
+                    revivals += 1
+                    if revivals > 3 or not wda.revive():
+                        each(row, dict(first, page=f"skipped: {exc}"))
+                        ui.fail("WebDriverAgent stopped answering; run the same command again to go on from here")
+                        return len(rows) - index - 1
+                outcome = {}
+                try:
+                    apply_app(wda, row, labels, dry_run, turn_on, outcome)
+                except WdaError as again:
+                    outcome["page"] = f"skipped: {again}"
+                for key, value in first.items():
+                    if value == "changed" and outcome.get(key) in (None, "already"):
+                        outcome[key] = "changed"  # the first try made it; the second only found it made
+            if str(outcome.get("page", "")).startswith("skipped") and wda.locked():
+                # A long run can outlast the device's auto-lock; every page after that would be "nothing".
+                ui.fail("the device locked; unlock it and run the same command again to go on from here")
+                return len(rows) - index
+            each(row, outcome)
+    return 0
+
+
+def _read_done(path: Path) -> Dict[str, Any]:
+    try:
+        data = read_json(path) if path.is_file() else {}
+    except SetupError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def apply_plan(manifest: Manifest, device: Device, ui: Ui, env=None, everything: bool = False,
-               only: Optional[List[str]] = None) -> Dict[str, int]:
-    options = manifest["settings"]
-    labels = options.get("automation", {}).get("labels", {})
+               only: Optional[List[str]] = None, turn_on: Optional[bool] = None) -> Dict[str, int]:
+    policy = manifest["settings"]["notifications"]
+    turn_on = bool(policy.get("turn_on")) if turn_on is None else turn_on
     rows = [r for r in plan(manifest, device, env) if r["profile"] != "keep" and r["want"]]
     if only:
         rows = [r for r in rows if r["bundle_id"] in only or r["name"] in only]
     done_path = _state_path(device, "notifications.json", env)
-    try:
-        done = read_json(done_path) if done_path.is_file() else {}
-    except SetupError:
-        done = {}
+    done = _read_done(done_path)
+
+    def settled(row: Dict[str, Any]) -> bool:
+        entry = done.get(row["bundle_id"]) or {}
+        return entry.get("want") == row["want"] and not (turn_on and entry.get("left_off"))
+
     if not everything:
-        rows = [r for r in rows if (done.get(r["bundle_id"]) or {}).get("want") != r["want"]]
-    counts = {"apps": len(rows), "changed": 0, "already": 0, "no_pane": 0, "problems": 0}
+        rows = [r for r in rows if not settled(r)]
+    counts = {"apps": len(rows), "changed": 0, "already": 0, "left_off": 0, "no_pane": 0, "problems": 0}
     if not rows:
         ui.ok("every app already has its notification profile")
         return counts
     dry_run = device.runner.dry_run
-    with Wda(device, ui, options.get("automation", {}).get("wda_bundle_id"), env) as wda:
-        if not wda.start():
-            ui.todo(f"{len(rows)} app(s) need their notification settings set; WebDriverAgent is not available, "
-                    "so `ios-setup notifications plan` lists them to set by hand")
-            counts["problems"] = len(rows)
-            return counts
-        if wda.locked():
-            ui.todo("unlock the device and run `ios-setup notifications apply` again")
-            counts["problems"] = len(rows)
-            return counts
-        ui.info(f"{'checking' if dry_run else 'setting'} {len(rows)} app(s); leave the device alone until this ends")
-        for row in rows:
-            try:
-                outcome = apply_app(wda, row, labels, dry_run)
-            except WdaError as exc:
-                ui.warn(f"{row['name']}: {exc}")
-                counts["problems"] += 1
-                continue
-            bad = {k: v for k, v in outcome.items() if v in ("absent", "unreadable", "stuck") or v.startswith("skipped")}
-            changed = [k for k, v in outcome.items() if v in ("changed", "would")]
-            if bad:
-                counts["problems"] += 1
-                ui.warn(f"{row['name']} ({row['profile']}): " + ", ".join(f"{k} {v}" for k, v in sorted(bad.items())))
-                continue
-            if str(outcome.get("notifications", "")).startswith("none"):
-                counts["no_pane"] += 1
-            elif changed:
-                counts["changed"] += 1
-                (ui.would if dry_run else ui.ok)(f"{row['name']} -> {row['profile']}: " + ", ".join(sorted(changed)))
-            else:
-                counts["already"] += 1
-            if not dry_run and "notifications" not in outcome:
-                # What each control was before this tool first changed it, kept
-                # across runs: it is the only record that lets a person put an
-                # app's notifications back the way they had them.
-                before = dict((done.get(row["bundle_id"]) or {}).get("before") or {})
-                for key in changed:
-                    before.setdefault(key, not bool(row["want"][key]))
-                done[row["bundle_id"]] = {"profile": row["profile"], "want": row["want"], "before": before,
-                                          "on": time.strftime("%Y-%m-%d")}
-                write_json(done_path, done)
+    left: Dict[str, List[str]] = {}
+
+    def each(row: Dict[str, Any], outcome: Dict[str, str]) -> None:
+        bad = {k: v for k, v in outcome.items() if v in PROBLEMS or v.startswith("skipped")}
+        changed = sorted(k for k, v in outcome.items() if v in ("changed", "would"))
+        off = outcome.get("allow") == "left off"
+        if bad:
+            counts["problems"] += 1
+            made = f"changed {', '.join(changed)}; " if changed else ""
+            ui.warn(f"{row['name']} ({row['profile']}): {made}" + ", ".join(f"{k} {v}" for k, v in sorted(bad.items())))
+        elif str(outcome.get("notifications", "")).startswith("none"):
+            counts["no_pane"] += 1
+        elif off:
+            counts["left_off"] += 1
+            left.setdefault(row["profile"], []).append(row["name"])
+        elif changed:
+            counts["changed"] += 1
+            (ui.would if dry_run else ui.ok)(f"{row['name']} -> {row['profile']}: " + ", ".join(changed))
+        else:
+            counts["already"] += 1
+        if dry_run:
+            return
+        # What each control was before this tool first changed it, kept across
+        # runs and written even when another control failed: it is the only
+        # record that lets `notifications undo` put an app back.
+        earlier = done.get(row["bundle_id"]) or {}
+        before = dict(earlier.get("before") or {})
+        for key in (k for k, v in outcome.items() if v == "changed"):
+            before.setdefault(key, not bool(row["want"][key]))
+        complete = not bad and "notifications" not in outcome
+        if not (complete or before):
+            return
+        entry: Dict[str, Any] = {"profile": row["profile"], "before": before, "on": time.strftime("%Y-%m-%d")}
+        if complete:
+            entry["want"] = row["want"]  # an app with a problem is visited again by the next run
+        if off:
+            entry["left_off"] = True
+        done[row["bundle_id"]] = entry
+        write_json(done_path, done)
+
+    unvisited = _drive(manifest, device, ui, rows, turn_on, each, env)  # `each` counts too, so not `+=` on one line
+    counts["problems"] += unvisited
     ui.info(f"{counts['changed']} {'would change' if dry_run else 'changed'}, {counts['already']} already right, "
+            f"{counts['left_off']} off on the device and left off, "
             f"{counts['no_pane']} have not asked to notify yet (run again after first use), {counts['problems']} need a look")
+    for profile in sorted(left):
+        names = left[profile]
+        if profile == policy.get("default") and len(names) > 8:
+            ui.info(f"left off, {profile}: {len(names)} app(s)")
+        else:
+            ui.info(f"left off, {profile}: " + ", ".join(names))
+    if left:
+        ui.info("an app whose notifications are off stays off; "
+                "`ios-setup notifications apply --turn-on --app NAME` switches one on and gives it its profile")
+    return counts
+
+
+def undo(manifest: Manifest, device: Device, ui: Ui, env=None, only: Optional[List[str]] = None) -> Dict[str, int]:
+    """Put back what `apply` changed, from the record it kept per control."""
+    done_path = _state_path(device, "notifications.json", env)
+    done = _read_done(done_path)
+    apps = device.apps()
+    rows = []
+    for bundle, entry in done.items():
+        before = (entry or {}).get("before") or {}
+        if not before or bundle not in apps:
+            continue
+        name = _app_name(apps[bundle], bundle)
+        if only and bundle not in only and name not in only:
+            continue
+        rows.append({"bundle_id": bundle, "name": name, "profile": "as it was", "want": dict(before)})
+    rows.sort(key=lambda r: r["name"].lower())
+    counts = {"apps": len(rows), "changed": 0, "already": 0, "problems": 0}
+    if not rows:
+        ui.ok("nothing to put back: no change made by this tool is on record")
+        return counts
+    dry_run = device.runner.dry_run
+
+    def each(row: Dict[str, Any], outcome: Dict[str, str]) -> None:
+        bad = {k: v for k, v in outcome.items()
+               if v in PROBLEMS or v == "left off" or v.startswith("skipped") or v.startswith("none")}
+        changed = sorted(k for k, v in outcome.items() if v in ("changed", "would"))
+        if bad:
+            counts["problems"] += 1
+            ui.warn(f"{row['name']}: " + ", ".join(f"{k} {v}" for k, v in sorted(bad.items())))
+            return
+        if changed:
+            counts["changed"] += 1
+            (ui.would if dry_run else ui.ok)(f"{row['name']}: put back {', '.join(changed)}")
+        else:
+            counts["already"] += 1
+        if not dry_run:
+            done.pop(row["bundle_id"], None)
+            write_json(done_path, done)
+
+    unvisited = _drive(manifest, device, ui, rows, True, each, env)
+    counts["problems"] += unvisited
+    ui.info(f"{counts['changed']} {'would be put back' if dry_run else 'put back'}, "
+            f"{counts['already']} already as they were, {counts['problems']} need a look")
     return counts
 
 

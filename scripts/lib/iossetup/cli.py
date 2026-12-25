@@ -328,7 +328,11 @@ def cmd_notifications(ctx: Context) -> int:
         settings_mod.show_plan(settings_mod.plan(manifest, device, ctx.env), ui)
         return 0
     ui.stage("Notifications")
-    counts = settings_mod.apply_plan(manifest, device, ui, ctx.env, everything=ctx.args.all, only=ctx.args.app)
+    if ctx.args.action == "undo":
+        counts = settings_mod.undo(manifest, device, ui, ctx.env, only=ctx.args.app)
+    else:
+        counts = settings_mod.apply_plan(manifest, device, ui, ctx.env, everything=ctx.args.all, only=ctx.args.app,
+                                         turn_on=True if ctx.args.turn_on else None)
     return 1 if counts["problems"] else 0
 
 
@@ -378,8 +382,10 @@ def build_parser() -> argparse.ArgumentParser:
     checklist.add_argument("--skip-item", nargs="+", metavar="ID")
     checklist.add_argument("--reopen", nargs="+", metavar="ID")
     notifications = sub.add_parser("notifications", parents=[common], help="per-app notification profiles")
-    notifications.add_argument("action", choices=("plan", "apply"))
+    notifications.add_argument("action", choices=("plan", "apply", "undo"))
     notifications.add_argument("--all", action="store_true", help="revisit apps already set")
+    notifications.add_argument("--turn-on", action="store_true",
+                               help="also switch on an app whose notifications are off on the device")
     notifications.add_argument("--app", action="append", help="only this app (bundle id or name; repeatable)")
     mail = sub.add_parser("mail", parents=[common], help="carry the Mac's Mail accounts and options to the device")
     mail.add_argument("action", choices=("apply", "send"), nargs="?", default="apply",

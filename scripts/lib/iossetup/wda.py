@@ -10,11 +10,19 @@ What keeps this stable is what it refuses to do. It never taps a coordinate,
 never assumes which screen is showing, and never taps before reading: an
 element is found by its type and its label, its value is read, it is tapped
 only when the value differs from the one wanted, and the value is read again.
-A label that is not found is a reported skip, not a guess.
+A label that is not found is a reported skip, not a guess. A control is
+tapped once per run at most, so a slow screen can leave one unchanged but
+never flipped twice.
+
+IOS_SETUP_WDA_URL names a WebDriverAgent that is already running (Xcode's or
+Appium's, on this Mac's own loopback address); it is then used as it is, and
+neither started nor shut down here.
 """
 from __future__ import annotations
 
 import json
+import os
+import re
 import socket
 import time
 import urllib.error
@@ -45,18 +53,23 @@ class Wda:
         self.runner_bundle = runner_bundle or DEFAULT_RUNNER
         self.env = env
         self.port = 0
+        self.base = ""
         self.session: Optional[str] = None
         self.procs: List[Any] = []
         self.started_runner = False
         self.log = state_dir(env) / device.udid / "wda.log"
+        # WebDriverAgent is always on this Mac's loopback address. A proxy
+        # named in the environment (http_proxy) would otherwise be asked to
+        # reach it, and could not.
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     # ── HTTP ────────────────────────────────────────────────────────────────
     def call(self, method: str, path: str, body: Optional[Dict[str, Any]] = None, timeout: float = 30) -> Any:
         data = json.dumps(body).encode("utf-8") if body is not None else None
-        request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=data, method=method,
+        request = urllib.request.Request(f"{self.base or f'http://127.0.0.1:{self.port}'}{path}", data=data, method=method,
                                          headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with self.opener.open(request, timeout=timeout) as response:
                 payload = json.loads(response.read().decode("utf-8") or "{}")
         except urllib.error.HTTPError as exc:
             try:
@@ -132,6 +145,17 @@ class Wda:
 
     def start(self, wait: float = 25.0) -> bool:
         """True when WDA answers. Nothing on the device changes by starting it."""
+        given = (self.env if self.env is not None else os.environ).get("IOS_SETUP_WDA_URL")
+        if given:
+            # Loopback only: whoever answers this address is given the device's screen.
+            if not re.fullmatch(r"http://(127\.0\.0\.1|localhost):\d{1,5}", given.rstrip("/")):
+                self.ui.info("IOS_SETUP_WDA_URL must look like http://127.0.0.1:8100")
+                return False
+            self.base = given.rstrip("/")
+            if not self.alive():
+                self.ui.info(f"no WebDriverAgent answers at {self.base}")
+                return False
+            return self._open_session()
         if self.device.installed_version(self.runner_bundle) is None:
             self.ui.info(f"WebDriverAgent ({self.runner_bundle}) is not on the device")
             return False
@@ -157,6 +181,9 @@ class Wda:
                 self.ui.info(f"WebDriverAgent did not start (log: {self.log})")
                 self.stop()
                 return False
+        return self._open_session()
+
+    def _open_session(self) -> bool:
         try:
             value = self.call("POST", "/session", {"capabilities": {"alwaysMatch": {}}})
         except WdaError as exc:
@@ -192,6 +219,14 @@ class Wda:
                     proc.kill()
         self.procs = []
 
+    def revive(self) -> bool:
+        """Start again after WDA stopped answering in the middle of a run
+        (seen once on 2026-12-26: "Remote end closed connection")."""
+        self.session = None   # the old one died with the runner; do not talk to it while stopping
+        self.stop()
+        time.sleep(2)
+        return self.start()
+
     def __enter__(self) -> "Wda":
         return self
 
@@ -218,7 +253,18 @@ class Wda:
         self.call("POST", self.s("/wda/apps/activate"), {"bundleId": bundle}, timeout=30)
 
     def find(self, predicate: str) -> List[str]:
-        value = self.call("POST", self.s("/elements"), {"using": "predicate string", "value": predicate}, timeout=30)
+        # While a page is still drawing, WebDriverAgent can refuse a search
+        # because an element of the page before has gone ("The previously
+        # found element ... is not present in the current view anymore", five
+        # apps of one run on 2026-12-26). The page settles; ask again.
+        for attempt in range(4):
+            try:
+                value = self.call("POST", self.s("/elements"), {"using": "predicate string", "value": predicate}, timeout=30)
+                break
+            except WdaError as exc:
+                if attempt == 3 or "is not present in the current view" not in str(exc):
+                    raise
+                time.sleep(0.6)
         ids = []
         for item in value or []:
             if isinstance(item, dict):
@@ -230,6 +276,37 @@ class Wda:
 
     def click(self, element: str) -> None:
         self.call("POST", self.s(f"/element/{element}/click"), {}, timeout=20)
+
+    def rect(self, element: str) -> Dict[str, Any]:
+        value = self.call("GET", self.s(f"/element/{element}/rect"), timeout=20)
+        return value if isinstance(value, dict) else {}
+
+    def inside(self, element: str, predicate: str) -> List[str]:
+        value = self.call("POST", self.s(f"/element/{element}/elements"),
+                          {"using": "predicate string", "value": predicate}, timeout=30)
+        ids = [(item.get("ELEMENT") or next(iter(item.values()))) for item in value or [] if isinstance(item, dict)]
+        return [i for i in ids if i and i != element]
+
+    def knob(self, element: str) -> str:
+        """The part of a switch that flips it. In Settings on iOS 27.4 a row
+        with a switch is itself a switch as wide as the row, and a tap on its
+        middle lands on the label and changes nothing; the part that flips is
+        a nameless switch inside it (measured 2026-12-26: 63 points wide at
+        the end of a row of 330, and every tap on the row's middle read back
+        unchanged). A switch with nothing inside is its own knob."""
+        try:
+            inner = self.inside(element, "type == 'XCUIElementTypeSwitch'")
+        except WdaError:
+            return element
+        best, narrowest = element, None
+        for item in inner:
+            try:
+                width = self.rect(item).get("width") or 0
+            except WdaError:
+                continue
+            if width > 0 and (narrowest is None or width < narrowest):
+                best, narrowest = item, width
+        return best
 
     def show(self, element: str) -> None:
         try:
@@ -288,8 +365,9 @@ class Wda:
         if dry_run:
             return "would"
         self.show(element)
-        self.click(element)
-        for _ in range(6):
+        element = self.toggle(label, kinds) or element   # scrolling can replace the element
+        self.click(self.knob(element) if "XCUIElementTypeSwitch" in kinds else element)
+        for _ in range(8):
             time.sleep(0.4)
             again = self.toggle(label, kinds)
             if again is not None and self.is_on(again, kinds) == want:

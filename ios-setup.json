@@ -25,19 +25,17 @@
       "_comment": [
         "Which notification profile an app gets: its own `notify`, then `apps` here, then `dock_folders`,",
         "then its App Store category, then `default`. `keep` leaves an app alone. A phone call that arrives",
-        "through the system call screen (WhatsApp, FaceTime, Teams) rings whatever its app's profile says."
+        "through the system call screen (WhatsApp, FaceTime, Teams) rings whatever its app's profile says.",
+        "A profile touches only the controls it names, so `alerts` leaves an app's alert styles as they are.",
+        "An app whose notifications are off on the device stays off, and is listed, unless `turn_on` is true."
       ],
       "enabled": false,
+      "turn_on": false,
       "default": "quiet",
       "dock_folders": "badges",
       "profiles": {
         "alerts": {
-          "allow": true,
-          "lock_screen": true,
-          "notification_center": true,
-          "banners": true,
-          "sounds": true,
-          "badges": true
+          "allow": true
         },
         "badges": {
           "allow": true,
@@ -50,7 +48,6 @@
         "quiet": {
           "allow": true,
           "lock_screen": false,
-          "notification_center": true,
           "banners": false,
           "sounds": false,
           "badges": false
