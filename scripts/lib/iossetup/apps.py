@@ -36,8 +36,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from .device import APP_STORE_SIGNER, TESTFLIGHT_SIGNER, Device
 from .manifest import Manifest
 from .signing import Signer, certificates_dir
-from .util import (Runner, SetupError, Tools, Ui, cache_dir, expand, read_json, sha256_file, state_dir,
-                   version_key, write_json)
+from .util import (Runner, SetupError, Tools, Ui, cache_dir, ensure_local, expand, is_dataless, read_json,
+                   sha256_file, state_dir, version_key, write_json)
 
 SOURCE_CAP = 64 * 1024 * 1024  # the cap Eider puts on a source file
 USER_AGENT = "ios-setup"       # generic on purpose: nothing about the owner leaves this Mac
@@ -135,8 +135,9 @@ def download(url: str, dest: Path, sha256: Optional[str] = None) -> Path:
     return dest
 
 
-def ipa_info(path: Path) -> Dict[str, str]:
+def ipa_info(path: Path, say=None) -> Dict[str, str]:
     """Bundle id and version, read from the IPA without unpacking it."""
+    ensure_local(path, say=say)
     try:
         with zipfile.ZipFile(path) as archive:
             names = [n for n in archive.namelist()
@@ -151,8 +152,11 @@ def ipa_info(path: Path) -> Dict[str, str]:
             "name": str(info.get("CFBundleDisplayName") or info.get("CFBundleName") or path.stem)}
 
 
-def scan_ipa_dirs(dirs: List[Path]) -> Dict[str, Dict[str, Any]]:
-    """bundle id -> the newest .ipa for it under the given folders."""
+def scan_ipa_dirs(dirs: List[Path], ui: Optional[Ui] = None) -> Dict[str, Dict[str, Any]]:
+    """bundle id -> the newest .ipa for it under the given folders. A file a
+    cloud client has not fetched is asked for first, since nothing but its
+    content says which app it is; one that does not arrive is said, because
+    left out in silence its app reads as "no .ipa for it"."""
     found: Dict[str, Dict[str, Any]] = {}
     for root in dirs:
         if not root.is_dir():
@@ -160,9 +164,12 @@ def scan_ipa_dirs(dirs: List[Path]) -> Dict[str, Dict[str, Any]]:
         for path in sorted(root.rglob("*.ipa")):
             if len(path.relative_to(root).parts) > 4:
                 continue
+            waited = is_dataless(path)
             try:
-                info = ipa_info(path)
-            except SetupError:
+                info = ipa_info(path, say=ui.info if ui else None)
+            except SetupError as exc:
+                if ui and waited:
+                    ui.warn(str(exc))
                 continue
             best = found.get(info["bundle_id"])
             if not best or version_key(info["version"]) > version_key(best["version"]):
@@ -267,7 +274,7 @@ def build_plan(manifest: Manifest, device: Device, ui: Ui, update: bool = False,
             except SetupError as exc:
                 ui.warn(str(exc))
     folders = [expand(d, variables_, manifest.folder) for d in manifest.get("ipa_dirs", [])]
-    local_index = scan_ipa_dirs(folders) if any(a["source"] == "custom" for a in wanted.values()) else {}
+    local_index = scan_ipa_dirs(folders, ui) if any(a["source"] == "custom" for a in wanted.values()) else {}
     store = Store(manifest["appstore"].get("country", "us"), env)
 
     for name, app in sorted(wanted.items(), key=lambda kv: kv[0].lower()):

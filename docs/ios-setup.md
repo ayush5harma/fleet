@@ -1321,6 +1321,7 @@ so on fleet there is nothing to add.
 | `IOS_SETUP_<NAME>` | Path of one tool, for example `IOS_SETUP_IPATOOL`, or `IOS_SETUP_IOS` for go-ios |
 | `IOS_SETUP_PMD3_PYTHON` | The Python that `pymobiledevice3` runs in |
 | `IOS_SETUP_WDA_URL` | A WebDriverAgent that is already running, as `http://127.0.0.1:<port>`. It is used as it is, and neither started nor shut down |
+| `IOS_SETUP_CLOUD_WAIT` | Seconds to wait for a file a cloud client has not put on this Mac yet. Default: from the file's size |
 | `IOS_SETUP_OFFLINE` | `1` stops source reads and App Store lookups. Cached lookups are still used |
 | `IOS_SETUP_NO_SECRET_STORES` | `1` skips fleet's secrets and the keychain |
 | `IOS_SETUP_ALLOW_FILE_URLS` | `1` allows `file:` addresses in downloads. For the test suite |
@@ -1373,6 +1374,22 @@ your hand.
 | `the Dock holds 4 items` | Move items out of the Dock in the file |
 | `add this widget by hand` | Add it on the device, then run again to move it into place |
 | `cannot find the Python that pymobiledevice3 runs in` | Set `IOS_SETUP_PMD3_PYTHON` |
+
+### A file in a cloud folder that is not on this Mac
+
+iCloud Drive and Google Drive keep a file as a placeholder until something
+asks for it: every file on a Mac that was just set up, and any file the client
+later removes to free disk space. That includes the manifest, the layout, an
+`.ipa`, a profile and the certificates. `ios-setup` asks for such a file before
+it opens it and waits for it: two minutes for a small file, longer for a large
+one (its size at 400 kB a second, up to half an hour). `IOS_SETUP_CLOUD_WAIT`
+sets another number of seconds. A file that does not arrive is reported as
+`did not arrive on this Mac`: open its folder in Finder, download it there and
+run the command again. An `.ipa` that does not arrive is named in a warning
+and left out, and the rest of the folder is still read.
+
+Every `.ipa` in `ipa_dirs` is read to learn which app it is, so the first run
+on a new Mac downloads all of them.
 
 ### Read errors in a cloud folder
 
