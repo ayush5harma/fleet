@@ -208,6 +208,7 @@ def plan(manifest: Manifest, device: Device, env=None) -> List[Dict[str, Any]]:
         if name not in profiles and name != "keep":
             raise SetupError(f"notification profile `{name}` (for {bundle}) is not defined in settings.notifications.profiles")
         rows.append({"bundle_id": bundle, "name": str(app.get("CFBundleDisplayName") or app.get("CFBundleName") or bundle).strip("\u200e "),
+                     "titles": _app_titles(app, bundle),
                      "profile": name, "why": why, "genre": genre, "want": dict(profiles.get(name, {}))})
     store.save()
     return rows
@@ -257,6 +258,15 @@ def _app_name(app: Dict[str, Any], bundle: str) -> str:
     return str(app.get("CFBundleDisplayName") or app.get("CFBundleName") or bundle).strip("\u200e ")
 
 
+def _app_titles(app: Dict[str, Any], bundle: str) -> List[str]:
+    """The names Settings may put on an app's page. It is usually the name
+    under the icon, but for some apps it is the bundle's other name (an app
+    shown as one name on the Home Screen opened a page titled with its
+    CFBundleName, 2026-12-26)."""
+    names = [_app_name(app, bundle), str(app.get("CFBundleName") or "").strip("\u200e ")]
+    return [n for n in dict.fromkeys(names) if n]
+
+
 PROBLEMS = ("unreadable", "stuck")
 
 
@@ -269,25 +279,26 @@ def apply_app(wda: Wda, row: Dict[str, Any], labels: Dict[str, str], dry_run: bo
     even when WebDriverAgent fails half way."""
     want = row["want"]
     outcome = {} if outcome is None else outcome
+    titles = [t for t in dict.fromkeys([row["name"], *row.get("titles", [])]) if t]
+    own_bar = "type == 'XCUIElementTypeNavigationBar' AND (" + " OR ".join(
+        f"name ENDSWITH {wda.quote(t)}" for t in titles) + ")"
     wda.terminate(SETTINGS)
     wda.open_url("App-prefs:" + row["bundle_id"])
     # Wait for this app's own title: Settings shows a bar (its root's, or the
     # last page's) before it has finished opening the page that was asked for.
-    bars = _wait(wda, f"type == 'XCUIElementTypeNavigationBar' AND name ENDSWITH {wda.quote(row['name'])}", 6.0) \
-        or wda.find("type == 'XCUIElementTypeNavigationBar'")
+    bars = _wait(wda, own_bar, 6.0) or wda.find("type == 'XCUIElementTypeNavigationBar'")
     title = str(wda.attribute(bars[0], "name") or "").strip("\u200e ") if bars else ""
     apps_list = labels.get("apps_list") or "Apps"
-    if title == apps_list != row["name"]:
+    if title == apps_list and apps_list not in titles:
         # Settings, started cold with an address, sometimes stops at its Apps
         # list although it knows the app (GitHub, 2026-12-26). Asked again
         # while it is running, it goes there.
         wda.open_url("App-prefs:" + row["bundle_id"])
-        bars = _wait(wda, f"type == 'XCUIElementTypeNavigationBar' AND name ENDSWITH {wda.quote(row['name'])}", 4.0) \
-            or wda.find("type == 'XCUIElementTypeNavigationBar'")
+        bars = _wait(wda, own_bar, 4.0) or wda.find("type == 'XCUIElementTypeNavigationBar'")
         title = str(wda.attribute(bars[0], "name") or "").strip("\u200e ") if bars else ""
     # Settings answers an unknown bundle id with its Apps list, so the page
-    # is trusted only when its title is this app's own name.
-    if title != row["name"] and title == apps_list:
+    # is trusted only when its title is one of this app's own names.
+    if title not in titles and title == apps_list:
         # Settings does not open every app by its identifier (a sideloaded
         # one, measured 2026-12-26); from its Apps list the row is taken only
         # when exactly one carries the name.
@@ -295,13 +306,13 @@ def apply_app(wda: Wda, row: Dict[str, Any], labels: Dict[str, str], dry_run: bo
         if len(named) == 1:
             wda.show(named[0])
             wda.click(named[0])
-            bars = _wait(wda, f"type == 'XCUIElementTypeNavigationBar' AND name ENDSWITH {wda.quote(row['name'])}", 5.0)
+            bars = _wait(wda, own_bar, 5.0)
             title = str(wda.attribute(bars[0], "name") or "").strip("\u200e ") if bars else title
         elif len(named) > 1:
             outcome["page"] = (f"skipped: {len(named)} apps are named {row['name']} and Settings does not open this one "
                                "by its identifier; set it by hand")
             return outcome
-    if title != row["name"]:
+    if title not in titles:
         outcome["page"] = f"skipped: Settings opened `{title or 'nothing'}`, not {row['name']}"
         return outcome
 
@@ -504,7 +515,8 @@ def undo(manifest: Manifest, device: Device, ui: Ui, env=None, only: Optional[Li
         name = _app_name(apps[bundle], bundle)
         if only and bundle not in only and name not in only:
             continue
-        rows.append({"bundle_id": bundle, "name": name, "profile": "as it was", "want": dict(before)})
+        rows.append({"bundle_id": bundle, "name": name, "titles": _app_titles(apps[bundle], bundle),
+                     "profile": "as it was", "want": dict(before)})
     rows.sort(key=lambda r: r["name"].lower())
     counts = {"apps": len(rows), "changed": 0, "already": 0, "problems": 0}
     if not rows:

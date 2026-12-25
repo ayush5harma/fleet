@@ -83,7 +83,7 @@ class FakeWda:
         kind, bundle = self.page
         app = self.apps[bundle]
         if kind == "app":
-            found["bar"] = {"type": BAR, "name": "\u200e" + app["name"]}
+            found["bar"] = {"type": BAR, "name": "\u200e" + app.get("title", app["name"])}
             found["back"] = {"type": BUTTON, "label": "Back"}
             if self.reads <= app.get("late", 0):
                 return found

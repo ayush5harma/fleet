@@ -163,6 +163,21 @@ fake.refuse_finds = 2
 counts, text = run(only=["Coldstart"])
 equal("a search refused while the page draws is asked again, and Settings is asked twice for an app it knows",
       (counts["changed"], counts["problems"], world["com.example.cold"]["controls"]["sounds"]), (1, 0, False))
+
+# ── A page titled with the bundle's other name ──────────────────────────────
+world["com.example.alias"] = screen("Metro", title="Today")
+world["com.example.liar"] = screen("Honest", title="Somebody Else")
+notes["apps"]["com.example.alias"] = notes["apps"]["com.example.liar"] = "quiet"
+canned_apps = {bundle: app(entry["name"]) for bundle, entry in world.items()}
+canned_apps["com.example.alias"]["CFBundleName"] = "Today"
+seed(apps=canned_apps)
+counts, text = run(only=["Metro", "Honest"])
+equal("a page titled with the app's other name is its page",
+      (world["com.example.alias"]["controls"]["sounds"], counts["changed"]), (False, 1))
+check("a page with a title that is none of the app's names is left alone",
+      world["com.example.liar"]["controls"]["sounds"] is True and "Settings opened `Somebody Else`, not Honest" in text, text)
+before_any["com.example.alias"] = screen("Metro", title="Today")
+before_any["com.example.liar"] = screen("Honest", title="Somebody Else")
 before_any["com.example.again"] = screen("Again")
 before_any["com.example.cold"] = screen("Coldstart", by_id="second")
 
@@ -171,13 +186,13 @@ dev, out = device(dry_run=True)
 snapshot = copy.deepcopy(world)
 counts = settings.undo(manifest({"settings": {"notifications": notes}}), dev, out)
 check("a dry run of undo names what it would put back and changes nothing",
-      counts["changed"] == 10 and world == snapshot and "would Chat: put back" in out.out.getvalue(), (counts, out.out.getvalue()))
+      counts["changed"] == 11 and world == snapshot and "would Chat: put back" in out.out.getvalue(), (counts, out.out.getvalue()))
 dev, out = device()
 counts = settings.undo(manifest({"settings": {"notifications": notes}}), dev, out, only=["Chat"])
 equal("undo can be asked for one app", (counts["changed"], world["com.example.chat"]), (1, before_any["com.example.chat"]))
 dev, out = device()
 counts = settings.undo(manifest({"settings": {"notifications": notes}}), dev, out)
-equal("undo puts every changed control back", (counts["changed"], counts["problems"]), (9, 0))
+equal("undo puts every changed control back", (counts["changed"], counts["problems"]), (10, 0))
 for bundle in before_any:
     equal(f"{world[bundle]['name']} is as it was before any run", world[bundle], before_any[bundle])
 equal("and the record of changes is spent", [b for b, e in json.loads(record.read_text()).items() if e.get("before")], [])
