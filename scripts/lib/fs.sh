@@ -134,8 +134,13 @@ _cloud_fetch_say() {
 # timeout is per file, and a file that does not come ends the wait with its
 # batch. Eight at a time: one by one, a folder of 30 small files took 34 s
 # (measured 2026-12-26, all of them evicted within hours of being written).
+# A folder that cannot be listed is a failure too, never "all here".
 cloud_fetch_tree() {
-  local dir=${1:-} timeout=${2:-60} f p rc=0 pids=()
+  local dir=${1:-} timeout=${2:-60} f p rc=0 pids=() list
+  list=$(mktemp "${TMPDIR:-/tmp}/cloud-fetch.XXXXXX") || { _cloud_fetch_say 'cloud-fetch: no temp file\n'; return 1; }
+  if ! /usr/bin/find "$dir" -type f ! -name .DS_Store -print0 >"$list" 2>/dev/null; then
+    rm -f "$list"; _cloud_fetch_say 'cloud-fetch: cannot list every folder of %s\n' "$dir"; return 1
+  fi
   while IFS= read -r -d '' f; do
     has_local_bytes "$f" && continue
     cloud_fetch_bytes "$f" "$timeout" </dev/null &
@@ -143,8 +148,9 @@ cloud_fetch_tree() {
     [ "${#pids[@]}" -ge 8 ] || continue
     for p in "${pids[@]}"; do wait "$p" || rc=1; done
     pids=()
-    [ "$rc" -eq 0 ] || return 1
-  done < <(/usr/bin/find "$dir" -type f ! -name .DS_Store -print0 2>/dev/null)
+    [ "$rc" -eq 0 ] || break
+  done <"$list"
+  rm -f "$list"
   for p in ${pids[@]+"${pids[@]}"}; do wait "$p" || rc=1; done
   return "$rc"
 }

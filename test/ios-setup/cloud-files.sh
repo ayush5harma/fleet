@@ -24,7 +24,7 @@ printf '#!/bin/sh\nfor a; do f="$a"; done\nprintf "%%s\\n" "$f" >> "%s/read.call
 chmod +x "$W/bin/fetch" "$W/bin/never" "$W/bin/reader"
 
 python3 - <<'EOF'
-import json, os, time
+import json, os, time, types
 from pathlib import Path
 from harness import *
 from iossetup import apps, util
@@ -131,6 +131,26 @@ e = dict(os.environ, IOS_SETUP_BASE=str(W / "no-base.json"))
 m = load(SETUP, None, e)
 check("the manifest in a cloud folder loads", "Mine" in m["apps"], str(m["apps"]))
 check("its placeholder is gone", not marked(SETUP / "manifest.json"))
+
+# A restore reads every part to check it. Parts still in the cloud are asked for
+# before that first read, not after it (review, 2026-12-26).
+from iossetup import backup
+order = []
+real_local, real_read = backup.ensure_local, backup._read_with_retry
+backup.ensure_local = lambda path, **_: order.append("local")
+backup._read_with_retry = lambda path: order.append("read") or "sum"
+part = W / "cloud" / "set" / "part-0000.tar"
+part.parent.mkdir(parents=True, exist_ok=True); part.write_bytes(b"x")
+phone = types.SimpleNamespace(name="Test phone", udid="u", os_version="1.0", runner=types.SimpleNamespace(dry_run=False))
+index = part.parent / "backup.json"
+index.write_text(json.dumps({"format": backup.FORMAT, "udid": "u", "os": "2.0", "created": "now",
+                             "parts": [{"name": part.name, "size": 1, "sha256": "sum"}]}))
+try:
+    backup.restore({"backup": {}}, phone, ui(), source=str(part.parent), env=dict(os.environ))
+except backup.SetupError as exc:
+    check("the restore stopped at the older iOS, after the check", "older iOS" in str(exc), str(exc))
+equal("a part is on this Mac before it is first read", order, ["local", "read"])
+backup.ensure_local, backup._read_with_retry = real_local, real_read
 
 equal("the real probe was left alone", real_probe, ["/usr/bin/head", "-c", "1"])
 done()

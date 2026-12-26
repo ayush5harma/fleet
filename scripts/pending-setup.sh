@@ -2207,19 +2207,19 @@ if [ "${SC_FLEET:-0}" = 1 ]; then
   fl_repo="${SC_SYSTEM_REPO:-/nonexistent}"
   fl_keep="$(sc_fleet_file claude-skills-keep.json "$fl_repo")"
   fl_own="hosts/${SC_HOST:-}/claude-skills-keep.json"
+  fl_cd="cd $(printf %q "${SC_SYSTEM_REPO:-<your checkout>}")"
   if [ -r "$fl_keep" ] && [ -n "${SC_HOST:-}" ] && command -v jq >/dev/null 2>&1 \
      && jq -e . "$fl_keep" >/dev/null 2>&1; then
     if [ ! -f "$fl_repo/$fl_own" ]; then
       item "No skills keep-list for $SC_HOST: the whole ECC pack is deployed here, so every session lists skills nothing uses" \
-           "cd ${SC_SYSTEM_REPO:-<your checkout>} && fleet skills-used --days 30 --write-keep-list $fl_own && git add $fl_own    # then commit it"
+           "$fl_cd && fleet skills-used --days 30 --write-keep-list $fl_own$([ ! -e "$fl_repo/.git" ] || echo " && git add $fl_own    # then commit it")"
     elif git -C "$fl_repo" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
          && ! git -C "$fl_repo" ls-files --error-unmatch -- "$fl_own" >/dev/null 2>&1; then
       item "The skills keep-list for $SC_HOST is not in Git: a switch copies tracked files only, so the whole ECC pack is still deployed here" \
-           "cd ${SC_SYSTEM_REPO:-<your checkout>} && git add $fl_own    # then commit it"
+           "$fl_cd && git add $fl_own    # then commit it"
     fi
   fi
-  unset fl_repo fl_keep fl_own
-  unset fl_keep
+  unset fl_repo fl_keep fl_own fl_cd
 
   # What `fleet doctor` last found. It leaves its report at
   # ~/.cache/system-config/fleet/doctor.json (the switch's fleet-durable job

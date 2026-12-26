@@ -279,7 +279,10 @@
             if !(builtins.isAttrs o.cloud) then [ "cloud must be a set ({ system = \"...\"; })" ]
             else map (f: "unknown field `cloud.${f}`") (lib.filter (f: !(cloudDefaults ? ${f}) && f != "config") (lib.attrNames o.cloud))
               ++ map (f: "cloud.${f} must be a plain path below the iCloud Drive folder (\"Documents/[90] System\")")
-                   (lib.filter (f: (cloudDefaults ? ${f} || f == "config") && !(cloudPathOk o.cloud.${f})) (lib.attrNames o.cloud)))
+                   (lib.filter (f: (cloudDefaults ? ${f} || f == "config") && !(cloudPathOk o.cloud.${f})) (lib.attrNames o.cloud))
+              # The folder is also written as a flake address, <folder>#<Mac>.
+              ++ lib.optional (o.cloud ? config && builtins.isString o.cloud.config && builtins.match ".*[#?].*" o.cloud.config != null)
+                   "cloud.config must not contain # or ?: Nix reads what follows as part of its own address")
           # A launchd label and a shell word in paths.env.
           ++ lib.optional (o ? labelPrefix && !(matches "[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+" o.labelPrefix))
             "labelPrefix must be a reverse-DNS name (\"org.example\")"

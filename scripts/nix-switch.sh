@@ -246,7 +246,7 @@ if [ -r "$_selfdir/lib/checkout-layout.sh" ]; then
     FLEET_SCRIPTS="$(sc_fleet_scripts "$REPO")"
     if ! sc_scripts_complete "$FLEET_SCRIPTS"; then
       echo "nix-switch: $REPO is a flake of your own, and fleet's scripts were not found beside this command or in paths.env (SC_SCRIPTS_DIR)." >&2
-      echo "  Switch once with: sudo darwin-rebuild switch --flake $REPO#$HOST" >&2
+      echo "  Switch once with: sudo darwin-rebuild switch --flake $(printf %q "$REPO#$HOST")" >&2
       exit 1
     fi
   fi

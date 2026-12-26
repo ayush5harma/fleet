@@ -54,6 +54,14 @@ boot=$(rendered "$S")
 expect "bootstrap.sh carries the default area"   "$boot" 'ICLOUD_SYSTEM_REL="Documents/[90] System"'
 expect "and the default folder it is found in"   "$boot" 'ICLOUD_BOOTSTRAP_REL="Documents/[03] Reference Docs"'
 
+echo "== a value that would cut paths.env short is refused, whichever option it comes from"
+failed() {   # failed <dir>: the messages of the assertions that fail with that iosSetup.dir
+  nix eval --json "path:$S#darwinConfigurations.testhost" --apply "c: map (a: a.message) (builtins.filter (a: !a.assertion)
+    (c.extendModules { modules = [ { sc.features.iosSetup = true; sc.iosSetup.dir = \"$1\"; } ]; }).config.assertions)" 2>&1 | tail -1
+}
+expect "a plain folder passes" "$(failed "/Users/tester/The phone")" "[]"
+expect "an apostrophe is refused, by name" "$(failed "/Users/tester/Sam's phone")" "SC_IOS_SETUP_DIR='/Users/tester/Sam's phone'"
+
 echo "== cloud names one folder for all of it"
 S="$T/one"; scratch_flake "$S"; owner_file "$S" 'cloud = { system = "System"; bootstrap = "System"; apps = "System/Custom Apps"; };'
 out=$(declared "$S")
@@ -104,6 +112,7 @@ refused "refused: the folder the key is in"     "$all config = \"System\";"  'cl
 refused "refused: a folder above it"            'system = "A/B"; config = "A";' 'cloud.system ("A/B") is inside it'
 refused "refused: the installers inside it"     'apps = "Set/Apps"; config = "Set";' 'cloud.apps ("Set/Apps") is inside it'
 refused "refused: a path that is not plain"     'config = "/System/Config";'   'cloud.config must be a plain path below the iCloud Drive folder'
+refused "refused: a character Nix reads as its own" 'config = "Set #1";'         'cloud.config must not contain # or ?'
 refused "refused: repoDir beside it"            "$all config = \"System/Config\";" 'repoDir and cloud.config both say where your settings are' keep
 refused "a neighbour with a longer name is not inside" 'system = "Set2"; config = "Set"; apps = 1;' 'cloud.apps must be a plain path'
 

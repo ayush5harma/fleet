@@ -266,8 +266,15 @@ def run(manifest: Manifest, device: Device, ui: Ui, env: Optional[Dict[str, str]
     folder = root / device.udid / created
     tar = device.tools.need("tar", "it packs the backup")
     ui.info(f"packing into {folder}")
-    parts = pack(stage, device.udid, folder, int(options.get("part_size_mb") or 2048) * (1 << 20), tar, ui)
-    verify_set(folder, parts)
+    try:
+        parts = pack(stage, device.udid, folder, int(options.get("part_size_mb") or 2048) * (1 << 20), tar, ui)
+        verify_set(folder, parts)
+    except BaseException:
+        # Control-C included. Nothing else ever removes a set without a
+        # backup.json: prune cannot tell one from a set another Mac is still
+        # uploading. The backup itself is still in `stage`.
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
     write_json(folder / "backup.json", {
         "format": FORMAT, "version": 1, "created": created, "udid": device.udid, "name": device.name,
         "product_type": device.product_type, "os": device.os_version, "encrypted": True, "parts": parts,
@@ -302,6 +309,12 @@ def restore(manifest: Manifest, device: Device, ui: Ui, source: Optional[str] = 
     if device.runner.dry_run:
         ui.would(summary + "; this replaces the data and settings on the device")
         return True
+    # Every part is on this Mac before the first is read: one that is still in
+    # the cloud would otherwise block the check or stop the stream half way. A
+    # part is large, so its wait is its size at the slowest speed still waited for.
+    for part in chosen["parts"]:
+        size = int(part.get("size") or 0)
+        ensure_local(folder / part["name"], say=ui.info, wait=max(600.0, size / CLOUD_BYTES_PER_SECOND))
     ui.info("checking the parts")
     verify_set(folder, chosen["parts"])
     if device.os_version and chosen.get("os") and [int(x) for x in str(chosen["os"]).split(".") if x.isdigit()] > \
@@ -320,12 +333,6 @@ def restore(manifest: Manifest, device: Device, ui: Ui, source: Optional[str] = 
     shutil.rmtree(stage, ignore_errors=True)
     stage.mkdir(parents=True)
     tar = device.tools.need("tar", "it unpacks the backup")
-    # Every part is on this Mac before the first is unpacked: a part that is
-    # still in the cloud would otherwise stop the stream half way. A part is
-    # large, so its wait is its size at the slowest speed still waited for.
-    for part in chosen["parts"]:
-        size = int(part.get("size") or 0)
-        ensure_local(folder / part["name"], say=ui.info, wait=max(600.0, size / CLOUD_BYTES_PER_SECOND))
     proc = subprocess.Popen([tar, "-xf", "-", "-C", str(stage)], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     assert proc.stdin is not None
     try:

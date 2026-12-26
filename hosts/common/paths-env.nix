@@ -30,8 +30,20 @@ let
     "remoteShell" "fleet"
   ];
   featuresOff = lib.attrNames (lib.filterAttrs (name: on: !on && !(lib.elem name ownLine)) config.sc.features);
+  # Scripts source this file, and copies of them read single values out of it
+  # with sed, so a value may hold anything but the quote around it and a line
+  # break. One check on the rendered text covers every option that reaches it,
+  # also one added later: sc.iosSetup.dir = ".../Sam's phone" evaluated, and
+  # sourcing the result left the age key's path unset (review, 2026-12-26).
+  badValues = lib.filter (l: l != "" && !(lib.hasPrefix "#" l) && builtins.match "[A-Z0-9_]+='[^']*'" l == null)
+    (map lib.trim (lib.splitString "\n" config.environment.etc."system-config/paths.env".text));
 in
 {
+  assertions = [{
+    assertion = badValues == [ ];
+    message = "a path or name that scripts read from paths.env has an apostrophe or a line break in it, which would cut the file short: ${lib.concatStringsSep "; " badValues}. Take it out of the option that sets it";
+  }];
+
   # The credential table (sc.credentials), for scripts/lib/credential-files.sh.
   # Rendered on every Mac, also with no row: a missing file then means a
   # generation older than the reader, never "nothing declared", and the

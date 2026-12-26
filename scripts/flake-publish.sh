@@ -168,13 +168,22 @@ rewritten_relock() {
     case "$(repo log -1 --format=%s "$c" 2>/dev/null)" in "chore(flake): relock "*) ;; *) return 1 ;; esac
   done
 }
-foreign=0
+# The copy is of one branch, the one published first. An experiment on another
+# is not published over it: the bundle then held that branch alone, and back on
+# the first one the publish was refused as another Mac's (review, 2026-12-26).
+# --force publishes the branch that is checked out, for one renamed on purpose.
+if [ "$FORCE" -eq 0 ] && [ -n "$pub_ref" ] && [ "$pub_ref" != "$ref" ]; then
+  [ "$CHECK" -eq 1 ] || say "not published: $REPO is on branch $branch, and the published copy is of ${pub_ref#refs/heads/}"
+  exit 0
+fi
+foreign=0 own=1
 for tip in $(printf '%s\n' "$tips" | awk 'NF { print $1 }' | sort -u); do
   if repo cat-file -e "$tip^{commit}" 2>/dev/null; then
     if repo merge-base --is-ancestor "$tip" "$H" 2>/dev/null; then continue; fi
     if rewritten_relock "$tip"; then continue; fi
   fi
   foreign=1
+  repo log -g --format=%H HEAD 2>/dev/null | grep -x "$tip" >/dev/null || own=0
 done
 current=0
 if [ "$have" -eq 1 ] && [ "$broken" -eq 0 ] && [ "$pub_head" = "$H" ] && [ "$pub_ref" = "$ref" ]; then current=1; fi
@@ -185,6 +194,9 @@ command -v flake-publish >/dev/null 2>&1 || self_cmd="bash '$SELF'"
 pull_branch="${pub_ref#refs/heads/}"
 pull_cmd="git -C '$REPO' pull --rebase '$TO' ${pull_branch:-HEAD}"
 refusal="the published copy holds commits $REPO does not have (another Mac published) -- run: $pull_cmd"
+# Every such commit was this checkout's own HEAD once: an amend or a rebase, and
+# a pull would only bring the old commits back.
+[ "$own" -eq 0 ] || refusal="the published copy holds commits that $REPO had and no longer has (an amend or a rebase here) -- to replace the copy run: $self_cmd --force"
 unreadable="the published file is not a git bundle this can read: $TO (move it away, or $self_cmd --force)"
 
 if [ "$CHECK" -eq 1 ]; then
