@@ -34,7 +34,7 @@ fi_run() {  # fi_run DIR ARGS...: fleet-init with the fixture; prints, returns i
   local d=$1; shift
   /bin/bash "$FI" --dir "$d" --host testhost --catalogue "$CAT" --email owner@example.com --name "Test Owner" "$@" 2>&1
 }
-feat() {  # feat DIR NAME: true, false, or "absent", as the block says
+feat() {  # feat DIR NAME: true or false as the block says, "absent" when it does not name it
   local v
   v=$(sed -nE "s/^[[:space:]]*sc\.features\.$2 = (true|false);.*/\1/p" "$1/hosts/testhost/default.nix" 2>/dev/null)
   printf '%s' "${v:-absent}"
@@ -58,9 +58,11 @@ for f in flake.nix registry.nix owner.nix hosts/testhost/default.nix hosts/testh
 done
 [ -d "$D/hosts/my-mac" ] && bad "hosts/my-mac renamed" || ok "hosts/my-mac renamed"
 is "watchIdSudo on" "$(feat "$D" watchIdSudo)" true
-is "appInstallers off" "$(feat "$D" appInstallers)" false
-is "codexCli off" "$(feat "$D" codexCli)" false
-is "every feature is written" "$(grep -c '^  sc\.features\.' "$D/hosts/testhost/default.nix")" 8
+# A line for each feature that is off made the documentation's "add this line"
+# a second definition, and a false there beat every role file (2026-12-26).
+is "off, and on by fleet's default: named" "$(feat "$D" appInstallers)" false
+is "off, as it is by default: not named" "$(feat "$D" codexCli)" absent
+is "nothing else is written" "$(grep -c '^  sc\.features\.' "$D/hosts/testhost/default.nix")" 2
 is "no apps skipped beyond the off-by-default one" "$(skips "$D")" '"Zoom"'
 grep -q '^  testhost = {' "$D/registry.nix" && ok "registry names testhost" || bad "registry names testhost"
 grep -q "user = \"$(id -un)\";" "$D/registry.nix" && ok "registry user is this account" || bad "registry user is this account"
@@ -91,7 +93,7 @@ D="$T/recommended"
 out=$(fi_run "$D" --yes); rc=$?
 is "exit 0" "$rc" "0"
 is "codexCli on" "$(feat "$D" codexCli)" true
-is "tailscale off" "$(feat "$D" tailscale)" false
+is "tailscale off" "$(feat "$D" tailscale)" absent
 
 echo "== --enable pulls in what it requires, with a note =="
 D="$T/requires"
@@ -177,11 +179,34 @@ is "the skip list kept from the block" "$(skips "$D")" '"Firefox" "Visual Studio
 outside_after=$(awk '/# BEGIN fleet-init choices/{p=1} !p{print} /# END fleet-init choices/{p=0}' "$F")
 is "every line outside the block unchanged" "$outside_after" "$outside_before"
 is "one block" "$(grep -c 'BEGIN fleet-init choices' "$F")" 1
-# A hand edit inside the block is the next run's start.
-sed -i '' 's/sc\.features\.antigravityCli = false;/sc.features.antigravityCli = true;/' "$F"
+# A hand edit inside the block is the next run's start: a line added, with a
+# note beside it, and the skip list written over several lines (it was dropped,
+# which installed the apps again; review, 2026-12-26).
+awk '/END fleet-init choices/ { print "  sc.features.antigravityCli = true;   # mine; not theirs" }
+  /sc\.apps\.skip/ { print "  sc.apps.skip = ["; print "    \"Firefox\"  # slow; and old"; print "    \"Visual Studio Code\""; print "    \"Zoom\""; print "  ];"; next } { print }' "$F" >"$T/f" && cat "$T/f" >"$F"
 out=$(fi_run "$D" --yes); rc=$?
 is "hand-edited block: exit 0" "$rc" "0"
 is "the hand edit is kept" "$(feat "$D" antigravityCli)" true
+is "a skip list over several lines is kept" "$(skips "$D")" '"Firefox" "Visual Studio Code" "Zoom"'
+# A line it cannot keep stops it, with the file as it was.
+cp "$F" "$T/keep.nix"
+awk '/END fleet-init choices/ { print "  sc.features.codexCli = lib.mkForce true;" } { print }' "$T/keep.nix" >"$F"; cp "$F" "$T/odd.nix"
+out=$(fi_run "$D" --yes); rc=$?
+is "a line it did not write, inside the block: exit 1" "$rc" "1"
+says "it names the line" "$out" "sc.features.codexCli = lib.mkForce true;"
+says "and where to put it" "$out" "Move it below"
+cmp -s "$F" "$T/odd.nix" && ok "the file is as it was" || bad "the file is as it was"
+cp "$T/keep.nix" "$F"
+# A toggle set outside the block is the owner's: never written a second time.
+awk '{ print } /END fleet-init choices/ { print "  sc.features.tailscale = false;" }' "$T/keep.nix" | sed '/BEGIN fleet-init/,/END fleet-init/{ /features.tailscale/d; }' >"$F"
+out=$(fi_run "$D" --yes); rc=$?
+is "a toggle below the block: exit 0" "$rc" "0"
+is "it stays the only definition" "$(grep -c '^  sc.features.tailscale' "$F")" 1
+out=$(fi_run "$D" --enable tailscale --yes)
+says "asked for otherwise, it says where to change it" "$out" "sets sc.features.tailscale below"
+is "and still writes no second one" "$(grep -c '^  sc.features.tailscale' "$F")" 1
+if command -v nix-instantiate >/dev/null 2>&1; then nix-instantiate --parse "$F" >/dev/null 2>&1 && ok "the file parses" || bad "the file parses"; fi
+cp "$T/keep.nix" "$F"
 # --preset starts over.
 out=$(fi_run "$D" --preset minimal --yes)
 is "--preset minimal resets codexCli" "$(feat "$D" codexCli)" false
@@ -204,7 +229,7 @@ grep -q '^  testhost = {' "$D/registry.nix" && ok "testhost entry kept" || bad "
 is "registry still ends with its brace" "$(tail -1 "$D/registry.nix")" "}"
 [ -f "$D/hosts/second-mac/default.nix" ] && ok "hosts/second-mac/default.nix" || bad "hosts/second-mac/default.nix"
 grep -q 'sc.features.tailscale = true;' "$D/hosts/second-mac/default.nix" && ok "its block" || bad "its block"
-is "testhost's block untouched" "$(feat "$D" tailscale)" false
+is "testhost's block untouched" "$(feat "$D" tailscale)" absent
 is "the new files are tracked" "$(git -C "$D" status --porcelain | grep -c '^??')" 0
 
 echo "== --dir with . and .. is written as a plain repoDir =="
@@ -215,6 +240,16 @@ mkdir -p "$T/home/work/a"
 out=$(HOME="$T/home" fi_run "$T/home/work/a/.././/my-macs/." --preset minimal --yes); rc=$?
 is "exit 0" "$rc" "0"
 is "repoDir has no . or .." "$(sed -n 's/^ *repoDir *= *"\(.*\)";.*/\1/p' "$T/home/work/my-macs/owner.nix" 2>/dev/null)" "work/my-macs"
+out=$(HOME="$T/home" fi_run "$T/home/my macs" --preset minimal --yes); rc=$?
+is "a name owner.nix cannot carry: exit 2" "$rc" "2"
+[ -e "$T/home/my macs" ] && bad "nothing written for it" || ok "nothing written for it"
+out=$(HOME="$T/home" fi_run "$T/elsewhere" --preset minimal --yes)
+says "outside the home folder: repoDir is said to be a placeholder" "$out" "repoDir = Github/my-macs is a PLACEHOLDER"
+grep -q 'repoDir .*# PLACEHOLDER' "$T/elsewhere/owner.nix" && ok "and marked in owner.nix" || bad "and marked in owner.nix"
+out=$(HOME="$T/home" GIT_CONFIG_GLOBAL="$T/no-gitconfig" fi_run "$T/home/fresh" --preset minimal --yes)
+is "a Mac with no git identity: the folder has one" "$(git -C "$T/home/fresh" config --local user.email)" "owner@example.com"
+is "one that has an identity: nothing is set" "$(git -C "$T/elsewhere" config --local user.email)" ""
+says "for another Mac, it says which one to switch" "$out" "on the Mac that is to be testhost"
 [ -d "$T/home/work/a/my-macs" ] && bad "no stray folder under a/" || ok "no stray folder under a/"
 saysnt "the next step names the plain path" "$out" "/../"
 
@@ -274,7 +309,7 @@ is "declined: exit 0" "$rc" "0"
 says "the menu shows the caution" "$out" "CAUTION: Opens remote access to this Mac."
 says "the question names it" "$out" "Type yes to turn tailscale on"
 says "it says it stays off" "$out" "tailscale stays off"
-is "tailscale off" "$(feat "$D" tailscale)" false
+is "tailscale off" "$(feat "$D" tailscale)" absent
 # A requirement's caution is asked for when a dependent pulls it in.
 out=$(printf '5\nyes\n\n' | /bin/bash "$FI" --dir "$D" --host testhost --catalogue "$CAT" 2>&1); rc=$?
 is "via a requirement: exit 0" "$rc" "0"
@@ -372,6 +407,9 @@ ID="$IH/Library/Mobile Documents/com~apple~CloudDocs/System/Config"
 out=$(HOME="$IH" fi_run "$ID" --preset minimal --yes); is "exit 0" "$?" 0
 is "no repository is made there" "$(ls -d "$ID/.git" 2>/dev/null)" ""
 says "and it says so" "$out" "a settings folder of plain files"
+says "its README is the one for this route" "$(cat "$ID/README.md")" "plain files in iCloud"
+saysnt "... with no git command in it" "$(cat "$ID/README.md")" "git add"
+HOME="$IH" fi_run "$(dirname "$ID")/What #1" --preset minimal --yes >/dev/null; is "a folder name Nix cannot address: exit 2" "$?" 2
 own=$(cat "$ID/owner.nix" 2>/dev/null)
 says "owner.nix names the folder" "$own" 'config    = "System/Config";'
 says "its parent takes the other files" "$own" 'system    = "System";'

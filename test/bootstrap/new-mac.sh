@@ -76,7 +76,7 @@ F="$H/Github/my-macs/hosts/Test-Mac/default.nix"
 [ -f "$F" ] && ok "flake written at ~/Github/my-macs" || bad "flake written at ~/Github/my-macs"
 grep -q 'sc.features.tailscale = true;' "$F" && ok "BOOTSTRAP_ENABLE applied" || bad "BOOTSTRAP_ENABLE applied"
 grep -q 'sc.features.watchIdSudo = false;' "$F" && ok "BOOTSTRAP_DISABLE applied" || bad "BOOTSTRAP_DISABLE applied"
-grep -q 'sc.features.codexCli = false;' "$F" && ok "the preset applied" || bad "the preset applied"
+grep -q 'sc.features.appInstallers = false;' "$F" && ! grep -q 'sc.features.codexCli' "$F" && ok "the preset applied" || bad "the preset applied"
 grep -q 'sc.apps.skip = \[ "Firefox" "Visual Studio Code" "Zoom" \];' "$F" && ok "BOOTSTRAP_SKIP_APPS applied" || bad "BOOTSTRAP_SKIP_APPS applied"
 grep -q 'inputs.fleet.url = "github:ayush5harma/fleet";' "$H/Github/my-macs/flake.nix" && ok "the default fleet" || bad "the default fleet"
 calls=$(cat "$H/calls" 2>/dev/null)
