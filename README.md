@@ -183,13 +183,29 @@ It is rendered at <https://ayush5harma.github.io/fleet/>.
 
 A flake is a folder with a `flake.nix` that Nix builds from, and a
 `flake.lock` that records the exact version of everything that `flake.nix`
-takes in. Yours holds your settings and none of fleet's code. Keep it in git,
-and the same folder rebuilds your Macs later. The lock pins what Nix builds;
-vendor apps and the tools kept outside Nix are fetched at their newest version
-([What comes from where](#what-comes-from-where)).
+takes in. Yours holds your settings and none of fleet's code. Keep it, in
+iCloud Drive or in git, and the same folder rebuilds your Macs later. The lock
+pins what Nix builds; vendor apps and the tools kept outside Nix are fetched
+at their newest version ([What comes from where](#what-comes-from-where)).
+
+**The short version.** You need an Apple silicon Mac signed in to iCloud, with
+Nix installed. This keeps everything in one iCloud folder, `System`, with no
+repository of your own:
+
+```sh
+C="$HOME/Library/Mobile Documents/com~apple~CloudDocs/System/Config"
+nix run github:ayush5harma/fleet#init -- --dir "$C"   # asks what you want, writes your settings
+open "$C"                                             # read owner.nix and registry.nix
+sudo nix run "$C#darwin-rebuild" -- switch --flake "$C#<hostname>"
+```
+
+From then on, edit a file in `System/Config` and run `nix-switch`. Turn on
+`sc.features.bootstrapCopy`, and `System/bootstrap.sh` rebuilds any of your
+Macs from that folder. The rest of this section is the detail: each file, and
+the same thing with a git repository instead.
 
 ```
-~/Github/my-macs/
+<your folder>/
   flake.nix                            required: takes fleet in and builds your Macs
   flake.lock                           written by Nix; commit it
   registry.nix                         required: your Macs
@@ -204,8 +220,9 @@ vendor apps and the tools kept outside Nix are fetched at their newest version
 ```
 
 The folder's name and place are yours. `owner.nix` records the place, and the
-commands look for it there. A flake reads only files git tracks, so
-`git add` every new file.
+commands look for it there: `cloud.config` for a folder in iCloud Drive,
+`repoDir` for a git checkout. In a git checkout a flake reads only files git
+tracks, so `git add` every new file; a folder in iCloud Drive is read whole.
 
 ### 1. Create the folder
 
@@ -226,7 +243,7 @@ It writes the same folder, including `owner.nix` and `registry.nix` for this
 Mac, runs `git init` and locks the flake. It does not switch.
 
 After either of these, read `owner.nix` and `registry.nix`: the values are
-filled in from this account and not verified. `repoUrl` is a placeholder:
+filled in from this account and not verified. In a git checkout `repoUrl` is a placeholder:
 replace it, or delete the line ([Keep it somewhere](#5-keep-it-somewhere)).
 Then `git commit`, which neither does for you.
 
@@ -326,7 +343,7 @@ What is true of you on every Mac. A field it does not know is an error.
   git         = { name = "You"; email = "you@example.com"; };
   # workAccount = "you@employer.example";   # optional: an employer's Google account
   # sshKey      = "~/.ssh/id_ed25519";      # optional: SSH offers it, commits are signed with its .pub
-  # cloud       = { system = "System"; bootstrap = "System"; apps = "System/Custom Apps"; };   # optional, below
+  # cloud       = { system = "System"; bootstrap = "System"; apps = "System/Custom Apps"; config = "System/Config"; };   # optional, below
 }
 ```
 
@@ -339,8 +356,9 @@ folder, and a field you leave out keeps its default:
 | `cloud.system` | `Documents/[90] System` | The age key, `SSH/`, `Credentials/`, `Certificates/`, `Flake/` (the copy of a folder kept on no git host) and `iOS Setup/`. |
 | `cloud.bootstrap` | `Documents/[03] Reference Docs` | `bootstrap.sh`, republished by every switch, and the MDM profile a managed Mac is enrolled with. |
 | `cloud.apps` | `Custom Apps` | Installers you hand over through iCloud. Declared as `SC_CUSTOM_APPS_DIR`, so an app entry can say `"path": "$SC_CUSTOM_APPS_DIR/MyTool.dmg"` and follow the folder. |
+| `cloud.config` | none | Your settings themselves, when they are plain files in iCloud Drive and not a git checkout. Takes the place of `repoDir` and `repoUrl` ([Keep it somewhere](#5-keep-it-somewhere)). |
 
-To keep all of it in one folder, name the same one three times, as the
+To keep all of it in one folder, name the same one each time, as the
 commented line above does. The published `bootstrap.sh` carries the first two,
 because it runs before your folder is cloned; so after changing them, move the
 files, switch once, and use the `bootstrap.sh` that switch published. Filing
@@ -497,11 +515,31 @@ once with the `darwin-rebuild` line above.
 
 The folder has to outlive the Mac. Choose one.
 
+**A folder in iCloud Drive.** The settings are plain files there, and every
+Mac you sign in to iCloud builds from the same ones: no repository, no copy on
+any Mac. `cloud.config` in `owner.nix` names the folder, and `repoDir` and
+`repoUrl` go away. `init -- --dir` writes this for you when the folder is
+in iCloud Drive. To move an existing checkout, copy its files there without
+`.git`, change `owner.nix`, and in that folder run
+`nix-switch --this-checkout --no-update`.
+
+- `nix-switch` updates `flake.lock` in place, so the other Mac builds the same
+  versions once iCloud has synced. It asks iCloud for any file that is not on
+  the Mac before it builds.
+- There is no history. `sudo darwin-rebuild --rollback` still undoes a switch,
+  and `sc.features.backups` keeps dated copies of the folder. If you want to
+  see who changed what, use git.
+- Nix copies the folder whole into its store, which every account on the Mac
+  can read. Keep only settings in it: fleet refuses a `cloud.config`
+  that holds the folder with the age key. `secrets.env.age` is encrypted and
+  belongs in it, and then the key and the encrypted file are in one cloud
+  account. If you do not accept that, use a git remote.
+
 **A git remote** (a private repository on any git host). Name it in
 `repoUrl`, and push. If the address is an SSH one, keep a key it accepts in
 `Documents/[90] System/SSH/` in iCloud Drive, where a fresh Mac looks for it.
 
-**No git host.** Leave `repoUrl` out, turn on both toggles in
+**A git checkout with no git host.** Leave `repoUrl` out, turn on both toggles in
 `hosts/<hostname>/default.nix` (or a role), commit and run `nix-switch`:
 
 ```nix
@@ -541,11 +579,12 @@ iCloud Drive that knows your registry. Sign the Mac in to iCloud, then:
 bash "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Documents/[03] Reference Docs/bootstrap.sh"
 ```
 
-The account's short name must equal `user` in the registry, and with this
+With `cloud.bootstrap = "System"` it is `System/bootstrap.sh`. The account's short name must equal `user` in the registry, and with this
 copy on, every Mac in one registry must share that name. The script asks which
-of your Macs this is when the name does not match, installs Nix, clones your
-folder from `repoUrl` (or from the bundle in `[90] System/Flake/`, when there
-is no remote or the clone fails) and switches. A clone from the bundle needs no SSH key, and
+of your Macs this is when the name does not match, installs Nix, takes your
+settings from the iCloud folder `cloud.config` names, or clones them from
+`repoUrl` (or from the bundle in `[90] System/Flake/`, when there
+is no remote or the clone fails), and switches. A clone from the bundle needs no SSH key, and
 its `origin` is the bundle. Run the same copy later with `--status`, `--auths`
 or `--switch`. It also asks for Full Disk Access and waits for
 Google Drive to be signed in with the accounts that Mac declares

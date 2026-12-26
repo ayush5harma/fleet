@@ -126,6 +126,20 @@ _cloud_fetch_say() {
   printf "$@" >&2
 }
 
+# cloud_fetch_tree <dir> [timeout_seconds]: every file under <dir> has local
+# bytes, asking the cloud for the ones that do not. 0 = all are here; 1 = one
+# did not come, named on the progress fd. For a settings folder kept in iCloud
+# Drive (owner.nix cloud.config), which nix reads whole: an evicted file there
+# would block the evaluation, or fail it with "Resource deadlock avoided". The
+# timeout is per file, and the first file that does not come ends the wait.
+cloud_fetch_tree() {
+  local dir=${1:-} timeout=${2:-60} f
+  while IFS= read -r -d '' f; do
+    has_local_bytes "$f" && continue
+    cloud_fetch_bytes "$f" "$timeout" </dev/null || return 1
+  done < <(/usr/bin/find "$dir" -type f ! -name .DS_Store -print0 2>/dev/null)
+}
+
 cloud_fetch_bytes() {
   local f=${1:-} timeout=${2:-${CLOUD_FETCH_TIMEOUT:-600}}
   local poll=${CLOUD_FETCH_POLL:-0.5} every=${CLOUD_FETCH_PROGRESS:-10}

@@ -200,6 +200,17 @@ has "$D/system-config.bundle" "a work-owned repository IS bundled into the work 
 hasnt "$D/plans.bundle"       "while the personal plans history still is not"
 git -C "$T/repo" remote set-url origin git@github.com:me/system-config.git
 
+echo "================ 3b. settings kept as a plain folder: a dated copy, never in a work Drive"
+mv "$T/repo" "$T/repo.git-one"; mkdir -p "$T/repo/hosts"; echo '{ }' > "$T/repo/flake.nix"; echo x > "$T/repo/hosts/h"
+sleep 1; out="$(run_work)"
+D="$(newest_in "$WORK/[04] Backups")"
+hasnt "$D/settings.tgz" "a work Mac does not put them in the work Drive"
+has "$ICLOUD_BK/ScratchHost/$(basename "$D")/settings.tgz" "they stay in iCloud, under the same snapshot name"
+is "the copy holds the folder" "$(tar tzf "$ICLOUD_BK/ScratchHost/$(basename "$D")/settings.tgz" 2>/dev/null | grep -c -E '^repo/(flake.nix|hosts/h)$')" "2"
+sleep 1; out="$(run_personal)"
+has "$(newest_in "$ICLOUD_BK" PersonalHost)/settings.tgz" "a personal Mac keeps them in its own snapshot"
+rm -rf "$T/repo"; mv "$T/repo.git-one" "$T/repo"
+
 echo "================ 4. a snapshot root the agent cannot list still gets its snapshot ================"
 # Execute-only: a path inside can be created and stat'ed, the folder cannot be
 # listed -- the launchd agent's view of a Drive folder. Nothing may be read back.

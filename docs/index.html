@@ -739,7 +739,13 @@ pending</code></pre></div>
 <section id="own-flake">
   <h2>Your own settings: the files you create</h2>
   <div class="rule"></div>
-  <p class="lede">A flake is a folder with a <code>flake.nix</code> that Nix builds from, and a <code>flake.lock</code> that records the exact version of everything it takes in. Yours holds your settings and none of fleet's code. Keep it in git and the same folder rebuilds your Macs later. The lock pins what Nix builds; vendor apps and the tools kept outside Nix are fetched at their newest version.</p>
+  <p class="lede">A flake is a folder with a <code>flake.nix</code> that Nix builds from, and a <code>flake.lock</code> that records the exact version of everything it takes in. Yours holds your settings and none of fleet's code. Keep it, in iCloud Drive or in git, and the same folder rebuilds your Macs later. The lock pins what Nix builds; vendor apps and the tools kept outside Nix are fetched at their newest version.</p>
+
+  <div class="codecard"><h4>The short version: everything in one iCloud folder, no repository of your own</h4><pre><code>C="$HOME/Library/Mobile Documents/com~apple~CloudDocs/System/Config"
+nix run github:ayush5harma/fleet#init -- --dir "$C"   <span class="c"># asks what you want, writes your settings</span>
+open "$C"                                             <span class="c"># read owner.nix and registry.nix</span>
+sudo nix run "$C#darwin-rebuild" -- switch --flake "$C#&lt;hostname&gt;"</code></pre></div>
+  <p>From then on, edit a file in <code>System/Config</code> and run <code>nix-switch</code>. With <code>sc.features.bootstrapCopy</code> on, <code>System/bootstrap.sh</code> rebuilds any of your Macs from that folder. Below is the detail, and the same thing with a git repository instead.</p>
 
   <h3 id="own-flake-create">1. Create the folder</h3>
   <div class="cols three">
@@ -834,13 +840,18 @@ nix-switch                <span class="c"># also move fleet and the rest to thei
   <p class="note">The commands act on the folder <code>repoDir</code> names, with fleet's scripts from the revision your lock pins. If <code>nix-switch</code> stops because a file under <code>scripts/</code> is missing, this Mac runs an older fleet: <code>nix flake update fleet</code>, then switch once with the <code>darwin-rebuild</code> line.</p>
 
   <h3 id="own-flake-keep">4. Keep it somewhere</h3>
-  <div class="cols">
+  <div class="cols three">
+    <div class="panel ok">
+      <h3>A folder in iCloud Drive</h3>
+      <p>The settings are plain files there and every Mac builds from the same ones: no repository, no copy on any Mac. <code>cloud.config</code> in <code>owner.nix</code> names the folder, in place of <code>repoDir</code> and <code>repoUrl</code>.</p>
+      <p>There is no history: <code>darwin-rebuild --rollback</code> undoes a switch, and <code>sc.features.backups</code> keeps dated copies. Nix copies the folder into its store, which every account on the Mac can read, so fleet refuses one that holds the age key.</p>
+    </div>
     <div class="panel ok">
       <h3>A private git remote</h3>
       <p>Name it in <code>repoUrl</code> and push. For an SSH address, keep a key it accepts in <code>Documents/[90] System/SSH/</code> in iCloud Drive, where a fresh Mac looks for it.</p>
     </div>
     <div class="panel warn">
-      <h3>No git host</h3>
+      <h3>A git checkout, no git host</h3>
       <p>Leave <code>repoUrl</code> out, turn on <code>sc.features.bootstrapCopy</code> and <code>sc.features.flakeBundle</code>, commit and run <code>nix-switch</code>. Each <code>nix-switch</code> then publishes the last commit into <code>Documents/[90] System/Flake/</code> in iCloud Drive, the folder fleet keeps for itself there: <code>my-macs.bundle</code>, which a fresh Mac clones and another Mac fetches, and <code>my-macs/</code>, a readable snapshot. Only committed work is published; <code>pending</code> says when the copy is behind.</p>
       <p>The first switch, made with <code>darwin-rebuild</code> or <code>--init</code>, does not publish the bundle.</p>
       <p><strong>Key and ciphertext share one account.</strong> The bundle holds <code>secrets.env.age</code> if you have one, and the age key that opens it is also in iCloud Drive. To keep them apart, use a private git remote and leave <code>flakeBundle</code> off.</p>
@@ -850,7 +861,7 @@ nix-switch                <span class="c"># also move fleet and the rest to thei
   <h3 id="own-flake-restore">5. Get it back on a fresh or erased Mac</h3>
   <div class="ladder">
     <div class="step"><span class="n">1</span><div><b><code>bootstrap.sh</code>, from iCloud</b><span class="why">Sign the Mac in to iCloud and run the copy your own switches left there. It knows the Macs in your registry, and the account's short name must equal <code>user</code>.</span></div></div>
-    <div class="step"><span class="n">2</span><div><b>Nix, then your settings</b><span class="why">It installs Determinate Nix and clones your folder from <code>repoUrl</code>, or from the bundle in <code>[90] System/Flake/</code> when there is no remote or the clone fails.</span></div></div>
+    <div class="step"><span class="n">2</span><div><b>Nix, then your settings</b><span class="why">It installs Determinate Nix and takes your settings from the iCloud folder <code>cloud.config</code> names, or clones them from <code>repoUrl</code>, or from the bundle in <code>[90] System/Flake/</code> when there is no remote or the clone fails.</span></div></div>
     <div class="step"><span class="n">3</span><div><b>fleet, from GitHub</b><span class="why">Your <code>flake.lock</code> names the revision, so the modules and scripts are the ones you last locked.</span></div></div>
     <div class="step"><span class="n">4</span><div><b>Switch</b><span class="why">The first build of exactly what the lock pins, then the one-time sign-ins and <code>pending</code>.</span></div></div>
   </div>
@@ -871,7 +882,7 @@ nix-switch                <span class="c"># also move fleet and the rest to thei
       <tr><td><code>repoUrl</code></td><td>Optional: the remote a fresh Mac clones from. Left out, there is no git host (<a href="#own-flake-keep">keep it somewhere</a>).</td></tr>
       <tr><td><code>git</code></td><td><code>name</code> and <code>email</code> of your commits.</td></tr>
       <tr><td><code>sshKey</code></td><td>Optional: a private key under <code>~/</code> that SSH offers; commits are signed with its <code>.pub</code>.</td></tr>
-      <tr><td><code>cloud</code></td><td>Optional: where fleet keeps its files in iCloud Drive, each a path below the iCloud Drive folder. <code>system</code> (the age key, <code>SSH/</code>, <code>Credentials/</code>, <code>Certificates/</code>, <code>Flake/</code>, <code>iOS Setup/</code>; default <code>Documents/[90] System</code>), <code>bootstrap</code> (<code>bootstrap.sh</code> and the MDM profile; default <code>Documents/[03] Reference Docs</code>) and <code>apps</code> (installers handed over through iCloud, declared as <code>SC_CUSTOM_APPS_DIR</code>; default <code>Custom Apps</code>). Name one folder three times to keep everything together. The published <code>bootstrap.sh</code> carries the first two, so after changing them move the files and switch once.</td></tr>
+      <tr><td><code>cloud</code></td><td>Optional: where fleet keeps its files in iCloud Drive, each a path below the iCloud Drive folder. <code>system</code> (the age key, <code>SSH/</code>, <code>Credentials/</code>, <code>Certificates/</code>, <code>Flake/</code>, <code>iOS Setup/</code>; default <code>Documents/[90] System</code>), <code>bootstrap</code> (<code>bootstrap.sh</code> and the MDM profile; default <code>Documents/[03] Reference Docs</code>) and <code>apps</code> (installers handed over through iCloud, declared as <code>SC_CUSTOM_APPS_DIR</code>; default <code>Custom Apps</code>). Name one folder three times to keep everything together. <code>config</code> has no default: it says the settings themselves are a folder there, without git, in place of <code>repoDir</code> and <code>repoUrl</code>. The published <code>bootstrap.sh</code> carries the first two, so after changing them move the files and switch once.</td></tr>
     </tbody>
   </table></div>
   <div class="codecard"><h4>owner.nix</h4><pre><code>{

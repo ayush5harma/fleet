@@ -122,6 +122,12 @@ fi
 _this=0
 for _a in "$@"; do [ "$_a" = "--this-checkout" ] && _this=1; done
 _top="$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null || true)"
+# A settings folder in iCloud (owner.nix cloud.config) is no checkout, so git
+# names no top there. The folder itself is the target when --this-checkout
+# says so: how bootstrap.sh makes a Mac's first switch from one (2026-12-26).
+if [ -z "$_top" ] && [ "$_this" -eq 1 ] && grep -q 'mkFleet' "$PWD/flake.nix" 2>/dev/null; then
+  _top="$(pwd -P)"
+fi
 # WHAT COUNTS AS A CHECKOUT HERE (2026-12-26). fleet or a fork has
 # hosts/common. A flake of one's own has not: it is any worktree of the
 # declared clone, or a flake that calls mkFleet when the declared clone is
@@ -198,7 +204,12 @@ for a in "$@"; do
   esac
 done
 # -e, not -d: a git worktree's .git is a FILE naming its gitdir (the header promises a worktree works; 2026-09-09).
-[ -e "$REPO/.git" ] || { echo "nix-switch: no checkout at $REPO" >&2; exit 1; }
+# No .git at all: a settings folder of plain files, built as it stands.
+SETTINGS_FOLDER=0
+if [ ! -e "$REPO/.git" ]; then
+  if [ -f "$REPO/flake.nix" ] && [ ! -d "$REPO/hosts/common" ]; then SETTINGS_FOLDER=1
+  else echo "nix-switch: no checkout at $REPO" >&2; exit 1; fi
+fi
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/nix/var/nix/profiles/default/bin:$HOME/.nix-profile/bin:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 # NO AUTO-GC INSIDE THIS RUN'S NIX CALLS (2026-10-07). With the disk under the
@@ -580,6 +591,7 @@ repos_plan() {
 }
 lock_plan() {
   if [ "$UPDATE" -eq 0 ]; then done_line "would skip: --no-update never relocks"; return 0; fi
+  if [ "$SETTINGS_FOLDER" -eq 1 ]; then done_line "the updated flake.lock would stay in the settings folder; nothing is committed"; return 0; fi
   if [ "$COMMIT_LOCK" -eq 0 ]; then done_line "would skip: --no-commit-lock"; return 0; fi
   bash "$FLEET_SCRIPTS/relock-commit.sh" --repo "$REPO" --dry-run 2>&1 | render
   done_line "a relock commit would be followed by a background prebuild of the new rev, if it changes flake.lock alone and /nix is above the GC floor (scripts/switch-warm.sh)"
@@ -879,7 +891,11 @@ printf '%s\n' "════ nix-switch $(date '+%Y-%m-%d %H:%M:%S') host=$HOST u
 old_gen="$(readlink /nix/var/nix/profiles/system 2>/dev/null | sed 's/system-\([0-9]*\)-link/\1/')"
 old_sys="$(readlink /run/current-system 2>/dev/null)"
 if [ -z "${SC_SWITCH_SYNCED:-}" ]; then
+  if [ "$SETTINGS_FOLDER" -eq 1 ]; then
+    printf '%s%s%s  %s\n' "$B" "nix-switch" "$R" "${D}$HOST · settings folder · generation ${old_gen:-?}$R"
+  else
   printf '%s%s%s  %s\n' "$B" "nix-switch" "$R" "${D}$HOST · $(cd "$REPO" && git rev-parse --short HEAD 2>/dev/null)$( [ -n "$(cd "$REPO" && git status --porcelain 2>/dev/null)" ] && echo ' +local changes') · generation ${old_gen:-?}$R"
+  fi
   if [ "$OWN_FLAKE" -eq 1 ]; then
     printf '%s\n' "${D}  a flake of your own ($REPO): fleet's scripts from $FLEET_SCRIPTS$R"
     printf '%s\n' "own flake $REPO; fleet's scripts from $FLEET_SCRIPTS" >>"$LOG"
@@ -906,7 +922,9 @@ if [ "$UPDATE" -eq 1 ]; then
     summary_note Checkout "fast-forwarded ${SC_SWITCH_SYNCED_FROM:0:7}..$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null) from origin/main"
   else
     banner "Checkout" "update inputs"; t=$SECONDS
-    if [ ! -r "$FLEET_SCRIPTS/self-sync.sh" ]; then
+    if [ "$SETTINGS_FOLDER" -eq 1 ]; then
+      done_line "skipped: the settings are a folder iCloud keeps current, not a git checkout"
+    elif [ ! -r "$FLEET_SCRIPTS/self-sync.sh" ]; then
       done_line "skipped: this checkout has no scripts/self-sync.sh"
     elif [ "$DRYRUN" -eq 1 ]; then
       bash "$FLEET_SCRIPTS/self-sync.sh" --repo "$REPO" --dry-run 2>&1 | render
@@ -955,6 +973,19 @@ if [ "$DRYRUN" -eq 0 ]; then
   if [ "$UPDATE" -eq 0 ]; then
     stale_lock_warning "$REPO"
     stale_nix_warning
+  fi
+fi
+
+# ── The settings folder's bytes ──────────────────────────────────────────────
+# nix reads the folder whole, and iCloud may have evicted any file of it. Asked
+# for here, once and bounded, before anything reads it: a file that does not
+# come ends the run with its name instead of a nix error about a read.
+if [ "$SETTINGS_FOLDER" -eq 1 ] && [ "$DRYRUN" -eq 0 ]; then
+  # shellcheck source=lib/fs.sh
+  . "$FLEET_SCRIPTS/lib/fs.sh"
+  if ! cloud_fetch_tree "$REPO" 60; then
+    echo "${RD}iCloud has not delivered every file of $REPO (above); nothing was changed. Let it sync, then retry${R}"
+    exit 1
   fi
 fi
 
@@ -1249,7 +1280,9 @@ fi
 # and declines outright when any other tracked file is dirty, which on this
 # fleet is the usual case (the switch is often run from a task worktree).
 banner "Lock"; t=$SECONDS
-if [ "$UPDATE_OK" -eq 1 ] && [ "$COMMIT_LOCK" -eq 1 ]; then
+if [ "$UPDATE_OK" -eq 1 ] && [ "$SETTINGS_FOLDER" -eq 1 ]; then
+  done_line "flake.lock is in the settings folder; there is no repository to commit it to"
+elif [ "$UPDATE_OK" -eq 1 ] && [ "$COMMIT_LOCK" -eq 1 ]; then
   head_was="$(git -C "$REPO" rev-parse HEAD 2>/dev/null)"
   bash "$FLEET_SCRIPTS/relock-commit.sh" --repo "$REPO" --closure-diff "$DIFF_FILE" --inputs "$MOVED_FILE" 2>&1 | render \
     && step_ok "done · $(elapsed $t)" || step_failed lock "relock-commit failed — see $LOG"

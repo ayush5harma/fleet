@@ -55,6 +55,35 @@ is     "the lock was committed in the flake" \
 is     "and only the lock" "$(git -C "$T/own" diff-tree --no-commit-id --name-only -r HEAD)" "flake.lock"
 saysnt "nothing of the flake's scripts/ ran"      "$(cat "$RAN")" "POISON"
 
+echo "================ 2b. a settings folder: plain files, no git ================"
+SF="$T/Mobile Documents/com~x/System/Config"; mkdir -p "$SF"
+(cd "$T/own" && tar -cf - --exclude .git .) | tar -xf - -C "$SF"
+declare_mac "$SF" "$T/gen1/scripts"
+out="$(run "$T" --dry-run)"; rc=$?
+is     "a dry run exits 0"                        "$rc" 0
+says   "it says what is being built"              "$out" "settings folder"
+says   "and names it"                             "$out" "a flake of your own ($SF)"
+says   "there is no checkout to sync"             "$out" "not a git checkout"
+says   "nor a commit to make"                     "$out" "nothing is committed"
+out="$(run "$T" --tools)"; rc=$?
+is     "a switch exits 0"                         "$rc" 0
+says   "the folder's inputs were updated"         "$(cat "$RAN")" "nix:flake update [in $SF]"
+says   "and it was built"                         "$(cat "$RAN")" ".#darwinConfigurations.testhost.system"
+says   "the new lock stays where it is"           "$out" "flake.lock is in the settings folder"
+saysnt "no sync ran"                              "$(ran)" "self-sync"
+saysnt "no lock commit ran"                       "$(ran)" "relock-commit"
+is     "and no repository appeared"               "$(ls -d "$SF/.git" 2>/dev/null)" ""
+declare_mac "$T/own" "$T/gen1/scripts"
+out="$(run "$SF" --this-checkout --dry-run)"; rc=$?
+is     "said out loud, the folder one is in is the target" "$rc" 0
+says   "in place of the declared flake"           "$out" "a flake of your own ($SF)"
+out="$(run "$SF" --dry-run)"
+says   "not said, the declared flake stays it"    "$out" "a flake of your own ($T/own)"
+mkdir -p "$T/empty"; declare_mac "$T/empty" "$T/gen1/scripts"
+out="$(run "$T" --dry-run)"; rc=$?
+is     "a folder with no flake.nix is refused"    "$rc" 1
+says   "with its path"                            "$out" "no checkout at $T/empty"
+
 echo "================ 3. --no-update, a generation with no SC_SCRIPTS_DIR ======="
 own_flake "$T/own2"
 declare_mac "$T/own2"

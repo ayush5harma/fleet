@@ -31,6 +31,13 @@ command -v age-keygen >/dev/null 2>&1 || { echo "SKIP: age-keygen is not on PATH
 KEY="$T/age-key.txt"
 age-keygen -o "$KEY" 2>/dev/null; chmod 600 "$KEY"
 
+# A ciphertext the throwaway key cannot open: made for another key. The
+# repository's own file was read here until 2026-12-26; the public tree has
+# none, so every case that needs one failed there.
+ENC="$T/secrets.enc"
+age-keygen -o "$T/other.txt" 2>/dev/null
+printf 'A=b\n' | age -r "$(age-keygen -y "$T/other.txt")" -o "$ENC" || { echo "SKIP: age is not usable here"; exit 77; }
+
 REQLOG="$T/requests.log"
 cat > "$T/request.sh" <<'EOF'
 #!/bin/bash
@@ -49,7 +56,7 @@ load() {   # secrets_load against the scratch key, in a subshell
     . "$W/scripts/lib/fs.sh"
     # shellcheck source=../../scripts/lib/secrets.sh
     . "$W/scripts/lib/secrets.sh"
-    SECRETS_ENC="$W/secrets.env.age"
+    SECRETS_ENC="$ENC"
     has_local_bytes() { [ -f "$1" ] && [ ! -e "$1.stub" ]; }   # test double
     secrets_load 2>&1; echo "rc=$?"
   )
@@ -86,6 +93,21 @@ eq   "no request from root's context" "$(wc -l < "$REQLOG" | tr -d ' ')" 0
 rm -f "$KEY.stub"
 out="$(SECRETS_AGE_KEY_FETCH_TIMEOUT=0 load)"
 says "a local key still reaches the decrypt" "$out" "decryption failed"
+
+echo "================ 5. the encrypted file is a stub too (settings kept in iCloud)"
+: > "$REQLOG"; touch "$ENC.stub"
+out="$(REQ_LAND=1 load)"
+says "delivered: reached the decrypt" "$out" "decryption failed"
+eq   "it was the file asked for"      "$(cat "$REQLOG")" "$ENC"
+: > "$REQLOG"; touch "$ENC.stub"
+out="$(SECRETS_AGE_KEY_FETCH_TIMEOUT=0.3 load)"
+says "never delivered: rc 6"          "$out" "rc=6"
+says "and it says which"              "$out" "the encrypted file has no local bytes"
+: > "$REQLOG"
+out="$(SECRETS_AGE_KEY_FETCH_TIMEOUT=0 load)"
+says "timeout 0: rc 6"                "$out" "rc=6"
+eq   "and no request"                 "$(wc -l < "$REQLOG" | tr -d ' ')" 0
+rm -f "$ENC.stub"
 
 echo
 echo "cloud-fetch (secrets): $PASS passed, $FAIL failed"

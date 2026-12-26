@@ -200,7 +200,10 @@ from the revision your lock pins.
 ### Keep it, and rebuild a Mac from it
 
 Turn on `sc.features.bootstrapCopy`, so that every switch leaves a
-`bootstrap.sh` that knows your registry in iCloud Drive. Then either name a
+`bootstrap.sh` that knows your registry in iCloud Drive. Then keep the
+settings themselves there too, as plain files with no git
+(`cloud.config` in `owner.nix`; `nix run github:ayush5harma/fleet#init --
+--dir <a folder in iCloud Drive>` starts that way), or name a
 private git remote in `repoUrl` and push, or turn on
 `sc.features.flakeBundle`, which publishes the folder's last commit beside
 that script at each `nix-switch`. The README's

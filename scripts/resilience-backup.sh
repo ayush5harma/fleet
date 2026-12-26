@@ -1125,6 +1125,19 @@ unset _hive_rc
 
 # ~/.mcp-auth is deliberately not here any more (see the header).
 tar_state claude-settings  "$HOME" .claude/settings.json .claude/skills
+# Settings kept as plain files in iCloud (owner.nix cloud.config) have no git
+# history, so the dated copy here is the only way back to an older one. They
+# are the person's, not this Mac's side's, so they stay in the iCloud account
+# they are already in: never an employer's Drive.
+if [ -n "$SYSTEM_REPO" ] && [ ! -e "$SYSTEM_REPO/.git" ] && [ -f "$SYSTEM_REPO/flake.nix" ]; then
+  if [ -n "${RESILIENCE_DIR:-}" ] || [ "$DEST_ROOT" = "$LEGACY_ROOT" ]; then
+    tar_state settings "$(dirname "$SYSTEM_REPO")" "$(basename "$SYSTEM_REPO")"
+  else
+    _settings_dest="$LEGACY_ROOT/$HOST/$(basename "$DEST")"
+    DEST="$_settings_dest" tar_state settings "$(dirname "$SYSTEM_REPO")" "$(basename "$SYSTEM_REPO")"
+    unset _settings_dest
+  fi
+fi
 
 # THE MESSAGES COPY, ATTEMPTED FROM HERE AS THE FAILURE SIGNAL (2026-09-20).
 # Same shape as the hive: this run cannot read ~/Library/Messages either -- the

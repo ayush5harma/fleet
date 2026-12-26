@@ -213,7 +213,7 @@
       # work account, the time zone, where the clone lives, the git identity.
       # Modules receive it as the `owner` argument. Checked here for the same
       # reason the registry is: one named error at eval, not an attribute miss.
-      ownerFields = [ "labelPrefix" "timeZone" "repoDir" "git" ];
+      ownerFields = o: [ "labelPrefix" "timeZone" "git" ] ++ lib.optional (!(settingsInCloud o)) "repoDir";
       # May be left out (or null, like workAccount): with no sshKey nothing here names an SSH key, and with
       # no workAccount (left out, null or "": 2026-12-13) there is no employer
       # Drive: modules see "" and every path built from it is "".
@@ -225,7 +225,7 @@
       # nobody could keep the age key, the published bootstrap.sh or the
       # installers anywhere else, and an owner who wanted one folder for all
       # of it could not have it.
-      ownerOptional = [ "sshKey" "workAccount" "repoUrl" "cloud" ];
+      ownerOptional = [ "sshKey" "workAccount" "repoUrl" "repoDir" "cloud" ];
       # Each is a path below the iCloud Drive folder:
       #   system     the machine's area: the age key, SSH/, Credentials/,
       #              Certificates/, Flake/ and iOS Setup/
@@ -233,12 +233,31 @@
       #              profile is looked for in
       #   apps       installers handed over through iCloud (SC_CUSTOM_APPS_DIR,
       #              which an app entry's `path` may start with)
+      #   config     the settings themselves: the folder holding flake.nix,
+      #              owner.nix and registry.nix, as plain files and no git
+      #              checkout. No default: named, it stands in for repoDir
+      #              and every Mac builds straight from it (2026-12-26, an
+      #              owner who wanted no repository of settings on any Mac).
+      #              Nix takes such a folder as a `path:` flake, spaces in its
+      #              path included (measured that day, nix 2.35.6: evaluate,
+      #              build, update and archive).
       cloudDefaults = {
         system = "Documents/[90] System";
         bootstrap = "Documents/[03] Reference Docs";
         apps = "Custom Apps";
       };
       cloudOf = o: cloudDefaults // (o.cloud or { });
+      settingsInCloud = o: builtins.isAttrs (o.cloud or null) && o.cloud ? config;
+      # Where the settings are, under the home directory.
+      settingsRel = o:
+        if settingsInCloud o then "Library/Mobile Documents/com~apple~CloudDocs/${o.cloud.config}" else o.repoDir;
+      # A path flake is copied into the Nix store whole, tracked or not, and
+      # every account on the Mac can read the store. So the settings folder
+      # may hold none of the other three: the age key is in one of them.
+      cloudInsideConfig = o: lib.filter
+        (f: let c = (cloudOf o).${f}; in
+          builtins.isString c && (c == o.cloud.config || lib.hasPrefix "${o.cloud.config}/" c))
+        (lib.attrNames cloudDefaults);
       # Written into bootstrap.sh inside double quotes and into paths.env
       # inside single ones, so no character either gives a meaning to.
       cloudPathOk = v: builtins.isString v && v != ""
@@ -247,13 +266,20 @@
       validateOwner = o: let
         matches = re: v: builtins.isString v && builtins.match re v != null;
         problems =
-          map (f: "missing `${f}`") (lib.filter (f: !(o ? ${f})) ownerFields)
-          ++ map (f: "unknown field `${f}`") (lib.filter (f: !(lib.elem f (ownerFields ++ ownerOptional))) (lib.attrNames o))
+          map (f: "missing `${f}`") (lib.filter (f: !(o ? ${f})) (ownerFields o))
+          ++ map (f: "unknown field `${f}`") (lib.filter (f: !(lib.elem f (ownerFields o ++ ownerOptional))) (lib.attrNames o))
+          ++ lib.optional (settingsInCloud o && o ? repoDir)
+            "repoDir and cloud.config both say where your settings are; keep one"
+          ++ lib.optional (settingsInCloud o && o ? repoUrl)
+            "repoUrl names a git remote and cloud.config a folder without git; keep one"
+          ++ lib.optionals (settingsInCloud o && cloudPathOk o.cloud.config) (map
+            (f: "cloud.config must be a folder of its own: it is copied into the Nix store, which every account on the Mac can read, and cloud.${f} (\"${(cloudOf o).${f}}\") is inside it")
+            (cloudInsideConfig o))
           ++ lib.optionals (o ? cloud) (
             if !(builtins.isAttrs o.cloud) then [ "cloud must be a set ({ system = \"...\"; })" ]
-            else map (f: "unknown field `cloud.${f}`") (lib.filter (f: !(cloudDefaults ? ${f})) (lib.attrNames o.cloud))
+            else map (f: "unknown field `cloud.${f}`") (lib.filter (f: !(cloudDefaults ? ${f}) && f != "config") (lib.attrNames o.cloud))
               ++ map (f: "cloud.${f} must be a plain path below the iCloud Drive folder (\"Documents/[90] System\")")
-                   (lib.filter (f: cloudDefaults ? ${f} && !(cloudPathOk o.cloud.${f})) (lib.attrNames o.cloud)))
+                   (lib.filter (f: (cloudDefaults ? ${f} || f == "config") && !(cloudPathOk o.cloud.${f})) (lib.attrNames o.cloud)))
           # A launchd label and a shell word in paths.env.
           ++ lib.optional (o ? labelPrefix && !(matches "[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+" o.labelPrefix))
             "labelPrefix must be a reverse-DNS name (\"org.example\")"
@@ -400,7 +426,7 @@
           ''DRIVE_WORK_ACCOUNT="${workAccount}"''
           ''HOST_EXTRA_STEPS="${lib.concatStringsSep " " extraSteps}"''
           ''EXPECTED_USER="${lib.head users}"''
-          ''REPO_DIR="${owner.repoDir}"''
+          ''REPO_DIR="${settingsRel owner}"''
           ''REPO_URL_DEFAULT="${owner.repoUrl or ""}"''
           # The script runs before the flake exists, so where the owner keeps
           # the age key and where this copy is published travel in it.
@@ -612,8 +638,11 @@
           "${personalMyDrive}/${(claudeFolders personalAccount).area}/${(claudeFolders personalAccount).artifacts}";
         # A plain LOCAL clone, same path on every host, with the private GitHub
         # repo as the canonical remote (2026-08-22). Cloud sync mangled a git
-        # index once — never host the repo in a synced folder again.
-        systemRepo = "${userHome}/${owner.repoDir}";
+        # index once — never host the repo in a synced folder again. With
+        # owner.nix cloud.config it is the iCloud folder instead, which is no
+        # repository: plain files have no index to mangle (2026-12-26).
+        systemRepo = "${userHome}/${settingsRel owner}";
+        settingsFolder = settingsInCloud owner;
         secretsEnc = "${systemRepo}/secrets.env.age";
         # The age key and the SSH restore folder moved OFF the iCloud root into
         # the numbered tree's machine-owned area on 2026-09-19 (icloudSystem
@@ -678,7 +707,7 @@
         # snapshot's 45 files and 15 folders as too deep for a filing area,
         # and icloud-drive-mirror copies [03] Reference Docs to Drive every
         # night, which would have taken the encrypted secrets file with it.
-        flakeBundle      = "${icloudSystem}/Flake/${baseNameOf owner.repoDir}.bundle";
+        flakeBundle      = "${icloudSystem}/Flake/${baseNameOf (settingsRel owner)}.bundle";
         # The work Mac's MDM enrollment profile, beside that copy: only a person
         # can approve a profile, so bootstrap and `pending` name it. bootstrap.sh
         # carries the file name too (it runs before the flake); a test pins both.

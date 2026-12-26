@@ -46,7 +46,10 @@ in {
   in map (name: {
     assertion = !lib.hasInfix "act_run ${name} " later;
     message = "activation step '${name}' is required; it runs only from preActivation";
-  }) requiredSteps;
+  }) requiredSteps ++ [{
+    assertion = !(paths.settingsFolder && config.sc.features.flakeBundle);
+    message = "sc.features.flakeBundle publishes a git checkout's commits, and owner.nix cloud.config keeps the settings in iCloud as plain files already: turn flakeBundle off";
+  }];
 
   # /etc preflight from INSIDE activation: preActivation runs before nix-darwin's
   # checks.text (which aborts on "Unexpected files in /etc"), so EVERY rebuild

@@ -146,6 +146,8 @@ REF="${BOOTSTRAP_REF:-}"
 #   REPO_URL_DEFAULT     the remote it is cloned from (hosts/owner.nix): the
 #                        same two values paths.env carries after the switch,
 #                        so the clone and SC_SYSTEM_REPO cannot name two places.
+#                        With owner.nix cloud.config, REPO_DIR is a folder in
+#                        iCloud Drive and nothing is cloned (settings_folder).
 # BEGIN host registry
 KNOWN_HOSTS="example"
 HOST_DRIVE_ACCOUNTS="example=you@example.com"
@@ -476,8 +478,9 @@ step_icloud() {
   while ! icloud_has_secrets && [ "$g" -lt "$SECRETS_GRACE" ]; do sleep 2; g=$((g + 2)); done
   if ! icloud_has_secrets; then
     say "  No age key and no SSH folder in $ICLOUD_SYSTEM: this Mac has no secrets"
-    say "  yet, and the switch needs none. The clone must then be reachable without"
-    say "  an SSH key (an https repoUrl, or the flake's bundle in $ICLOUD_SYSTEM/Flake)."
+    say "  yet, and the switch needs none. Your settings must then be reachable without"
+    say "  an SSH key (an https repoUrl, the flake's bundle in $ICLOUD_SYSTEM/Flake, or"
+    say "  a settings folder in iCloud Drive)."
     say "  To keep secrets later, run secrets-init on"
     say "  this first Mac: it makes the key and secrets.env.age. A later Mac takes"
     say "  the key from iCloud, never a second secrets-init, which would make a new"
@@ -527,7 +530,7 @@ step_icloud() {
     return 0
   fi
   if [ -n "$bundle" ]; then
-    todo "no usable SSH key in $(ic_pick SSH): the flake is cloned from its bundle without one; other repositories need it -- copy one there from an existing Mac"
+    todo "no usable SSH key in $(ic_pick SSH): your settings do not need one; other repositories do -- copy one there from an existing Mac"
     ok "age key present"
     return 0
   fi
@@ -954,8 +957,10 @@ find_fleet() {
   fleet_has "$FLEET" && return 0
   FLEET=""
   if fleet_has "$REPO"; then FLEET="$REPO"; return 0; fi
+  # Only when that switch built this flake: a Mac another flake built names
+  # that one's fleet, which may be older than what these settings need.
   d="$(declared SC_SCRIPTS_DIR)"
-  if fleet_has "${d%/scripts}"; then FLEET="${d%/scripts}"; return 0; fi
+  if [ "$(declared SC_SYSTEM_REPO)" = "$REPO" ] && fleet_has "${d%/scripts}"; then FLEET="${d%/scripts}"; return 0; fi
   [ "${1:-}" != offline ] && [ -f "$REPO/flake.nix" ] || return 1
   out="$("$(nix_bin)" --extra-experimental-features 'nix-command flakes' \
     flake archive --json --no-write-lock-file "$REPO")" || return 1
@@ -1005,8 +1010,34 @@ flake_bundle() {
   d="$(cd "$(dirname "$SCRIPT_PATH")" 2>/dev/null && pwd)" || return 0
   if [ -f "$d/$n" ]; then printf '%s' "$d/$n"; fi
 }
-# Whether the clone can come from a bundle, so without any SSH key.
-have_bundle() { [ -n "$(flake_bundle)" ] || [ -f "${REPO_URL:-}" ]; }
+# Whether the settings can be had without any SSH key: from a bundle, or
+# because they are a folder in iCloud Drive that nothing clones.
+have_bundle() { settings_folder || [ -n "$(flake_bundle)" ] || [ -f "${REPO_URL:-}" ]; }
+
+# The settings are a folder in iCloud Drive (owner.nix cloud.config): plain
+# files, built where they are. BOOTSTRAP_REPO_URL still clones, elsewhere.
+settings_folder() {
+  case "${REPO:-}" in "$HOME/Library/Mobile Documents/"*) return 0 ;; esac
+  return 1
+}
+# Wait for iCloud to list the folder, then for every file in it: nix reads the
+# folder whole, and a read of an evicted file blocks or fails.
+fetch_settings() {
+  local g=0 f
+  while [ ! -f "$REPO/flake.nix" ] && [ "$g" -lt "$SECRETS_GRACE" ]; do
+    [ "$g" -ne 0 ] || printf '  waiting for iCloud to list %s ' "${REPO##*/}"
+    /usr/bin/brctl download "$REPO" >/dev/null 2>&1 || true
+    printf '.'; sleep 2; g=$((g + 2))
+  done
+  [ "$g" -eq 0 ] || printf '\n'
+  [ -f "$REPO/flake.nix" ] || {
+    say "  No settings at $REPO (no flake.nix there): let iCloud Drive finish"
+    say "  syncing, then re-run."; return 1; }
+  while IFS= read -r -d '' f; do
+    [ -s "$f" ] || continue
+    materialise "$f" 240 </dev/null || { say "  $f never materialised — check iCloud sync, then re-run."; return 1; }
+  done < <(/usr/bin/find "$REPO" -type f ! -name .DS_Store -print0 2>/dev/null)
+}
 # With no remote declared the bundle is the only source, and on a fresh Mac
 # iCloud may not have listed its folder yet: ask for it and give it the
 # listing grace before saying there is none.
@@ -1056,6 +1087,12 @@ clone_from() {
   GIT_SSH_COMMAND='ssh -o StrictHostKeyChecking=accept-new' git_c clone "$1" "$REPO"
 }
 step_clone() {
+  if settings_folder; then
+    hdr "Your settings"
+    fetch_settings || exit 1
+    ok "$REPO"
+    return 0
+  fi
   hdr "Repo clone"
   if [ -d "$REPO/.git" ]; then ok "$REPO"; checkout_ref; sync_clone; return 0; fi
   mkdir -p "$HOME/Github"
@@ -1314,6 +1351,7 @@ step_xcode() {
 # the clone, --this-checkout is what makes it the target there too.
 do_switch() (
   pick_host
+  if settings_folder; then fetch_settings || exit 1; fi
   need_fleet || exit 1
   cd "$REPO" || exit 1
   if [ "$FLEET" = "$REPO" ]; then
@@ -2059,7 +2097,11 @@ print_status() {
   user_ok     && ok "account short name ($EXPECTED_USER)" || todo "account short name is '$(id -un)', the flake declares '$EXPECTED_USER'"
   have_fda    && ok "Full Disk Access"            || todo "Full Disk Access"
   have_nix    && ok "Determinate Nix"             || todo "Determinate Nix"
-  [ -d "$REPO/.git" ] && ok "repo at $REPO"       || todo "repo clone"
+  if settings_folder; then
+    [ -f "$REPO/flake.nix" ] && ok "settings at $REPO" || todo "settings folder: no flake.nix at $REPO"
+  else
+    [ -d "$REPO/.git" ] && ok "repo at $REPO"     || todo "repo clone"
+  fi
   managed     && ok "a switch completed (activation stamp)" \
               || todo "first switch (no activation stamp for the current generation yet: $(self_cmd) --switch)"
   # From here a line appears only for what this Mac's last switch declared

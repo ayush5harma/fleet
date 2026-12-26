@@ -32,7 +32,7 @@ lift() {   # one function, a one-line one included
 }
 lift_sub() { awk -v n="$1" '$0 ~ "^"n"\\(\\) \\(" {p=1} p {print} p && /^\)/ {exit}' "$BS"; }
 FNS="declared nix_bin jq_c own_flake fleet_has find_fleet need_fleet self_path self_cmd name_hints
-     flake_bundle have_bundle await_bundle git_c checkout_ref sync_clone materialise clone_from step_clone step_fleet
+     flake_bundle have_bundle settings_folder fetch_settings await_bundle git_c checkout_ref sync_clone materialise clone_from step_clone step_fleet
      manifest_host shared_manifest user_layer manifest_part manifest_merged mas_apps_missing
      xcode_wanted xcode_manifest xcode_signin_cmd xcode_manual_hint step_xcode pick_host
      ic_pick icloud_has_secrets step_icloud step_final"
@@ -122,10 +122,12 @@ in_lib 'find_fleet; find_fleet' >/dev/null
 is "once per run" "$(grep -c 'flake archive' "$T/nix.calls")" 1
 : > "$T/nix.calls"
 DECL="$T/declared-source"; mkdir -p "$DECL/scripts"; : > "$DECL/scripts/nix-switch.sh"
-printf "SC_SCRIPTS_DIR='%s/scripts'\n" "$DECL" > "$T/declared.env"
+printf "SC_SCRIPTS_DIR='%s/scripts'\nSC_SYSTEM_REPO='%s'\n" "$DECL" "$own" > "$T/declared.env"
 is "what the last switch declared comes first" "$(PENV="$T/declared.env" in_lib 'find_fleet && echo "$FLEET"')" "$DECL"
 is "and nothing is evaluated for it" "$(cat "$T/nix.calls")" ""
-printf "SC_SCRIPTS_DIR='%s/gone/scripts'\n" "$T" > "$T/stale.env"
+printf "SC_SCRIPTS_DIR='%s/scripts'\nSC_SYSTEM_REPO='%s/another'\n" "$DECL" "$T" > "$T/other.env"
+is "not when that switch built another flake" "$(PENV="$T/other.env" in_lib 'find_fleet && echo "$FLEET"')" "$FL"
+printf "SC_SCRIPTS_DIR='%s/gone/scripts'\nSC_SYSTEM_REPO='%s'\n" "$T" "$own" > "$T/stale.env"
 is "a declared folder that is gone falls back to the inputs" "$(PENV="$T/stale.env" in_lib 'find_fleet && echo "$FLEET"')" "$FL"
 : > "$T/nix.calls"
 is "offline never runs nix" "$(in_lib 'find_fleet offline || echo none')$(cat "$T/nix.calls")" "none"
@@ -290,6 +292,31 @@ bash $ICL/System/bootstrap.sh --auths"
 rm -rf "$ICL/System"
 rm "$DOCS/bootstrap.sh"
 
+echo "== the settings are a folder in iCloud Drive (owner.nix cloud.config) =="
+# A path with the spaces the real one has, and nothing of git in it.
+sf="$T/h/Library/Mobile Documents/com~apple~CloudDocs/System/Config"; mkdir -p "$sf/hosts/testhost"
+printf '{ }\n' > "$sf/flake.nix"; printf '{ "repos": {} }\n' > "$sf/repos.json"; : > "$sf/empty"
+: > "$T/nix.calls"
+out="$(REPO_C="$sf" in_lib 'REPO_URL=""; SECRETS_GRACE=0; step_clone; echo "rc=$?"')"
+says "nothing is cloned: the folder is it" "$out" "[done] $sf"
+says "the step ends well" "$out" "rc=0"
+is "no repository is made there" "$(ls -d "$sf/.git" 2>/dev/null)" ""
+is "nor a Github folder made for one" "$(REPO_C="$sf" in_lib 'have_bundle && echo no-key-needed')" "no-key-needed"
+is "fleet is found from it" "$(REPO_C="$sf" in_lib 'find_fleet && echo "$FLEET"')" "$FL"
+says "by the folder's own path, spaces and all" "$(cat "$T/nix.calls")" "--no-write-lock-file $sf"
+rm -f "$T"/*.called
+REPO_C="$sf" in_lib 'HOST=testhost; SECRETS_GRACE=0; do_switch' >/dev/null
+called="$(cat "$T/nix-switch.sh.called" 2>/dev/null)"
+says "the first switch is told to build the folder" "$called" "repo=$sf"
+says "from inside it" "$called" "pwd=$sf"
+says "whatever flake built this Mac before" "$called" "args=--this-checkout --no-update"
+mv "$sf/flake.nix" "$T/flake.bak"
+out="$(REPO_C="$sf" in_lib 'REPO_URL=""; SECRETS_GRACE=0; step_clone; echo still-running')"
+says "no settings there yet: it says so" "$out" "No settings at $sf"
+saysnt "and stops" "$out" "still-running"
+mv "$T/flake.bak" "$sf/flake.nix"
+is "a checkout elsewhere is no settings folder" "$(in_lib 'settings_folder || echo no')" no
+
 echo "== the clone from the bundle a switch published in iCloud =="
 seed="$T/seed"; mkdir -p "$seed"; printf '{ }\n' > "$seed/flake.nix"; printf 'one\n' > "$seed/pin"
 g -C "$seed" init -q && g -C "$seed" add -A && g -C "$seed" commit -qm one
@@ -375,7 +402,7 @@ icloud() {   # icloud <REPO_URL> <script path>
 }
 out="$(icloud "" "$DOCS/bootstrap.sh")"
 says "no SSH key, a bundle: the run goes on" "$out" "rc=0"
-says "with a note that other repositories need one" "$out" "other repositories need it"
+says "with a note that other repositories need one" "$out" "other repositories do"
 out="$(icloud "git@example.com:o/r.git" "$DOCS/bootstrap.sh")"
 says "a remote that may fail over to the bundle: goes on too" "$out" "rc=0"
 mv "$B" "$T/bundle.bak"
@@ -412,7 +439,7 @@ says "--switch runs fleet's nix-switch" "$called" "script=$FL/scripts/nix-switch
 says "on the clone" "$called" "repo=$S/$rdir"
 says "for this host" "$called" "host=$host"
 : > "$DOCS/bootstrap.sh"
-printf "SC_SCRIPTS_DIR='%s/scripts'\n" "$FL" > "$T/st.env"
+printf "SC_SCRIPTS_DIR='%s/scripts'\nSC_SYSTEM_REPO='%s'\n" "$FL" "$S/$rdir" > "$T/st.env"
 : > "$T/nix.calls"
 out="$(whole "$T/st.env" --status)"
 says "--status ran" "$out" "Bootstrap status"

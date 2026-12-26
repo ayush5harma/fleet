@@ -365,5 +365,21 @@ if [ "${FLEET_INIT_EVAL:-0}" = 1 ]; then
 fi
 
 echo
+
+echo "== a folder in iCloud Drive: plain files, no repository =="
+IH="$T/ihome"; mkdir -p "$IH"
+ID="$IH/Library/Mobile Documents/com~apple~CloudDocs/System/Config"
+out=$(HOME="$IH" fi_run "$ID" --preset minimal --yes); is "exit 0" "$?" 0
+is "no repository is made there" "$(ls -d "$ID/.git" 2>/dev/null)" ""
+says "and it says so" "$out" "a settings folder of plain files"
+own=$(cat "$ID/owner.nix" 2>/dev/null)
+says "owner.nix names the folder" "$own" 'config    = "System/Config";'
+says "its parent takes the other files" "$own" 'system    = "System";'
+says "the installers too" "$own" 'apps      = "System/Custom Apps";'
+saysnt "no clone path" "$own" 'repoDir'
+saysnt "no remote to replace" "$own" 'repoUrl'
+says "the next command quotes the path" "$out" "nix run \"$ID#darwin-rebuild\""
+if command -v nix-instantiate >/dev/null 2>&1; then nix-instantiate --parse "$ID/owner.nix" >/dev/null 2>&1 && ok "owner.nix parses" || bad "owner.nix parses"; fi
+
 echo "fleet-init: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

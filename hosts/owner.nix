@@ -43,6 +43,13 @@
 #                 handed over through iCloud, SC_CUSTOM_APPS_DIR; default
 #                 "Custom Apps"). The published bootstrap.sh carries the first
 #                 two, since it runs before this file can be read.
+#                 `config` has no default: it says that the settings
+#                 themselves (flake.nix, owner.nix, registry.nix and the
+#                 rest) are a folder in iCloud Drive, as plain files with no
+#                 git, and every Mac builds from it. It takes the place of
+#                 repoDir and repoUrl, and must be a folder of its own: Nix
+#                 copies it whole into its store, which every account on the
+#                 Mac can read, so nothing secret may be in it unencrypted.
 {
   labelPrefix = "com.example.fleet";
   timeZone    = "Europe/London";
@@ -56,5 +63,6 @@
     email = "you@example.com";
   };
   # workAccount = "you@employer.example";
+  # cloud = { system = "System"; bootstrap = "System"; apps = "System/Custom Apps"; config = "System/Config"; };
   # sshKey = "~/.ssh/id_ed25519";
 }

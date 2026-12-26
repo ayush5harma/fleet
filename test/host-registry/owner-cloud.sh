@@ -84,6 +84,29 @@ out=$(declared "$S")
 line "the installers moved"       "$out" SC_CUSTOM_APPS_DIR         "$IC/Installers"
 line "the machine's area did not" "$out" SC_ICLOUD_SYSTEM           "$IC/Documents/[90] System"
 
+echo "== cloud.config: the settings themselves are a folder in iCloud"
+all='system = "System"; bootstrap = "System"; apps = "System/Custom Apps";'
+S="$T/config"; scratch_flake "$S"; owner_file "$S" "cloud = { $all config = \"System/Config\"; };"
+sed -i '' -e '/^ *repoDir *=/d' -e '/^ *repoUrl *=/d' "$S/hosts/owner.nix"
+out=$(declared "$S")
+line "it is what every script is told to build" "$out" SC_SYSTEM_REPO "$IC/System/Config"
+line "the machine's area is beside it"          "$out" SC_ICLOUD_SYSTEM "$IC/System"
+boot=$(rendered "$S")
+expect "bootstrap.sh is told the same folder" "$boot" 'REPO_DIR="Library/Mobile Documents/com~apple~CloudDocs/System/Config"'
+expect "and that there is nothing to clone"   "$boot" 'REPO_URL_DEFAULT=""'
+refused() {   # refused <name> <cloud set> <words> [keep]
+  local s="$T/refused"; rm -rf "$s"; scratch_flake "$s"; owner_file "$s" "cloud = { $2 };"
+  [ -n "${4:-}" ] || sed -i '' -e '/^ *repoDir *=/d' -e '/^ *repoUrl *=/d' "$s/hosts/owner.nix"
+  expect "$1" "$(nix eval --raw "path:$s#darwinConfigurations.testhost.config.sc.role" 2>&1)" "$3"
+}
+# The folder is copied into the store, which every account can read.
+refused "refused: the folder the key is in"     "$all config = \"System\";"  'cloud.config must be a folder of its own'
+refused "refused: a folder above it"            'system = "A/B"; config = "A";' 'cloud.system ("A/B") is inside it'
+refused "refused: the installers inside it"     'apps = "Set/Apps"; config = "Set";' 'cloud.apps ("Set/Apps") is inside it'
+refused "refused: a path that is not plain"     'config = "/System/Config";'   'cloud.config must be a plain path below the iCloud Drive folder'
+refused "refused: repoDir beside it"            "$all config = \"System/Config\";" 'repoDir and cloud.config both say where your settings are' keep
+refused "a neighbour with a longer name is not inside" 'system = "Set2"; config = "Set"; apps = 1;' 'cloud.apps must be a plain path'
+
 echo "== a malformed cloud is one named error"
 # Each is the literal text Nix is handed inside an indented string.
 # shellcheck disable=SC2016
