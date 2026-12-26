@@ -52,10 +52,10 @@ export REQLOG CLOUD_FETCH_REQUEST_CMD="$T/request.sh" CLOUD_FETCH_POLL=0.01
 
 run() {
   : > "$REQLOG"
-  local export_dir="$T/icloud/Custom Apps/Safari Extensions"
+  local export_dir="${EXPORT_DIR:-$T/icloud/Custom Apps/Safari Extensions}"
   [ -z "${NO_EXPORT_DIR:-}" ] || export_dir=""
   HOME="$T/home" SC_PATHS_ENV=/dev/null SC_ROLE="${ROLE_LABEL:-lab}" SC_ICLOUD="$T/icloud" \
-    SC_SAFARI_EXTENSIONS_DIR="$export_dir" \
+    SC_SAFARI_EXTENSIONS_DIR="$export_dir" SAFARI_IOS_EXPORT_DIR="${OVERRIDE_DIR:-}" \
     SC_SIGNING_CERTIFICATES_DIR="$T/certs" \
     bash "$T/scripts/claude-safari-ios-export.sh" "$T/src" 2>&1
   echo "rc=$?"
@@ -76,6 +76,20 @@ out="$(NO_EXPORT_DIR=1 ROLE_LABEL=personal run)"
 says   "it says so"               "$out" "no iOS export on this Mac"
 says   "and that is not a failure" "$out" "rc=0"
 eq     "no request"               "$(requests)" 0
+
+echo "================ 1c. the folder is the one this Mac declares, wherever that is"
+# Until 2026-12-26 the script compared against a spelled iCloud path, so no Mac
+# could keep the hand-off anywhere else. The folder is still fenced, because
+# older builds are removed from it: by the declaration, not by a name.
+out="$(EXPORT_DIR="$T/elsewhere/Builds" run)"
+says   "a folder of one's own passes"       "$out" "could not read the declared provisioning profile"
+saysnt "and is not refused"                 "$out" "refusing export directory"
+out="$(OVERRIDE_DIR="$T/other" run)"
+says   "an override naming another folder is refused" "$out" "other than the one this Mac declares"
+says   "as a failure"                       "$out" "rc=1"
+out="$(EXPORT_DIR="relative/Builds" run)"
+says   "a relative folder is refused"       "$out" "not an absolute path"
+eq     "no request in any of them"          "$(requests)" 0
 
 echo "================ 2. both are stubs and iCloud delivers them: two requests, on to the profile"
 touch "$PROFILE.stub" "$P12.stub"

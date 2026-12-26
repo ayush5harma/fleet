@@ -40,7 +40,7 @@ if grep -q 'BOOTSTRAP_NIX_INSTALLER' "$BS"; then bad "the environment cannot rep
 if grep -nE 'uname -m' "$BS" | grep -v '^[0-9]*:[[:space:]]*#' >/dev/null; then bad "no uname -m arch test (wrong under Rosetta)"; else ok "no uname -m arch test (wrong under Rosetta)"; fi
 if grep -q 'darwin-rebuild" -- switch' "$BS"; then bad "no separate darwin-rebuild first switch"; else ok "no separate darwin-rebuild first switch"; fi
 mdm_bs=$(sed -n 's/^MDM_PROFILE_NAME="\(.*\)"$/\1/p' "$BS")
-mdm_fl=$(sed -n 's|^ *mdmProfile *= *"\${icloudDocs}/\[03\] Reference Docs/\(.*\)";$|\1|p' "$W/flake.nix")
+mdm_fl=$(sed -n 's|^ *mdmProfile *= *"\${icloud}/\${cloud.bootstrap}/\(.*\)";$|\1|p' "$W/flake.nix")
 is "bootstrap's MDM file name is flake.nix paths.mdmProfile's" "$mdm_bs" "$mdm_fl"
 
 # Lift the functions out of the script, not a copy of them.

@@ -100,7 +100,9 @@ set -u
 # migrating switch on any of its machines yet. `ic_pick` returns whichever
 # exists, and the NEW path when neither does, so a message names where the
 # file belongs.
-ICLOUD_SYSTEM="$ICLOUD/Documents/[90] System"
+# The area itself is the owner's to place (owner.nix `cloud.system`,
+# 2026-12-26): the published copy carries it in the host registry block below,
+# and ICLOUD_SYSTEM is set from it after that block.
 ic_pick() {   # ic_pick <name>: the new path, the retired root one, else the new
   if   [ -e "$ICLOUD_SYSTEM/$1" ]; then printf '%s' "$ICLOUD_SYSTEM/$1"
   elif [ -e "$ICLOUD/$1" ];        then printf '%s' "$ICLOUD/$1"
@@ -152,7 +154,10 @@ HOST_EXTRA_STEPS=""
 EXPECTED_USER="you"
 REPO_DIR="Github/fleet"
 REPO_URL_DEFAULT="https://github.com/ayush5harma/fleet.git"
+ICLOUD_SYSTEM_REL="Documents/[90] System"
+ICLOUD_BOOTSTRAP_REL="Documents/[03] Reference Docs"
 # END host registry
+ICLOUD_SYSTEM="$ICLOUD/$ICLOUD_SYSTEM_REL"
 REPO="$HOME/$REPO_DIR"
 REPO_URL="${BOOTSTRAP_REPO_URL:-$REPO_URL_DEFAULT}"
 # The copy that is running: the flake's bundle sits beside the published one.
@@ -658,7 +663,7 @@ host_has() {
   done
   return 1
 }
-mdm_profile_path() { printf '%s/Documents/[03] Reference Docs/%s' "$ICLOUD" "$MDM_PROFILE_NAME"; }
+mdm_profile_path() { printf '%s/%s/%s' "$ICLOUD" "$ICLOUD_BOOTSTRAP_REL" "$MDM_PROFILE_NAME"; }
 mdm_ok() { profiles status -type enrollment 2>/dev/null | grep -q 'MDM enrollment: Yes'; }
 
 step_drive() {
@@ -970,7 +975,7 @@ need_fleet() {
 # there; a flake of the owner's own has no copy of it, so the one every switch
 # publishes to iCloud, else the file that is running.
 self_path() {
-  local p="$ICLOUD/Documents/[03] Reference Docs/bootstrap.sh" d
+  local p="$ICLOUD/$ICLOUD_BOOTSTRAP_REL/bootstrap.sh" d
   if ! own_flake && [ -f "$REPO/scripts/bootstrap.sh" ]; then printf '%s' "$REPO/scripts/bootstrap.sh"
   elif [ -f "$p" ]; then printf '%s' "$p"
   elif [ -f "$SCRIPT_PATH" ] && d="$(cd "$(dirname "$SCRIPT_PATH")" 2>/dev/null && pwd)"; then

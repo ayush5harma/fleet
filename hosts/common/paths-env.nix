@@ -222,6 +222,10 @@ in
     # spelled only in the transition fallbacks (scripts/lib/secrets.sh,
     # scripts/sync-ssh-keys.sh, scripts/bootstrap.sh).
     SC_ICLOUD_SYSTEM='${paths.icloudSystem}'
+    # Installers handed over through iCloud (owner.nix `cloud.apps`). The
+    # installer's `file` resolver expands $SC_* in an entry's `path`, so an
+    # app list can say $SC_CUSTOM_APPS_DIR/<file> and follow the folder.
+    SC_CUSTOM_APPS_DIR='${paths.customApps}'
     # The fleet's Apple signing identity (.p12) and profiles, imported by
     # signing-import.sh on every host since 2026-10-26: without it the work
     # Mac had no identity, so wBlock was never built and Claude for Safari
@@ -263,6 +267,8 @@ in
     # declaration, so the report and the sweep can never disagree -- and
     # whether the weekly sweep moves or only logs, and whether its tidy pass
     # (filing-system --tidy) applies or only logs.
+    ${lib.optionalString (config.sc.filing.exempt != [ ])
+      "SC_FILING_EXEMPT='${lib.concatStringsSep ":" config.sc.filing.exempt}'"}
     SC_FILING_DOWNLOADS_EXPIRY_DAYS='${toString config.sc.filing.downloadsExpiryDays}'
     SC_FILING_QUICKSHARE_EXPIRY_DAYS='${toString config.sc.filing.quickShareExpiryDays}'
     SC_FILING_SWEEP_APPLY='${if config.sc.filing.sweepApply then "1" else "0"}'

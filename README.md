@@ -326,8 +326,25 @@ What is true of you on every Mac. A field it does not know is an error.
   git         = { name = "You"; email = "you@example.com"; };
   # workAccount = "you@employer.example";   # optional: an employer's Google account
   # sshKey      = "~/.ssh/id_ed25519";      # optional: SSH offers it, commits are signed with its .pub
+  # cloud       = { system = "System"; bootstrap = "System"; apps = "System/Custom Apps"; };   # optional, below
 }
 ```
+
+**Where fleet keeps its files in iCloud Drive.** fleet uses three folders
+there, and `cloud` moves any of them. Each is a path below the iCloud Drive
+folder, and a field you leave out keeps its default:
+
+| Field | Default | What lives there |
+| --- | --- | --- |
+| `cloud.system` | `Documents/[90] System` | The age key, `SSH/`, `Credentials/`, `Certificates/`, `Flake/` (the copy of a folder kept on no git host) and `iOS Setup/`. |
+| `cloud.bootstrap` | `Documents/[03] Reference Docs` | `bootstrap.sh`, republished by every switch, and the MDM profile a managed Mac is enrolled with. |
+| `cloud.apps` | `Custom Apps` | Installers you hand over through iCloud. Declared as `SC_CUSTOM_APPS_DIR`, so an app entry can say `"path": "$SC_CUSTOM_APPS_DIR/MyTool.dmg"` and follow the folder. |
+
+To keep all of it in one folder, name the same one three times, as the
+commented line above does. The published `bootstrap.sh` carries the first two,
+because it runs before your folder is cloned; so after changing them, move the
+files, switch once, and use the `bootstrap.sh` that switch published. Filing
+never touches these folders, wherever they are.
 
 #### `hosts/<hostname>/default.nix` and `home.nix` (optional)
 
@@ -621,7 +638,7 @@ presets it belongs to; `fleet-init` reads the same catalogue.
 | `sc.features.fleet` | The `fleet` routing, quota, ledger and memory wiring (sets `sc.fleet.enable`). |
 | `sc.agy.accounts` | The agy accounts of this Mac, one `agy-<name>` alias each. |
 | `sc.claude.*` | Claude Code's conversation archive mode, footer links and artifacts layout. |
-| `sc.filing.*` | Expiry and apply switches for the Downloads and QuickShare sweeps. |
+| `sc.filing.*` | Expiry and apply switches for the Downloads and QuickShare sweeps, and `exempt`: folders of your own that filing leaves alone. |
 | `sc.network.*` | TCP buffer and DNS settings. |
 | `sc.resilience.destination` | Where the weekly resilience snapshot lands (`icloud` or `drive`). |
 | `sc.credentials.*` | Local-only credential files kept inside the encrypted secrets file (see [secrets](docs/secrets.md)). |

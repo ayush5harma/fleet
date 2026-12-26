@@ -681,7 +681,10 @@ SPEC
   logs every move this script made (when, action, from, to), so anything can
   be traced back or undone.
 SPEC
-  if [ "$kind" = personal ]; then
+  # Said only where the machine's area still has that name: an owner may keep
+  # it elsewhere (owner.nix `cloud.system`), and this file then has no
+  # `[90] System` to describe.
+  if [ "$kind" = personal ] && { [ -z "${SC_ICLOUD_SYSTEM:-}" ] || [ "${SC_ICLOUD_SYSTEM##*/}" = "[90] System" ]; }; then
     cat <<'SPEC'
 - `[90] System` -- iCloud only, and the MACHINE's area, not yours: the age
   key, `SSH/`, `Credentials/`, `Certificates/` and `Apps/`, and where they

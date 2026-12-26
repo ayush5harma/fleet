@@ -33,6 +33,16 @@
 #                 every SSH connection offers (IdentityFile) and commits are
 #                 signed with its public half beside it (".pub"). Left out,
 #                 ssh keeps its own default keys and commits are not signed.
+#   cloud         Optional (2026-12-26). Where this flake's own files live in
+#                 iCloud Drive, each a path below the iCloud Drive folder:
+#                 `system` (the age key, SSH/, Credentials/, Certificates/,
+#                 Flake/, iOS Setup/; default "Documents/[90] System"),
+#                 `bootstrap` (the folder bootstrap.sh is published to and the
+#                 MDM profile is read from; default
+#                 "Documents/[03] Reference Docs") and `apps` (installers
+#                 handed over through iCloud, SC_CUSTOM_APPS_DIR; default
+#                 "Custom Apps"). The published bootstrap.sh carries the first
+#                 two, since it runs before this file can be read.
 {
   labelPrefix = "com.example.fleet";
   timeZone    = "Europe/London";

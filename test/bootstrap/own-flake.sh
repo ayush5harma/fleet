@@ -258,7 +258,7 @@ args=
 "
 
 echo "== hints name a path that exists =="
-hint() { REPO_C="${1:-$own}" in_lib "ICLOUD='$ICL'; SCRIPT_PATH='${2:-/nonexistent}'; self_cmd; echo; name_hints; echo \"\$AUTHS_CMD\""; }
+hint() { REPO_C="${1:-$own}" in_lib "ICLOUD='$ICL'; ICLOUD_BOOTSTRAP_REL='Documents/[03] Reference Docs'; SCRIPT_PATH='${2:-/nonexistent}'; self_cmd; echo; name_hints; echo \"\$AUTHS_CMD\""; }
 : > "$T/ran-bootstrap.sh"
 is "no published copy yet: the running script" "$(hint "$own" "$T/ran-bootstrap.sh")" \
   "bash $T/ran-bootstrap.sh
@@ -270,9 +270,24 @@ bash \"$DOCS/bootstrap.sh\" --auths"
 is "a fork: its checkout, and the words it had" "$(hint "$fork" "$T/ran-bootstrap.sh")" \
   "bash $fork/scripts/bootstrap.sh
 bootstrap --auths"
-# The path is flake.nix's (bootstrapCopy); the two must not drift.
-grep -q 'bootstrapCopy  *= "${icloudDocs}/\[03\] Reference Docs/bootstrap.sh";' "$W/flake.nix" \
-  && ok "the published copy is where flake.nix puts it" || bad "the published copy is where flake.nix puts it"
+# The folder is the owner's (owner.nix `cloud.bootstrap`): flake.nix builds the
+# path from it, and the script's own default is flake.nix's default.
+# shellcheck disable=SC2016
+grep -q 'bootstrapCopy  *= "${icloud}/${cloud.bootstrap}/bootstrap.sh";' "$W/flake.nix" \
+  && ok "the published copy is in the owner's folder for it" || bad "the published copy is in the owner's folder for it"
+is "the script's default folder is flake.nix's" \
+  "$(sed -n 's/^ICLOUD_BOOTSTRAP_REL="\(.*\)"$/\1/p' "$W/scripts/bootstrap.sh")" \
+  "$(sed -n 's/^ *bootstrap = "\(.*\)";$/\1/p' "$W/flake.nix")"
+is "and so is its default machine area" \
+  "$(sed -n 's/^ICLOUD_SYSTEM_REL="\(.*\)"$/\1/p' "$W/scripts/bootstrap.sh")" \
+  "$(sed -n 's/^ *system = "\(.*\)";$/\1/p' "$W/flake.nix")"
+# An owner who publishes it elsewhere is pointed at that copy.
+mkdir -p "$ICL/System"; : > "$ICL/System/bootstrap.sh"
+is "a folder of the owner's own: that copy" \
+  "$(REPO_C="$own" in_lib "ICLOUD='$ICL'; ICLOUD_BOOTSTRAP_REL='System'; SCRIPT_PATH='$T/ran-bootstrap.sh'; self_cmd; echo; name_hints; echo \"\$AUTHS_CMD\"")" \
+  "bash $ICL/System/bootstrap.sh
+bash $ICL/System/bootstrap.sh --auths"
+rm -rf "$ICL/System"
 rm "$DOCS/bootstrap.sh"
 
 echo "== the clone from the bundle a switch published in iCloud =="

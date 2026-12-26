@@ -220,12 +220,40 @@
       # repoUrl too (2026-12-26): a flake kept without a git host has no
       # remote to name, and bootstrap.sh then clones the bundle published
       # in iCloud (sc.features.flakeBundle).
-      ownerOptional = [ "sshKey" "workAccount" "repoUrl" ];
+      # cloud too (2026-12-26): where this owner keeps the flake's own files
+      # in iCloud Drive. Until then the three folders were spelled here, so
+      # nobody could keep the age key, the published bootstrap.sh or the
+      # installers anywhere else, and an owner who wanted one folder for all
+      # of it could not have it.
+      ownerOptional = [ "sshKey" "workAccount" "repoUrl" "cloud" ];
+      # Each is a path below the iCloud Drive folder:
+      #   system     the machine's area: the age key, SSH/, Credentials/,
+      #              Certificates/, Flake/ and iOS Setup/
+      #   bootstrap  the folder bootstrap.sh is published to, and the MDM
+      #              profile is looked for in
+      #   apps       installers handed over through iCloud (SC_CUSTOM_APPS_DIR,
+      #              which an app entry's `path` may start with)
+      cloudDefaults = {
+        system = "Documents/[90] System";
+        bootstrap = "Documents/[03] Reference Docs";
+        apps = "Custom Apps";
+      };
+      cloudOf = o: cloudDefaults // (o.cloud or { });
+      # Written into bootstrap.sh inside double quotes and into paths.env
+      # inside single ones, so no character either gives a meaning to.
+      cloudPathOk = v: builtins.isString v && v != ""
+        && !(lib.any (c: lib.hasInfix c v) [ "'" "\"" "`" "$" "\\" "\n" ])
+        && !(lib.any (c: c == "" || c == "." || c == "..") (lib.splitString "/" v));
       validateOwner = o: let
         matches = re: v: builtins.isString v && builtins.match re v != null;
         problems =
           map (f: "missing `${f}`") (lib.filter (f: !(o ? ${f})) ownerFields)
           ++ map (f: "unknown field `${f}`") (lib.filter (f: !(lib.elem f (ownerFields ++ ownerOptional))) (lib.attrNames o))
+          ++ lib.optionals (o ? cloud) (
+            if !(builtins.isAttrs o.cloud) then [ "cloud must be a set ({ system = \"...\"; })" ]
+            else map (f: "unknown field `cloud.${f}`") (lib.filter (f: !(cloudDefaults ? ${f})) (lib.attrNames o.cloud))
+              ++ map (f: "cloud.${f} must be a plain path below the iCloud Drive folder (\"Documents/[90] System\")")
+                   (lib.filter (f: cloudDefaults ? ${f} && !(cloudPathOk o.cloud.${f})) (lib.attrNames o.cloud)))
           # A launchd label and a shell word in paths.env.
           ++ lib.optional (o ? labelPrefix && !(matches "[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+" o.labelPrefix))
             "labelPrefix must be a reverse-DNS name (\"org.example\")"
@@ -374,6 +402,10 @@
           ''EXPECTED_USER="${lib.head users}"''
           ''REPO_DIR="${owner.repoDir}"''
           ''REPO_URL_DEFAULT="${owner.repoUrl or ""}"''
+          # The script runs before the flake exists, so where the owner keeps
+          # the age key and where this copy is published travel in it.
+          ''ICLOUD_SYSTEM_REL="${(cloudOf owner).system}"''
+          ''ICLOUD_BOOTSTRAP_REL="${(cloudOf owner).bootstrap}"''
         ];
       bootstrapSource = builtins.readFile ./scripts/bootstrap.sh;
       bootstrapText = let
@@ -489,6 +521,7 @@
         # workAccount and personalAccount are optional), never a mount named
         # for nobody.
         ifAccount = account: path: if account == "" then "" else path;
+        cloud = cloudOf owner;
       in rec {
         inherit workAccount;
         icloud  = "${userHome}/Library/Mobile Documents/com~apple~CloudDocs";
@@ -615,9 +648,17 @@
         # Certificates/ and Apps/. [90] sits deliberately outside the contiguous
         # [01]..[05] run and before [99] Archive -- it is not one of the human's
         # areas, and filing-system never files into it, renames it or reports it.
-        icloudSystem     = "${icloudDocs}/[90] System";
+        # The folder is the owner's to place since 2026-12-26 (owner.nix
+        # `cloud.system`); what is said above is why the default is where it is.
+        icloudSystem     = "${icloud}/${cloud.system}";
         signingCertificates = "${icloudSystem}/Certificates";
-        safariExtensions = "${icloud}/Custom Apps/Safari Extensions";
+        # Installers handed over through iCloud (owner.nix `cloud.apps`). An
+        # app entry names its own file, so nothing here installs from it; it
+        # is declared so an entry's `path` can start with $SC_CUSTOM_APPS_DIR
+        # instead of spelling the folder, and so the one build this flake
+        # writes there has a place.
+        customApps       = "${icloud}/${cloud.apps}";
+        safariExtensions = "${customApps}/Safari Extensions";
         # The resilience snapshots' iCloud home: a real folder inside the tree
         # rather than <iCloud>/Backups beside it (filing-system already counted
         # that root folder as the [05] area; now it IS the [05] area).
@@ -626,7 +667,7 @@
         # Where bootstrap.sh is republished every switch, for a fresh Mac to find
         # before anything else exists (2026-09-19; <iCloud>/Configuration until
         # then, the one thing that folder still held).
-        bootstrapCopy    = "${icloudDocs}/[03] Reference Docs/bootstrap.sh";
+        bootstrapCopy    = "${icloud}/${cloud.bootstrap}/bootstrap.sh";
         # The flake's own checkout as ONE file, with a readable snapshot in a
         # folder beside it (sc.features.flakeBundle, scripts/flake-publish.sh;
         # 2026-12-26). A flake kept without a git host has no other copy off
@@ -641,7 +682,7 @@
         # The work Mac's MDM enrollment profile, beside that copy: only a person
         # can approve a profile, so bootstrap and `pending` name it. bootstrap.sh
         # carries the file name too (it runs before the flake); a test pins both.
-        mdmProfile       = "${icloudDocs}/[03] Reference Docs/MDM Profile - enrollmentProfile.mobileconfig";
+        mdmProfile       = "${icloud}/${cloud.bootstrap}/MDM Profile - enrollmentProfile.mobileconfig";
         # The Messages backup's dated copies and its readable export
         # (scripts/messages-backup.sh, 2026-09-20). It sits with the rest of the
         # personal conversation material -- `[05] Media & Chats` is where the

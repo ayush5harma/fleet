@@ -876,7 +876,7 @@ if feat_on toolsUpdate && { feat_on wblock || feat_on safariBridge; } \
    && ! printf '%s\n' "$_ids" | grep -v 'CSSMERR_' \
      | grep -E '"(Developer ID Application|Apple Development|iPhone Developer):' >/dev/null; then
   item "no Apple signing identity in the login keychain, so wBlock (and a signed Claude for Safari) are not built" \
-       "tools-update    # imports Certificates.p12 from iCloud's [90] System/Certificates (signing-import.sh)"
+       "tools-update    # imports Certificates.p12 from ${SC_SIGNING_CERTIFICATES_DIR:-the Certificates folder of the machine area in iCloud} (signing-import.sh)"
 fi
 unset _ids
 
