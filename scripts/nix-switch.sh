@@ -979,8 +979,9 @@ fi
 # ── The settings folder's bytes ──────────────────────────────────────────────
 # nix reads the folder whole, and iCloud may have evicted any file of it. Asked
 # for here, once and bounded, before anything reads it: a file that does not
-# come ends the run with its name instead of a nix error about a read.
-if [ "$SETTINGS_FOLDER" -eq 1 ] && [ "$DRYRUN" -eq 0 ]; then
+# come ends the run with its name instead of a nix error about a read. A dry
+# run evaluates the folder too, so it needs the bytes as much.
+if [ "$SETTINGS_FOLDER" -eq 1 ]; then
   # shellcheck source=lib/fs.sh
   . "$FLEET_SCRIPTS/lib/fs.sh"
   if ! cloud_fetch_tree "$REPO" 60; then

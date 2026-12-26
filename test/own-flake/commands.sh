@@ -125,6 +125,18 @@ says   "outside any flake: the declared one" "$out" "$T/own is a flake of your o
 mkdir -p "$T/project"; printf '{ outputs = _: { }; }\n' >"$T/project/flake.nix"
 out="$(check "$T/project")"
 says   "in a project's own flake too"  "$out" "$T/own is a flake of your own"
+SF="$T/Mobile Documents/System/Config"; mkdir -p "$SF"
+(cd "$T/own" && tar -cf - --exclude .git .) | tar -xf - -C "$SF"
+out="$(check "$SF")"; rc=$?
+is     "a settings folder with no git: exit 0" "$rc" 0
+says   "... its hosts evaluated"       "$out" "testhost evaluates"
+mv "$T/gen1/scripts/lib/fs.sh" "$T/fs.real"
+printf 'cloud_fetch_tree() { echo "cloud-fetch: owner.nix still has no local bytes" >&2; return 1; }\n' >"$T/gen1/scripts/lib/fs.sh"
+out="$(check "$SF")"; rc=$?
+is     "a file iCloud does not deliver fails it" "$rc" 1
+says   "... with the reason"           "$out" "iCloud has not delivered every file of $SF"
+saysnt "... and before nix reads it"   "$(cat "$RAN")" "nix:"
+mv -f "$T/fs.real" "$T/gen1/scripts/lib/fs.sh"
 out="$(check "$T/fork" --show-trace)"; rc=$?
 is     "a fork: exit 0"                "$rc" 0
 is     "a fork: the alias's two commands, as before" "$(sed 's/ \[in .*//' "$RAN")" \
