@@ -188,6 +188,10 @@ iCloud Drive or in git, and the same folder rebuilds your Macs later. The lock
 pins what Nix builds; vendor apps and the tools kept outside Nix are fetched
 at their newest version ([What comes from where](#what-comes-from-where)).
 
+To see the files with your own names in them before you make anything, open
+[Start here](https://ayush5harma.github.io/fleet/#start) in the illustrated
+guide.
+
 **The short version.** You need an Apple silicon Mac signed in to iCloud, with
 Nix installed. This keeps everything in one iCloud folder, `System`, with no
 repository of your own:

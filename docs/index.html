@@ -212,6 +212,100 @@
   ul.names { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
   ul.names li { margin: 0; }
 
+  /* ---- The Start tab (sx-): the picture, the files, the first commands. ------
+     Steel is fleet, ember is what you own, as everywhere on this page. The
+     dark blocks carry their own colours, so both schemes show them alike. */
+  .sx { --sx-field: #23425F; --sx-code: #16212C; --sx-tree: #0F1822; --sx-ink: #E6EBF0; --sx-dim: #9AABBC;
+    --sx-you: #B0441F; --sx-hit: #7A3216; --sx-edge: #2D3D4C; }
+  .sx h3 { font-size: 18px; letter-spacing: 0; text-transform: none; color: inherit; margin: 0 0 4px; line-height: 1.2; }
+  .sx small { display: block; font-size: 13.5px; line-height: 1.4; }
+  .sx button { font: 500 14.5px/1.3 var(--f-sans); cursor: pointer; }
+  .sx button:focus-visible, .sx input:focus-visible, .sx pre:focus-visible { outline: 3px solid var(--steel); outline-offset: 2px; }
+  .sx-flow { display: grid; grid-template-columns: minmax(0, 1fr) 92px minmax(0, 1.4fr) 92px minmax(0, 1fr); align-items: center;
+    background: var(--sx-field); color: #FFF; border-radius: 10px; padding: 34px 28px 42px; margin: 0 0 14px; }
+  .sx-flow code { background: none; padding: 0; }
+  .sx-fleet { background: #FFF; color: #1F242A; border-radius: 6px; padding: 18px; }
+  .sx-fleet small { color: #555C64; }
+  .sx-fleet ul { list-style: none; margin: 12px 0 0; padding: 0; font-size: 14px; }
+  .sx-fleet li { border-top: 1px solid #D9DEE3; padding: 7px 0; }
+  .sx-folder { position: relative; background: var(--sx-you); border-radius: 0 8px 8px 8px; padding: 18px 18px 20px; margin-top: 20px; }
+  .sx-folder::before { content: ""; position: absolute; left: 0; top: -18px; width: 44%; height: 19px; background: #93381A; border-radius: 8px 8px 0 0; }
+  .sx-folder small { color: #FFE9DF; }
+  .sx-folder ul { list-style: none; display: grid; gap: 6px; margin: 12px 0 0; padding: 0; }
+  .sx-folder li { background: #FFF; color: #1F242A; border-radius: 3px; padding: 6px 10px; font: 13px/1.35 var(--f-mono); overflow-wrap: anywhere; }
+  .sx-arrow { text-align: center; font-size: 13px; line-height: 1.3; color: #D5E0EA; padding: 0 8px; }
+  .sx-arrow svg { display: block; width: 100%; height: 20px; margin-top: 6px; }
+  .sx-arrow .sx-down { display: none; }
+  .sx-macs { display: grid; gap: 20px; text-align: center; }
+  .sx-mac b { display: grid; place-items: center; height: 88px; margin: 0 8%; padding: 0 8px; background: #0D1A26; border: 5px solid #C9D2DA;
+    border-bottom: 0; border-radius: 9px 9px 0 0; font: 600 14px var(--f-mono); overflow-wrap: anywhere; }
+  .sx-mac i { display: block; height: 9px; background: #C9D2DA; border-radius: 0 0 10px 10px; }
+  .sx-mac.sx-next b { height: 60px; margin: 0 18%; color: #B4C3D1; font-weight: 400; font-size: 12.5px; border-color: #8B99A6; }
+  .sx-mac.sx-next i { margin: 0 9%; background: #8B99A6; }
+
+  .sx-who { display: grid; grid-template-columns: 1fr 1fr 1fr 1.5fr; gap: 14px; margin: 0 0 18px; }
+  .sx-who label, .sx-who legend { display: block; padding: 0; margin: 0 0 5px; font-size: 13.5px; font-weight: 600; }
+  .sx-who input { width: 100%; height: 44px; padding: 0 11px; font: 16px var(--f-mono); color: var(--ink); background: var(--card); border: 1px solid var(--muted); border-radius: 5px; }
+  .sx-who fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+  .sx-place { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .sx-place button, .sx-goals button { min-height: 44px; color: var(--ink); background: var(--card); border: 1px solid var(--muted); border-radius: 5px; }
+  .sx-goals { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+  .sx-goals button { padding: 8px 14px; border-radius: 22px; }
+  .sx-place button[aria-pressed="true"], .sx-goals button[aria-pressed="true"] { color: #FFF; background: var(--sx-you); border-color: var(--sx-you); }
+  .sx-desk { display: grid; grid-template-columns: 268px minmax(0, 1fr); color: var(--sx-ink); background: var(--sx-code); border-radius: 8px; overflow: hidden; margin: 0 0 14px; }
+  .sx-tree { background: var(--sx-tree); padding: 12px 0; }
+  .sx-tree p { margin: 0; padding: 0 16px 8px; font: 12.5px var(--f-mono); color: var(--sx-dim); overflow-wrap: anywhere; }
+  .sx-tree button { display: block; width: 100%; min-height: 44px; padding: 7px 16px; text-align: left; color: inherit; background: none; border: 0; font: 13.5px/1.35 var(--f-mono); overflow-wrap: anywhere; }
+  .sx-tree button:focus-visible { outline-offset: -3px; }
+  .sx-tree small { font: 12.5px var(--f-sans); color: var(--sx-dim); }
+  .sx-tree button[aria-pressed="true"] { color: #FFF; background: var(--sx-hit); }
+  .sx-tree button[aria-pressed="true"] small { color: #FFD9C8; }
+  .sx-sheet { display: flex; flex-direction: column; min-width: 0; }
+  .sx-sheet a { color: #9FC6EA; }
+  .sx-about, .sx-then { padding: 13px 18px; font-size: 14.5px; }
+  .sx-about { border-bottom: 1px solid var(--sx-edge); }
+  .sx-then { border-top: 1px solid var(--sx-edge); }
+  .sx-then code { display: block; margin-top: 4px; padding: 0; color: #FFF; background: none; white-space: pre-wrap; }
+  .sx-lines { flex: 1; padding: 14px 0; }
+  .sx-sheet .sx-lines { min-height: 300px; }
+  .sx-lines span { display: block; width: max-content; min-width: 100%; padding: 0 18px; }
+  .sx-lines .c { color: var(--sx-dim); }
+  .sx-lines .hit { color: #FFF; background: var(--sx-hit); }
+
+  ol.sx-steps { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 12px; }
+  .sx-steps > li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .sx-steps .sx-say { padding: 16px 18px; }
+  .sx-steps .sx-say p { margin: 0; color: var(--muted); font-size: 14.5px; }
+  .sx-cmd { position: relative; display: grid; align-items: center; padding-right: 74px; color: var(--sx-ink); background: var(--sx-code); }
+  .sx-cmd button { position: absolute; right: 9px; top: 9px; min-height: 40px; padding: 0 11px; color: #FFF; background: #22313F; border: 1px solid #5B7085; border-radius: 5px; }
+  .sx-cmd .sx-lines { font-size: 12.5px; }
+  .sx-cmd.sx-alone { border-radius: 8px; margin: 12px 0 14px; }
+  ol.sx-rail { list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 24px 0 18px; padding: 0; }
+  .sx-rail li { position: relative; border-top: 4px solid var(--ember); padding: 16px 18px 0 0; }
+  .sx-rail li::before { content: ""; position: absolute; top: -11px; left: 0; width: 18px; height: 18px; background: var(--bg); border: 4px solid var(--ember); border-radius: 50%; }
+  .sx-rail li.sx-both, .sx-rail li.sx-both::before { border-color: var(--steel); }
+  .sx-rail p { margin: 0; color: var(--muted); font-size: 14.5px; }
+  .sx dl { margin: 0; }
+  .sx dt { font: 600 17px/1.25 var(--f-cond); margin-top: 14px; }
+  .sx dd { margin: 2px 0 0; color: var(--muted); max-width: 66ch; }
+  @media (max-width: 860px) {
+    .sx-flow { grid-template-columns: minmax(0, 1fr); padding: 22px 18px 30px; }
+    .sx-arrow { padding: 14px 0 4px; }
+    .sx-arrow svg { width: 20px; height: 44px; margin: 6px auto 0; }
+    .sx-arrow .sx-across { display: none; }
+    .sx-arrow .sx-down { display: block; }
+    .sx-who { grid-template-columns: 1fr 1fr; }
+    .sx-who > :nth-child(n+3) { grid-column: 1 / -1; }
+    .sx-desk, .sx-steps > li { grid-template-columns: minmax(0, 1fr); }
+    ol.sx-rail { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 30px; }
+  }
+  @media (max-width: 520px) {
+    ol.sx-rail { grid-template-columns: minmax(0, 1fr); }
+    .sx-cmd { padding: 52px 0 0; }
+  }
+  a.start-here { display: inline-block; margin: 0 0 16px; padding: 9px 16px; font-weight: 600; color: #FFF; background: #B0441F; border-radius: 6px; text-decoration: none; }
+  a.start-here:hover { text-decoration: underline; }
+
   footer { margin-top: 44px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px;
     display: flex; flex-wrap: wrap; gap: 6px 24px; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
@@ -230,6 +324,7 @@
     you own. You choose what it turns on and skip the rest, keep your own values in a few small files,
     and switch. One tab per question, each with the mechanism rather than a list of names.
   </p>
+  <p><a class="start-here" href="#pn-start">New here? See the files you would have &rarr;</a></p>
   <div class="chips">
     <span class="chip">nix-darwin</span><span class="chip">Home Manager</span>
     <span class="chip">Determinate Nix</span><span class="chip">aarch64-darwin</span>
@@ -242,6 +337,7 @@
 <nav class="tabs" aria-label="Sections">
   <div class="rail" role="tablist" aria-label="Sections of this page">
     <button type="button" role="tab" id="tb-home" data-tab="home" aria-controls="pn-home" aria-selected="true">Home</button>
+    <button type="button" role="tab" id="tb-start" data-tab="start" aria-controls="pn-start" aria-selected="false" tabindex="-1">Start here</button>
     <button type="button" role="tab" id="tb-choose" data-tab="choose" aria-controls="pn-choose" aria-selected="false" tabindex="-1">Choose</button>
     <button type="button" role="tab" id="tb-fresh" data-tab="fresh" aria-controls="pn-fresh" aria-selected="false" tabindex="-1">Fresh Mac</button>
     <button type="button" role="tab" id="tb-customise" data-tab="customise" aria-controls="pn-customise" aria-selected="false" tabindex="-1">Customise</button>
@@ -432,38 +528,135 @@
   </div>
   <p class="note">So a rebuild from the same commit gives the same packages, settings, agents and generated files; the apps and the outside-Nix tools come back at whatever version their vendors ship that day, and the human steps come back as a checklist rather than as surprises. Turn the app pipeline off with <code>sc.features.appInstallers = false</code> when you want only the pinned part.</p>
 </section>
+</div><!-- /home -->
+
+<!-- ============================ START ============================ -->
+<div class="tp sx" id="pn-start" role="tabpanel" data-tab="start" aria-labelledby="tb-start" tabindex="-1">
 
 <section id="start">
-  <h2>Set up your Mac with it</h2>
+  <h2>Your Macs, from one small folder</h2>
   <div class="rule"></div>
-  <div class="cols three">
-    <div class="panel you">
-      <h3>1. Choose</h3>
-      <p>Pick a preset and the toggles and apps you want or do not want. A toggle you skip adds nothing of its own; <a href="https://github.com/ayush5harma/fleet/blob/main/README.md#what-every-mac-gets-whatever-you-choose">what every Mac gets, whatever you choose</a> has no toggle.</p>
-      <p><a class="go" href="#pn-choose">Choose &rarr;</a></p>
+  <p class="lede">fleet is the open-source tool, the same for everybody. What makes a Mac yours is a folder of short settings files that you own. Keep the folder, and a new or erased Mac can be set up from it again.</p>
+  <div class="sx-flow">
+    <div class="sx-fleet"><h3>fleet</h3><small>Public, on GitHub. You never edit it.</small>
+      <ul><li>Commands such as <code>nix-switch</code></li><li>macOS and app settings to choose from</li><li>A list of apps it can install</li></ul></div>
+    <div class="sx-arrow">your folder locks one exact version
+      <svg class="sx-across" viewBox="0 0 90 20" aria-hidden="true"><path d="M2 10h76" stroke="#fff" stroke-width="3"/><path d="M74 2l14 8-14 8z" fill="#fff"/></svg>
+      <svg class="sx-down" viewBox="0 0 20 44" aria-hidden="true"><path d="M10 0v32" stroke="#fff" stroke-width="3"/><path d="M2 30l8 14 8-14z" fill="#fff"/></svg></div>
+    <div class="sx-folder"><h3>Your folder</h3><small id="sx-where">Private, in iCloud Drive or in git</small>
+      <ul><li>owner.nix: who you are</li><li>registry.nix: your Macs</li><li>hosts/: choices for each Mac</li><li>flake.lock: exact versions</li></ul></div>
+    <div class="sx-arrow"><code>nix-switch</code> builds
+      <svg class="sx-across" viewBox="0 0 90 20" aria-hidden="true"><path d="M2 10h76" stroke="#fff" stroke-width="3"/><path d="M74 2l14 8-14 8z" fill="#fff"/></svg>
+      <svg class="sx-down" viewBox="0 0 20 44" aria-hidden="true"><path d="M10 0v32" stroke="#fff" stroke-width="3"/><path d="M2 30l8 14 8-14z" fill="#fff"/></svg></div>
+    <div class="sx-macs"><div class="sx-mac"><b id="sx-mac">my-mac</b><i></i></div><div class="sx-mac sx-next"><b>your next Mac</b><i></i></div></div>
+  </div>
+</section>
+
+<section id="start-files">
+  <h2>See the files you would have</h2>
+  <div class="rule"></div>
+  <p class="lede">Put in your own names, then pick something you want to do. The right file opens with the lines to write marked. What you type stays in this browser.</p>
+  <noscript><p class="holder">This part needs JavaScript. The same files, in text: <a href="#own-flake-files">the files, one by one</a>.</p></noscript>
+  <div id="sx-builder" hidden>
+    <div class="sx-who">
+      <div><label for="sx-host">Name of your Mac</label><input type="text" id="sx-host" maxlength="40" autocomplete="off" spellcheck="false" autocapitalize="off"></div>
+      <div><label for="sx-user">Mac account short name</label><input type="text" id="sx-user" maxlength="32" autocomplete="off" spellcheck="false" autocapitalize="off"></div>
+      <div><label for="sx-name">Your name</label><input type="text" id="sx-name" maxlength="60" autocomplete="off"></div>
+      <fieldset><legend>Where the folder lives</legend><div class="sx-place"><button type="button" data-place="icloud">iCloud Drive</button><button type="button" data-place="git">Git repository</button></div></fieldset>
     </div>
-    <div class="panel you">
-      <h3>2. Describe your Mac</h3>
-      <p>Your name, time zone and label prefix in <code>owner.nix</code>; the Mac, its user and its role in <code>registry.nix</code>.</p>
-      <p><a class="go" href="#pn-customise">Customise &rarr;</a></p>
-    </div>
-    <div class="panel ok">
-      <h3>3. Switch</h3>
-      <p>On a fresh Mac the bootstrapper does every step in order and resumes after any interruption; on a Mac with Nix, one command.</p>
-      <p><a class="go" href="#pn-fresh">Fresh Mac &rarr;</a></p>
+    <div class="sx-goals" id="sx-goals" role="group" aria-label="What do you want to do"></div>
+    <div class="sx-desk">
+      <div class="sx-tree"><p id="sx-root"></p><div id="sx-tree" role="group" aria-label="Files in your folder"></div></div>
+      <div class="sx-sheet"><div class="sx-about" id="sx-about" aria-live="polite"></div><pre class="sx-lines" id="sx-lines" tabindex="0" role="region" aria-label="File contents"></pre><div class="sx-then" id="sx-then"></div></div>
     </div>
   </div>
-  <div class="codecard"><h4>By hand, with Determinate Nix installed</h4><pre><code>mkdir -p ~/Github/my-macs &amp;&amp; cd ~/Github/my-macs
-nix flake init -t github:ayush5harma/fleet       <span class="c"># flake.nix, owner.nix, registry.nix, hosts/my-mac/</span>
-git init -b main &amp;&amp; git add -A
-<span class="c"># edit owner.nix and registry.nix; rename hosts/my-mac to hosts/&lt;hostname&gt;; git add -A again</span>
-nix run .#init                                    <span class="c"># optional: fleet-init picks a preset, toggles and apps</span>
-nix flake lock &amp;&amp; git add flake.lock
-git commit -m "My Macs"
-sudo nix run .#darwin-rebuild -- switch --flake .#&lt;hostname&gt;</code></pre></div>
-  <p class="note">What each of those files holds, how to keep the folder, and how a new Mac gets it back: <a href="#own-flake">your own settings</a>.</p>
 </section>
-</div><!-- /home -->
+
+<section id="start-first">
+  <h2>Set up the first Mac in four steps</h2>
+  <div class="rule"></div>
+  <p class="lede">You need an Apple silicon Mac, an administrator account and <a href="https://docs.determinate.systems/">Determinate Nix</a>, and to be signed in to iCloud if the folder lives there. Only the last step changes the Mac. Read <a href="https://github.com/ayush5harma/fleet#before-you-run-it">what a switch replaces</a> before it.</p>
+  <noscript><p class="holder">These steps need JavaScript to fill in your names. The same commands, in text: <a href="#own-flake">your own settings</a>.</p></noscript>
+  <ol class="sx-steps" id="sx-steps"></ol>
+  <div class="panel you">
+    <h3>No Nix on the Mac yet?</h3>
+    <p>This one script installs Nix, asks what you want, writes your settings and switches, all in one go. By default it makes a git folder at <code>~/Github/my-macs</code>, not an iCloud one. Read the script before you run it.</p>
+    <div class="codecard"><pre><code>curl -fsSLo bootstrap.sh https://raw.githubusercontent.com/ayush5harma/fleet/main/scripts/bootstrap.sh
+less bootstrap.sh
+bash bootstrap.sh --init</code></pre></div>
+    <p><a class="go" href="#pn-fresh">What the script does, step by step &rarr;</a></p>
+  </div>
+</section>
+
+<section id="start-erased">
+  <h2>Getting an erased Mac back</h2>
+  <div class="rule"></div>
+  <p class="lede">Turn on <code>sc.features.bootstrapCopy</code> beforehand; it is off in the recommended set. With it on, every switch leaves a <code>bootstrap.sh</code> in iCloud Drive that already knows your Macs.</p>
+  <ol class="sx-rail">
+    <li><h3>Sign in to iCloud</h3><p>Use the same account short name as before. The script checks it.</p></li>
+    <li><h3>Run your script</h3><p>It asks which of your Macs this is and installs Nix.</p></li>
+    <li class="sx-both"><h3>It gathers both halves</h3><p>Your settings come from the iCloud folder or your repository. fleet comes from GitHub, at the version you locked.</p></li>
+    <li><h3>It switches</h3><p>Then it walks you through the sign-ins and permissions only you can give.</p></li>
+  </ol>
+  <div class="sx-cmd sx-alone" id="sx-restore"></div>
+  <p><a class="go" href="#own-flake-restore">The same, in more detail &rarr;</a></p>
+</section>
+
+<section id="start-iphone">
+  <h2>The same idea for an iPhone or iPad</h2>
+  <div class="rule"></div>
+  <p class="lede">One folder describes the phone. Turn on <code>sc.features.iosSetup</code>, connect the phone by cable and use one command, <code>ios-setup</code>.</p>
+  <div class="cols three">
+    <div class="panel you"><h3>1. Copy a phone you like</h3><p><code>ios-setup capture</code> writes <code>manifest.json</code>, the app list, and a file for the Home Screen layout.</p></div>
+    <div class="panel you"><h3>2. Edit the list</h3><p>Take out of <code>manifest.json</code> what a new phone should not get. An app is an App Store link or a path to your own <code>.ipa</code> file.</p></div>
+    <div class="panel ok"><h3>3. Run it on a new phone</h3><p><code>ios-setup</code> signs and installs your own apps, then arranges the Home Screen. Try <code>--dry-run</code> first.</p></div>
+  </div>
+  <p class="note">Apple keeps some things manual. By default App Store apps are listed as links to tap, new widgets are placed by hand, and most of Settings is a checklist. <a href="#iphone">The files it reads, one by one</a>.</p>
+</section>
+
+<section id="start-docs">
+  <h2>Where each question is answered</h2>
+  <div class="rule"></div>
+  <p class="lede">The README chapter <a href="https://github.com/ayush5harma/fleet#your-own-settings-the-files-you-create">Your own settings: the files you create</a> goes through the whole folder in six parts, with an example of every file. The same questions in the other guides:</p>
+  <div class="tablewrap"><table class="cards">
+    <thead><tr><th>Question</th><th>README</th><th>Step by step</th><th>This page</th></tr></thead>
+    <tbody>
+      <tr><td>What will it do to my Mac?</td><td><a href="https://github.com/ayush5harma/fleet#before-you-run-it">Before you run it</a></td><td><a href="https://github.com/ayush5harma/fleet/blob/main/docs/quickstart.md#before-either-route">Before either route</a></td><td><a href="#fresh-before">Fresh Mac</a></td></tr>
+      <tr><td>How do I create my folder?</td><td><a href="https://github.com/ayush5harma/fleet#1-create-the-folder">1. Create the folder</a></td><td><a href="https://github.com/ayush5harma/fleet/blob/main/docs/quickstart.md#route-a-the-starter-template">Route A</a></td><td><a href="#own-flake-create">Your own settings</a></td></tr>
+      <tr><td>What goes in each file?</td><td><a href="https://github.com/ayush5harma/fleet#2-the-files">2. The files</a></td><td></td><td><a href="#own-flake-files">The files, one by one</a></td></tr>
+      <tr><td>Which features and apps are there?</td><td><a href="https://github.com/ayush5harma/fleet#roles-and-toggles">Roles and toggles</a></td><td></td><td><a href="#catalogue">Every toggle and every app</a></td></tr>
+      <tr><td>How do I add another Mac?</td><td><a href="https://github.com/ayush5harma/fleet#adding-a-machine">Adding a machine</a></td><td></td><td><a href="#add-host">Adding a Mac</a></td></tr>
+      <tr><td>Where do I keep the folder?</td><td><a href="https://github.com/ayush5harma/fleet#5-keep-it-somewhere">5. Keep it somewhere</a></td><td></td><td><a href="#own-flake-keep">Keep it somewhere</a></td></tr>
+      <tr><td>Where do passwords go?</td><td><a href="https://github.com/ayush5harma/fleet#secrets">Secrets</a></td><td><a href="https://github.com/ayush5harma/fleet/blob/main/docs/secrets.md">Secrets guide</a></td><td><a href="#secrets">Secrets</a></td></tr>
+      <tr><td>How do I set up an iPhone?</td><td><a href="https://github.com/ayush5harma/fleet#setting-up-an-iphone-or-ipad-the-files-you-create">iPhone or iPad</a></td><td><a href="https://github.com/ayush5harma/fleet/blob/main/docs/ios-setup.md">iPhone guide</a></td><td><a href="#iphone">iPhone</a></td></tr>
+      <tr><td>How do I undo it?</td><td><a href="https://github.com/ayush5harma/fleet#undoing-it">Undoing it</a></td><td><a href="https://github.com/ayush5harma/fleet/blob/main/docs/quickstart.md#when-something-fails">When something fails</a></td><td></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="start-know">
+  <div class="cols">
+    <div>
+      <h2>Easy to miss</h2>
+      <dl>
+        <dt>Setup guesses some values</dt><dd>It fills in your Google account fields, time zone and background-job prefix, and checks none of them. Read them before the first switch.</dd>
+        <dt>No plain passwords in the folder</dt><dd>Nix copies the whole folder to a place every account on the Mac can read. Passwords and tokens go in the encrypted <code>secrets.env.age</code>.</dd>
+        <dt>An iCloud folder has no history</dt><dd>You can undo a switch, but not see who changed a file. Choose git if you want that. With iCloud, the encrypted secrets and their key are also in the same account.</dd>
+        <dt>Every Mac gets a few things regardless</dt><dd>A switch replaces files such as <code>~/.zshrc</code> and <code>~/.gitconfig</code> and renames the Mac. The README lists them <a href="https://github.com/ayush5harma/fleet#what-every-mac-gets-whatever-you-choose">all in one place</a>.</dd>
+      </dl>
+    </div>
+    <div>
+      <h2>What is tested</h2>
+      <dl>
+        <dt>The one-script route, for real</dt><dd>After every change to <code>main</code>, GitHub runs it on a clean Mac, once with the smallest set of features and once with nearly all of them.</dd>
+        <dt>The files on this tab</dt><dd>A test writes them out, for iCloud and for git, and Nix has to accept them.</dd>
+        <dt>The iCloud folder route</dt><dd>Covered by tests that change nothing. The clean Mac on GitHub has no iCloud account, so it does not cover this route.</dd>
+        <dt>A real Mac, erased and rebuilt</dt><dd>Not tried yet. The script's steps have automated tests of their own.</dd>
+      </dl>
+    </div>
+  </div>
+</section>
+</div><!-- /start -->
 
 <!-- ============================ CHOOSE ============================ -->
 <div class="tp" id="pn-choose" role="tabpanel" data-tab="choose" aria-labelledby="tb-choose" tabindex="-1">
@@ -1575,6 +1768,219 @@ bash test/public-page/run-all.sh                            <span class="c"># th
 </footer>
 
 </div>
+<script id="sx-model">
+/* What the Start tab shows, as data: no page access here, so that
+   test/public-page/run-all.sh can write these files out and evaluate them. */
+window.fleetStart = (function () {
+  const ICLOUD = "$HOME/Library/Mobile Documents/com~apple~CloudDocs/";
+  const README = "https://github.com/ayush5harma/fleet";
+  const DEFAULTS = { host: "my-mac", user: "you", name: "You", place: "icloud", goal: "setup", file: "owner" };
+
+  /* What is typed ends up in Nix files and in commands to paste, so only what
+     a hostname and an account name can hold gets through. */
+  const host = s => s.host.trim().replace(/\s+/g, "-").replace(/[^A-Za-z0-9-]/g, "").replace(/^-+|-+$/g, "") || DEFAULTS.host;
+  const user = s => s.user.trim().toLowerCase().replace(/[^a-z0-9._-]/g, "").replace(/^[^a-z_]+/, "") || DEFAULTS.user;
+  const name = s => (s.name.trim() || DEFAULTS.name).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\$\{/g, "\\${");
+  const attr = h => /^[A-Za-z]/.test(h) ? h : '"' + h + '"';
+  const icloud = s => s.place === "icloud";
+  const note = (code, why) => code.padEnd(38) + " # " + why;
+  const add = line => ({ add: line });   /* a line the chosen goal asks for */
+
+  const FILES = [
+    { id: "owner", path: () => "owner.nix", by: "setup writes it", about: "What is true of you on every Mac.", lines: s => [
+      "{",
+      note('  labelPrefix = "local.' + user(s) + '";', "names every background job; keep it"),
+      '  timeZone    = "Europe/London";',
+      ...(icloud(s) ? [
+        "  cloud = {",
+        note('    config    = "System/Config";', "this folder"),
+        note('    system    = "System";', "keys, certificates, iPhone setup"),
+        note('    bootstrap = "System";', "bootstrap.sh"),
+        note('    apps      = "System/Custom Apps";', "installers you supply"),
+        "  };"
+      ] : [
+        note('  repoDir = "Github/my-macs";', "this folder, under your home"),
+        "  # your private repository:",
+        '  repoUrl = "git@github.com:' + user(s) + '/my-macs.git";'
+      ]),
+      "  git = {", '    name  = "' + name(s) + '";', '    email = "you@example.com";', "  };", "}"] },
+    { id: "registry", path: () => "registry.nix", by: "setup writes it", about: "Your Macs, one entry each. The name is the Mac's hostname.", lines: s => [
+      "{",
+      "  " + attr(host(s)) + " = {",
+      note('    role = "mac";', "a label of your choice"),
+      note('    system = "aarch64-darwin";', "Apple silicon"),
+      note('    user = "' + user(s) + '";', "the account's short name"),
+      note('    claudeAccount = "you@example.com";', "Google account for this Mac's data"),
+      "  };",
+      ...(s.goal === "mac2" ? ["  second-mac = {", '    role = "mac";', '    system = "aarch64-darwin";', '    user = "' + user(s) + '";', '    claudeAccount = "you@example.com";', "  };"].map(add) : []),
+      "}"] },
+    { id: "host", path: s => "hosts/" + host(s) + "/default.nix", by: "setup writes it", about: "This Mac's switches. Setup writes one line for each feature; this is shortened.", lines: s => [
+      "{ inputs, ... }: {",
+      "  imports = [ inputs.self.darwinModules.default ];",
+      "",
+      "  # BEGIN fleet-init choices",
+      ...(s.goal === "app" ? [add("  sc.features.appInstallers = true;")] : ["  sc.features.appInstallers = false;"]),
+      ...(s.goal === "restore" ? [add("  sc.features.bootstrapCopy = true;")] : ["  sc.features.bootstrapCopy = false;"]),
+      "  sc.features.macosDefaults = true;",
+      "  sc.features.macosDock = true;",
+      "  sc.features.modernCli = true;",
+      ...(s.goal === "feature" ? [add("  sc.features.tailscale = true;")] : ["  sc.features.tailscale = false;"]),
+      "  # ... and the rest",
+      "  # END fleet-init choices",
+      "}"] },
+    { id: "home", path: s => "hosts/" + host(s) + "/home.nix", by: "setup writes it", about: "Your own user settings on this Mac.", lines: s => [
+      ...(s.goal === "tool" ? [add("{ inputs, pkgs, ... }: {")] : ["{ inputs, ... }: {"]),
+      "  imports = [ inputs.self.homeModules.default ];",
+      ...(s.goal === "tool" ? [add("  home.packages = [ pkgs.hello ];")] : []),
+      "}"] },
+    { id: "flake", path: () => "flake.nix", by: "setup writes it", shown: true, about: "Takes fleet in and builds your Macs. You rarely edit it. Shortened here.", lines: () => [
+      "{",
+      '  inputs.fleet.url = "github:ayush5harma/fleet";',
+      "",
+      "  outputs = { self, fleet, ... }: let",
+      "    mine = fleet.lib.mkFleet {",
+      "      registry = import ./registry.nix;",
+      "      owner = import ./owner.nix;",
+      "      hostsDir = ./hosts;",
+      "      rolesDir = ./roles;",
+      "      appSources = ./app-sources.json;",
+      "      reposFile = ./repos.json;",
+      "      # ...",
+      "    };",
+      "  in { inherit (mine) darwinConfigurations; /* ... */ };",
+      "}"] },
+    { id: "lock", path: () => "flake.lock", by: "Nix writes it", shown: true, about: "The exact version of fleet and of everything it uses. This is why the result can be repeated.", lines: () => [
+      "# Written by Nix. Do not edit it by hand.",
+      "# nix-switch              moves it to the newest versions",
+      "# nix-switch --no-update  builds exactly what it says"] },
+    { id: "role", path: () => "roles/mac.nix", by: "add it if you want it", about: "Defaults for every Mac whose role is “mac”. A Mac's own file wins over it.", lines: () => [
+      "{ lib, ... }: {", "  sc.features = {",
+      add("    devToolchains = lib.mkDefault true;"),
+      add("    tailscale = lib.mkDefault true;"),
+      "  };", "}"] },
+    { id: "apps", path: () => "app-sources.json", by: "add it if you want it", about: "Apps from a vendor's own site, for all your Macs. team_id proves who signed the app.", lines: () => [
+      "{", '  "apps": {',
+      ...['    "common/Example.dmg": {', '      "resolver": "direct",', '      "url": "https://example.com/Example.dmg",', '      "produces": ["Example.app"],', '      "team_id": "ABCDE12345"', "    }"].map(add),
+      "  }", "}"] },
+    { id: "repos", path: () => "repos.json", by: "add it if you want it", about: "Repositories to keep cloned under ~/Github.", lines: s => [
+      "{", '  "repos": {',
+      add('    "common": { "notes": "git@github.com:' + user(s) + '/notes.git" }'),
+      "  }", "}"] },
+    { id: "secrets", path: () => "secrets.env.age", by: "secrets-init makes it", shown: true, about: "Your tokens and passwords, encrypted. The key stays in iCloud Drive, outside this folder.", lines: () => [
+      "# Encrypted, so there is nothing to read here.",
+      "# secrets-init   makes the key and this file, once, on one Mac",
+      "# secrets-edit   opens it for you to fill in"] }
+  ];
+
+  const change = s => icloud(s) ? "nix-switch --no-update" : "git add -A && nix-switch --no-update";
+  const GOALS = [
+    { id: "setup", label: "See what setup writes", file: "owner", how: "Setup fills this in from your Mac and what you answer. Read it once before the first switch.", say: "Later, after any edit:", run: change, doc: "#ownernix-required" },
+    { id: "feature", label: "Turn a feature on", file: "host", how: "Change false to true. The Choose tab lists every feature and what it does.", say: "Then:", run: change, doc: "#roles-and-toggles" },
+    { id: "tool", label: "Add a command-line tool", file: "home", how: "Name any package from nixpkgs. “hello” is an example.", say: "Then:", run: change, doc: "#hostshostnamedefaultnix-and-homenix-optional" },
+    { id: "app", label: "Install a vendor app", file: "apps", how: "Add this file, and set sc.features.appInstallers = true in the Mac's default.nix.", say: "Then:", run: change, doc: "#app-sourcesjson-optional" },
+    { id: "mac2", label: "Add a second Mac", file: "registry", how: "Add one more entry. It can have its own hosts/second-mac/ files, or none.", say: "Then, on the second Mac, run your bootstrap.sh from iCloud Drive (see “Getting an erased Mac back”).", run: () => "", doc: "#adding-a-machine" },
+    { id: "kind", label: "Share settings between Macs", file: "role", how: "Every Mac with role = \"mac\" in registry.nix takes these. A line in a Mac's own default.nix still wins, so take the feature out there.", say: "Then, on each Mac:", run: change, doc: "#rolesrolenix-optional" },
+    { id: "restore", label: "Be ready for an erased Mac", file: "host", how: "Set this one to true. Your next switch leaves bootstrap.sh in iCloud Drive.", say: "Then:", run: change, doc: "#6-get-it-back-on-a-fresh-or-erased-mac" },
+    { id: "repos", label: "Keep repositories cloned", file: "repos", how: "“common” means every Mac. You can also use a Mac's name or a role.", say: "Then:", run: s => change(s) + " && clone-repos", doc: "#reposjson-optional" },
+    { id: "secrets", label: "Store passwords and tokens", file: "secrets", how: "Do this after the first switch, on one Mac only.", say: "Run:", run: s => "secrets-init\nsecrets-edit" + (icloud(s) ? "" : '\ngit add secrets.env.age && git commit -m "Add encrypted secrets"'), doc: "#secretsenvage-optional" }
+  ];
+
+  const ASKS = "It asks what you want from a list of features. Type numbers to switch them on or off, or press Return for the recommended set.";
+  const LAST = "Asks for your password, then sets the Mac up. After this, the command is just nix-switch.";
+  const CHECK = "Builds nothing. An error names the file and the field.";
+  function steps(s) {
+    const h = host(s), folder = 'C="' + ICLOUD + 'System/Config"\n';
+    return icloud(s) ? [
+      ["Write your settings", ASKS, folder + 'nix run github:ayush5harma/fleet#init -- --dir "$C" --host ' + h],
+      ["Read what it filled in", "Check your Google account fields, time zone and background-job prefix.", folder + 'open "$C"'],
+      ["Check it", CHECK, folder + 'nix eval "$C#darwinConfigurations.' + h + '.system.drvPath"'],
+      ["Switch", LAST, folder + 'sudo nix run "$C#darwin-rebuild" -- switch --flake "$C#' + h + '"']
+    ] : [
+      ["Write your settings", ASKS, "mkdir -p ~/Github/my-macs && cd ~/Github/my-macs\nnix run github:ayush5harma/fleet#init -- --host " + h],
+      ["Read what it filled in, then save it", "Check your Google account fields and time zone, and replace the placeholder repoUrl with your private repository. Push there too.", 'open ~/Github/my-macs\ncd ~/Github/my-macs && git add -A && git commit -m "My Macs"'],
+      ["Check it", CHECK, "nix eval ~/Github/my-macs#darwinConfigurations." + h + ".system.drvPath"],
+      ["Switch", LAST, "cd ~/Github/my-macs\nsudo nix run .#darwin-rebuild -- switch --flake .#" + h]
+    ];
+  }
+  return {
+    README, DEFAULTS, FILES, GOALS, steps, host, icloud,
+    restore: s => 'bash "' + ICLOUD + (icloud(s) ? "System" : "Documents/[03] Reference Docs") + '/bootstrap.sh"'
+  };
+})();
+</script>
+<script>
+(function () {
+  const M = window.fleetStart, KEY = "fleet-start-1";
+  const at = id => document.getElementById("sx-" + id);
+  const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+  const state = Object.assign({}, M.DEFAULTS);
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY)) || {};
+    for (const k in state) if (typeof saved[k] === "string") state[k] = saved[k];
+  } catch (e) { /* no storage, or not ours: start from the defaults */ }
+  if (!M.FILES.some(f => f.id === state.file)) state.file = M.DEFAULTS.file;
+  if (state.place !== "git") state.place = "icloud";
+
+  const fill = (pre, lines) => pre.replaceChildren(...lines.map(l => el("span", {
+    className: l.add !== undefined ? "hit" : /^\s*#/.test(l) ? "c" : "", textContent: (l.add !== undefined ? l.add : l) || " " })));
+  function command(box, text, label) {
+    const pre = el("pre", { className: "sx-lines", tabIndex: 0 }), copy = el("button", { type: "button", textContent: "Copy" });
+    pre.setAttribute("role", "region"); pre.setAttribute("aria-label", "Commands: " + label);
+    copy.setAttribute("aria-label", "Copy the commands: " + label);
+    fill(pre, text.split("\n"));
+    const tell = word => { copy.textContent = word; setTimeout(() => { copy.textContent = "Copy"; }, 1600); };
+    copy.addEventListener("click", () => {
+      if (!navigator.clipboard) { tell("Select it"); return; }
+      navigator.clipboard.writeText(text).then(() => tell("Copied"), () => tell("Select it"));
+    });
+    box.replaceChildren(pre, copy);
+  }
+
+  for (const g of M.GOALS) at("goals").append(el("button", { type: "button", id: "sx-g-" + g.id, textContent: g.label, onclick() { state.goal = g.id; state.file = g.file; draw(); } }));
+  for (const f of M.FILES) at("tree").append(el("button", { type: "button", id: "sx-f-" + f.id, onclick() {
+    const g = M.GOALS.find(x => x.id === state.goal);
+    if (g && g.file !== f.id) state.goal = "";
+    state.file = f.id; draw(); } }));
+  const places = document.querySelectorAll(".sx-place button");
+  places.forEach(b => b.addEventListener("click", () => { state.place = b.dataset.place; draw(); }));
+  for (const k of ["host", "user", "name"]) {
+    at(k).value = state[k];
+    at(k).addEventListener("input", e => { state[k] = e.target.value; draw(); });
+  }
+
+  let told = "";
+  function draw() {
+    const cloud = M.icloud(state), goal = M.GOALS.find(g => g.id === state.goal), file = M.FILES.find(f => f.id === state.file);
+    at("mac").textContent = M.host(state);
+    at("where").textContent = cloud ? "Private, in iCloud Drive: System/Config" : "Private, in git: ~/Github/my-macs";
+    at("root").textContent = cloud ? "iCloud Drive/System/Config/" : "~/Github/my-macs/";
+    places.forEach(b => b.setAttribute("aria-pressed", b.dataset.place === state.place));
+    for (const g of M.GOALS) at("g-" + g.id).setAttribute("aria-pressed", g.id === state.goal);
+    for (const f of M.FILES) {
+      at("f-" + f.id).replaceChildren(f.path(state), el("small", { textContent: f.by }));
+      at("f-" + f.id).setAttribute("aria-pressed", f.id === state.file);
+    }
+    /* A live region: rewrite it when it says something new, not on every key. */
+    if (told !== file.id + "/" + state.goal) {
+      told = file.id + "/" + state.goal;
+      at("about").replaceChildren(file.about + (goal ? " " + goal.how : "") + " ",
+        el("a", { href: M.README + (goal ? goal.doc : "#2-the-files"), textContent: goal ? "Where the README explains it" : "The README on each file" }));
+    }
+    fill(at("lines"), file.lines(state));
+    const next = goal || M.GOALS[0], run = next.run(state);
+    at("then").replaceChildren(next.say, ...(run ? [el("code", { textContent: run })] : []));
+    at("steps").replaceChildren(...M.steps(state).map(([title, why, text], i) => {
+      const box = el("div", { className: "sx-cmd" });
+      command(box, text, title);
+      return el("li", {}, el("div", { className: "sx-say" }, el("h3", { textContent: (i + 1) + ". " + title }), el("p", { textContent: why })), box);
+    }));
+    command(at("restore"), M.restore(state), "rebuild an erased Mac");
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* private window: nothing is kept */ }
+  }
+  at("builder").hidden = false;
+  draw();
+})();
+</script>
 <script>
 (function () {
   /* The tab bar. Real buttons, arrow-key navigation, and the active tab in
