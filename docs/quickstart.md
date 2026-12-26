@@ -53,7 +53,8 @@ after any interruption):
    requirements, and the vendor apps. Type numbers to toggle, `p minimal`,
    `p recommended` or `p everything` for a preset, `? N` for the full
    description, Return to accept. Turning a feature on turns on what it
-   requires (it says so); turning one off turns off what requires it. A
+   requires (it says so); turning one off turns off what requires it. Return
+   at the chooser takes `recommended`. A
    feature marked CAUTION (it moves or deletes your files, or opens access)
    needs a typed `yes`. It then writes `~/Github/my-macs`: the starter flake
    with this Mac in `registry.nix`, you in `owner.nix`, and your choices in
@@ -85,11 +86,23 @@ Without a terminal, or to script it, put the choice in the environment:
 
 Any of the first three on a Mac the bootstrapper does not know picks this
 route even without `--init`. An unknown feature or app name stops the run
-before anything is switched.
+before anything is switched. For example:
+
+```sh
+BOOTSTRAP_PRESET=minimal BOOTSTRAP_ENABLE=tailscale BOOTSTRAP_SKIP_APPS=Zoom bash bootstrap.sh --init
+```
+
+An unattended run does not ask for the typed `yes`: the variables you pass are
+the confirmation, and the run prints each caution and goes on.
+
+A Mac whose name the bootstrapper's own registry declares keeps the full
+owner's path ([Every later Mac](#every-later-mac-the-bootstrapper)); any other
+Mac is offered this one at its host prompt (type `new`).
 
 Afterwards `fleet-init` is on your `PATH`. Run it in `~/Github/my-macs` to
 choose again (it edits only the marked block, starting from what the block
 says, so hand edits there are kept), then switch with the line in step 6.
+`nix run .#init` in your flake does the same at the fleet revision it pins.
 `fleet-init --help` lists its flags: `--dir`, `--host`, `--preset`,
 `--enable`, `--disable`, `--skip-apps`, `--yes`, `--catalogue FILE` (a saved
 copy of the catalogue instead of asking the flake), `--fleet FLAKEREF` (the
