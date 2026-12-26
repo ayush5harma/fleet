@@ -355,5 +355,35 @@ penv "$A" "$B"
 OUT="$(env -u SC_SYSTEM_REPO -u SC_FLAKE_BUNDLE HOME="$H" TMPDIR="$T/tmp" SC_PATHS_ENV="$PE" /bin/bash "$T/extra.sh" 2>&1)"
 says "pending lists it" "$OUT" "ITEM Published flake copy: the published copy is 1 commit(s) behind"
 
+echo "== files iCloud evicted are asked for before they are read =="
+# stat calls a listed file dataless until brctl was asked for it, as iCloud
+# does. A read of such a file fails at once in a shell that may not fetch.
+EV="$T/evicted"; ASKED="$T/asked"; : > "$ASKED"
+cat > "$T/stat" <<EOF
+#!/bin/sh
+for a; do last="\$a"; done
+if [ "\$1 \$2" = "-f %Sf" ] && grep -qxF "\$last" "$EV" 2>/dev/null; then echo "compressed,dataless"; exit 0; fi
+exec /usr/bin/stat "\$@"
+EOF
+cat > "$T/brctl" <<EOF
+#!/bin/sh
+echo "\$2" >> "$ASKED"
+grep -vxF "\$2" "$EV" > "$EV.new"; mv "$EV.new" "$EV"
+EOF
+chmod +x "$T/stat" "$T/brctl"
+penv "$A" "$B"
+run --force
+commit "$A" evicted
+printf '%s\n%s\n' "$B" "$SNAP/SNAPSHOT-README.txt" > "$EV"
+FLAKE_PUBLISH_STAT="$T/stat" FLAKE_PUBLISH_BRCTL="$T/brctl" run
+is "a publish over evicted files: exit 0" "$RC" 0
+says "the bundle was asked for" "$(cat "$ASKED")" "$B"
+says "and the snapshot's marker" "$(cat "$ASKED")" "$SNAP/SNAPSHOT-README.txt"
+is "the copy holds the new commit" "$(pub_head)" "$(head_of "$A")"
+says "and so does the snapshot" "$(cat "$SNAP/SNAPSHOT-README.txt")" "commit: $(head_of "$A")"
+: > "$ASKED"
+FLAKE_PUBLISH_STAT="$T/stat" FLAKE_PUBLISH_BRCTL="$T/brctl" run --check
+is "files that are local are not asked for" "$(cat "$ASKED")" ""
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

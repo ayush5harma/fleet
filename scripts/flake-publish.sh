@@ -110,6 +110,22 @@ probe() {   # probe -e|-d <path>: test(1), bounded; a hang ends the run
   [ "$rc" -ne 124 ] || die "the destination did not answer within ${IO_SECS}s: $2"
   return "$rc"
 }
+# ask <file>: a file iCloud has evicted is asked for and waited for, bounded,
+# before it is read. A read fetches it by itself only in a process that may
+# materialise files; an agent's shell may not, and there the read fails at
+# once. Seen 2026-12-26: hours after a publish the snapshot's marker was
+# evicted, and the next publish took the folder for somebody else's.
+STAT="${FLAKE_PUBLISH_STAT:-/usr/bin/stat}" BRCTL="${FLAKE_PUBLISH_BRCTL:-/usr/bin/brctl}"
+ask() {
+  local i=0
+  dest "$STAT" -f %Sf "$1" || return 0
+  case "$(cat "$W/io.out")" in *dataless*) ;; *) return 0 ;; esac
+  dest "$BRCTL" download "$1" || true
+  while [ "$i" -lt $((IO_SECS * 5)) ]; do
+    dest "$STAT" -f %Sf "$1" || return 0
+    case "$(cat "$W/io.out")" in *dataless*) sleep 0.2; i=$((i + 1)) ;; *) return 0 ;; esac
+  done
+}
 cleanup() {
   [ -z "$TMP_BUNDLE" ] || dest /bin/rm -f "$TMP_BUNDLE" || true
   [ -z "$TMP_SNAP" ] || dest /bin/rm -rf "$TMP_SNAP" || true
@@ -125,9 +141,7 @@ git init -q --bare "$W/bare" >/dev/null 2>&1 || die "git init failed"
 have=0 broken=0 tips="" pub_head="" pub_ref=""
 if probe -e "$TO"; then
   have=1
-  # An evicted file is asked for first; the bounded copy then waits for it.
-  dest /usr/bin/stat -f %Sf "$TO" || true
-  case "$(cat "$W/io.out")" in *dataless*) dest /usr/bin/brctl download "$TO" || true ;; esac
+  ask "$TO"
   dest /bin/cp "$TO" "$W/old.bundle" || die "could not read the published copy within ${IO_SECS}s, is iCloud still downloading it? $TO"
   if tips="$(git -C "$W/bare" bundle list-heads "$W/old.bundle" 2>/dev/null)" && [ -n "$tips" ]; then
     pub_head="$(printf '%s\n' "$tips" | awk '$2 == "HEAD" { print $1; exit }')"
@@ -205,6 +219,7 @@ note_dirty() {
 # snapshot_current: the folder records this commit and branch.
 snapshot_current() {
   probe -e "$SNAP/$MARK" || return 1
+  ask "$SNAP/$MARK"
   dest /bin/cp "$SNAP/$MARK" "$W/mark" || return 1
   [ "$(head -n 1 "$W/mark")" = "$MARK_HEAD" ] && grep -x "commit: $H" "$W/mark" >/dev/null \
     && grep -x "branch: $branch" "$W/mark" >/dev/null
@@ -275,6 +290,7 @@ fi
 # folder of the same name that is somebody's is left alone.
 snapshot_replaceable() {
   probe -e "$SNAP" || return 0
+  ask "$SNAP/$MARK"
   if dest /bin/cp "$SNAP/$MARK" "$W/mark" && [ "$(head -n 1 "$W/mark")" = "$MARK_HEAD" ]; then return 0; fi
   probe -d "$SNAP" && dest /bin/ls -A "$SNAP" && [ ! -s "$W/io.out" ]
 }
