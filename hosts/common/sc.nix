@@ -622,8 +622,9 @@ in {
         cdrkit.
       '';
       macosDock = toggle false ''
-        The Dock as code (inside macosDefaults): auto-hide, sizes, the pinned
-        apps and the Downloads stack. Off, the Dock is left as it is.
+        The Dock's behaviour as code (inside macosDefaults): auto-hide, size,
+        gestures, the Quick Note corner. The apps you pinned stay as they
+        are. Off, the Dock is left alone altogether.
       '';
       macosTrackpad = toggle false ''
         Trackpad settings (inside macosDefaults): tap to click, two-finger

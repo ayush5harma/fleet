@@ -5,6 +5,8 @@
 # modules know no label; they read the options a role sets. Everything is a
 # default, so a host's own folder still decides for itself.
 { lib, config, ... }: {
+  imports = [ ./dock.nix ];
+
   # This file describes the maintainer's own Mac, and it is shipped under a
   # label any host may type (2026-12-20). Typing "personal" must not quietly
   # turn on what follows, so the build says so until the host has read it and
