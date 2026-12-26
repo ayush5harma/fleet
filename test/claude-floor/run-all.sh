@@ -54,8 +54,8 @@
 #                     rm shapes, the empty ask list and the 2026-09-20 keys,
 #                     and (2026-11-30) the effort and compaction starting
 #                     values and which hooks are async: the accountant only
-#   footer-links.sh   sc.claude.footerLinks: its default, its type, what the
-#                     two Macs declare (by shape) and that the merge is handed it.
+#   footer-links.sh   sc.claude.footerLinks: its default, its type, and that a
+#                     link a host declares reaches the settings merge as declared
 #   plugins-declared.sh  pending's out-of-flake plugin check against the built
 #                     generation's claude-plugins-ensure call, including that
 #                     its --absent list is not read as a declaration
