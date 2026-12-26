@@ -90,7 +90,7 @@ fi
 #      two managers fighting over one app is how upgrade loops start), and
 #      since 2026-09-12 anything the App Store installed (a
 #      Contents/_MASReceipt) or any iOS / Mac Catalyst bundle (UIDeviceFamily
-#      -- what ipa-install-on-mac leaves, which installers.md has always said
+#      -- what Eider's installer leaves, which installers.md has always said
 #      this phase does not touch). The last two are named once, marked under
 #      <state>/unmanaged/owned/ and then silent.
 #      What happens to the rest is the MANIFEST's top-level "unmanaged" key,
@@ -265,7 +265,7 @@ UNMANAGED_DIR="${STATE_DIR}/unmanaged"
 UNMANAGED_SEEN="${UNMANAGED_DIR}/seen"
 UNMANAGED_REMOVED="${UNMANAGED_DIR}/removed"
 # unmanaged/owned/<App>.app: named once as belonging to the App Store or to
-# ipa-install-on-mac, and never a candidate for removal. Its OWN directory
+# Eider's installer, and never a candidate for removal. Its OWN directory
 # (2026-09-12, fresh-context review): sharing seen/ would have made "already
 # said so" indistinguishable from "strike one", so an app that stopped
 # matching the owner test -- a receipt removed, a re-signed bundle -- would
@@ -1885,14 +1885,22 @@ install_zip() {
   return 0
 }
 
-# An iOS app (kind .ipa), built into a sandboxed Mac Catalyst app by
-# ipa-install-on-mac with the entry's "ipa_args" (e.g. ["--mac-idiom"]). Every
-# fix an app needs on the Mac -- keychain, app groups, OpenGL ES, CallKit,
-# camera frame rates -- lives in that tool and is applied at each install, so
-# a newer .ipa dropped over the old file (a new size/mtime, hence a new
-# install) gets all of them with no per-version patching. The tool is the
-# flake's pinned copy, passed as IPA_INSTALL_BIN by activation: the
-# ~/.local/bin link is home-manager's and could lag on a first switch.
+# An iOS app (kind .ipa), built into a sandboxed Mac Catalyst app by Eider's
+# command line (`eider install`) with the entry's "ipa_args" (e.g.
+# ["--mac-idiom"]). Every fix an app needs on the Mac -- keychain, app groups,
+# OpenGL ES, CallKit, camera frame rates -- lives in that tool and is applied
+# at each install, so a newer .ipa dropped over the old file (a new
+# size/mtime, hence a new install) gets all of them with no per-version
+# patching. Until 2026-12-27 the tool was ipa-install-on-mac, a flake input;
+# Eider replaced it (the same installer, kept up to date there), so the input
+# and its pinned copy are gone and an `.ipa` entry needs Eider on the Mac.
+# The tool is, in order: EIDER_BIN (a test's stub); the copy Eider.app carries
+# at Contents/Resources/cli/bin/eider under APPS_ROOT, which is where a
+# switch finds it, since activation runs with no shell profile and so without
+# a user's PATH; then PATH, for a hand run on a Mac that has only the command
+# line. Options only the old tool took (--scaled, --keep, --open, --playtools,
+# --configure and the key-mapping ones) are refused by Eider with its own
+# message, and the entry fails with the .ipa kept.
 # AS THE USER: the bundle is user-owned and ad-hoc signed, its sandbox
 # container is the user's, and the tool trashes a replaced copy into the
 # user's ~/.Trash. A RUNNING copy is not replaced (the tool would move the
@@ -1905,14 +1913,16 @@ install_zip() {
 # (measured 2026-11-11 on macOS 27.3: ps missed the running WhatsApp, this
 # found it). An iOS bundle's executable also sits at its top level, not
 # under Contents/MacOS.
+EIDER_URL="https://github.com/ayush5harma/eider"
 install_ipa() {
-  local ipa="$1" tool="${IPA_INSTALL_BIN:-}" app a
+  local ipa="$1" tool="${EIDER_BIN:-}" app a
   echo "  Installing iOS app: $(basename "$ipa" .ipa)"
   if [ -z "$tool" ] || [ ! -x "$tool" ]; then
-    tool=$(command -v ipa-install-on-mac 2>/dev/null || true)
+    tool="$APPS_ROOT/Eider.app/Contents/Resources/cli/bin/eider"
+    [ -x "$tool" ] || tool=$(command -v eider 2>/dev/null || true)
   fi
   if [ -z "$tool" ]; then
-    echo "    ERROR: ipa-install-on-mac not found (IPA_INSTALL_BIN unset and not on PATH)"
+    echo "    ERROR: Eider is not installed (no Eider.app in $APPS_ROOT, no eider on PATH); an .ipa entry needs it: $EIDER_URL"
     return 1
   fi
   local re
@@ -1931,7 +1941,7 @@ install_ipa() {
   if [ "$(id -u)" = 0 ] && [ -n "$HOME_OWNER" ] && [ "$HOME_OWNER" != 0 ]; then
     as_user=(sudo -H -u "#$HOME_OWNER")
   fi
-  ${as_user[@]+"${as_user[@]}"} "$tool" --dest "$APPS_ROOT" ${args[@]+"${args[@]}"} "$ipa" 2>&1 | sed 's/^/    /'
+  ${as_user[@]+"${as_user[@]}"} "$tool" install --dest "$APPS_ROOT" ${args[@]+"${args[@]}"} "$ipa" 2>&1 | sed 's/^/    /'
   return "${PIPESTATUS[0]}"
 }
 
@@ -2640,7 +2650,7 @@ jamf_installed() {
 mas_installed() { [ -e "$1/Contents/_MASReceipt/receipt" ]; }
 
 # ios_app <bundle-path>: an iOS or MAC CATALYST bundle -- installed by
-# ipa-install-on-mac (which appends 6 to UIDeviceFamily for the Mac idiom),
+# Eider's installer (which appends 6 to UIDeviceFamily for the Mac idiom),
 # dragged in as an iPhone/iPad app, or shipped as a Catalyst app, all of which
 # carry UIDeviceFamily where a native AppKit bundle does not. The wider match
 # is deliberate: none of them has an installed/ record, and installers.md has
@@ -3116,13 +3126,13 @@ if [ "$NO_UNINSTALL" -eq 0 ]; then
     #     updates it, and the leave list cannot be expected to list every app
     #     bought on either Mac.
     #   - an iOS or Mac Catalyst bundle (UIDeviceFamily): what
-    #     ipa-install-on-mac leaves, and what Apple's own iPhone-app wrapper
+    #     Eider's installer leaves, and what Apple's own iPhone-app wrapper
     #     and any Catalyst app carry. Deliberately wide: installers.md has
     #     promised since 2026-09-06 that these are never touched here, and a
     #     Catalyst app is the same kind of hand-installed bundle.
     um_owner=""
     mas_installed "$appdir" && um_owner="the App Store (_MASReceipt)"
-    [ -z "$um_owner" ] && ios_app "$appdir" && um_owner="an iOS or Mac Catalyst bundle (UIDeviceFamily), installed by ipa-install-on-mac or Apple's iPhone-app wrapper"
+    [ -z "$um_owner" ] && ios_app "$appdir" && um_owner="an iOS or Mac Catalyst bundle (UIDeviceFamily), installed by Eider or Apple's iPhone-app wrapper"
     if [ -n "$um_owner" ]; then
       if [ ! -f "$UNMANAGED_OWNED/$app" ]; then
         echo "  unmanaged: $app is $um_owner -- left alone, always"

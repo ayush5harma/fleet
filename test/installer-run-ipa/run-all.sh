@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
 # The `ipa` installer kind (2026-11-11): an iOS app in Custom Apps, built for
-# the Mac by ipa-install-on-mac at every changed .ipa.
+# the Mac by Eider's command line at every changed .ipa (ipa-install-on-mac
+# until 2026-12-27; Eider replaced that tool and carries the same installer).
 #
 #   bash test/installer-run-ipa/run-all.sh
 #
 # fetch-installers: a `file` .ipa entry is verified (a zip with
 # Payload/<App>.app inside) and copied into the cache; a zip that is not an
-# app archive is rejected. install-apps: the tool runs with --dest
+# app archive is rejected. install-apps: `eider install` runs with --dest
 # "$APPS_ROOT", the entry's ipa_args and the cached file, in that order; the
+# tool is EIDER_BIN, else the copy inside "$APPS_ROOT/Eider.app", else PATH; the
 # produced bundle (named with a leading U+200E, as WhatsApp's is) is recorded
 # and the cache emptied; a running copy is not replaced and the .ipa stays
 # cached; a missing tool fails without losing the .ipa.
 #
 # Everything is scratch: HOME, APPS_ROOT and the cache under a mktemp root, a
-# stub ipa-install-on-mac that records its argv and creates the bundle, no
+# stub eider that records its argv and creates the bundle, no
 # network, no /Applications, no root.
 set -u
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -40,14 +42,14 @@ make_ipa() {   # make_ipa <out> <payload dir name> [salt]
 }
 
 # The stub: records argv one per line, makes "$DEST/<U+200E>Fake.app".
-cat > "$T/bin/ipa-install-on-mac" <<EOS
+cat > "$T/bin/eider" <<EOS
 #!/bin/bash
 printf '%s\n' "\$@" > "$T/argv"
 echo run >> "$T/runs"
 dest=""; while [ \$# -gt 0 ]; do [ "\$1" = --dest ] && dest="\$2"; shift; done
 mkdir -p "\$dest/$APP" && echo "Installed \$dest/$APP"
 EOS
-chmod +x "$T/bin/ipa-install-on-mac"
+chmod +x "$T/bin/eider"
 
 cat > "$T/manifest.json" <<EOF
 {
@@ -85,9 +87,9 @@ out=$(fetch)
 cmp -s "$T/src/Fake.ipa" "$T/cache/ScratchHost/Fake.ipa" && ok "  ...byte for byte, source left in place" || bad "  ...cache differs from the source"
 
 echo "================ install"
-out=$(install IPA_INSTALL_BIN="$T/bin/ipa-install-on-mac")
-want=$(printf '%s\n' --dest "$T/apps" --mac-idiom "$T/cache/ScratchHost/Fake.ipa")
-[ "$(cat "$T/argv" 2>/dev/null)" = "$want" ] && ok "the tool ran with --dest APPS_ROOT, ipa_args, the cached .ipa" \
+out=$(install EIDER_BIN="$T/bin/eider")
+want=$(printf '%s\n' install --dest "$T/apps" --mac-idiom "$T/cache/ScratchHost/Fake.ipa")
+[ "$(cat "$T/argv" 2>/dev/null)" = "$want" ] && ok "eider install ran with --dest APPS_ROOT, ipa_args, the cached .ipa" \
   || bad "argv was: $(tr '\n' ' ' < "$T/argv" 2>/dev/null)"
 [ -d "$T/apps/$APP" ] && ok "the bundle exists, U+200E and all" || bad "no bundle: $out"
 grep -Fqx "app=$APP" "$REC" 2>/dev/null && ok "the install is recorded with its bundle" || bad "record: $(cat "$REC" 2>/dev/null)"
@@ -107,19 +109,39 @@ if ! cc -o "$T/apps/$APP/Fake" "$T/tmp/s.c" 2>/dev/null; then
 else
 "$T/apps/$APP/Fake" & RUNNING_PID=$!
 sleep 0.5
-before=$(runs); out=$(install IPA_INSTALL_BIN="$T/bin/ipa-install-on-mac")
+before=$(runs); out=$(install EIDER_BIN="$T/bin/eider")
 says "it says the app is running" "$out" "is running; quit it and switch again"
 [ "$(runs)" = "$before" ] && ok "  ...and the tool never ran" || bad "  ...the tool ran over a running app"
 [ -f "$T/cache/ScratchHost/Fake.ipa" ] && ok "  ...and the .ipa stays cached for the next switch" || bad "  ...the .ipa was dropped"
 kill "$RUNNING_PID" 2>/dev/null; wait "$RUNNING_PID" 2>/dev/null; RUNNING_PID=""
-out=$(install IPA_INSTALL_BIN="$T/bin/ipa-install-on-mac")
+out=$(install EIDER_BIN="$T/bin/eider")
 [ ! -e "$T/cache/ScratchHost/Fake.ipa" ] && ok "once it has quit, the new .ipa installs" || bad "not installed after quit: $out"
 fi
 
+echo "================ the copy inside Eider.app"
+# No EIDER_BIN and nothing on PATH: the command line Eider.app carries is the
+# one a switch finds, since activation runs before any shell profile.
+mkdir -p "$T/apps/Eider.app/Contents/Resources/cli/bin"
+cp "$T/bin/eider" "$T/apps/Eider.app/Contents/Resources/cli/bin/eider"
+make_ipa "$T/cache/ScratchHost/Fake.ipa" Payload d
+before=$(runs); out=$(install EIDER_BIN="" PATH="/usr/bin:/bin:/usr/sbin:/sbin")
+[ "$(runs)" = "$((before+1))" ] && ok "Eider.app's own command line installs the .ipa" || bad "the bundled tool did not run: $out"
+[ ! -e "$T/cache/ScratchHost/Fake.ipa" ] && ok "  ...and the cache is emptied" || bad "  ...the .ipa is still cached"
+rm -rf "$T/apps/Eider.app"
+
 echo "================ no tool"
 make_ipa "$T/cache/ScratchHost/Fake.ipa" Payload c
-out=$(install IPA_INSTALL_BIN="" PATH="/usr/bin:/bin:/usr/sbin:/sbin")
-says "a missing tool is named" "$out" "ipa-install-on-mac not found"
+out=$(install EIDER_BIN="" PATH="/usr/bin:/bin:/usr/sbin:/sbin")
+says "a missing tool is named" "$out" "Eider is not installed"
+says "  ...with where to get it" "$out" "github.com/ayush5harma/eider"
+[ -f "$T/cache/ScratchHost/Fake.ipa" ] && ok "  ...and the .ipa stays cached" || bad "  ...the .ipa was dropped"
+
+echo "================ a tool that fails"
+# Eider refuses an option it does not know (one only the retired tool took,
+# say) with a non-zero exit: the entry fails and the .ipa waits.
+printf '#!/bin/bash\necho "Error: Unknown option" >&2\nexit 64\n' > "$T/bin/eider-refuses"; chmod +x "$T/bin/eider-refuses"
+out=$(install EIDER_BIN="$T/bin/eider-refuses")
+says "its message is shown" "$out" "Unknown option"
 [ -f "$T/cache/ScratchHost/Fake.ipa" ] && ok "  ...and the .ipa stays cached" || bad "  ...the .ipa was dropped"
 
 echo "$PASS passed, $FAIL failed"

@@ -16,6 +16,25 @@ inputs.fleet.url = "github:ayush5harma/fleet/<commit>";
 switching and `nvd diff /run/current-system ./result` lists the difference.
 `git log <old>..<new>` in a clone of fleet has the reason for each change.
 
+## 27 December 2026
+
+### Changed: look at these before you update
+
+- The `ipa-install-on-mac` flake input is gone, and so is the command of that
+  name in `~/.local/bin`. [Eider](https://github.com/ayush5harma/eider) replaced
+  that tool and carries the same installer. An app-list entry that ends in
+  `.ipa` is now installed by the command line inside `Eider.app`
+  (`eider install --dest <apps folder> <ipa_args> <file>`), so such an entry
+  needs Eider installed on the Mac; without it the entry fails with a line that
+  says so and the `.ipa` waits for the next switch.
+- `ipa_args` are now Eider's options. `--mac-idiom`, `--no-keychain`, `--reset`,
+  `--dylib` and `--force` mean what they did. `--scaled`, `--keep`, `--open`,
+  `--playtools`, `--configure` and the key-mapping options are not Eider's: it
+  refuses them, and the entry fails until you take them out (`eider install
+  --help` lists what it takes; `--interface-size` sets how large an app draws).
+- To run the installer by hand, use `eider install` in place of
+  `ipa-install-on-mac`.
+
 ## 26 December 2026
 
 ### Changed: look at these before you update
