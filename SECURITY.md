@@ -90,8 +90,8 @@ report that one of them is unsafe as documented is an ordinary issue.
   its key as it accepts cache.nixos.org's, and whoever holds that key can hand
   your Mac a system closure. The nix-community cache is on by default
   (`sc.cache.community = [ ]` drops it), and
-  `FLEET_NO_CACHE=1` keeps the starter's first switch off it too (README,
-  "Before you run it").
+  `FLEET_NO_CACHE=1` keeps the starter's first switch off it too
+  ([what it assumes](docs/before-you-run-it.md#what-it-assumes)).
 - **A trusted Nix user** (`nixTrustedUser`, off unless a role or preset
   turns it on; the `work` role and the `everything` preset do). Nix documents a trusted user as equivalent to root:
   any program running as you can have the daemon run a command as root with

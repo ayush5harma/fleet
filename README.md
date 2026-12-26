@@ -217,8 +217,7 @@ inputs.fleet.url = "github:ayush5harma/fleet/<commit>";
 ```
 
 To look before you update in a flake of your own, run `nix flake update fleet`,
-then
-`nix run .#darwin-rebuild -- build --flake .#<hostname>` and
+then `nix run .#darwin-rebuild -- build --flake .#<hostname>` and
 `nvd diff /run/current-system ./result`. There are no tagged releases;
 [CHANGELOG.md](CHANGELOG.md) says what changed.
 
