@@ -20,7 +20,7 @@
 # .local/bin/lib as well. Lib files are sourced by their deployed path, so a sibling one
 # names (fs.sh -> proc.sh, artifacts.sh -> artifact-copy.py) must be deployed
 # beside it too. Entries resolving into another flake input (usage-meter,
-# claude-for-safari, ipa-install-on-mac) keep their own layout and are skipped.
+# claude-for-safari) keep their own layout and are skipped.
 set -euo pipefail
 
 if [ "$#" -lt 2 ]; then

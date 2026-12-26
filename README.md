@@ -70,9 +70,9 @@ you are expected to read and trim them.
   shipped `personal` role does (it needs a Cachix token in `secrets.env.age`).
   What it pushes is filtered: nothing whose licence forbids redistribution,
   and nothing that names a person or a Mac.
-- **Public inputs.** `flake.nix` names fifteen inputs from fourteen sources
-  (`nixpkgs-android` follows `nixpkgs`). Twelve come from
-  GitHub (four of them repositories under `ayush5harma`) and two from
+- **Public inputs.** `flake.nix` names fourteen inputs from thirteen sources
+  (`nixpkgs-android` follows `nixpkgs`). Eleven come from
+  GitHub (three of them repositories under `ayush5harma`) and two from
   FlakeHub (`determinate`, `flake-schemas`); none needs a login, and
   `flake.lock` pins each. A starter names this repository in
   `inputs.fleet.url`; the lock pins the revision and `nix flake update fleet`

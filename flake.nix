@@ -80,8 +80,9 @@
     ecc = { url = "github:affaan-m/ECC"; flake = false; };
 
     # ─── Side projects (PUBLIC repos under github.com/ayush5harma) ─────────────
-    # Five pieces that started here and are useful to anyone on a Mac were
-    # extracted into standalone public repos and are consumed back exactly like
+    # Pieces that started here and are useful to anyone on a Mac were
+    # extracted into standalone public repos; the three below are consumed back
+    # exactly like
     # the vendored sources above: `flake = false`, threaded to the modules as
     # `sideProjects`. The CODE now lives in its own repo with its own README
     # and tests; this flake only decides which rev the fleet runs and how it is
@@ -103,6 +104,11 @@
     # nixpkgs; `agentSkills` carried one until it followed `main`; see their
     # own comments above.
     #
+    # `ipa-install-on-mac` was a fourth until 2026-12-27. Eider
+    # (github.com/ayush5harma/eider) replaced that tool and is an app with a
+    # library of its own, not an input, so the app list's `.ipa` kind went
+    # with it (IOS_APPS_NOTE, scripts/lib/installers.sh).
+    #
     # Two traps a consumer must handle, both a property of the store rather
     # than of these repos (scripts/lib/src.sh, `sc_src_workdir`): a store path
     # is READ-ONLY, so a build.sh that writes beside its own sources fails; and
@@ -116,7 +122,6 @@
     # old -> new table is in README.md, "Side projects".
     usage-meter        = { url = "github:ayush5harma/usage-meter"; flake = false; };
     stay-awake         = { url = "github:ayush5harma/stay-awake"; flake = false; };
-    ipa-install-on-mac = { url = "github:ayush5harma/ipa-install-on-mac"; flake = false; };
     # The Safari extension, its wrapper-app build and the loopback hub. The
     # extension and the hub speak one protocol and it CHANGED at 981b5fa
     # (`/pull` is POST-only), so the built app and the running hub must move
@@ -800,7 +805,6 @@
       sideProjects = {
         usageMeter   = inputs.usage-meter;
         stayAwake    = inputs.stay-awake;
-        ipaInstall   = inputs.ipa-install-on-mac;
         claudeSafari = inputs.claude-for-safari;
       };
 

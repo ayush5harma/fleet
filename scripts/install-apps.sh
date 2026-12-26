@@ -32,7 +32,7 @@ if [ -z "${INSTALL_APPS_BASH_REEXEC:-}" ] && [ "${BASH_VERSINFO[0]:-0}" -lt 4 ];
   exit 1
 fi
 
-# Installs whatever macOS installers (.dmg/.iso/.pkg/.xip/.zip/.mas/.ipa) the local
+# Installs whatever macOS installers (.dmg/.iso/.pkg/.xip/.zip/.mas) the local
 # cache holds, records what each one produced, and deletes the installer --
 # then reconciles /Applications against the MANIFEST (app-sources.json): an
 # app whose manifest entry is gone is uninstalled (trash + a recoverable deep
@@ -90,7 +90,7 @@ fi
 #      two managers fighting over one app is how upgrade loops start), and
 #      since 2026-09-12 anything the App Store installed (a
 #      Contents/_MASReceipt) or any iOS / Mac Catalyst bundle (UIDeviceFamily
-#      -- what ipa-install-on-mac leaves, which installers.md has always said
+#      -- what Eider's installer leaves, which installers.md has always said
 #      this phase does not touch). The last two are named once, marked under
 #      <state>/unmanaged/owned/ and then silent.
 #      What happens to the rest is the MANIFEST's top-level "unmanaged" key,
@@ -265,7 +265,7 @@ UNMANAGED_DIR="${STATE_DIR}/unmanaged"
 UNMANAGED_SEEN="${UNMANAGED_DIR}/seen"
 UNMANAGED_REMOVED="${UNMANAGED_DIR}/removed"
 # unmanaged/owned/<App>.app: named once as belonging to the App Store or to
-# ipa-install-on-mac, and never a candidate for removal. Its OWN directory
+# Eider's installer, and never a candidate for removal. Its OWN directory
 # (2026-09-12, fresh-context review): sharing seen/ would have made "already
 # said so" indistinguishable from "strike one", so an app that stopped
 # matching the owner test -- a receipt removed, a re-signed bundle -- would
@@ -1885,56 +1885,6 @@ install_zip() {
   return 0
 }
 
-# An iOS app (kind .ipa), built into a sandboxed Mac Catalyst app by
-# ipa-install-on-mac with the entry's "ipa_args" (e.g. ["--mac-idiom"]). Every
-# fix an app needs on the Mac -- keychain, app groups, OpenGL ES, CallKit,
-# camera frame rates -- lives in that tool and is applied at each install, so
-# a newer .ipa dropped over the old file (a new size/mtime, hence a new
-# install) gets all of them with no per-version patching. The tool is the
-# flake's pinned copy, passed as IPA_INSTALL_BIN by activation: the
-# ~/.local/bin link is home-manager's and could lag on a first switch.
-# AS THE USER: the bundle is user-owned and ad-hoc signed, its sandbox
-# container is the user's, and the tool trashes a replaced copy into the
-# user's ~/.Trash. A RUNNING copy is not replaced (the tool would move the
-# bundle out from under it): the entry fails, the .ipa stays cached, and the
-# first install after the app is quit picks it up -- the Parallels precedent.
-# Running is `pgrep -f` on argv[0], anchored, not app_running's `ps comm`:
-# the bundle name can carry non-ASCII (WhatsApp's leading U+200E), which
-# `ps -o comm=` prints vis-encoded ("\040^N"), so no fixed-string match on
-# it can ever hit, while argv of these ad-hoc, non-hardened apps is readable
-# (measured 2026-11-11 on macOS 27.3: ps missed the running WhatsApp, this
-# found it). An iOS bundle's executable also sits at its top level, not
-# under Contents/MacOS.
-install_ipa() {
-  local ipa="$1" tool="${IPA_INSTALL_BIN:-}" app a
-  echo "  Installing iOS app: $(basename "$ipa" .ipa)"
-  if [ -z "$tool" ] || [ ! -x "$tool" ]; then
-    tool=$(command -v ipa-install-on-mac 2>/dev/null || true)
-  fi
-  if [ -z "$tool" ]; then
-    echo "    ERROR: ipa-install-on-mac not found (IPA_INSTALL_BIN unset and not on PATH)"
-    return 1
-  fi
-  local re
-  while IFS= read -r app; do
-    [ -n "$app" ] || continue
-    re=$(printf '%s' "$APPS_ROOT/$app/" | sed 's/[][\.*^$+?(){}|]/\\&/g')
-    if /usr/bin/pgrep -f -- "^$re" >/dev/null 2>&1; then
-      echo "    ERROR: $app is running; quit it and switch again (the .ipa stays cached)"
-      return 1
-    fi
-  done < <(manifest_field "$CURRENT_DEST" '.produces[]?')
-  local -a args=() as_user=()
-  while IFS= read -r a; do
-    [ -n "$a" ] && args+=("$a")
-  done < <(manifest_field "$CURRENT_DEST" '.ipa_args[]?')
-  if [ "$(id -u)" = 0 ] && [ -n "$HOME_OWNER" ] && [ "$HOME_OWNER" != 0 ]; then
-    as_user=(sudo -H -u "#$HOME_OWNER")
-  fi
-  ${as_user[@]+"${as_user[@]}"} "$tool" --dest "$APPS_ROOT" ${args[@]+"${args[@]}"} "$ipa" 2>&1 | sed 's/^/    /'
-  return "${PIPESTATUS[0]}"
-}
-
 # A Mac App Store entry (kind .mas). The cached "installer" is the one-line
 # marker fetch-installers left (mas_id=<id>); the bytes come from the Store.
 # See the header for the whole shape. Three things are load-bearing here.
@@ -2640,7 +2590,7 @@ jamf_installed() {
 mas_installed() { [ -e "$1/Contents/_MASReceipt/receipt" ]; }
 
 # ios_app <bundle-path>: an iOS or MAC CATALYST bundle -- installed by
-# ipa-install-on-mac (which appends 6 to UIDeviceFamily for the Mac idiom),
+# Eider's installer (which appends 6 to UIDeviceFamily for the Mac idiom),
 # dragged in as an iPhone/iPad app, or shipped as a Catalyst app, all of which
 # carry UIDeviceFamily where a native AppKit bundle does not. The wider match
 # is deliberate: none of them has an installed/ record, and installers.md has
@@ -2706,11 +2656,19 @@ count_dataless=0
 
 for dir in "${INSTALLER_DIRS[@]}"; do
   [ -d "$dir" ] || continue   # a cache subtree that has never been written is normal
+  # An .ipa is no installer of this script's since 2026-12-27 (IOS_APPS_NOTE):
+  # one an earlier version cached is said once and removed, with the user's
+  # rights like every other cache removal, so it does not sit there for good.
+  for file in "$dir"/*.ipa; do
+    [ -f "$file" ] || [ -L "$file" ] || continue
+    echo "  NOTE: $(basename "$file"): $IOS_APPS_NOTE; removed from the cache"
+    [ "$DRY_RUN" -eq 1 ] || user_run /bin/rm -f -- "$file" 2>/dev/null || true
+  done
   # *.mas is a ~20-byte marker, not a download: it passes the guards below on
   # its merits (it has local bytes, it is non-empty, its first byte reads) and
   # there is no minimum size here -- the 1 MB "implausibly small" floor lives
   # in fetch-installers' verify_download, which a mas entry never goes through.
-  for file in "$dir"/*.dmg "$dir"/*.iso "$dir"/*.pkg "$dir"/*.xip "$dir"/*.zip "$dir"/*.mas "$dir"/*.ipa; do
+  for file in "$dir"/*.dmg "$dir"/*.iso "$dir"/*.pkg "$dir"/*.xip "$dir"/*.zip "$dir"/*.mas; do
     [ -f "$file" ] || continue
     # Metadata-only check FIRST: never let a dataless file reach a read.
     if ! has_local_bytes "$file"; then
@@ -2856,7 +2814,6 @@ for sha in "${!EXPECTED_SHA[@]}"; do
       *.zip)       run_with_app_diff install_zip "$TRUST_FILE"; rc=$? ;;
       *.xip)       run_with_app_diff install_xip "$TRUST_FILE"; rc=$? ;;
       *.mas)       run_with_app_diff install_mas "$TRUST_FILE"; rc=$? ;;
-      *.ipa)       run_with_app_diff install_ipa "$TRUST_FILE"; rc=$? ;;
       *.pkg)       run_with_app_diff install_pkg "$TRUST_FILE"; rc=$? ;;
     esac
     trust_unstage
@@ -2983,6 +2940,18 @@ if [ "$NO_UNINSTALL" -eq 0 ]; then
     apps=()
     while IFS= read -r app; do [ -n "$app" ] && apps+=("$app"); done < <(rec_apps "$rec")
     echo "  No longer in the manifest: $dest"
+    # An iOS app the `.ipa` kind installed before 2026-12-27. Taking the entry
+    # out is what the change asks of its owner, not a wish to lose the app:
+    # the record goes, the app stays, and phase 3 leaves it alone as an iOS
+    # bundle (ios_app).
+    case "$dest" in *.ipa)
+      echo "    iOS apps are Eider's now (${apps[*]:-no bundle recorded}): nothing removed; record dropped"
+      if [ "$DRY_RUN" -eq 0 ]; then
+        rm -f "$rec"
+        [ "$ROOT_STATE" -eq 0 ] || user_run /bin/rm -f -- "$USER_STATE_DIR/installed/$(basename "$rec")" 2>/dev/null || true
+      fi
+      continue ;;
+    esac
     # A vendor uninstaller recorded at install time runs first (Adobe's
     # desktop app is daemons and a Utilities tree, not one bundle); the
     # bundles below are then leftovers. A failing uninstaller keeps the
@@ -3116,13 +3085,13 @@ if [ "$NO_UNINSTALL" -eq 0 ]; then
     #     updates it, and the leave list cannot be expected to list every app
     #     bought on either Mac.
     #   - an iOS or Mac Catalyst bundle (UIDeviceFamily): what
-    #     ipa-install-on-mac leaves, and what Apple's own iPhone-app wrapper
+    #     Eider's installer leaves, and what Apple's own iPhone-app wrapper
     #     and any Catalyst app carry. Deliberately wide: installers.md has
     #     promised since 2026-09-06 that these are never touched here, and a
     #     Catalyst app is the same kind of hand-installed bundle.
     um_owner=""
     mas_installed "$appdir" && um_owner="the App Store (_MASReceipt)"
-    [ -z "$um_owner" ] && ios_app "$appdir" && um_owner="an iOS or Mac Catalyst bundle (UIDeviceFamily), installed by ipa-install-on-mac or Apple's iPhone-app wrapper"
+    [ -z "$um_owner" ] && ios_app "$appdir" && um_owner="an iOS or Mac Catalyst bundle (UIDeviceFamily), installed by Eider or Apple's iPhone-app wrapper"
     if [ -n "$um_owner" ]; then
       if [ ! -f "$UNMANAGED_OWNED/$app" ]; then
         echo "  unmanaged: $app is $um_owner -- left alone, always"

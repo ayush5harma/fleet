@@ -201,12 +201,6 @@ in {
     # The one path in this repo neither real Mac can exercise: it boots a
     # throwaway macOS guest with tart and runs the bootstrap inside it.
     ".local/bin/fresh-mac-vm"           = { source = "${scriptsDir}/fresh-mac-vm.sh"; executable = true; };
-    # The keychain shim and the load-command editor live in the input's lib/,
-    # which the script resolves relative to its OWN real path -- it readlink
-    # -f's $0 first, so this store symlink finds <input>/lib/ and nothing needs
-    # to be copied out. iOS apps are installed by this tool, not PlayCover
-    # (2026-09-06).
-    ".local/bin/ipa-install-on-mac"     = { source = "${sideProjects.ipaInstall}/bin/ipa-install-on-mac"; executable = true; };
     ".local/bin/mail-mailboxes"         = { source = "${scriptsDir}/mail-mailboxes.sh"; executable = true; };
     # Both Drive accounts are mounted on both hosts, so this belongs everywhere.
     ".local/bin/filing-system"          = { source = "${scriptsDir}/filing-system.sh"; executable = true; };

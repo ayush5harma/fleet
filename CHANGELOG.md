@@ -18,6 +18,25 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 
 ## 27 December 2026
 
+### Changed: look at these before you update
+
+- iOS apps left the app list. An entry ending in `.ipa` used to be built for
+  the Mac by `ipa-install-on-mac`, a flake input.
+  [Eider](https://github.com/ayush5harma/eider) replaced that tool, so the
+  input, the `ipa-install-on-mac` command in `~/.local/bin` and the `.ipa` kind
+  are gone. Install iOS apps with Eider: from its window, or with
+  `eider install <file.ipa>`.
+- What a switch does with an `.ipa` entry you still list: it skips it with a
+  line that names Eider, and removes an `.ipa` an earlier switch left in the
+  installer cache. Your own file is not touched.
+- An app the old kind installed stays where it is, whether you keep its entry
+  or take it out; taking it out drops the record and uninstalls nothing. Eider
+  does not know such an app: to bring it under Eider, install the `.ipa` again
+  with `eider install <file.ipa>`. Eider refuses to replace a bundle it did not
+  install unless you add `--force`, and it leaves invisible characters out of
+  the bundle's name, so an old copy under a different name stays until you
+  remove it.
+
 ### Added
 
 - `claudeFolder` in `owner.nix` puts Claude's conversations, artifacts and hive
