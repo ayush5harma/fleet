@@ -105,9 +105,9 @@
     # own comments above.
     #
     # `ipa-install-on-mac` was a fourth until 2026-12-27. Eider
-    # (github.com/ayush5harma/eider) replaced that tool and is an app a Mac
-    # installs, not an input: an `.ipa` entry in the app list is installed by
-    # the command line Eider.app carries (scripts/install-apps.sh, install_ipa).
+    # (github.com/ayush5harma/eider) replaced that tool and is an app with a
+    # library of its own, not an input, so the app list's `.ipa` kind went
+    # with it (IOS_APPS_NOTE, scripts/lib/installers.sh).
     #
     # Two traps a consumer must handle, both a property of the store rather
     # than of these repos (scripts/lib/src.sh, `sc_src_workdir`): a store path

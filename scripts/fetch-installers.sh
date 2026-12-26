@@ -569,12 +569,6 @@ verify_download() {
     dmg|iso) hdiutil imageinfo "$file" >/dev/null 2>&1 || { echo "    rejected: not a valid disk image"; return 1; } ;;
     pkg)     /usr/bin/xar -tf "$file"  >/dev/null 2>&1 || { echo "    rejected: not a valid xar/pkg archive"; return 1; } ;;
     zip)     /usr/bin/unzip -l "$file" >/dev/null 2>&1 || { echo "    rejected: not a valid zip archive"; return 1; } ;;
-    # An .ipa is a zip whose app sits under Payload/. Listing captured first:
-    # grep -q on a pipe would SIGPIPE unzip, which pipefail counts as failure.
-    ipa)     local listing; listing=$(/usr/bin/unzip -l "$file" 2>/dev/null) \
-               || { echo "    rejected: not a valid zip archive"; return 1; }
-             printf '%s\n' "$listing" | /usr/bin/grep -E 'Payload/[^/]+\.app/Info\.plist$' >/dev/null \
-               || { echo "    rejected: no Payload/<App>.app in the .ipa"; return 1; } ;;
     # An Apple Encrypted Archive (see archive_is_aea) is not a xar, so
     # pkgutil cannot check it; install-apps checks the bundle it expands to
     # against Xcode's own signing requirement before installing it.
@@ -1316,6 +1310,13 @@ fetch_entry() {
 
   target="$ROOT/$dest"
   kind="${dest##*.}"
+
+  # Not a kind of this pipeline since 2026-12-27 (IOS_APPS_NOTE,
+  # scripts/lib/installers.sh): said, counted as skipped, nothing cached.
+  if [ "$kind" = "ipa" ]; then
+    echo "    skipped: $IOS_APPS_NOTE"
+    return 3
+  fi
 
   # A local file has no page to open, so --manual does not apply to it.
   if [ "$resolver" = "file" ]; then

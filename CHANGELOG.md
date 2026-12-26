@@ -20,20 +20,22 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 
 ### Changed: look at these before you update
 
-- The `ipa-install-on-mac` flake input is gone, and so is the command of that
-  name in `~/.local/bin`. [Eider](https://github.com/ayush5harma/eider) replaced
-  that tool and carries the same installer. An app-list entry that ends in
-  `.ipa` is now installed by the command line inside `Eider.app`
-  (`eider install --dest <apps folder> <ipa_args> <file>`), so such an entry
-  needs Eider installed on the Mac; without it the entry fails with a line that
-  says so and the `.ipa` waits for the next switch.
-- `ipa_args` are now Eider's options. `--mac-idiom`, `--no-keychain`, `--reset`,
-  `--dylib` and `--force` mean what they did. `--scaled`, `--keep`, `--open`,
-  `--playtools`, `--configure` and the key-mapping options are not Eider's: it
-  refuses them, and the entry fails until you take them out (`eider install
-  --help` lists what it takes; `--interface-size` sets how large an app draws).
-- To run the installer by hand, use `eider install` in place of
-  `ipa-install-on-mac`.
+- iOS apps left the app list. An entry ending in `.ipa` used to be built for
+  the Mac by `ipa-install-on-mac`, a flake input.
+  [Eider](https://github.com/ayush5harma/eider) replaced that tool, so the
+  input, the `ipa-install-on-mac` command in `~/.local/bin` and the `.ipa` kind
+  are gone. Install iOS apps with Eider: from its window, or with
+  `eider install <file.ipa>`.
+- What a switch does with an `.ipa` entry you still list: it skips it with a
+  line that names Eider, and removes an `.ipa` an earlier switch left in the
+  installer cache. Your own file is not touched.
+- An app the old kind installed stays where it is, whether you keep its entry
+  or take it out; taking it out drops the record and uninstalls nothing. Eider
+  does not know such an app: to bring it under Eider, install the `.ipa` again
+  with `eider install <file.ipa>`. Eider refuses to replace a bundle it did not
+  install unless you add `--force`, and it leaves invisible characters out of
+  the bundle's name, so an old copy under a different name stays until you
+  remove it.
 
 ## 26 December 2026
 

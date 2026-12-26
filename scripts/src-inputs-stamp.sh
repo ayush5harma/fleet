@@ -17,7 +17,7 @@
 # So both gates ask this script first, and an input bump always rebuilds the
 # apps in the same switch.
 #
-# The stamp is the SC_SRC_* set ITSELF, not a hash of it: it is four short
+# The stamp is the SC_SRC_* set ITSELF, not a hash of it: it is three short
 # lines, `show` can print exactly which input moved, and a hash would need a
 # digest tool that home-manager's store-only activation PATH does not promise.
 # Store paths are content-addressed, so the string changing IS the input

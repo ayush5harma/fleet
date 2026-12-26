@@ -347,10 +347,7 @@ in {
     # still the OLD generation while postActivation runs, so the switch that
     # first adds mas would not find it there. Essential: a failure warns, the
     # switch goes on, and activation.complete is withheld (review L5). Moving
-    # it out of activation (review F5) waits for #199/#200. The manifest's
-    # .ipa entries need no tool passed in: install-apps finds the command line
-    # inside Eider.app under the apps folder (2026-12-27; a pinned
-    # ipa-install-on-mac came through IPA_INSTALL_BIN before).
+    # it out of activation (review F5) waits for #199/#200.
     ${actRun "install-apps"} env HOME="${userHome}" MAS_BIN="${pkgs.mas}/bin/mas" \
       ${pkgs.bash}/bin/bash ${scriptsDir}/install-apps.sh \
       --manifest "${repoSource}/app-sources.json" --host "${hostname}" "${installersCache}"

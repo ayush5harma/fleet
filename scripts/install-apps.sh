@@ -32,7 +32,7 @@ if [ -z "${INSTALL_APPS_BASH_REEXEC:-}" ] && [ "${BASH_VERSINFO[0]:-0}" -lt 4 ];
   exit 1
 fi
 
-# Installs whatever macOS installers (.dmg/.iso/.pkg/.xip/.zip/.mas/.ipa) the local
+# Installs whatever macOS installers (.dmg/.iso/.pkg/.xip/.zip/.mas) the local
 # cache holds, records what each one produced, and deletes the installer --
 # then reconciles /Applications against the MANIFEST (app-sources.json): an
 # app whose manifest entry is gone is uninstalled (trash + a recoverable deep
@@ -1885,66 +1885,6 @@ install_zip() {
   return 0
 }
 
-# An iOS app (kind .ipa), built into a sandboxed Mac Catalyst app by Eider's
-# command line (`eider install`) with the entry's "ipa_args" (e.g.
-# ["--mac-idiom"]). Every fix an app needs on the Mac -- keychain, app groups,
-# OpenGL ES, CallKit, camera frame rates -- lives in that tool and is applied
-# at each install, so a newer .ipa dropped over the old file (a new
-# size/mtime, hence a new install) gets all of them with no per-version
-# patching. Until 2026-12-27 the tool was ipa-install-on-mac, a flake input;
-# Eider replaced it (the same installer, kept up to date there), so the input
-# and its pinned copy are gone and an `.ipa` entry needs Eider on the Mac.
-# The tool is, in order: EIDER_BIN (a test's stub); the copy Eider.app carries
-# at Contents/Resources/cli/bin/eider under APPS_ROOT, which is where a
-# switch finds it, since activation runs with no shell profile and so without
-# a user's PATH; then PATH, for a hand run on a Mac that has only the command
-# line. Options only the old tool took (--scaled, --keep, --open, --playtools,
-# --configure and the key-mapping ones) are refused by Eider with its own
-# message, and the entry fails with the .ipa kept.
-# AS THE USER: the bundle is user-owned and ad-hoc signed, its sandbox
-# container is the user's, and the tool trashes a replaced copy into the
-# user's ~/.Trash. A RUNNING copy is not replaced (the tool would move the
-# bundle out from under it): the entry fails, the .ipa stays cached, and the
-# first install after the app is quit picks it up -- the Parallels precedent.
-# Running is `pgrep -f` on argv[0], anchored, not app_running's `ps comm`:
-# the bundle name can carry non-ASCII (WhatsApp's leading U+200E), which
-# `ps -o comm=` prints vis-encoded ("\040^N"), so no fixed-string match on
-# it can ever hit, while argv of these ad-hoc, non-hardened apps is readable
-# (measured 2026-11-11 on macOS 27.3: ps missed the running WhatsApp, this
-# found it). An iOS bundle's executable also sits at its top level, not
-# under Contents/MacOS.
-EIDER_URL="https://github.com/ayush5harma/eider"
-install_ipa() {
-  local ipa="$1" tool="${EIDER_BIN:-}" app a
-  echo "  Installing iOS app: $(basename "$ipa" .ipa)"
-  if [ -z "$tool" ] || [ ! -x "$tool" ]; then
-    tool="$APPS_ROOT/Eider.app/Contents/Resources/cli/bin/eider"
-    [ -x "$tool" ] || tool=$(command -v eider 2>/dev/null || true)
-  fi
-  if [ -z "$tool" ]; then
-    echo "    ERROR: Eider is not installed (no Eider.app in $APPS_ROOT, no eider on PATH); an .ipa entry needs it: $EIDER_URL"
-    return 1
-  fi
-  local re
-  while IFS= read -r app; do
-    [ -n "$app" ] || continue
-    re=$(printf '%s' "$APPS_ROOT/$app/" | sed 's/[][\.*^$+?(){}|]/\\&/g')
-    if /usr/bin/pgrep -f -- "^$re" >/dev/null 2>&1; then
-      echo "    ERROR: $app is running; quit it and switch again (the .ipa stays cached)"
-      return 1
-    fi
-  done < <(manifest_field "$CURRENT_DEST" '.produces[]?')
-  local -a args=() as_user=()
-  while IFS= read -r a; do
-    [ -n "$a" ] && args+=("$a")
-  done < <(manifest_field "$CURRENT_DEST" '.ipa_args[]?')
-  if [ "$(id -u)" = 0 ] && [ -n "$HOME_OWNER" ] && [ "$HOME_OWNER" != 0 ]; then
-    as_user=(sudo -H -u "#$HOME_OWNER")
-  fi
-  ${as_user[@]+"${as_user[@]}"} "$tool" install --dest "$APPS_ROOT" ${args[@]+"${args[@]}"} "$ipa" 2>&1 | sed 's/^/    /'
-  return "${PIPESTATUS[0]}"
-}
-
 # A Mac App Store entry (kind .mas). The cached "installer" is the one-line
 # marker fetch-installers left (mas_id=<id>); the bytes come from the Store.
 # See the header for the whole shape. Three things are load-bearing here.
@@ -2716,11 +2656,19 @@ count_dataless=0
 
 for dir in "${INSTALLER_DIRS[@]}"; do
   [ -d "$dir" ] || continue   # a cache subtree that has never been written is normal
+  # An .ipa is no installer of this script's since 2026-12-27 (IOS_APPS_NOTE):
+  # one an earlier version cached is said once and removed, with the user's
+  # rights like every other cache removal, so it does not sit there for good.
+  for file in "$dir"/*.ipa; do
+    [ -f "$file" ] || [ -L "$file" ] || continue
+    echo "  NOTE: $(basename "$file"): $IOS_APPS_NOTE; removed from the cache"
+    [ "$DRY_RUN" -eq 1 ] || user_run /bin/rm -f -- "$file" 2>/dev/null || true
+  done
   # *.mas is a ~20-byte marker, not a download: it passes the guards below on
   # its merits (it has local bytes, it is non-empty, its first byte reads) and
   # there is no minimum size here -- the 1 MB "implausibly small" floor lives
   # in fetch-installers' verify_download, which a mas entry never goes through.
-  for file in "$dir"/*.dmg "$dir"/*.iso "$dir"/*.pkg "$dir"/*.xip "$dir"/*.zip "$dir"/*.mas "$dir"/*.ipa; do
+  for file in "$dir"/*.dmg "$dir"/*.iso "$dir"/*.pkg "$dir"/*.xip "$dir"/*.zip "$dir"/*.mas; do
     [ -f "$file" ] || continue
     # Metadata-only check FIRST: never let a dataless file reach a read.
     if ! has_local_bytes "$file"; then
@@ -2866,7 +2814,6 @@ for sha in "${!EXPECTED_SHA[@]}"; do
       *.zip)       run_with_app_diff install_zip "$TRUST_FILE"; rc=$? ;;
       *.xip)       run_with_app_diff install_xip "$TRUST_FILE"; rc=$? ;;
       *.mas)       run_with_app_diff install_mas "$TRUST_FILE"; rc=$? ;;
-      *.ipa)       run_with_app_diff install_ipa "$TRUST_FILE"; rc=$? ;;
       *.pkg)       run_with_app_diff install_pkg "$TRUST_FILE"; rc=$? ;;
     esac
     trust_unstage
@@ -2993,6 +2940,18 @@ if [ "$NO_UNINSTALL" -eq 0 ]; then
     apps=()
     while IFS= read -r app; do [ -n "$app" ] && apps+=("$app"); done < <(rec_apps "$rec")
     echo "  No longer in the manifest: $dest"
+    # An iOS app the `.ipa` kind installed before 2026-12-27. Taking the entry
+    # out is what the change asks of its owner, not a wish to lose the app:
+    # the record goes, the app stays, and phase 3 leaves it alone as an iOS
+    # bundle (ios_app).
+    case "$dest" in *.ipa)
+      echo "    iOS apps are Eider's now (${apps[*]:-no bundle recorded}): nothing removed; record dropped"
+      if [ "$DRY_RUN" -eq 0 ]; then
+        rm -f "$rec"
+        [ "$ROOT_STATE" -eq 0 ] || user_run /bin/rm -f -- "$USER_STATE_DIR/installed/$(basename "$rec")" 2>/dev/null || true
+      fi
+      continue ;;
+    esac
     # A vendor uninstaller recorded at install time runs first (Adobe's
     # desktop app is daemons and a Utilities tree, not one bundle); the
     # bundles below are then leftovers. A failing uninstaller keeps the
