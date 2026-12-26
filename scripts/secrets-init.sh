@@ -31,9 +31,12 @@ ICLOUD="$HOME/Library/Mobile Documents/com~apple~CloudDocs"
 # The key lives in the iCloud tree's machine-owned area since 2026-09-19
 # (Documents/[90] System); the retired iCloud-root path is still REUSED when
 # it is what this Mac has, so a repo init before that Mac's migrating switch
-# never mints a second identity. New key -> new path, always.
-SYSTEM_DIR="${SC_ICLOUD_SYSTEM:-$ICLOUD/Documents/[90] System}"
-KEY_FILE="${SC_AGE_KEY:-$SYSTEM_DIR/age-key.txt}"
+# never mints a second identity. New key -> new path, always. The path is the
+# one the owner declared (owner.nix `cloud.system`), read from paths.env: a
+# login shell exports neither variable.
+SYSTEM_DIR="${SC_ICLOUD_SYSTEM:-$(sc_paths_value SC_ICLOUD_SYSTEM)}"
+KEY_FILE="${SC_AGE_KEY:-$(sc_paths_value SC_AGE_KEY)}"
+KEY_FILE="${KEY_FILE:-${SYSTEM_DIR:-$ICLOUD/Documents/[90] System}/age-key.txt}"
 [ -f "$KEY_FILE" ] || { [ -f "$ICLOUD/age-key.txt" ] && KEY_FILE="$ICLOUD/age-key.txt"; }
 # Repo location: the checkout on both hosts (private
 # GitHub remote). Until 2026-09-19 this still defaulted to the retired
@@ -56,12 +59,15 @@ SECRETS_EXAMPLE="$REPO_DIR/secrets.env.example"
 # A flake of your own has no example of its own: fleet's starts the file.
 [ -f "$SECRETS_EXAMPLE" ] || SECRETS_EXAMPLE="$(sc_fleet_file secrets.env.example "$REPO_DIR")"
 PLAIN="/private/tmp/secrets-init.$$"
+ENC_TMP="$SECRETS_ENC.new.$$"
 
 cleanup() {
   if [ -f "$PLAIN" ]; then
     /bin/rm -P "$PLAIN" 2>/dev/null || rm -f "$PLAIN"
   fi
+  rm -f "$ENC_TMP"
 }
+die() { echo "ERROR: secrets-init: $*" >&2; exit 1; }
 trap cleanup EXIT INT TERM
 
 if ! command -v age >/dev/null 2>&1; then
@@ -70,6 +76,15 @@ if ! command -v age >/dev/null 2>&1; then
 fi
 
 # ── Key ──────────────────────────────────────────────────────────────────────
+# A new key cannot open a file made with another one. Until 2026-12-26 this
+# minted one anyway, ignored the failed decrypt, and wrote whatever it had
+# imported over the only copy of the secrets, with "Done" and exit 0.
+if [ ! -f "$KEY_FILE" ] && [ -e "$SECRETS_ENC" ]; then
+  die "$SECRETS_ENC exists, but its key is not at $KEY_FILE; nothing was changed.
+  If the key is in iCloud Drive, let it sync and run this again. If it is kept
+  somewhere else, set SC_AGE_KEY to its full path. Only if the key is lost for good:
+  move $SECRETS_ENC away, and this starts a new, empty one."
+fi
 if [ ! -f "$KEY_FILE" ]; then
   mkdir -p "$(dirname "$KEY_FILE")"
   echo "Generating age identity key → $KEY_FILE"
@@ -86,7 +101,7 @@ if [ ! -f "$KEY_FILE" ]; then
       ;;
   esac
   umask 077
-  age-keygen -o "$KEY_FILE"
+  age-keygen -o "$KEY_FILE" || die "age-keygen could not write $KEY_FILE"
   chmod 600 "$KEY_FILE"
   case "$KEY_FILE" in
     "$ICLOUD"/*)
@@ -103,7 +118,8 @@ else
   chmod 600 "$KEY_FILE" 2>/dev/null || true
 fi
 
-PUBLIC_KEY=$(age-keygen -y "$KEY_FILE")
+PUBLIC_KEY=$(age-keygen -y "$KEY_FILE") && [ -n "$PUBLIC_KEY" ] \
+  || die "$KEY_FILE could not be read as an age key (is iCloud still downloading it?); nothing was changed"
 echo "Public recipient: $PUBLIC_KEY"
 
 # ── Seed plaintext from existing sources ─────────────────────────────────────
@@ -111,7 +127,8 @@ umask 077
 MIGRATE_LEGACY=0
 if [ -f "$SECRETS_ENC" ]; then
   echo "Existing $SECRETS_ENC found — decrypting to use as base..."
-  age --decrypt --identity "$KEY_FILE" -o "$PLAIN" "$SECRETS_ENC"
+  age --decrypt --identity "$KEY_FILE" -o "$PLAIN" "$SECRETS_ENC" \
+    || die "the key at $KEY_FILE does not open $SECRETS_ENC; nothing was changed (secrets-doctor checks both)"
   MIGRATE_LEGACY=1   # may contain old printf %q quoting; normalized below
 elif [ -f "$SECRETS_EXAMPLE" ]; then
   cat "$SECRETS_EXAMPLE" >"$PLAIN"   # not cp: a store copy is read-only, and cp keeps that
@@ -247,7 +264,11 @@ fi
 # ── Encrypt ──────────────────────────────────────────────────────────────────
 echo ""
 echo "Encrypting → $SECRETS_ENC..."
-age --encrypt --recipient "$PUBLIC_KEY" -o "$SECRETS_ENC" "$PLAIN"
+# Beside the old file and renamed over it, as secrets-edit does: a failed or
+# killed run leaves the old one whole.
+age --encrypt --recipient "$PUBLIC_KEY" -o "$ENC_TMP" "$PLAIN" || die "age could not encrypt; $SECRETS_ENC is unchanged"
+chmod "$( [ -f "$SECRETS_ENC" ] && /usr/bin/stat -f '%Lp' "$SECRETS_ENC" 2>/dev/null || echo 644 )" "$ENC_TMP"
+mv -f "$ENC_TMP" "$SECRETS_ENC" || die "could not replace $SECRETS_ENC"
 
 echo ""
 echo "Done. Next steps:"
