@@ -11,6 +11,7 @@
 # drove its installer would fight it (a review on 2026-12-27 found the names
 # differ and that it will not replace a bundle it did not install). iOS apps
 # on a Mac are Eider's; the app list no longer has the kind.
+# shellcheck disable=SC2034  # read by fetch-installers.sh and install-apps.sh
 IOS_APPS_NOTE="iOS apps are installed with Eider, not from the app list (eider install <file>; https://github.com/ayush5harma/eider)"
 
 # rec_path <dest>: the record file path under $INSTALLED_DIR for a manifest
