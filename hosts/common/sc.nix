@@ -382,7 +382,7 @@ in {
         Claude Code, set up: its settings floor (~/.claude/settings.json
         merged from claude-settings.base.json, hooks, status line, MCP
         permissions), the personal second identity (~/.claude-personal), the
-        shared agents and rules, the session helpers in ~/.local/bin
+        shared agents and rules (with claudeHive), the session helpers in ~/.local/bin
         (claude-launch, claude-session, title and guard hooks) and the
         conversation archive hook. The program itself is installed by
         toolsUpdate; with that off, install Claude Code yourself (`pending`

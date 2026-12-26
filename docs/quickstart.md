@@ -178,7 +178,7 @@ This writes `flake.nix`, `owner.nix`, `registry.nix` and `hosts/my-mac/`
    ```sh
    nix eval .#darwinConfigurations.<hostname>.system.drvPath
    nix flake lock && git add flake.lock
-   git commit -m "My Macs"
+   git commit -m "My Macs"      # a new Mac: git first asks for your name and address
    ```
 
 5. Switch, with the nix-darwin revision your `flake.lock` pins (the starter

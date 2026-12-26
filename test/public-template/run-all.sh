@@ -218,6 +218,10 @@ NIX
       tmuxConf = files ? ".config/tmux/tmux.conf";
       tmuxText = if files ? ".config/tmux/tmux.conf" then files.".config/tmux/tmux.conf".text else "";
       zsh = c.home-manager.users.you.programs.zsh.initContent;
+      pinned = { inherit (c.system.defaults.dock) persistent-apps persistent-others; };
+      autohide = c.system.defaults.dock.autohide;
+      copiesRules = builtins.match ".*agents/rules not copied.*"
+        (builtins.replaceStrings [ "\n" ] [ " " ] (c.home-manager.users.you.home.activation.claudeDevAssets or { data = ""; }).data) != null;
     }' 2>"$T/err" || lasterr "$T/err"
 }
 j() { printf '%s' "$1" | jq -r "$2" 2>/dev/null; }
@@ -255,6 +259,14 @@ else
   is "remote shell alone: 0 failed assertions" "$(j "$d" .failed)" "0"
   is "remote shell alone: tmux.conf is deployed (exit-empty off keeps the server up)" "$(j "$d" .tmuxConf)" "true"
   case "$(j "$d" .tmuxText)" in *"exit-empty off"*) ok "... with exit-empty off in it" ;; *) bad "... with exit-empty off in it" ;; esac
+
+  # e. what `recommended` gives a stranger: the maintainer's pins and working
+  # rules are the maintainer's (review, 2026-12-26)
+  e="$(combo e 'macosDefaults = true; macosDock = true; claudeCode = true;')"
+  is "the Dock toggle: 0 failed assertions" "$(j "$e" .failed)" "0"
+  is "... sets how the Dock behaves" "$(j "$e" .autohide)" "true"
+  is "... and pins nothing" "$(j "$e" '[.pinned[]] | unique | tostring')" "[null]"
+  is "Claude Code without the hive: no agents or rules are copied" "$(j "$e" .copiesRules)" "false"
 fi
 
 echo "================ 8. the packages slice without this flake's overlay (2026-12-11)"

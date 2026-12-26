@@ -28,7 +28,8 @@ git init -b main && git add -A
 
 `nix run github:ayush5harma/fleet#init` offers fleet's features as a checklist
 (presets `minimal`, `recommended`, `everything`) and writes the choice into
-`hosts/<hostname>/default.nix` between two marker lines it alone rewrites. In
+`hosts/<hostname>/default.nix` between two marker lines. It names what is on and
+what you turned off, and you may add and change lines there yourself. In
 this folder it adds this Mac to `registry.nix` and `hosts/` when it is missing,
 and leaves `owner.nix` and the example `my-mac` for you to edit. Run in an
 empty folder instead, it writes all of these files, filled in for this Mac and
@@ -51,7 +52,7 @@ With Nix installed (fleet expects Determinate Nix's daemon):
 ```sh
 nix eval .#darwinConfigurations.<hostname>.system.drvPath   # evaluates
 nix flake lock && git add flake.lock                         # as you, not root
-git commit -m "My Macs"
+git commit -m "My Macs"      # a new Mac: git first asks for your name and address
 # applies, with the nix-darwin revision YOUR flake.lock pins (this flake
 # re-exports fleet's darwin-rebuild, naming only the binary caches YOUR hosts
 # declare: none until you set sc.cache.substituters)

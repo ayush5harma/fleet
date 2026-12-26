@@ -39,7 +39,7 @@
   # the declared work account (scripts/icloud-drive-mirror.sh) and refuses
   # every run when none is declared; this says so at build time.
   warnings = lib.optional (config.sc.features.icloudMirror && owner.workAccount == "")
-    "sc.features.icloudMirror is on but hosts/owner.nix declares no workAccount: the mirror's daily run will refuse without the work account it must never write into. Declare `workAccount` in the owner file, or turn icloudMirror off";
+    "sc.features.icloudMirror is on but the owner file (owner.nix) declares no workAccount: the mirror's daily run will refuse without the work account it must never write into. Declare `workAccount` in the owner file, or turn icloudMirror off";
 
   # ── Nix ───────────────────────────────────────────────────────────────────────
   # `nixpkgs.config` is set at the flake level (flake.nix:nixpkgsConfig) because

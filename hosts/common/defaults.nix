@@ -6,7 +6,7 @@
 # survive. The opt-out therefore writes the stock value back where one is
 # documented, and `defaults delete`s the keys whose stock state is "key
 # absent" (the postActivation block at the bottom).
-{ config, lib, pkgs, username, userHome, paths, scriptsDir, ... }: let
+{ config, lib, pkgs, username, userHome, scriptsDir, ... }: let
   zeroAnim = config.appearance.zeroAnimations;
 
   # The duration keys whose STOCK state is "key absent" — ONE table drives both
