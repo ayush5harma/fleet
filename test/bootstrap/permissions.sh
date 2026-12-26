@@ -11,13 +11,15 @@
 set -u
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BS="$W/scripts/bootstrap.sh"
-# One hand-over case passes the work Mac's own name with no step declared, to
-# show that no host's name decides anything; the name comes from the registry.
+# Two hand-over cases pass a declared host's name, to show that no host's name
+# decides anything: the work Mac's where the registry has one, else any.
 # shellcheck disable=SC1091
 . "$W/test/lib/hosts.sh" || { echo "SKIP: the host registry cannot be read (nix and jq are needed)"; exit 77; }
-# The app's bundle id is the owner's label prefix and its name: computed from
-# the declaration, so a wrong id in bootstrap.sh shows as rows it cannot find.
-AS_ID="$REG_LABEL_PREFIX.agentic-screens"
+DECLARED="${REG_WORK:-$REG_ANY}"
+# The app's bundle id is whatever the built app says, and bootstrap.sh reads it
+# there: an invented one here, so an id typed into the script shows as rows it
+# cannot find.
+AS_ID=org.example.agentic-screens
 PS="$W/scripts/pending-setup.sh"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 PASS=0; FAIL=0
@@ -50,7 +52,12 @@ lift() {
   awk -v f="$1() {" 'index($0, f) == 1 { p = 1; print; if ($0 !~ /\{[[:space:]]*(#.*)?$/) exit; next }
                      p { print } p && /^}/ { exit }' "$BS"
 }
-AS="$T/AgenticScreens.app"; mkdir -p "$AS"
+AS="$T/AgenticScreens.app"
+mkapp() {   # the installed app, as far as bootstrap reads it
+  mkdir -p "$AS/Contents"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>%s</string></dict></plist>\n' "$AS_ID" > "$AS/Contents/Info.plist"
+}
+mkapp
 VERDICT="$H/.local/state/agentic-screens-selftest.tsv"; mkdir -p "$(dirname "$VERDICT")"
 HARNESS="$T/status-harness.sh"
 {
@@ -59,12 +66,12 @@ HARNESS="$T/status-harness.sh"
   echo 'have_fda() { [ "${FDA:-1}" = 1 ]; }'
   echo 'open() { echo "open $*" >> "$HOME/calls"; }'
   echo "REPO='$T/no-repo'; AS_APP='$AS'"
-  grep -E '^(AGENT_SCREEN_VERDICT|AS_ID)=' "$BS"
-  lift agent_screen_host; lift tcc_q; lift perm_row; lift claude_grant_rows; lift print_permissions
+  grep -E '^AGENT_SCREEN_VERDICT=' "$BS"
+  lift agent_screen_host; lift as_bundle_id; lift tcc_q; lift perm_row; lift claude_grant_rows; lift print_permissions
   echo print_permissions
 } > "$HARNESS"
 check "every piece was lifted" \
-  '( for f in tcc_q perm_row claude_grant_rows print_permissions; do grep -q "^$f() {" "$HARNESS" || exit 1; done )'
+  '( for f in as_bundle_id tcc_q perm_row claude_grant_rows print_permissions; do grep -q "^$f() {" "$HARNESS" || exit 1; done )'
 st() {   # st [FDA 0|1]: the permission rows, against the fixture
   OUT=$(HOME="$H" FDA="${1:-1}" PATH="$STUB:$BASE_PATH" CLAUDE_TCC_DB="$DB" CLAUDE_TCC_ROOT="$T/claude-root" \
         bash "$HARNESS" 2>&1)
@@ -126,6 +133,10 @@ st 1
 check "AgenticScreens not installed (a skipped build): no row for it, and no agent screens line" \
   '! grep -q "AgenticScreens" <<<"$OUT" && ! grep -qi "agent screens" <<<"$OUT"'
 mkdir -p "$AS"
+st 1
+check "an app whose bundle id cannot be read: unknown, never a todo" \
+  'grep -qF "[ ?  ] AgenticScreens:" <<<"$OUT" && ! grep -qF "[    ] AgenticScreens" <<<"$OUT" && ! grep -qF "[done] AgenticScreens" <<<"$OUT"'
+mkapp
 check "nothing was opened" '[ ! -s "$H/calls" ]'
 
 echo "2. the real --status: no prompt, nothing opened, exit 0"
@@ -173,12 +184,12 @@ check "hand-over, a Mac that builds Chrome apps whatever its name: the Automatio
   'grep -q "Automation" <<<"$OUT" && grep -q "System Events" <<<"$OUT" && grep -q "Mail" <<<"$OUT" && grep -q "Google Chrome" <<<"$OUT"'
 HOSTV=testhost act step_handover
 check "hand-over, a Mac that declares no step: no Google Chrome" 'grep -q "System Events" <<<"$OUT" && ! grep -q "Google Chrome" <<<"$OUT"'
-HOSTV="$REG_WORK" act step_handover
-check "hand-over: no comparison with a literal host name (the work Mac's name, declaring no step)" 'grep -q "System Events" <<<"$OUT" && ! grep -q "Google Chrome" <<<"$OUT"'
+HOSTV="$DECLARED" act step_handover
+check "hand-over: no comparison with a literal host name (a declared Mac's name, declaring no step)" 'grep -q "System Events" <<<"$OUT" && ! grep -q "Google Chrome" <<<"$OUT"'
 HOSTV=testhost act step_handover
 check "hand-over, every Mac: the App Store sign-in for Apple Configurator; no MDM step where none is declared" \
   'grep -q "App Store: sign in (Apple Configurator" <<<"$OUT" && ! grep -q "MDM enrollment" <<<"$OUT"'
-HOSTV="$REG_WORK" STEPSV=mdm,chrome-apps act step_handover
+HOSTV="$DECLARED" STEPSV=mdm,chrome-apps act step_handover
 check "hand-over, both steps declared: the App Store sign-in and one step for the two profiles" \
   'grep -q "App Store: sign in (Apple Configurator" <<<"$OUT" && grep -q "6. MDM enrollment and the Chrome web apps profile" <<<"$OUT"'
 # Each step is its own declaration: a Mac may enrol and build no Chrome apps,
