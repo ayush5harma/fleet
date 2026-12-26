@@ -16,7 +16,7 @@ soon as iCloud has synced it.
 
 Optional files, read when present: `roles/<role>.nix`, `app-sources.json`,
 `hosts/<Mac>/app-sources.json`, `repos.json` and `secrets.env.age` (made by
-`secrets-init`). [Your own settings](https://github.com/ayush5harma/fleet#your-own-settings-the-files-you-create)
+`secrets-init`). [Your own settings](https://github.com/ayush5harma/fleet/blob/main/docs/own-flake.md)
 describes each, with an example.
 
 ## The first switch
@@ -49,7 +49,7 @@ that Mac up from this folder. Add the Mac to `registry.nix` first, or run
 - Whoever can change this folder decides what runs as root on your Macs: that
   is everyone signed in to your Apple Account.
 - There is no history here. Copy the folder before a large change, or keep the
-  settings in a private git repository instead (fleet's README has that route).
+  settings in a private git repository instead (that page has the route).
 - Never make it a git repository inside iCloud Drive, and never put a password
   in it: `secrets-init` makes the one encrypted file for those.
 - Nix copies this whole folder into its store, which every account on the Mac
