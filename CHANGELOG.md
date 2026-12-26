@@ -16,6 +16,13 @@ inputs.fleet.url = "github:ayush5harma/fleet/<commit>";
 switching and `nvd diff /run/current-system ./result` lists the difference.
 `git log <old>..<new>` in a clone of fleet has the reason for each change.
 
+## 27 December 2026
+
+### Added
+
+- `claudeFolder` in `owner.nix` puts Claude's conversations, artifacts and hive
+  in one folder of your Google Drive. Left out, nothing moves.
+
 ## 26 December 2026
 
 ### Changed: look at these before you update

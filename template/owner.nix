@@ -50,6 +50,12 @@
 #                 repoDir and repoUrl, and must be a folder of its own: Nix
 #                 copies it whole into its store, which every account on the
 #                 Mac can read, so nothing secret may be in it unencrypted.
+#   claudeFolder  optional (2026-12-27): one folder in your own Google Drive
+#                 for Claude's conversations, artifacts and hive, as a path
+#                 below My Drive ("[01] Personal/[09] Claude"). Left out, they
+#                 are [01] Personal/[08], [09] and [10]. A work account's Drive
+#                 (workAccount) keeps its own places. Nothing is moved for you:
+#                 move the three folders, then switch.
 {
   labelPrefix = "com.example.fleet";
   timeZone    = "Europe/London";
@@ -64,5 +70,6 @@
   };
   # workAccount = "you@employer.example";
   # cloud = { system = "System"; bootstrap = "System"; apps = "System/Custom Apps"; config = "System/Config"; };
+  # claudeFolder = "[01] Personal/[09] Claude";
   # sshKey = "~/.ssh/id_ed25519";
 }

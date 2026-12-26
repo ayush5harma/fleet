@@ -225,7 +225,7 @@
       # nobody could keep the age key, the published bootstrap.sh or the
       # installers anywhere else, and an owner who wanted one folder for all
       # of it could not have it.
-      ownerOptional = [ "sshKey" "workAccount" "repoUrl" "repoDir" "cloud" ];
+      ownerOptional = [ "sshKey" "workAccount" "repoUrl" "repoDir" "cloud" "claudeFolder" ];
       # Each is a path below the iCloud Drive folder:
       #   system     the machine's area: the age key, SSH/, Credentials/,
       #              Certificates/, Flake/ and iOS Setup/
@@ -284,6 +284,9 @@
               # The folder is also written as a flake address, <folder>#<Mac>.
               ++ lib.optional (o.cloud ? config && builtins.isString o.cloud.config && builtins.match ".*[#?].*" o.cloud.config != null)
                    "cloud.config must not contain # or ?: Nix reads what follows as part of its own address")
+          # A folder, as cloud's are, but below My Drive.
+          ++ lib.optional (o ? claudeFolder && !(cloudPathOk o.claudeFolder))
+            "claudeFolder must be a plain path below My Drive (\"[01] Personal/[09] Claude\")"
           # A launchd label and a shell word in paths.env.
           ++ lib.optional (o ? labelPrefix && !(matches "[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+" o.labelPrefix))
             "labelPrefix must be a reverse-DNS name (\"org.example\")"
@@ -618,6 +621,18 @@
             archive   = "[03] Claude Conversations";
             artifacts = "[04] Artifacts & Reports";
             hive      = "[06] Claude Hive";
+          } else if owner ? claudeFolder then {
+            # One folder of the owner's choosing for all three (owner.nix
+            # `claudeFolder`, 2026-12-27). Three numbers of [01] Personal were
+            # taken by folders only this Drive has, so the ones iCloud has too
+            # ran past [09] and the two trees could not be read side by side.
+            # Their names stay: claude-hive, html-sidecars, the filing table
+            # and the Drive viewer all know the three by name. Never the work
+            # account's, whose Drive is not the owner's to rearrange.
+            area      = owner.claudeFolder;
+            archive   = "[01] Claude Conversations";
+            artifacts = "[02] Artifacts & Reports";
+            hive      = "[03] Claude Hive";
           } else {
             area      = "[01] Personal";
             archive   = "[08] Claude Conversations";

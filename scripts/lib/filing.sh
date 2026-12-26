@@ -285,11 +285,14 @@ filing_exempt_dirs() {
 # keeps them (owner.nix `cloud`, 2026-12-26: SC_ICLOUD_SYSTEM and
 # SC_CUSTOM_APPS_DIR), when they lie under <root>. The table spares them by
 # their default names only; an area the owner called something else would be
-# an unfiled folder to renumber, with the age key inside it.
+# an unfiled folder to renumber, with the age key inside it. Claude's three
+# folders too since 2026-12-27: the table's `*/Claude Hive` is one area deep,
+# and `claudeFolder` may put them deeper.
 _exempt_declared_dirs() {
   local root="$1" d real_root real_d
   real_root="$(cd "$root" 2>/dev/null && pwd -P)" || return 0
-  for d in "${SC_ICLOUD_SYSTEM:-}" "${SC_CUSTOM_APPS_DIR:-}"; do
+  for d in "${SC_ICLOUD_SYSTEM:-}" "${SC_CUSTOM_APPS_DIR:-}" \
+           "${SC_ARCHIVE_DIR:-}" "${SC_ARTIFACTS_DIR:-}" "${SC_HIVE_DIR:-}"; do
     [ -n "$d" ] && [ -d "$d" ] || continue
     real_d="$(cd "$d" 2>/dev/null && pwd -P)" || continue
     case "$real_d" in "$real_root"/?*) printf '%s\n' "${real_d#"$real_root"/}" ;; esac
