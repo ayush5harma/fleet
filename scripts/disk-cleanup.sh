@@ -104,7 +104,7 @@ fi
 is_current_source() { # is_current_source <copy-name>
   local name=$1 source hash
   for source in "${SC_SRC_USAGE_METER:-}" "${SC_SRC_STAY_AWAKE:-}" \
-    "${SC_SRC_CLAUDE_SAFARI:-}" "${SC_SRC_ICLOUD_PHOTOS:-}"; do
+    "${SC_SRC_CLAUDE_SAFARI:-}"; do
     hash=${source#/nix/store/}; hash=${hash%%-*}
     [ -n "$hash" ] && case "$name" in *-"$hash") return 0 ;; esac
   done
