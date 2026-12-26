@@ -8,15 +8,14 @@
 #
 #   bash test/mcp/allow-tools.sh
 # The generator half is offline (scratch HOME, no network); the Claude half
-# evaluates the real flake's home activation for one declared host.
+# evaluates the real flake's home activation for a personal Mac, the role that
+# turns on the servers narrowed here (test/lib/two-macs.sh).
 # shellcheck disable=SC2034
 set -uo pipefail
 
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # run-all.sh seeds a PATH without the default Nix profile, where nix itself lives.
 export PATH="$PATH:/nix/var/nix/profiles/default/bin"
-# shellcheck source=test/lib/hosts.sh
-. "$W/test/lib/hosts.sh"
 PERSONAL_HOST=testhost
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 PASS=0; FAIL=0
@@ -82,10 +81,15 @@ else
 fi
 
 echo "3. claude: the allow rules the switch merges"
-# The home-manager activation text carries the list as JSON; evaluated for one
-# declared host from the real flake, so a reader that still builds `mcp__<id>__*`
+# The home-manager activation text carries the list as JSON; evaluated for the
+# personal Mac from the real flake, so a reader that still builds `mcp__<id>__*`
 # for every server would be seen here.
-ACT=$(nix eval --raw "$W#darwinConfigurations.\"$REG_ANY\".config.home-manager.users.\"$REG_USER\".home.activation" \
+# shellcheck source=test/lib/two-macs.sh
+. "$W/test/lib/two-macs.sh"
+two_macs "$T/flake" || exit 1
+# shellcheck disable=SC1091
+. "$T/flake/test/lib/hosts.sh"
+ACT=$(nix eval --raw "path:$T/flake#darwinConfigurations.\"$REG_PERSONAL\".config.home-manager.users.\"$REG_USER\".home.activation" \
   --apply 'a: builtins.concatStringsSep "\n" (map (n: a.${n}.data) (builtins.attrNames a))' 2>"$T/nix.err")
 check "the activation text evaluated" '[ -n "$ACT" ]'
 has() { grep -qF -- "\"$1\"" <<<"$ACT"; }
