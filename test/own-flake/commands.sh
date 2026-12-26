@@ -130,6 +130,16 @@ SF="$T/Mobile Documents/System/Config"; mkdir -p "$SF"
 out="$(check "$SF")"; rc=$?
 is     "a settings folder with no git: exit 0" "$rc" 0
 says   "... its hosts evaluated"       "$out" "testhost evaluates"
+# In a session that has turned downloading on a read off, nix gets it back on
+# (1 is off, 2 is on; the second number is the policy the stub nix runs under).
+policy='my $p = pack("iii", 0, 3, 0); syscall(322, 1, $p); print((unpack("iii", $p))[2])'
+sed -i '' "2i\\
+/usr/bin/perl -e '$policy' >\"$T/policy\"
+" "$T/stubs/nix"
+off() { /usr/bin/perl -e 'my $p = pack("iii", 0, 3, 1); syscall(322, 2, $p); exec { $ARGV[0] } @ARGV' "$@"; }
+is     "control: this shell has it off" "$(off /usr/bin/perl -e "$policy")" 1
+(cd "$SF" && PATH="$T/stubs:$PATH" off bash "$T/gen1/scripts/nix-check.sh" >/dev/null 2>&1)
+is     "a settings folder: nix may download what it reads" "$(cat "$T/policy" 2>/dev/null)" 2
 mv "$T/gen1/scripts/lib/fs.sh" "$T/fs.real"
 printf 'cloud_fetch_tree() { echo "cloud-fetch: owner.nix still has no local bytes" >&2; return 1; }\n' >"$T/gen1/scripts/lib/fs.sh"
 out="$(check "$SF")"; rc=$?

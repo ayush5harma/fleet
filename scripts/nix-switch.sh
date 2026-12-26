@@ -241,6 +241,7 @@ _selfdir="$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")"
 if [ -r "$_selfdir/lib/checkout-layout.sh" ]; then
   # shellcheck source=lib/checkout-layout.sh
   . "$_selfdir/lib/checkout-layout.sh"
+  if [ "$SETTINGS_FOLDER" -eq 1 ]; then sc_cloud_reads_on "$0" "$@"; fi
   if sc_own_flake "$REPO"; then
     OWN_FLAKE=1
     FLEET_SCRIPTS="$(sc_fleet_scripts "$REPO")"

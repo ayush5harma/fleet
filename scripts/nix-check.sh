@@ -39,6 +39,7 @@ if ! sc_own_flake "$dir"; then
   exit
 fi
 
+[ -e "$dir/.git" ] || sc_cloud_reads_on "$0" "$@"
 cd "$dir" || exit 1
 echo "nix-check: $dir is a flake of your own"
 # A folder in iCloud Drive (owner.nix cloud.config): iCloud may have evicted
