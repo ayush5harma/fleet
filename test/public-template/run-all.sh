@@ -175,6 +175,23 @@ is "the starter's app-sources.json is its custom layer" "$(mf app-sources.custom
 is "hosts/my-mac/app-sources.json is the host's manifest" "$(mf hosts/my-mac/app-sources.json)" "$(cat "$S6/hosts/my-mac/app-sources.json")"
 apps="$("${NIX[@]}" eval --json --override-input fleet "path:$X" "path:$S6#apps.aarch64-darwin" --apply builtins.attrNames 2>"$T/err")" || lasterr "$T/err"
 case "$apps" in *'"darwin-rebuild"'*'"init"'*) ok "the starter re-exports fleet's darwin-rebuild and init" ;; *) bad "the starter's apps: $apps" ;; esac
+# A module that reads a file of one host takes it from `hostDir`, which is the
+# starter's folder for that host and not a path in fleet's tree (2026-12-26:
+# the Claude skill keep-list of a host in a flake of its own was not applied).
+sa() {  # sa ARG EXPR: EXPR applied to that module argument of the starter's host
+  "${NIX[@]}" eval --raw --override-input fleet "path:$X" \
+    "path:$S6#darwinConfigurations.my-mac._module.specialArgs.$1" --apply "$2" 2>"$T/err" || lasterr "$T/err"
+}
+is "hostDir is the starter's folder for the host" \
+  "$(sa hostDir 'd: builtins.readFile (d + "/app-sources.json")')" "$(cat "$S6/hosts/my-mac/app-sources.json")"
+# ./repos.json is named by the starter before it exists: fleet's list until
+# then, the starter's from the moment it is written, for the modules as for
+# clone-repos.
+is "no repos.json yet: the modules read fleet's list" "$(sa reposFile builtins.readFile)" "$(cat "$X/repos.json")"
+printf '{ "repos": { "common": { "mine": "https://example.com/mine.git" } } }\n' > "$S6/repos.json"
+is "repos.json written: the modules read the starter's" "$(sa reposFile builtins.readFile)" "$(cat "$S6/repos.json")"
+drv="$(starter "$S6")"
+case "$drv" in /nix/store/*.drv) ok "... and the host still evaluates with it" ;; *) bad "the starter with its own repos.json: $drv" ;; esac
 
 echo "================ 7. adopting single toggles: the terminal and tmux combinations (2026-12-11)"
 # What a stranger meets who turns on one piece alone. Each variant is the

@@ -58,6 +58,8 @@ _LIBDIR="$SCRIPT_DIR/lib"
 # tested against a scratch copy.
 # shellcheck disable=SC1091
 . "$_LIBDIR/secrets.sh"
+# shellcheck disable=SC1091
+. "$_LIBDIR/checkout-layout.sh"
 unset _LIBDIR
 
 sc_seed_path
@@ -65,6 +67,8 @@ sc_seed_path
 KEY_FILE="$AGE_KEY_FILE"
 REPO_DIR="$(dirname "$SECRETS_ENC")"
 SECRETS_EXAMPLE="$REPO_DIR/secrets.env.example"
+# A flake of your own has no example of its own: fleet's starts the file.
+[ -f "$SECRETS_EXAMPLE" ] || SECRETS_EXAMPLE="$(sc_fleet_file secrets.env.example "$REPO_DIR")"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/secrets-edit.XXXXXX")" || {
   echo "ERROR: could not create a private temporary directory" >&2; exit 1; }
 chmod 700 "$WORK_DIR"
@@ -94,7 +98,7 @@ fi
 
 if [ ! -f "$KEY_FILE" ]; then
   echo "ERROR: age key missing at $KEY_FILE" >&2
-  echo "  Run:  bash $REPO_DIR/scripts/secrets-init.sh" >&2
+  echo "  Run:  bash $(sc_fleet_scripts "$REPO_DIR")/secrets-init.sh" >&2
   exit 1
 fi
 
@@ -106,7 +110,7 @@ if [ -f "$SECRETS_ENC" ]; then
   age --decrypt --identity "$KEY_FILE" -o "$PLAIN" "$SECRETS_ENC"
 elif [ -f "$SECRETS_EXAMPLE" ]; then
   echo "secrets.env.age missing — starting from secrets.env.example"
-  cp "$SECRETS_EXAMPLE" "$PLAIN"
+  cat "$SECRETS_EXAMPLE" >"$PLAIN"   # not cp: a store copy is read-only, and cp keeps that
 else
   echo "ERROR: neither $SECRETS_ENC nor $SECRETS_EXAMPLE exists" >&2
   exit 1

@@ -182,6 +182,8 @@ counts_read() {
 #                            `[01] Work/[02] Screenshots & Recordings`
 #   Downloads, Desktop       inboxes, emptied by their own sweeps and counted
 #                            for AGE, not depth
+#   (a Mac's own folders)    not rows: SC_FILING_EXEMPT (sc.filing.exempt)
+#                            adds them for one Mac, read below the table
 #   Personal/Plans           the historical Plans tree, preserved in place
 #                            since 2026-10-16 (clouds.md: nothing mutates it)
 FILING_EXEMPT='any|*/Claude Conversations
@@ -266,7 +268,32 @@ filing_exempt_dirs() {
     [ "$met" -eq 1 ] || continue
     _exempt_walk "$root" "" "$spec"
   done <<< "$FILING_EXEMPT"
+  # The Mac's own folders (sc.filing.exempt, rendered colon separated): the
+  # table names the folders this repository knows, and until 2026-12-26 a
+  # folder of the owner's that keeps a shape of its own had no way in.
+  if [ -n "${SC_FILING_EXEMPT:-}" ]; then
+    IFS=':' read -ra want <<< "$SC_FILING_EXEMPT"
+    for spec in "${want[@]}"; do
+      [ -z "$spec" ] || _exempt_walk "$root" "" "$spec"
+    done
+  fi
   _exempt_capture_dir "$root"
+  _exempt_declared_dirs "$root"
+}
+
+# _exempt_declared_dirs <root>: the machine's own folders where this owner
+# keeps them (owner.nix `cloud`, 2026-12-26: SC_ICLOUD_SYSTEM and
+# SC_CUSTOM_APPS_DIR), when they lie under <root>. The table spares them by
+# their default names only; an area the owner called something else would be
+# an unfiled folder to renumber, with the age key inside it.
+_exempt_declared_dirs() {
+  local root="$1" d real_root real_d
+  real_root="$(cd "$root" 2>/dev/null && pwd -P)" || return 0
+  for d in "${SC_ICLOUD_SYSTEM:-}" "${SC_CUSTOM_APPS_DIR:-}"; do
+    [ -n "$d" ] && [ -d "$d" ] || continue
+    real_d="$(cd "$d" 2>/dev/null && pwd -P)" || continue
+    case "$real_d" in "$real_root"/?*) printf '%s\n' "${real_d#"$real_root"/}" ;; esac
+  done
 }
 
 # _exempt_capture_dir <root>: the relative path of this host's screen-capture

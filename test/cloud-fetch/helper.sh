@@ -147,6 +147,18 @@ CALLS=0; cloud_fetch_bytes "$T/nope.dmg" 5 3>"$T/fd3b" 2>"$T/err3b"
 says "a missing-file reason also goes to fd 3" "$(cat "$T/fd3b")" "no such file"
 unset CLOUD_FETCH_PROGRESS_FD
 
+echo "================ a whole folder (cloud_fetch_tree)"
+mkdir -p "$T/set tings/sub"; echo a > "$T/set tings/a file"; echo b > "$T/set tings/sub/b"; : > "$T/set tings/.DS_Store"
+: > "$REQLOG"
+( has_local_bytes() { [ -f "$1" ] && [ ! -e "$T/marks/$(basename "$1")" ]; }
+  mkdir -p "$T/marks"
+  cloud_fetch_tree "$T/set tings" 1 2>/dev/null; echo "all=$?"
+  : > "$T/marks/b"; : > "$T/marks/.DS_Store"
+  CLOUD_FETCH_POLL=0.01 cloud_fetch_tree "$T/set tings" 0.1 2>/dev/null; echo "one=$?" ) > "$T/tree.out"
+eq   "every file here: 0"         "$(sed -n 's/^all=//p' "$T/tree.out")" 0
+eq   "one that never comes: 1"    "$(sed -n 's/^one=//p' "$T/tree.out")" 1
+eq   "only that one was asked for" "$(cat "$REQLOG")" "$T/set tings/sub/b"
+
 echo
 echo "cloud-fetch: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

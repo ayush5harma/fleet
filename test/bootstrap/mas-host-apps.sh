@@ -16,8 +16,13 @@ bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$2')"; fi; }
 command -v jq >/dev/null 2>&1 || { echo "  SKIP  no jq on PATH"; exit 77; }
 
-awk '/^mas_apps_missing\(\) \{/,/^\}/' "$W/scripts/bootstrap.sh" > "$T/fn.sh"
-[ -s "$T/fn.sh" ] || { bad "mas_apps_missing is no longer a function of bootstrap.sh"; exit 1; }
+# The function and the helpers it reads the manifests through; a one-line one
+# ends on its own line.
+for f in jq_c own_flake manifest_host shared_manifest user_layer manifest_part manifest_merged mas_apps_missing; do
+  awk -v f="$f() {" 'index($0, f) == 1 { p = 1; print; if ($0 !~ /\{[[:space:]]*(#.*)?$/) exit; next }
+                     p { print } p && /^}/ { exit }' "$W/scripts/bootstrap.sh"
+done > "$T/fn.sh"
+grep -q '^mas_apps_missing() {' "$T/fn.sh" || { bad "mas_apps_missing is no longer a function of bootstrap.sh"; exit 1; }
 mkdir -p "$T/bin" "$T/repo/hosts/alpha" "$T/repo/hosts/beta"
 printf '#!/bin/sh\necho "${STUB_HOST:-alpha}"\n' > "$T/bin/scutil"; chmod +x "$T/bin/scutil"
 # Bundle names nothing installs, so "missing" is true on any Mac.

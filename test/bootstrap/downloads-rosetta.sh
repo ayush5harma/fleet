@@ -40,7 +40,7 @@ if grep -q 'BOOTSTRAP_NIX_INSTALLER' "$BS"; then bad "the environment cannot rep
 if grep -nE 'uname -m' "$BS" | grep -v '^[0-9]*:[[:space:]]*#' >/dev/null; then bad "no uname -m arch test (wrong under Rosetta)"; else ok "no uname -m arch test (wrong under Rosetta)"; fi
 if grep -q 'darwin-rebuild" -- switch' "$BS"; then bad "no separate darwin-rebuild first switch"; else ok "no separate darwin-rebuild first switch"; fi
 mdm_bs=$(sed -n 's/^MDM_PROFILE_NAME="\(.*\)"$/\1/p' "$BS")
-mdm_fl=$(sed -n 's|^ *mdmProfile *= *"\${icloudDocs}/\[03\] Reference Docs/\(.*\)";$|\1|p' "$W/flake.nix")
+mdm_fl=$(sed -n 's|^ *mdmProfile *= *"\${icloud}/\${cloud.bootstrap}/\(.*\)";$|\1|p' "$W/flake.nix")
 is "bootstrap's MDM file name is flake.nix paths.mdmProfile's" "$mdm_bs" "$mdm_fl"
 
 # Lift the functions out of the script, not a copy of them.
@@ -193,7 +193,7 @@ echo "== do_switch: the first switch is nix-switch --no-update, with the picked 
 FR="$T/fake-repo"; mkdir -p "$FR/scripts"
 printf '#!/bin/bash\necho "args=$* host=$SC_HOST pwd=$PWD" > "%s/switch-called"\n' "$T" > "$FR/scripts/nix-switch.sh"
 lift_sub() { awk -v n="$1" '$0 ~ "^"n"\\(\\) \\(" {p=1} p {print} p && /^\)/ {exit}' "$BS"; }
-{ lift pick_host; lift_sub do_switch; } > "$T/sw.sh"
+{ lift pick_host; grep '^fleet_has() ' "$BS"; lift find_fleet; lift need_fleet; lift_sub do_switch; } > "$T/sw.sh"
 grep -q '^do_switch() (' "$T/sw.sh" && ok "lifted do_switch" || bad "lifted do_switch"
 rm -f "$T/switch-called"
 env PATH="$STUBS:$PATH" bash -c "say() { :; }; REPO='$FR'; HOST=workhost; . '$T/sw.sh'; do_switch" >/dev/null 2>&1

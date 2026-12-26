@@ -60,7 +60,7 @@ chrome-web-app-icons.sh claude-auth.sh claude-delegation-guard.sh claude-hive.sh
 claude-launch.sh claude-plugins-ensure.sh claude-resume-compact.sh
 claude-safari-ios-export.sh:_SCRIPTDIR claude-sudo-session.sh claude-task.sh
 claude-team.sh clone-repos.sh codex-session.sh downloads-to-drive.sh drive-offload.sh
-drive-viewer-deploy.sh drive-viewer-keys.sh erase-readiness.sh fetch-installers.sh
+drive-viewer-deploy.sh drive-viewer-keys.sh erase-readiness.sh fetch-installers.sh flake-publish.sh
 filing-sweep.sh filing-system.sh fleet-session-end.sh:_libdir fm-task.sh
 fresh-mac-vm.sh generate-mcp-config.sh git-wip-backup.sh google-photos-mcp-install.sh
 html-sidecars.sh icloud-drive-mirror.sh install-apps.sh mail-quick-actions.sh mcp-auth-warm.sh

@@ -82,6 +82,12 @@ else
   REPO="${SC_SYSTEM_REPO:-}"
 fi
 [ -n "$REPO" ] || { echo "fresh-mac-vm: cannot find the checkout (set SC_SYSTEM_REPO or FRESH_MAC_VM_REPO)" >&2; exit 1; }
+# The harness proves fleet's own bootstrap.sh; a flake of one's own has no copy.
+if [ -f "$REPO/flake.nix" ] && [ ! -d "$REPO/hosts/common" ]; then
+  echo "fresh-mac-vm: $REPO is a flake of your own; this harness tests fleet or a fork." >&2
+  echo "  Run it from a clone of fleet: bash <fleet clone>/scripts/fresh-mac-vm.sh" >&2
+  exit 1
+fi
 
 STATE="${FRESH_MAC_VM_STATE:-$HOME/.cache/system-config/fresh-mac-vm}"
 LOG="${FRESH_MAC_VM_LOG:-$HOME/.cache/system-config/fresh-mac-vm.log}"

@@ -13,6 +13,10 @@
 # to build without updating, where a week's drift is worth knowing, while
 # `pending` raises an item asking for action and must stay quiet on a Mac
 # that simply was not switched for a week or two.
+# sc_lock_node and sc_own_flake: the pin of a flake of one's own sits under
+# its fleet input, not at the root (2026-12-26).
+command -v sc_lock_node >/dev/null 2>&1 \
+  || . "$(dirname "${BASH_SOURCE[0]}")/checkout-layout.sh"
 stale_days() {
   case "${SC_SWITCH_STALE_DAYS:-7}" in
     *[!0-9]*) echo 7 ;;
@@ -28,17 +32,17 @@ stale_days() {
 # understate the age. A shallow clone understates it too: the boundary commit
 # appears to bring in every line, so its date is used.
 stale_lock_warning() {
-  local repo="$1" max rev ct rc=0 days
+  local repo="$1" max node rev ct rc=0 days
   max="$(stale_days)"
   [ "$max" -gt 0 ] || return 0
   git -C "$repo" rev-parse -q --verify HEAD >/dev/null 2>&1 || return 0
   git -C "$repo" diff --quiet HEAD -- flake.lock 2>/dev/null || rc=$?
   case "$rc" in
     0)
-      # .root, then its inputs.nixpkgs, as pending-setup.sh reads the lock.
-      rev="$(jq -r '.root as $r | (.nodes[$r].inputs.nixpkgs // empty) as $n
-        | if ($n | type) == "string" then .nodes[$n].locked.rev // empty else empty end' \
-        "$repo/flake.lock" 2>/dev/null)" || return 0
+      # The node fleet builds with, as pending-setup.sh reads the lock.
+      node="$(sc_lock_node "$repo/flake.lock" nixpkgs)" || return 0
+      [ -n "$node" ] || return 0
+      rev="$(jq -r --arg n "$node" '.nodes[$n].locked.rev // empty' "$repo/flake.lock" 2>/dev/null)" || return 0
       [ -n "$rev" ] || return 0
       ct="$(git -C "$repo" -c log.showSignature=false log -1 --format=%ct -S"$rev" -- flake.lock 2>/dev/null)" || return 0 ;;
     1) ct="$(/usr/bin/stat -f %m "$repo/flake.lock" 2>/dev/null)" || return 0 ;;
@@ -47,7 +51,13 @@ stale_lock_warning() {
   case "$ct" in ''|*[!0-9]*) return 0 ;; esac
   days=$(( ($(date +%s) - ct) / 86400 ))
   [ "$days" -gt "$max" ] || return 0
-  warn_note "the nixpkgs pin in flake.lock last moved $days days ago; a plain nix-switch updates it"
+  if sc_own_flake "$repo"; then
+    # An update takes fleet's latest commit, and the nixpkgs that commit pins:
+    # it cannot move nixpkgs past what fleet has.
+    warn_note "the nixpkgs pin in flake.lock (fleet's) last moved $days days ago; a plain nix-switch takes fleet's latest"
+  else
+    warn_note "the nixpkgs pin in flake.lock last moved $days days ago; a plain nix-switch updates it"
+  fi
 }
 
 # version_newer <a> <b>: is the dotted number <a> greater than <b>?

@@ -65,10 +65,16 @@ if [ -z "$profile" ] && [ -n "$cert_dir" ]; then
 fi
 p12="${SAFARI_IOS_P12_FILE:-$cert_dir/Certificates.p12}"
 [ -n "$export_dir" ] && [ -n "$cert_dir" ] || { echo "  Safari export/signing paths are undeclared" >&2; exit 1; }
+# Older builds are removed from this folder further down, so it is only ever
+# the one this Mac declares: an override that names another folder is refused.
+# Until 2026-12-26 the comparison was against a spelled iCloud path, which no
+# Mac could move (sc.safariIosExport.dir now can).
 case "$export_dir" in
-  "${SC_ICLOUD:-}/Custom Apps/Safari Extensions") ;;
-  *) echo "  refusing export directory outside the declared Safari Extensions folder: $export_dir" >&2; exit 1 ;;
+  /*) ;;
+  *) echo "  refusing export directory that is not an absolute path: $export_dir" >&2; exit 1 ;;
 esac
+[ "$export_dir" = "${SC_SAFARI_EXTENSIONS_DIR:-}" ] \
+  || { echo "  refusing export directory other than the one this Mac declares (SC_SAFARI_EXTENSIONS_DIR): $export_dir" >&2; exit 1; }
 
 for signing_file in "$profile" "$p12"; do
   [ -f "$signing_file" ] || { echo "  signing file missing: $signing_file" >&2; exit 1; }

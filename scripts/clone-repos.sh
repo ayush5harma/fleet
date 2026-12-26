@@ -20,6 +20,11 @@
 # Code's memory and transcripts still go by the Mac, not the repository
 # (issue #228).
 #
+# Which repos.json: the one beside this script's tree (fleet's, or a fork's).
+# In a flake of your own, the flake's repos.json when it has one, else fleet's,
+# which is also what its modules read unless the flake sets reposFile
+# (2026-12-26).
+#
 # Every plain nix-switch starts it with --background (the "Repos" step) and
 # prints the previous run's report, so a switch never waits on it; `pending`
 # lists a finished run's failures. A fresh-Mac bootstrap runs it once in the
@@ -89,6 +94,8 @@ _LIBDIR="$(dirname "$SELF")/lib"
 . "$_LIBDIR/paths.sh"
 # shellcheck disable=SC1091
 . "$_LIBDIR/git-stored.sh"
+# shellcheck disable=SC1091
+. "$_LIBDIR/checkout-layout.sh"
 unset _LIBDIR
 
 # Repository variables a caller inherited (a git hook sets GIT_DIR) must not
@@ -388,6 +395,13 @@ TARGET_DIR="${TARGET_DIR:-$HOME/Github}"
 ROLE="${ROLE:-${SC_ROLE:-}}"
 HOST="${HOST:-$(sc_host)}"
 case "$JOBS" in ''|*[!0-9]*|0) JOBS=6 ;; esac
+if [ -z "$MANIFEST" ] && sc_own_flake "${SC_SYSTEM_REPO:-}"; then
+  if [ -f "$SC_SYSTEM_REPO/repos.json" ]; then
+    MANIFEST="$SC_SYSTEM_REPO/repos.json"
+  else
+    echo "repos: no repos.json in $SC_SYSTEM_REPO, so fleet's is used (add one there to declare your own)"
+  fi
+fi
 if [ -z "$MANIFEST" ]; then
   MANIFEST="$(dirname "$(dirname "$SELF")")/repos.json"
   [ -f "$MANIFEST" ] || [ -z "${SC_SYSTEM_REPO:-}" ] || MANIFEST="$SC_SYSTEM_REPO/repos.json"

@@ -70,6 +70,27 @@ case "$rep" in *"Mac/2026"*) bad "a snapshot host dir was reported" ;; *) ok "th
 case "$rep" in *"Custom Apps"*) bad "Custom Apps was reported" ;; *) ok "iCloud's Custom Apps is exempt" ;; esac
 case "$rep" in *Stray*) ok "a Backups folder that holds no snapshots is reported" ;; *) bad "Stray was exempted" ;; esac
 case "$rep" in *"Messages Backup"*) bad "iCloud's Messages Backup was reported" ;; *) ok "Messages Backup is exempt in iCloud too (personal kind, any medium)" ;; esac
+echo "-- a Mac's own exempt folders (sc.filing.exempt) --"
+# Installers kept under another name than Custom Apps, and one numbered topic.
+mkdir -p "$IR/Installers/a/b/c" "$IR/[03] Reference Docs/[07] Scans/2026/x/y" "$IR/[03] Reference Docs/[08] Other/2026/x/y"
+: > "$IR/Installers/a/b/c/f"; : > "$IR/[03] Reference Docs/[07] Scans/2026/x/y/f"; : > "$IR/[03] Reference Docs/[08] Other/2026/x/y/f"
+rep="$(MEDIUM=icloud run "$IR" personal --report | sed -n '/^Violations in /,$p')"
+case "$rep" in *Installers*) ok "undeclared, a folder of one's own is reported" ;; *) bad "Installers was not reported without the setting" ;; esac
+rep="$(SC_FILING_EXEMPT='Installers:Reference Docs/Scans:No Such Folder' MEDIUM=icloud run "$IR" personal --report | sed -n '/^Violations in /,$p')"
+case "$rep" in *Installers*) bad "a declared folder was reported" ;; *) ok "declared, it is left alone" ;; esac
+case "$rep" in *Scans*) bad "a declared topic was reported" ;; *) ok "a topic is named without its number" ;; esac
+case "$rep" in *"[08] Other"*) ok "its neighbour still counts" ;; *) bad "the neighbour was exempted too" ;; esac
+echo "-- the machine's own folders, wherever the owner keeps them (owner.nix cloud) --"
+# Under other names than the table's "[90] System" and "Custom Apps": spared
+# by declaration, since an unfiled folder is one filing would renumber.
+mkdir -p "$IR/Machine/SSH/a/b" "$IR/Kit/a/b/c"; : > "$IR/Machine/SSH/a/b/k"; : > "$IR/Kit/a/b/c/f"
+rep="$(MEDIUM=icloud run "$IR" personal --report | sed -n '/^Violations in /,$p')"
+case "$rep" in *Machine/SSH*) ok "undeclared, such a folder counts like any other" ;; *) bad "Machine was not reported without the declaration" ;; esac
+rep="$(SC_ICLOUD_SYSTEM="$IR/Machine" SC_CUSTOM_APPS_DIR="$IR/Kit" MEDIUM=icloud run "$IR" personal --report | sed -n '/^Violations in /,$p')"
+case "$rep" in *Machine*) bad "the declared machine area was reported" ;; *) ok "the declared machine area is left alone" ;; esac
+case "$rep" in *Kit/*) bad "the declared installers folder was reported" ;; *) ok "and so is the declared installers folder" ;; esac
+rep="$(SC_ICLOUD_SYSTEM="$T/elsewhere/System" SC_CUSTOM_APPS_DIR="$T/elsewhere/Apps" MEDIUM=icloud run "$IR" personal --report | sed -n '/^Violations in /,$p')"
+case "$rep" in *Machine/SSH*) ok "an area outside this root spares nothing in it" ;; *) bad "a folder was spared for an area that is elsewhere" ;; esac
 echo "-- a document package is one file --"
 R="$(fresh pkgrep personal)"; P="$R/[01] Personal/[01] Finance"
 mkdir -p "$P/Deck.key/Data/x" "$P/talks/Old.key/Data"

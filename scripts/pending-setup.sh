@@ -24,6 +24,10 @@ _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BAS
 [ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$_LIBDIR/paths.sh"
+# sc_fleet_scripts, sc_fleet_file, sc_lock_node: fleet's own files, which a
+# flake of your own does not hold.
+# shellcheck disable=SC1091
+. "$_LIBDIR/checkout-layout.sh"
 . "$_LIBDIR/proc.sh"
 # git_stored: a merge-base that ignores replace refs and grafts.
 # shellcheck disable=SC1091
@@ -781,11 +785,10 @@ fresh_lock="$repo/flake.lock"
 fresh_max_days=21
 fresh_say=""
 if [ -r "$fresh_lock" ] && command -v jq >/dev/null 2>&1; then
-  fresh_lm="$(jq -r '
-    .root as $r
-    | (.nodes[$r].inputs.nixpkgs // empty) as $n
-    | (if ($n | type) == "string" then .nodes[$n].locked.lastModified else empty end)
-    // empty' "$fresh_lock" 2>/dev/null)"
+  # In a flake of your own that node is under the fleet input
+  # (lib/checkout-layout.sh).
+  fresh_node="$(sc_lock_node "$fresh_lock" nixpkgs)"
+  fresh_lm="$(jq -r --arg n "$fresh_node" '.nodes[$n].locked.lastModified // empty' "$fresh_lock" 2>/dev/null)"
   case "$fresh_lm" in
     ""|*[!0-9]*) ;;   # absent or not a number: say nothing rather than guess
     *)
@@ -813,7 +816,7 @@ fi
 [ -n "$fresh_say" ] && \
   item "This Mac has stopped getting updates: $fresh_say" \
        "nix-switch    # the plain one; --no-update never moves the lock"
-unset fresh_lock fresh_max_days fresh_say fresh_lm fresh_days fresh_stamp fresh_tdays
+unset fresh_lock fresh_node fresh_max_days fresh_say fresh_lm fresh_days fresh_stamp fresh_tdays
 
 # ── A relocked flake.lock that never reached origin ──────────────────────────
 # relock-commit.sh leaves this marker when its push failed for good (origin
@@ -873,7 +876,7 @@ if feat_on toolsUpdate && { feat_on wblock || feat_on safariBridge; } \
    && ! printf '%s\n' "$_ids" | grep -v 'CSSMERR_' \
      | grep -E '"(Developer ID Application|Apple Development|iPhone Developer):' >/dev/null; then
   item "no Apple signing identity in the login keychain, so wBlock (and a signed Claude for Safari) are not built" \
-       "tools-update    # imports Certificates.p12 from iCloud's [90] System/Certificates (signing-import.sh)"
+       "tools-update    # imports Certificates.p12 from ${SC_SIGNING_CERTIFICATES_DIR:-the Certificates folder of the machine area in iCloud} (signing-import.sh)"
 fi
 unset _ids
 
@@ -1003,7 +1006,7 @@ fi
 # the owner can approve one. chrome-web-apps.sh --check compares what is
 # installed with the declared list; the .tsv exists only where it is declared.
 if [ -r /etc/system-config/chrome-web-apps.tsv ]; then
-  if _cwa_gap="$(bash "${SC_SYSTEM_REPO:-/nonexistent}/scripts/chrome-web-apps.sh" --check /etc/system-config/chrome-web-apps.tsv 2>/dev/null)"; then :; else
+  if _cwa_gap="$(bash "$(sc_fleet_scripts "${SC_SYSTEM_REPO:-/nonexistent}")/chrome-web-apps.sh" --check /etc/system-config/chrome-web-apps.tsv 2>/dev/null)"; then :; else
     # One item per line: --check can name several things, each with its own remedy.
     while IFS= read -r _cwa_line; do
       case "$_cwa_line" in
@@ -1241,14 +1244,14 @@ pending_mcp_registry() {
   local f
   for f in "$HOME/.config/system-config/mcp-registry.json" \
            "$HOME/.config/system-config/fleet/mcp-registry.json" \
-           "${SC_SYSTEM_REPO:-/nonexistent}/mcp-registry.json"; do
+           "$(sc_fleet_file mcp-registry.json "${SC_SYSTEM_REPO:-/nonexistent}")"; do
     [ -r "$f" ] && { printf '%s' "$f"; return 0; }
   done
   printf '%s' "$f"
 }
 atl_reg="$(pending_mcp_registry)"
 atl_gen="$HOME/.local/bin/generate-mcp-config"
-[ -r "$atl_gen" ] || atl_gen="${SC_SYSTEM_REPO:-/nonexistent}/scripts/generate-mcp-config.sh"
+[ -r "$atl_gen" ] || atl_gen="$(sc_fleet_scripts "${SC_SYSTEM_REPO:-/nonexistent}")/generate-mcp-config.sh"
 if feat_on mcpConfigs && [ -r "$atl_reg" ] && [ -r "$atl_gen" ] && command -v jq >/dev/null 2>&1; then
   atl_url="$(jq -r --arg h "${SC_HOST:-}" --arg r "${SC_ROLE:-}" '.servers[] | select(.id == "atlassian" and .single_sign_in == true and ((has("host") | not) or ($h != "" and .host == $h)) and ((has("role") | not) or ($r != "" and .role == $r))) | .url // empty' "$atl_reg" 2>/dev/null)"
   atl_ver="$(sed -n 's/^MCP_REMOTE="mcp-remote@\(.*\)"$/\1/p' "$atl_gen" 2>/dev/null | head -n 1)"
@@ -1492,7 +1495,9 @@ fi
 # `xcode-signin` is a shell ALIAS (shell.nix), never a binary on PATH, so the
 # old `command -v xcode-signin` guard was always false and this item never
 # fired -- call the script directly with the paths.env paths the alias passes.
-xc_script="${SC_SYSTEM_REPO:-/nonexistent}/scripts/xcode-signin.sh"
+xc_script="$(sc_fleet_scripts "${SC_SYSTEM_REPO:-/nonexistent}")/xcode-signin.sh"
+# The shared manifest is fleet's; a flake of your own has only its layer.
+xc_manifest="$(sc_fleet_file app-sources.json "${SC_SYSTEM_REPO:-/nonexistent}")"
 # A Mac that installs no vendor apps (sc.features.appInstallers off), or that
 # skips the Xcode entry (sc.apps.skip, by stem, file or full key), is not
 # waiting for an installer.
@@ -1500,8 +1505,8 @@ feat_on appInstallers || xc_script=""
 case " ${SC_APPS_SKIP:-} " in
   *" Xcode_27_beta "*|*" Xcode_27_beta.xip "*|*" common/Xcode_27_beta.xip "*) xc_script="" ;;
 esac
-if [ -f "$xc_script" ] && [ -f "${SC_SYSTEM_REPO:-/nonexistent}/app-sources.json" ]; then
-  bash "$xc_script" --check "${SC_SYSTEM_REPO:-/nonexistent}/app-sources.json" \
+if [ -f "$xc_script" ] && [ -f "$xc_manifest" ]; then
+  bash "$xc_script" --check "$xc_manifest" \
     "${SC_INSTALLERS_CACHE:-$HOME/.cache/system-config/installers}" >/dev/null 2>&1; xc_rc=$?
   case "$xc_rc" in
     1) item "Xcode installer needs an Apple sign-in (xcodes authenticates only during a download)" \
@@ -1509,7 +1514,7 @@ if [ -f "$xc_script" ] && [ -f "${SC_SYSTEM_REPO:-/nonexistent}/app-sources.json
     2) item "Xcode is not installed (the Apple session is stored, so a fetch does it)" \
             "update-apps && install-apps    # or simply the next nix-switch on a network" ;;
   esac
-  unset xc_rc xc_script
+  unset xc_rc xc_script xc_manifest
 fi
 
 # ── Microsoft 365 (the personal Mac: Word / Excel / PowerPoint / OneDrive) ──────────
@@ -1674,12 +1679,22 @@ if feat_on safariBridge && [ -d "$as_app" ]; then
   else
     IFS=$'\t' read -r _ st_code st_reason < "$st_file" || true
     if [ -n "${st_code:-}" ] && [ "$st_code" != 0 ] && ! { [ "$st_code" = 15 ] && [ "$as_grants_missing" = 1 ]; }; then
+      # In a flake of one's own, fleet's copy of bootstrap.sh carries fleet's
+      # example host and clone path: the generation's rendering is the one
+      # that knows this Mac (paths.env, SC_BOOTSTRAP), and a generation that
+      # renders none (sc.features.bootstrapCopy off) has no walk-through to
+      # name.
+      st_fix="bash $(sc_fleet_scripts "${SC_SYSTEM_REPO:-<your checkout>}")/bootstrap.sh --auths   # then: agent-screen selftest"
+      if sc_own_flake "${SC_SYSTEM_REPO:-}"; then
+        if [ -n "${SC_BOOTSTRAP:-}" ]; then st_fix="bash $SC_BOOTSTRAP --auths   # then: agent-screen selftest"
+        else st_fix="agent-screen selftest"; fi
+      fi
       item "Agent screens: the last selftest failed (exit $st_code): ${st_reason:-no reason recorded}" \
-           "bash ${SC_SYSTEM_REPO:-<your checkout>}/scripts/bootstrap.sh --auths   # then: agent-screen selftest"
+           "$st_fix"
     fi
   fi
 fi
-unset as_app as_result as_tcc as_kind as_why as_id as_pair as_auth as_missing as_grants_missing st_file st_code st_reason
+unset as_app as_result as_tcc as_kind as_why as_id as_pair as_auth as_missing as_grants_missing st_file st_code st_reason st_fix
 
 # ── Tailscale personal tailnet (personal role) ───────────────────────────────
 # hosts/common/tailscale.nix installs tailscaled when sc.features.tailscale is
@@ -2190,7 +2205,7 @@ if [ "${SC_FLEET:-0}" = 1 ]; then
   # never added is the same as no file: say so, or the item would go quiet
   # while the whole pack is still deployed.
   fl_repo="${SC_SYSTEM_REPO:-/nonexistent}"
-  fl_keep="$fl_repo/claude-skills-keep.json"
+  fl_keep="$(sc_fleet_file claude-skills-keep.json "$fl_repo")"
   fl_own="hosts/${SC_HOST:-}/claude-skills-keep.json"
   if [ -r "$fl_keep" ] && [ -n "${SC_HOST:-}" ] && command -v jq >/dev/null 2>&1 \
      && jq -e . "$fl_keep" >/dev/null 2>&1; then

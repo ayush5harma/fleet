@@ -61,6 +61,8 @@ _LIBDIR="$_SCRIPTDIR/lib"
 . "$_LIBDIR/proc.sh"
 # shellcheck disable=SC1091
 . "$_LIBDIR/local-codesign.sh"
+# shellcheck disable=SC1091
+. "$_LIBDIR/checkout-layout.sh"
 unset _LIBDIR
 
 APP_ROOT="${AS_APP_ROOT:-/Applications}"
@@ -100,18 +102,25 @@ if [ -z "$REPO" ]; then
   _as_root="${SC_SYSTEM_REPO:-}"
   [ -n "$_as_root" ] || _as_root="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
   _as_url=""
-  for _as_f in "$_SCRIPTDIR/../hosts/owner.nix" "${_as_root:+$_as_root/hosts/owner.nix}"; do
+  # A flake of your own declares its owner in its own owner.nix; the one
+  # beside this script's tree is then fleet's, not this Mac's (2026-12-26).
+  if sc_own_flake "$_as_root"; then
+    _as_files=("$_as_root/owner.nix") _as_where=owner.nix
+  else
+    _as_files=("$_SCRIPTDIR/../hosts/owner.nix" "${_as_root:+$_as_root/hosts/owner.nix}") _as_where=hosts/owner.nix
+  fi
+  for _as_f in "${_as_files[@]}"; do
     [ -n "$_as_f" ] && [ -f "$_as_f" ] || continue
     _as_url="$(sed -nE 's/^[[:space:]]*repoUrl[[:space:]]*=[[:space:]]*"([^"]*)".*/\1/p' "$_as_f" 2>/dev/null | head -n 1)"
     [ -z "$_as_url" ] || break
   done
   _as_owner="$(printf '%s' "$_as_url" | sed -E 's#/+$##; s#\.git$##' | awk -F'[:/]+' 'NF >= 3 { print $(NF - 1) }')"
-  [ -n "$_as_owner" ] || skip_by_design "no repository to build from (set AS_REPO, or declare repoUrl in hosts/owner.nix)"
+  [ -n "$_as_owner" ] || skip_by_design "no repository to build from (set AS_REPO, or declare repoUrl in $_as_where)"
   REPO="$_as_owner/agentic-screens"
   # Derived, not declared: whoever adopts this configuration has a repoUrl of
   # their own and usually no repository of that name under it (2026-12-20).
   REPO_GUESSED=1
-  unset _as_root _as_url _as_f _as_owner
+  unset _as_root _as_url _as_f _as_owner _as_files _as_where
 fi
 
 work=""

@@ -100,6 +100,10 @@ _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BAS
 # run (or the reverse). The same lock claude-hive and the downloads sweep use.
 # shellcheck disable=SC1091
 . "$_LIBDIR/proc.sh"
+# sc_fleet_scripts: messages-backup.sh is fleet's, which a flake of your own
+# does not hold.
+# shellcheck disable=SC1091
+. "$_LIBDIR/checkout-layout.sh"
 unset _LIBDIR
 
 sc_seed_path "/usr/bin" "/bin"
@@ -122,7 +126,7 @@ case "${1:-}" in
       _sc_r="${SC_SYSTEM_REPO:-}"
       [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
       [ -n "$_sc_r" ] || { echo "resilience-backup: cannot find messages-backup.sh (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
-      _MB="$_sc_r/scripts/messages-backup.sh"
+      _MB="$(sc_fleet_scripts "$_sc_r")/messages-backup.sh"
       [ -f "$_MB" ] || { echo "resilience-backup: cannot find messages-backup.sh at $_MB" >&2; exit 1; }
     fi
     exec bash "$_MB" ;;
@@ -1121,6 +1125,19 @@ unset _hive_rc
 
 # ~/.mcp-auth is deliberately not here any more (see the header).
 tar_state claude-settings  "$HOME" .claude/settings.json .claude/skills
+# Settings kept as plain files in iCloud (owner.nix cloud.config) have no git
+# history, so the dated copy here is the only way back to an older one. They
+# are the person's, not this Mac's side's, so they stay in the iCloud account
+# they are already in: never an employer's Drive.
+if [ -n "$SYSTEM_REPO" ] && [ ! -e "$SYSTEM_REPO/.git" ] && [ -f "$SYSTEM_REPO/flake.nix" ]; then
+  if [ -n "${RESILIENCE_DIR:-}" ] || [ "$DEST_ROOT" = "$LEGACY_ROOT" ]; then
+    tar_state settings "$(dirname "$SYSTEM_REPO")" "$(basename "$SYSTEM_REPO")"
+  else
+    _settings_dest="$LEGACY_ROOT/$HOST/$(basename "$DEST")"
+    DEST="$_settings_dest" tar_state settings "$(dirname "$SYSTEM_REPO")" "$(basename "$SYSTEM_REPO")"
+    unset _settings_dest
+  fi
+fi
 
 # THE MESSAGES COPY, ATTEMPTED FROM HERE AS THE FAILURE SIGNAL (2026-09-20).
 # Same shape as the hive: this run cannot read ~/Library/Messages either -- the
@@ -1134,7 +1151,7 @@ tar_state claude-settings  "$HOME" .claude/settings.json .claude/skills
 # Not run under --hive-only: the switch calls messages-backup directly, and
 # running it twice per switch would be one wasted walk of the Attachments tree.
 _MB_SCRIPT="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/messages-backup.sh"
-[ -f "$_MB_SCRIPT" ] || [ -z "${SC_SYSTEM_REPO:-}" ] || _MB_SCRIPT="$SC_SYSTEM_REPO/scripts/messages-backup.sh"
+[ -f "$_MB_SCRIPT" ] || [ -z "${SC_SYSTEM_REPO:-}" ] || _MB_SCRIPT="$(sc_fleet_scripts "$SC_SYSTEM_REPO")/messages-backup.sh"
 if [ -f "$_MB_SCRIPT" ]; then
   if bash "$_MB_SCRIPT" >/dev/null 2>&1; then
     log "  messages: see ~/.cache/system-config/messages-backup.log"

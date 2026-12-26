@@ -131,6 +131,14 @@ secrets_load() {
     printf 'secrets: the age key has no local bytes (iCloud has not delivered it); a read would block, so this run skips and the next one asks again\n' >&2
     return 6
   fi
+  # The encrypted file too: it is in iCloud as well when the settings are
+  # (owner.nix cloud.config, 2026-12-26). In a git checkout it always has its
+  # bytes and this asks nothing.
+  if { [ "$_fetch" = 0 ] && ! has_local_bytes "$SECRETS_ENC"; } \
+     || { [ "$_fetch" != 0 ] && ! cloud_fetch_bytes "$SECRETS_ENC" "$_fetch"; }; then
+    printf 'secrets: the encrypted file has no local bytes (iCloud has not delivered it); a read would block, so this run skips and the next one asks again\n' >&2
+    return 6
+  fi
   # age's stderr goes to a temp file because the plaintext already holds the
   # one command substitution; it carries age's error text, never plaintext.
   local _secrets_plaintext _secrets_err="" _errf _rc=0

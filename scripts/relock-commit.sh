@@ -65,6 +65,11 @@
 # as a fast-forward of origin/main: never a force, never a merge, never a
 # commit a human wrote, never a tag.
 #
+# A FLAKE OF YOUR OWN (2026-12-26) may have no origin, or a git bundle file
+# as its origin, and neither takes a push. There the lock is committed and the
+# one line says so: no push is attempted and no `pending` item is left that a
+# `git push` could never clear.
+#
 # Every path prints ONE line saying what it decided, because a switch that
 # silently makes a commit is worse than one that makes none.
 
@@ -83,6 +88,8 @@ _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BAS
 . "$_LIBDIR/proc.sh"
 # shellcheck disable=SC1091
 . "$_LIBDIR/git-stored.sh"
+# shellcheck disable=SC1091
+. "$_LIBDIR/checkout-layout.sh"
 unset _LIBDIR
 
 # First thing, before any git call: a caller's GIT_DIR, GIT_INDEX_FILE and the
@@ -158,6 +165,28 @@ sole_unpushed() {
   [ "$(git_repo rev-list "$base..$1" 2>/dev/null)" = "$(git_repo rev-parse "$1" 2>/dev/null)" ]
 }
 
+
+# A flake of one's own whose origin takes no push (see the header). Asked of
+# the PUSH url, which may differ from the one fetched.
+no_push_why="" bundle=""
+if [ "$NO_PUSH" -eq 0 ] && sc_own_flake "$REPO"; then
+  url="$(git_repo remote get-url --push origin 2>/dev/null)" || url=""
+  case "$url" in
+    "")      no_push_why="this flake has no origin remote to push to" ;;
+    file://*) bundle="${url#file://}" ;;
+    /*)      bundle="$url" ;;
+    *)       [ ! -f "$REPO/$url" ] || bundle="$REPO/$url" ;;
+  esac
+  # A file, or a .bundle that is not there now (its volume away): never a
+  # repository. A bare repository is a directory and takes a push.
+  case "$bundle" in
+    "") ;;
+    *.bundle) [ -d "$bundle" ] || no_push_why="origin is a git bundle file, which takes no push" ;;
+    *) [ ! -f "$bundle" ] || no_push_why="origin is a git bundle file, which takes no push" ;;
+  esac
+  [ -n "$no_push_why" ] || bundle=""
+  [ -z "$no_push_why" ] || PUSH=0
+fi
 
 # ── 1. Did flake.lock change at all? ─────────────────────────────────────────
 # Against HEAD, not against the index: a lock `git add`ed but not committed by
@@ -244,6 +273,8 @@ if [ "$DRY" -eq 1 ]; then
   [ "$fold" -eq 0 ] || echo "lock:   folding in the unpushed relock $(git_repo rev-parse --short HEAD)"
   if [ "$PUSH" -eq 1 ] && [ "$branch" = "main" ]; then
     echo "lock:   and would push it to origin/main"
+  elif [ -n "$no_push_why" ]; then
+    echo "lock:   and would NOT push: $no_push_why"
   elif [ "$PUSH" -eq 0 ]; then
     echo "lock:   and would NOT push (pushing is off; SC_RELOCK_PUSH=1 in paths.env or --push turns it on)"
   else
@@ -286,6 +317,19 @@ fi
 if [ "$PUSH" -eq 0 ]; then
   if [ "$NO_PUSH" -eq 1 ]; then
     echo "lock:   not pushed (--no-push)"
+  elif [ -n "$no_push_why" ]; then
+    echo "lock:   not pushed: $no_push_why"
+    if [ -n "$bundle" ]; then
+      if command -v flake-publish >/dev/null 2>&1; then
+        echo "lock:   to put this lock in the bundle: flake-publish"
+      else
+        echo "lock:   to put this lock in the bundle: git -C $REPO bundle create '$bundle' main"
+      fi
+    fi
+    # A marker an earlier origin of THIS checkout left can never be cleared.
+    mark="$HOME/.cache/system-config/relock-push.pending"
+    ! grep -qxF "repo=$REPO" "$mark" 2>/dev/null || rm -f "$mark"
+    log "not pushed: $no_push_why"
   else
     echo "lock:   not pushed (pushing is off; SC_RELOCK_PUSH=1 in paths.env or --push turns it on)"
   fi

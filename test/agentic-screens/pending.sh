@@ -113,5 +113,25 @@ check "blank PiP (15) though the grants read allowed: the verdict is still repor
 out=$(pend "$T/absent/AgenticScreens.app" "$DB")
 check "app not installed: no selftest item" '! grep -q "last selftest failed\|never been checked" <<<"$out"'
 
+echo "4. the fix names a bootstrap.sh that knows this Mac"
+# In a flake of one's own, fleet's copy of bootstrap.sh carries fleet's example
+# host: the fix names the generation's rendering (paths.env, SC_BOOTSTRAP), and
+# no bootstrap.sh at all where the generation renders none.
+mkdir -p "$T/mine"; : > "$T/mine/flake.nix"
+pend_own() {
+  HOME="$T/home" SC_PATHS_ENV="$T/paths.env" SC_SYSTEM_REPO="$T/mine" PENDING_AGENTIC_SCREENS_APP="$APP" PENDING_TCC_DB="$DB" \
+    PENDING_AGENT_SCREEN_VERDICT="$VERDICT" PENDING_AGENTIC_SCREENS_RESULT="$RESULT" PENDING_TAILSCALED_PLIST="$T/absent.plist" bash "$PS" 2>&1
+}
+db $SR 2 $AX 2
+printf '1790000000\t13\tthe bridge did not list the agent tab\n' > "$VERDICT"
+printf "SC_SYSTEM_REPO='%s'\nSC_BOOTSTRAP='%s'\n" "$T/mine" "$T/rendered/bootstrap.sh" > "$T/paths.env"
+out=$(pend_own)
+check "a flake of one's own: the rendering this generation declares" 'grep -q "bash $T/rendered/bootstrap.sh --auths" <<<"$out"'
+check "... and not the copy in fleet's tree" '! grep -q "scripts/bootstrap.sh --auths" <<<"$out"'
+printf "SC_SYSTEM_REPO='%s'\nSC_BOOTSTRAP=''\n" "$T/mine" > "$T/paths.env"
+out=$(pend_own)
+check "a generation that renders none: the item stays" 'grep -q "last selftest failed (exit 13)" <<<"$out"'
+check "... and its fix names no bootstrap.sh" '! grep -q "bootstrap.sh --auths" <<<"$out"'
+
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

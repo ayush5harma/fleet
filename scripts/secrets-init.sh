@@ -21,6 +21,8 @@ _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BAS
 [ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$_LIBDIR/paths.sh"
+# shellcheck disable=SC1091
+. "$_LIBDIR/checkout-layout.sh"
 unset _LIBDIR
 
 sc_seed_path
@@ -44,10 +46,15 @@ if [ -z "$REPO_DIR" ]; then
   # Run from a checkout (not the read-only store copy): its parent holds flake.nix.
   REPO_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/.." 2>/dev/null && pwd)" || REPO_DIR=""
   case "$REPO_DIR" in /nix/store/*) REPO_DIR="" ;; esac
+  # The command in ~/.local/bin is a copy with no checkout around it, and a
+  # login shell does not export SC_SYSTEM_REPO: paths.env names it.
+  [ -f "$REPO_DIR/flake.nix" ] || REPO_DIR="$(sc_paths_value SC_SYSTEM_REPO)"
   [ -f "$REPO_DIR/flake.nix" ] || { echo "ERROR: secrets-init: cannot find the checkout (set SC_SYSTEM_REPO)" >&2; exit 1; }
 fi
 SECRETS_ENC="$REPO_DIR/secrets.env.age"
 SECRETS_EXAMPLE="$REPO_DIR/secrets.env.example"
+# A flake of your own has no example of its own: fleet's starts the file.
+[ -f "$SECRETS_EXAMPLE" ] || SECRETS_EXAMPLE="$(sc_fleet_file secrets.env.example "$REPO_DIR")"
 PLAIN="/private/tmp/secrets-init.$$"
 
 cleanup() {
@@ -107,7 +114,7 @@ if [ -f "$SECRETS_ENC" ]; then
   age --decrypt --identity "$KEY_FILE" -o "$PLAIN" "$SECRETS_ENC"
   MIGRATE_LEGACY=1   # may contain old printf %q quoting; normalized below
 elif [ -f "$SECRETS_EXAMPLE" ]; then
-  cp "$SECRETS_EXAMPLE" "$PLAIN"
+  cat "$SECRETS_EXAMPLE" >"$PLAIN"   # not cp: a store copy is read-only, and cp keeps that
 else
   : > "$PLAIN"
 fi

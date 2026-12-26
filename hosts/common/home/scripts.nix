@@ -82,6 +82,7 @@ in {
     # folded registry, so such a run cannot drop the servers a layer adds.
     ".config/system-config/mcp-registry.json" = { source = osConfig.sc.mcp.registryFile; force = true; };
     ".local/bin/nix-switch"             = { source = "${scriptsDir}/nix-switch.sh"; executable = true; };
+    ".local/bin/nix-check"              = { source = "${scriptsDir}/nix-check.sh"; executable = true; };
     # Deployed as well as run by nix-switch, so a human can see the decision
     # (relock-commit --dry-run) without running a switch to get it.
     ".local/bin/relock-commit"          = { source = "${scriptsDir}/relock-commit.sh"; executable = true; };
@@ -89,6 +90,12 @@ in {
     ".local/bin/secrets-init"           = { source = "${scriptsDir}/secrets-init.sh"; executable = true; };
     ".local/bin/secrets-doctor"         = { source = "${scriptsDir}/secrets-doctor.sh"; executable = true; };
     ".local/bin/clone-repos"            = { source = "${scriptsDir}/clone-repos.sh"; executable = true; };
+    # Deployed whether or not sc.features.flakeBundle is on: `--to FILE` makes
+    # a bundle by hand, and with the toggle off a bare run says so and exits 0.
+    # The pending line is the toggle's alone, since it reports on the copy
+    # that toggle keeps.
+    ".local/bin/flake-publish"          = { source = "${scriptsDir}/flake-publish.sh"; executable = true; };
+    ".config/system-config/pending.d/flake-bundle" = lib.mkIf osConfig.sc.features.flakeBundle { source = "${scriptsDir}/pending-flake-bundle.sh"; executable = true; };
     # Run by its store path, not linked: fleet-init finds the starter template
     # and the flake it reads the catalogue from beside its own file, and a
     # link chain through home-manager's files could end at a copy.

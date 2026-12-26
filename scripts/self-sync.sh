@@ -26,6 +26,11 @@
 # writes a lock at least as new right after. The dropped commits stay in the
 # reflog, and the line names them.
 #
+# A FLAKE OF YOUR OWN (2026-12-26) is synced by the same rules. It often has
+# no origin at all, which is its normal state and not a warning. Its origin
+# may also be a git bundle file on disk, which answers a fetch like any
+# remote and takes no push (scripts/relock-commit.sh).
+#
 # WHY (2026-10-21, review finding F7, issue #200). nix-switch never pulled its
 # own repository: a Mac behind origin rebuilt and relocked its STALE
 # flake.nix, so "keep current" never brought it the other Mac's config, and
@@ -43,6 +48,8 @@ _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BAS
 . "$_LIBDIR/proc.sh"
 # shellcheck disable=SC1091
 . "$_LIBDIR/git-stored.sh"
+# shellcheck disable=SC1091
+. "$_LIBDIR/checkout-layout.sh"
 unset _LIBDIR
 
 # Before the first git call (the --show-toplevel probe below reads GIT_DIR):
@@ -82,6 +89,15 @@ local_tree() { echo "checkout: WARNING: $1 — building the local tree as it is"
 # -e, not -d: a worktree's .git is a file.
 [ -e "$REPO/.git" ] || { echo "checkout: no git checkout at $REPO — nothing synced"; exit 0; }
 
+OWN=0
+sc_own_flake "$REPO" && OWN=1
+# Asked before the branch: a flake that was never cloned from anywhere has
+# nothing to be behind, whatever its branch is called.
+if [ "$OWN" -eq 1 ] && ! g config remote.origin.url >/dev/null 2>&1; then
+  echo "checkout: no origin remote — building the flake as it is"
+  exit 0
+fi
+
 # Every ref below is spelled in full, or is HEAD once HEAD is known to be
 # refs/heads/main: a short `main` or `origin/main` resolves to a tag or a
 # local branch of that name first (PR #213 review round 3, M-r3).
@@ -89,7 +105,11 @@ head_ref="$(g symbolic-ref --quiet HEAD 2>/dev/null || true)"
 [ -n "$head_ref" ] || local_tree "detached HEAD, not main"
 [ "$head_ref" = refs/heads/main ] || local_tree "on ${head_ref#refs/heads/}, not main"
 up="$(g rev-parse --symbolic-full-name '@{upstream}' 2>/dev/null || true)"
-[ "$up" = refs/remotes/origin/main ] || local_tree "main tracks ${up:-nothing}, not origin/main"
+if [ "$up" != refs/remotes/origin/main ]; then
+  how=""
+  [ "$OWN" -eq 0 ] || how=" (to sync it: git -C $REPO fetch origin && git -C $REPO branch --set-upstream-to=origin/main main)"
+  local_tree "main tracks ${up:-nothing}, not origin/main$how"
+fi
 gitdir="$(g rev-parse --absolute-git-dir 2>/dev/null)"
 for f in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
   [ -e "$gitdir/$f" ] && local_tree "a merge or rebase is in progress"

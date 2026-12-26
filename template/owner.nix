@@ -7,7 +7,7 @@
 # malformed field) and hands it to every module as the `owner` argument, so a
 # shared module takes a value from here and never spells one.
 #
-# Fields (all required, except workAccount and sshKey):
+# Fields (all required, except workAccount, repoUrl and sshKey):
 #   labelPrefix   reverse-DNS prefix of every launchd job the flake declares
 #                 ("<prefix>.tmux-server"). Scripts read the same value as
 #                 SC_LABEL_PREFIX from /etc/system-config/paths.env. Changing
@@ -21,15 +21,35 @@
 #                 exists.
 #   repoDir       where your clone of this repository lives, relative to the
 #                 home directory.
-#   repoUrl       the remote a fresh Mac clones this repository from
-#                 (scripts/bootstrap.sh; BOOTSTRAP_REPO_URL overrides it):
-#                 your fork's URL. No password in it.
+#   repoUrl       optional: the remote a fresh Mac clones this repository
+#                 from (scripts/bootstrap.sh; BOOTSTRAP_REPO_URL overrides
+#                 it): your fork's URL, or your own flake's. No password in
+#                 it. Left out, the flake has no git host and a fresh Mac
+#                 clones the bundle sc.features.flakeBundle keeps in iCloud
+#                 beside the published bootstrap.sh.
 #   git           the commit identity, `name` and `email`, nothing else.
 #   sshKey        optional: your SSH private key's path, written with a
 #                 leading "~/" ("~/.ssh/id_ed25519"). Named, it is the key
 #                 every SSH connection offers (IdentityFile) and commits are
 #                 signed with its public half beside it (".pub"). Left out,
 #                 ssh keeps its own default keys and commits are not signed.
+#   cloud         Optional (2026-12-26). Where this flake's own files live in
+#                 iCloud Drive, each a path below the iCloud Drive folder:
+#                 `system` (the age key, SSH/, Credentials/, Certificates/,
+#                 Flake/, iOS Setup/; default "Documents/[90] System"),
+#                 `bootstrap` (the folder bootstrap.sh is published to and the
+#                 MDM profile is read from; default
+#                 "Documents/[03] Reference Docs") and `apps` (installers
+#                 handed over through iCloud, SC_CUSTOM_APPS_DIR; default
+#                 "Custom Apps"). The published bootstrap.sh carries the first
+#                 two, since it runs before this file can be read.
+#                 `config` has no default: it says that the settings
+#                 themselves (flake.nix, owner.nix, registry.nix and the
+#                 rest) are a folder in iCloud Drive, as plain files with no
+#                 git, and every Mac builds from it. It takes the place of
+#                 repoDir and repoUrl, and must be a folder of its own: Nix
+#                 copies it whole into its store, which every account on the
+#                 Mac can read, so nothing secret may be in it unencrypted.
 {
   labelPrefix = "com.example.fleet";
   timeZone    = "Europe/London";
@@ -43,5 +63,6 @@
     email = "you@example.com";
   };
   # workAccount = "you@employer.example";
+  # cloud = { system = "System"; bootstrap = "System"; apps = "System/Custom Apps"; config = "System/Config"; };
   # sshKey = "~/.ssh/id_ed25519";
 }

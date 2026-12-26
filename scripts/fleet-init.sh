@@ -24,6 +24,12 @@
 # and a re-run rewrites only those lines. A re-run with no --preset starts
 # from what that block says, so hand edits there are kept.
 #
+# DIR may be a folder in iCloud Drive (2026-12-26). It is then a settings
+# folder: plain files and no git repository, named in owner.nix as
+# cloud.config, which every Mac builds from where it is. Give it a parent of
+# its own ("<iCloud Drive>/System/Config") and the other files fleet keeps in
+# iCloud go into that parent beside it.
+#
 # --fleet FLAKEREF is the `fleet` input a NEW flake points at (default: the
 # address in the starter template's own `inputs.fleet.url`; no address is
 # written in this script); the end-to-end job passes the commit under test.
@@ -520,6 +526,27 @@ label_prefix() { printf 'local.%s' "$(id -un | tr -c 'A-Za-z0-9-' '-' | sed -e '
 repo_dir() {  # DIR under the home directory, as owner.nix's repoDir wants it
   case "$DIR" in "$HOME"/?*) printf '%s' "${DIR#"$HOME"/}" ;; *) printf 'Github/my-macs' ;; esac
 }
+# DIR below the iCloud Drive folder, or nothing when it is not in there.
+ICLOUD_DRIVE="$HOME/Library/Mobile Documents/com~apple~CloudDocs"
+icloud_rel() { case "$DIR" in "$ICLOUD_DRIVE"/?*) printf '%s' "${DIR#"$ICLOUD_DRIVE"/}" ;; esac; }
+# owner.nix's lines saying where this flake is kept.
+where_lines() {
+  local rel up; rel=$(icloud_rel)
+  if [ -z "$rel" ]; then
+    printf '  repoDir     = "%s";\n' "$(repo_dir)"
+    printf '  repoUrl     = "https://github.com/you/my-macs.git";  # PLACEHOLDER: the remote this flake will live at\n'
+    return 0
+  fi
+  printf '  # Paths below the iCloud Drive folder. config is this folder; the rest is where\n'
+  printf '  # fleet keeps the age key, SSH keys, certificates, bootstrap.sh and installers.\n'
+  printf '  cloud = {\n    config    = "%s";\n' "$(nix_str "$rel")"
+  up="${rel%/*}"
+  if [ "$up" != "$rel" ]; then
+    up=$(nix_str "$up")
+    printf '    system    = "%s";\n    bootstrap = "%s";\n    apps      = "%s/Custom Apps";\n' "$up" "$up" "$up"
+  fi
+  printf '  };\n'
+}
 nix_str() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\$/\\$/g'; }
 registry_entry() {
   cat <<EOF
@@ -546,7 +573,6 @@ create_flake() {
     registry_entry
     say "}"
   } >"$DIR/registry.nix"
-  local rd; rd=$(repo_dir)
   cat >"$DIR/owner.nix" <<EOF
 # What is true of you on every Mac. Written by fleet-init; fleet's
 # hosts/owner.nix documents each field.
@@ -554,8 +580,7 @@ create_flake() {
   labelPrefix = "$(label_prefix)";     # invented by fleet-init; prefixes every launchd job, so choose it now and keep it
   # workAccount = "you@employer.example";  # your employer's Google account, if any
   timeZone    = "$(local_tz)";
-  repoDir     = "$rd";
-  repoUrl     = "https://github.com/you/my-macs.git";  # PLACEHOLDER: the remote this flake will live at
+$(where_lines)
   git = {
     name  = "$(nix_str "$FULLNAME")";
     email = "$(nix_str "$EMAIL")";
@@ -688,8 +713,11 @@ if [ "$NEW" = 1 ]; then create_flake; fi
 add_host
 write_block
 
-# A flake sees tracked files only; a new flake is a new repository.
-if command -v git >/dev/null 2>&1; then
+# A flake sees tracked files only; a new flake is a new repository. Not in
+# iCloud Drive, where a synced .git breaks: there nix takes the folder as it is.
+if [ -n "$(icloud_rel)" ] && [ ! -e "$DIR/.git" ]; then
+  say "  $DIR is in iCloud Drive: a settings folder of plain files, no git repository"
+elif command -v git >/dev/null 2>&1; then
   if [ "$NEW" = 1 ] && [ ! -d "$DIR/.git" ]; then git -C "$DIR" init -q -b main 2>/dev/null || git -C "$DIR" init -q; fi
   if git -C "$DIR" rev-parse --git-dir >/dev/null 2>&1; then
     if [ "$NEW" = 1 ]; then git -C "$DIR" add -A
@@ -725,18 +753,25 @@ review_notes() {
     say "  owner.nix     git.email = $EMAIL (from $EMAIL_SRC), git.name = $FULLNAME (from $NAME_SRC)"
     say "  owner.nix     labelPrefix = $(label_prefix): invented from your user name. It names every launchd job"
     say "                this flake declares and is meant to be kept for good; change it now if you want another."
-    say "  owner.nix     repoUrl = https://github.com/you/my-macs.git is a PLACEHOLDER. Set it to the remote this flake"
-    say "                will live at before another Mac bootstraps from it."
-    say "  owner.nix     timeZone = $(local_tz) (from this Mac), repoDir = $(repo_dir) (from --dir)"
+    if [ -n "$(icloud_rel)" ]; then
+      say "  owner.nix     cloud.config = $(icloud_rel) (from --dir), timeZone = $(local_tz) (from this Mac)"
+    else
+      say "  owner.nix     repoUrl = https://github.com/you/my-macs.git is a PLACEHOLDER. Set it to the remote this flake"
+      say "                will live at before another Mac bootstraps from it."
+      say "  owner.nix     timeZone = $(local_tz) (from this Mac), repoDir = $(repo_dir) (from --dir)"
+    fi
   fi
   say "  Edit them in $DIR before the switch; nothing else in the flake needs a value from you."
 }
 if [ "$NEW" = 1 ] || [ -n "$EMAIL_SRC" ]; then review_notes; fi
 
+sh_path() {   # quoted only where a shell needs it
+  case "$1" in *[!A-Za-z0-9/._#-]*) printf '"%s"' "$1" ;; *) printf '%s' "$1" ;; esac
+}
 say ""
 say "Next: the first switch builds exactly this (sudo asks for your password):"
 if grep -Eq 'inherit \(fleet\) apps|^[[:space:]]*apps = .*fleet\.apps' "$DIR/flake.nix" 2>/dev/null; then
-  say "  sudo nix run $DIR#darwin-rebuild -- switch --flake $DIR#$HOST"
+  say "  sudo nix run $(sh_path "$DIR#darwin-rebuild") -- switch --flake $(sh_path "$DIR#$HOST")"
 else
-  say "  sudo nix run --inputs-from $DIR fleet#darwin-rebuild -- switch --flake $DIR#$HOST"
+  say "  sudo nix run --inputs-from $(sh_path "$DIR") fleet#darwin-rebuild -- switch --flake $(sh_path "$DIR#$HOST")"
 fi

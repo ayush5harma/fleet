@@ -34,12 +34,17 @@
 #   owner-ssh-key.sh  hosts/owner.nix's optional sshKey: named, it is the
 #                     identity file and the signing key; left out, ssh keeps
 #                     its defaults and nothing is signed
+#   owner-cloud.sh    hosts/owner.nix's optional cloud: where the owner keeps
+#                     the machine's area, the published bootstrap.sh and the
+#                     installers in iCloud Drive, in paths.env and in the
+#                     rendered bootstrap.sh; left out, the folders are where
+#                     they were
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 # Exit 77 = the suite could not run here (a tool it needs is missing): shown as
 # SKIPPED, not a failure, and the runner then exits 77 unless something failed.
 rc=0 skipped=0
-for s in hosts-helper.sh overlay-bundle-id.sh mcp-registry.sh mcp-registry-layers.sh registry.sh credential-table.sh bootstrap.sh codex-agents.sh owner-ssh-key.sh; do
+for s in hosts-helper.sh overlay-bundle-id.sh mcp-registry.sh mcp-registry-layers.sh registry.sh credential-table.sh bootstrap.sh codex-agents.sh owner-ssh-key.sh owner-cloud.sh; do
   echo "===== $s ====="
   bash "$s"; st=$?
   if [ "$st" -eq 77 ]; then skipped=1; echo "SKIPPED  $s"; elif [ "$st" -ne 0 ]; then rc=1; fi

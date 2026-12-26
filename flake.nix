@@ -174,13 +174,23 @@
     #             a caller's file of the same name replaces a shipped one
     #   appSources  the caller's own app manifest, layered over this flake's
     #             app-sources.json the way app-sources.custom.json is (add an
-    #             app, change a field, null removes one); with it, or with a
-    #             hostsDir of the caller's own, each hosts/<name>/
-    #             app-sources.json there is read as that host's manifest
+    #             app, change a field, a null field removes that field; a
+    #             whole app is left out with sc.apps.skip, not with null,
+    #             which makes the installer ignore the entire layer); with
+    #             it, or with a hostsDir of the caller's own, each
+    #             hosts/<name>/app-sources.json there is read as that host's
+    #             manifest
     mkFleet = fleetArgs: checkFleetArgs fleetArgs (let
       hostsDir = fleetArgs.hostsDir or ./hosts;
       rolesDir = fleetArgs.rolesDir or ./hosts/roles;
-      reposFile = fleetArgs.reposFile or ./repos.json;
+      # Like appSources: the caller's file once it exists, fleet's until then,
+      # so a flake can name ./repos.json before writing one and the modules
+      # read the same list clone-repos does (2026-12-26: the starter left the
+      # argument commented out, and a repos.json written without uncommenting
+      # it was cloned from but not read by the modules).
+      reposFile =
+        if fleetArgs ? reposFile && builtins.pathExists fleetArgs.reposFile then fleetArgs.reposFile
+        else ./repos.json;
       registryName = fleetArgs.registryName or "hosts/registry.nix";
       ownerName = fleetArgs.ownerName or "hosts/owner.nix";
       rev = fleetArgs.rev or self.rev or self.dirtyRev or "dirty";
@@ -203,16 +213,73 @@
       # work account, the time zone, where the clone lives, the git identity.
       # Modules receive it as the `owner` argument. Checked here for the same
       # reason the registry is: one named error at eval, not an attribute miss.
-      ownerFields = [ "labelPrefix" "timeZone" "repoDir" "repoUrl" "git" ];
+      ownerFields = o: [ "labelPrefix" "timeZone" "git" ] ++ lib.optional (!(settingsInCloud o)) "repoDir";
       # May be left out (or null, like workAccount): with no sshKey nothing here names an SSH key, and with
       # no workAccount (left out, null or "": 2026-12-13) there is no employer
       # Drive: modules see "" and every path built from it is "".
-      ownerOptional = [ "sshKey" "workAccount" ];
+      # repoUrl too (2026-12-26): a flake kept without a git host has no
+      # remote to name, and bootstrap.sh then clones the bundle published
+      # in iCloud (sc.features.flakeBundle).
+      # cloud too (2026-12-26): where this owner keeps the flake's own files
+      # in iCloud Drive. Until then the three folders were spelled here, so
+      # nobody could keep the age key, the published bootstrap.sh or the
+      # installers anywhere else, and an owner who wanted one folder for all
+      # of it could not have it.
+      ownerOptional = [ "sshKey" "workAccount" "repoUrl" "repoDir" "cloud" ];
+      # Each is a path below the iCloud Drive folder:
+      #   system     the machine's area: the age key, SSH/, Credentials/,
+      #              Certificates/, Flake/ and iOS Setup/
+      #   bootstrap  the folder bootstrap.sh is published to, and the MDM
+      #              profile is looked for in
+      #   apps       installers handed over through iCloud (SC_CUSTOM_APPS_DIR,
+      #              which an app entry's `path` may start with)
+      #   config     the settings themselves: the folder holding flake.nix,
+      #              owner.nix and registry.nix, as plain files and no git
+      #              checkout. No default: named, it stands in for repoDir
+      #              and every Mac builds straight from it (2026-12-26, an
+      #              owner who wanted no repository of settings on any Mac).
+      #              Nix takes such a folder as a `path:` flake, spaces in its
+      #              path included (measured that day, nix 2.35.6: evaluate,
+      #              build, update and archive).
+      cloudDefaults = {
+        system = "Documents/[90] System";
+        bootstrap = "Documents/[03] Reference Docs";
+        apps = "Custom Apps";
+      };
+      cloudOf = o: cloudDefaults // (o.cloud or { });
+      settingsInCloud = o: builtins.isAttrs (o.cloud or null) && o.cloud ? config;
+      # Where the settings are, under the home directory.
+      settingsRel = o:
+        if settingsInCloud o then "Library/Mobile Documents/com~apple~CloudDocs/${o.cloud.config}" else o.repoDir;
+      # A path flake is copied into the Nix store whole, tracked or not, and
+      # every account on the Mac can read the store. So the settings folder
+      # may hold none of the other three: the age key is in one of them.
+      cloudInsideConfig = o: lib.filter
+        (f: let c = (cloudOf o).${f}; in
+          builtins.isString c && (c == o.cloud.config || lib.hasPrefix "${o.cloud.config}/" c))
+        (lib.attrNames cloudDefaults);
+      # Written into bootstrap.sh inside double quotes and into paths.env
+      # inside single ones, so no character either gives a meaning to.
+      cloudPathOk = v: builtins.isString v && v != ""
+        && !(lib.any (c: lib.hasInfix c v) [ "'" "\"" "`" "$" "\\" "\n" ])
+        && !(lib.any (c: c == "" || c == "." || c == "..") (lib.splitString "/" v));
       validateOwner = o: let
         matches = re: v: builtins.isString v && builtins.match re v != null;
         problems =
-          map (f: "missing `${f}`") (lib.filter (f: !(o ? ${f})) ownerFields)
-          ++ map (f: "unknown field `${f}`") (lib.filter (f: !(lib.elem f (ownerFields ++ ownerOptional))) (lib.attrNames o))
+          map (f: "missing `${f}`") (lib.filter (f: !(o ? ${f})) (ownerFields o))
+          ++ map (f: "unknown field `${f}`") (lib.filter (f: !(lib.elem f (ownerFields o ++ ownerOptional))) (lib.attrNames o))
+          ++ lib.optional (settingsInCloud o && o ? repoDir)
+            "repoDir and cloud.config both say where your settings are; keep one"
+          ++ lib.optional (settingsInCloud o && o ? repoUrl)
+            "repoUrl names a git remote and cloud.config a folder without git; keep one"
+          ++ lib.optionals (settingsInCloud o && cloudPathOk o.cloud.config) (map
+            (f: "cloud.config must be a folder of its own: it is copied into the Nix store, which every account on the Mac can read, and cloud.${f} (\"${(cloudOf o).${f}}\") is inside it")
+            (cloudInsideConfig o))
+          ++ lib.optionals (o ? cloud) (
+            if !(builtins.isAttrs o.cloud) then [ "cloud must be a set ({ system = \"...\"; })" ]
+            else map (f: "unknown field `cloud.${f}`") (lib.filter (f: !(cloudDefaults ? ${f}) && f != "config") (lib.attrNames o.cloud))
+              ++ map (f: "cloud.${f} must be a plain path below the iCloud Drive folder (\"Documents/[90] System\")")
+                   (lib.filter (f: (cloudDefaults ? ${f} || f == "config") && !(cloudPathOk o.cloud.${f})) (lib.attrNames o.cloud)))
           # A launchd label and a shell word in paths.env.
           ++ lib.optional (o ? labelPrefix && !(matches "[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+" o.labelPrefix))
             "labelPrefix must be a reverse-DNS name (\"org.example\")"
@@ -359,8 +426,12 @@
           ''DRIVE_WORK_ACCOUNT="${workAccount}"''
           ''HOST_EXTRA_STEPS="${lib.concatStringsSep " " extraSteps}"''
           ''EXPECTED_USER="${lib.head users}"''
-          ''REPO_DIR="${owner.repoDir}"''
-          ''REPO_URL_DEFAULT="${owner.repoUrl}"''
+          ''REPO_DIR="${settingsRel owner}"''
+          ''REPO_URL_DEFAULT="${owner.repoUrl or ""}"''
+          # The script runs before the flake exists, so where the owner keeps
+          # the age key and where this copy is published travel in it.
+          ''ICLOUD_SYSTEM_REL="${(cloudOf owner).system}"''
+          ''ICLOUD_BOOTSTRAP_REL="${(cloudOf owner).bootstrap}"''
         ];
       bootstrapSource = builtins.readFile ./scripts/bootstrap.sh;
       bootstrapText = let
@@ -476,6 +547,7 @@
         # workAccount and personalAccount are optional), never a mount named
         # for nobody.
         ifAccount = account: path: if account == "" then "" else path;
+        cloud = cloudOf owner;
       in rec {
         inherit workAccount;
         icloud  = "${userHome}/Library/Mobile Documents/com~apple~CloudDocs";
@@ -566,8 +638,11 @@
           "${personalMyDrive}/${(claudeFolders personalAccount).area}/${(claudeFolders personalAccount).artifacts}";
         # A plain LOCAL clone, same path on every host, with the private GitHub
         # repo as the canonical remote (2026-08-22). Cloud sync mangled a git
-        # index once — never host the repo in a synced folder again.
-        systemRepo = "${userHome}/${owner.repoDir}";
+        # index once — never host the repo in a synced folder again. With
+        # owner.nix cloud.config it is the iCloud folder instead, which is no
+        # repository: plain files have no index to mangle (2026-12-26).
+        systemRepo = "${userHome}/${settingsRel owner}";
+        settingsFolder = settingsInCloud owner;
         secretsEnc = "${systemRepo}/secrets.env.age";
         # The age key and the SSH restore folder moved OFF the iCloud root into
         # the numbered tree's machine-owned area on 2026-09-19 (icloudSystem
@@ -602,9 +677,17 @@
         # Certificates/ and Apps/. [90] sits deliberately outside the contiguous
         # [01]..[05] run and before [99] Archive -- it is not one of the human's
         # areas, and filing-system never files into it, renames it or reports it.
-        icloudSystem     = "${icloudDocs}/[90] System";
+        # The folder is the owner's to place since 2026-12-26 (owner.nix
+        # `cloud.system`); what is said above is why the default is where it is.
+        icloudSystem     = "${icloud}/${cloud.system}";
         signingCertificates = "${icloudSystem}/Certificates";
-        safariExtensions = "${icloud}/Custom Apps/Safari Extensions";
+        # Installers handed over through iCloud (owner.nix `cloud.apps`). An
+        # app entry names its own file, so nothing here installs from it; it
+        # is declared so an entry's `path` can start with $SC_CUSTOM_APPS_DIR
+        # instead of spelling the folder, and so the one build this flake
+        # writes there has a place.
+        customApps       = "${icloud}/${cloud.apps}";
+        safariExtensions = "${customApps}/Safari Extensions";
         # The resilience snapshots' iCloud home: a real folder inside the tree
         # rather than <iCloud>/Backups beside it (filing-system already counted
         # that root folder as the [05] area; now it IS the [05] area).
@@ -613,11 +696,22 @@
         # Where bootstrap.sh is republished every switch, for a fresh Mac to find
         # before anything else exists (2026-09-19; <iCloud>/Configuration until
         # then, the one thing that folder still held).
-        bootstrapCopy    = "${icloudDocs}/[03] Reference Docs/bootstrap.sh";
+        bootstrapCopy    = "${icloud}/${cloud.bootstrap}/bootstrap.sh";
+        # The flake's own checkout as ONE file, with a readable snapshot in a
+        # folder beside it (sc.features.flakeBundle, scripts/flake-publish.sh;
+        # 2026-12-26). A flake kept without a git host has no other copy off
+        # the Mac, and bootstrap.sh looks here when the owner file names no
+        # remote. Named after the checkout so two flakes can share the folder.
+        # In the machine's area, not beside bootstrap.sh where the first draft
+        # put it: measured that day on a real tree, filing-system counted the
+        # snapshot's 45 files and 15 folders as too deep for a filing area,
+        # and icloud-drive-mirror copies [03] Reference Docs to Drive every
+        # night, which would have taken the encrypted secrets file with it.
+        flakeBundle      = "${icloudSystem}/Flake/${baseNameOf (settingsRel owner)}.bundle";
         # The work Mac's MDM enrollment profile, beside that copy: only a person
         # can approve a profile, so bootstrap and `pending` name it. bootstrap.sh
         # carries the file name too (it runs before the flake); a test pins both.
-        mdmProfile       = "${icloudDocs}/[03] Reference Docs/MDM Profile - enrollmentProfile.mobileconfig";
+        mdmProfile       = "${icloud}/${cloud.bootstrap}/MDM Profile - enrollmentProfile.mobileconfig";
         # The Messages backup's dated copies and its readable export
         # (scripts/messages-backup.sh, 2026-09-20). It sits with the rest of the
         # personal conversation material -- `[05] Media & Chats` is where the
@@ -705,6 +799,12 @@
         # its own repository at that path and gets a store copy instead.
         ownCheckout = fleetArgs.ownCheckout or false;
         scriptsDir = "${self}/scripts";
+        # This host's own folder, in the caller's hostsDir when there is one.
+        # It may not exist. A module that reads a per-host file takes it from
+        # here, never from a path beside itself: that is fleet's tree, where a
+        # flake built on this one has no folder (2026-12-26, the Claude skill
+        # keep-list of such a host was silently not applied).
+        hostDir = hostsDir + "/${host.name}";
         paths = mkPaths host;
       };
 

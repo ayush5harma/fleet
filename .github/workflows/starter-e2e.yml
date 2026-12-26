@@ -220,6 +220,56 @@ jobs:
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/forced.md"
           exit "$rc"
 
+      # The upkeep commands from the flake itself (added 2026-12-26). Until
+      # then they needed a fork: a starter's nix-switch stopped at a missing
+      # scripts/lib file. Here the installed commands run in the flake the
+      # first switch built: nix-check, a second switch through nix-switch,
+      # and the copy a flake with no git host keeps, published to a scratch
+      # folder (a runner has no iCloud), cloned back and evaluated.
+      - name: upkeep from the flake itself (nix-check, nix-switch, flake-publish)
+        timeout-minutes: 60
+        run: |
+          . /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+          cd "$FLAKE_DIR"
+          rc=0
+          check() { local n="$1"; shift; if "$@"; then echo "PASS  $n"; else echo "FAIL  $n"; rc=1; fi; }
+          # A new login shell, as the user: the commands the first switch installed.
+          as_user() { zsh -l -c "cd '$FLAKE_DIR' && $1" </dev/null; }
+          # A clean tree, so that the clone below is the same flake.
+          git add -A
+          git -c user.name=ci -c user.email=ci@example.com commit -qm "what the first switch built" || true
+
+          st=0; as_user "nix-check" >"$RUNNER_TEMP/nix-check.log" 2>&1 || st=$?
+          cat "$RUNNER_TEMP/nix-check.log"
+          check "nix-check exits 0 in the flake" test "$st" -eq 0
+          check "nix-check sees a flake of one's own" grep -q "is a flake of your own" "$RUNNER_TEMP/nix-check.log"
+          check "nix-check evaluated this Mac" grep -q "nix-check: $HOST evaluates" "$RUNNER_TEMP/nix-check.log"
+
+          st=0; as_user "nix-switch --no-update" >"$RUNNER_TEMP/switch2.log" 2>&1 || st=$?
+          cat "$RUNNER_TEMP/switch2.log"
+          check "nix-switch --no-update exits 0 in the flake" test "$st" -eq 0
+          check "it built the flake with fleet's scripts" grep -q "a flake of your own" "$RUNNER_TEMP/switch2.log"
+          built="$(nix build --no-link --print-out-paths ".#darwinConfigurations.$HOST.system")"
+          check "/run/current-system is what the flake builds" test "$built" = "$(readlink /run/current-system)"
+          # Where the toggle is on, that switch published the flake itself, in
+          # the folder paths.env declares: two levels a runner does not have.
+          fb="$(sed -n "s/^SC_FLAKE_BUNDLE='\(.*\)'$/\1/p" /etc/system-config/paths.env)"
+          if [ -n "$fb" ]; then check "the switch published the flake where paths.env declares it" test -s "$fb"; fi
+
+          pub="$RUNNER_TEMP/published"; mkdir -p "$pub"
+          st=0; as_user "flake-publish --to '$pub/my-macs.bundle'" || st=$?
+          check "flake-publish exits 0" test "$st" -eq 0
+          check "the bundle verifies" git bundle verify "$pub/my-macs.bundle"
+          check "the readable snapshot is beside it" test -f "$pub/my-macs/flake.nix"
+          st=0; as_user "flake-publish --to '$pub/my-macs.bundle' --check" || st=$?
+          check "flake-publish --check finds the copy current" test "$st" -eq 0
+          git clone -q "$pub/my-macs.bundle" "$RUNNER_TEMP/restored"
+          here="$(nix eval --raw ".#darwinConfigurations.$HOST.system.drvPath")"
+          there="$(cd "$RUNNER_TEMP/restored" && nix eval --raw ".#darwinConfigurations.$HOST.system.drvPath")"
+          echo "flake: $here"; echo "clone: $there"
+          check "a clone of the bundle evaluates to the same system" test "$here" = "$there"
+          exit "$rc"
+
       - name: the switch's warnings
         if: always()
         run: |
