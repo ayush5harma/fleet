@@ -73,9 +73,9 @@ maintainer's own Macs: read a role before you take it. These are decisions, stat
 report that one of them is unsafe as documented is an ordinary issue.
 
 - **This repository and the maintainer's other ones.** A starter's
-  `inputs.fleet` is code that root activates, and four flake inputs are the
-  maintainer's own repositories (the usage meter, the stay-awake app, the
-  ipa installer and the Safari extension), built on your Mac. `flake.lock`
+  `inputs.fleet` is code that root activates, and three flake inputs are the
+  maintainer's own repositories (the usage meter, the stay-awake app and the
+  Safari extension), built on your Mac. `flake.lock`
   pins all of them, and `nix-switch` moves the lock forward unless you pass
   `--no-update`: read the lock's diff, or pin the inputs, if you want to
   decide when.
