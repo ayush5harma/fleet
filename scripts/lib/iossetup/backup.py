@@ -34,7 +34,8 @@ from typing import Any, Dict, List, Optional
 from . import secrets
 from .device import Device
 from .manifest import Manifest
-from .util import SetupError, Ui, cache_dir, expand, read_json, read_paths_env, variables, write_json
+from .util import (CLOUD_BYTES_PER_SECOND, SetupError, Ui, cache_dir, ensure_local, expand, read_json, read_paths_env,
+                   variables, write_json)
 
 FORMAT = "ios-setup-backup"
 BLOCK = 1 << 20
@@ -319,6 +320,12 @@ def restore(manifest: Manifest, device: Device, ui: Ui, source: Optional[str] = 
     shutil.rmtree(stage, ignore_errors=True)
     stage.mkdir(parents=True)
     tar = device.tools.need("tar", "it unpacks the backup")
+    # Every part is on this Mac before the first is unpacked: a part that is
+    # still in the cloud would otherwise stop the stream half way. A part is
+    # large, so its wait is its size at the slowest speed still waited for.
+    for part in chosen["parts"]:
+        size = int(part.get("size") or 0)
+        ensure_local(folder / part["name"], say=ui.info, wait=max(600.0, size / CLOUD_BYTES_PER_SECOND))
     proc = subprocess.Popen([tar, "-xf", "-", "-C", str(stage)], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     assert proc.stdin is not None
     try:

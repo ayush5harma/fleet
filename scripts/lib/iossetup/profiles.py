@@ -18,12 +18,13 @@ from typing import Any, Dict, List, Optional
 
 from .device import Device
 from .manifest import Manifest
-from .util import SetupError, Ui, expand, variables
+from .util import SetupError, Ui, ensure_local, expand, variables
 
 APPROVE = "Settings > General > VPN & Device Management > Downloaded Profile > Install"
 
 
 def read_profile(path: Path, device: Device) -> Dict[str, str]:
+    ensure_local(path)
     try:
         raw = path.read_bytes()
     except OSError as exc:

@@ -316,7 +316,83 @@ def expand(text: str, values: Dict[str, str], base: Optional[Path] = None) -> Pa
     return path
 
 
+# ── Files a cloud client has not put on this Mac ────────────────────────────
+# The setup folder, the .ipa files and the certificates usually sit in a cloud
+# folder, and its client keeps a file there as a placeholder until something
+# asks for it: every file on a Mac that was just set up, and any file it later
+# evicts to free disk space. Measured 2026-12-26 on macOS 27.4 with iCloud
+# Drive: a manifest written an hour earlier had become a placeholder
+# (st_flags carried SF_DATALESS), reading it from a process the client does not
+# fetch for failed at once with EDEADLK ("Resource deadlock avoided"), and
+# `brctl download <path>` brought it back in under six seconds. So every file
+# of the user's is asked for before it is opened, with a bound, and a file that
+# does not arrive is an error that says what to do.
+SF_DATALESS = 0x40000000   # <sys/stat.h>; stat.SF_DATALESS from Python 3.13
+CLOUD_WAIT_FLOOR = 120.0   # seconds a small file is waited for
+CLOUD_WAIT_CEILING = 1800.0
+CLOUD_BYTES_PER_SECOND = 400_000   # the slowest download still waited for
+READ_PROBE = ["/usr/bin/head", "-c", "1"]   # a read in another process, so that it can be given a bound
+
+
+def is_dataless(path: Path) -> bool:
+    """Whether the file is a placeholder whose content is not on this Mac."""
+    try:
+        return bool(getattr(os.stat(path), "st_flags", 0) & SF_DATALESS)
+    except OSError:
+        return False
+
+
+def ensure_local(path: Path, say=None, wait: Optional[float] = None, env: Optional[Dict[str, str]] = None) -> Path:
+    """Return `path` once its content is on this Mac. A file that is already
+    here, or does not exist, costs one stat. `say` is told once when there is
+    something to wait for."""
+    path = Path(path)
+    if not is_dataless(path):
+        return path
+    values = env if env is not None else os.environ
+    try:
+        size = os.stat(path).st_size
+    except OSError:
+        size = 0
+    limit = wait if wait is not None else float(values.get("IOS_SETUP_CLOUD_WAIT") or 0) or min(
+        CLOUD_WAIT_CEILING, CLOUD_WAIT_FLOOR + size / CLOUD_BYTES_PER_SECOND)
+    if say:
+        say(f"{path.name} is in a cloud folder and not on this Mac yet; asking for it (up to {int(limit)} s)")
+    # iCloud Drive fetches on request. Another client fetches when the file is
+    # read, which the bounded read below does; a read in this process could
+    # block with no bound.
+    brctl = values.get("IOS_SETUP_BRCTL") or "/usr/bin/brctl"
+    deadline = time.monotonic() + limit
+    pause = 0.5
+    asked = False
+    while True:
+        if not asked and os.access(brctl, os.X_OK):
+            asked = True
+            try:
+                subprocess.run([brctl, "download", str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=30, check=False)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        if not is_dataless(path):
+            return path
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        try:
+            subprocess.run(READ_PROBE + [str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=min(30.0, max(1.0, left)), check=False)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if not is_dataless(path):
+            return path
+        time.sleep(min(pause, max(0.0, deadline - time.monotonic())))
+        pause = min(pause * 1.5, 5.0)
+    raise SetupError(f"{path} is in a cloud folder and did not arrive on this Mac within {int(limit)} s: "
+                     "open its folder in Finder, download it there, then run this again")
+
+
 def sha256_file(path: Path, chunk: int = 1 << 20) -> str:
+    ensure_local(path)
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
         for block in iter(lambda: handle.read(chunk), b""):
@@ -325,6 +401,7 @@ def sha256_file(path: Path, chunk: int = 1 << 20) -> str:
 
 
 def read_json(path: Path) -> Any:
+    ensure_local(path)
     try:
         with open(path, "r", encoding="utf-8") as handle:
             return json.load(handle)

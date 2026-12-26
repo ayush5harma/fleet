@@ -25,7 +25,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .util import Runner, SetupError, Tools
+from .util import Runner, SetupError, Tools, ensure_local
 
 MACHO_MAGIC = {b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe",
                b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca"}
@@ -71,6 +71,7 @@ def decode_profile(path: Path, runner: Runner, tools: Tools) -> Profile:
     """A .mobileprovision is a CMS envelope around a plist; `security cms`
     opens it without trusting anything inside."""
     security = tools.need("security", "it reads provisioning profiles")
+    ensure_local(path)
     result = runner.read([security, "cms", "-D", "-i", str(path)], timeout=30)
     start = result.out.find("<?xml")
     if not result.ok or start < 0:
