@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Which Google Drive accounts bootstrap expects, per host (the owner's
 # decision, 2026-10-07: "personal only should be mounted on the personal Mac"): the
-# work account on both Macs, the personal one on the personal Mac only. Two halves.
-# (1) The REAL bootstrap.sh, --auths and --status, unattended with a scratch
+# work account on both Macs, the personal one on the personal Mac only. The Macs
+# are two invented ones, a personal and a work Mac with a work account
+# (test/lib/two-macs.sh), and the bootstrap.sh driven is the one the flake
+# renders for them: this checkout's script with their host block. Two halves.
+# (1) That bootstrap.sh, --auths and --status, unattended with a scratch
 # HOME whose ~/.local/bin holds a stub `scutil` (bootstrap puts that
 # directory first on PATH), so the host is whatever the stub says. (2) The
 # Drive functions lifted out of bootstrap.sh by name and run against a
@@ -14,17 +17,26 @@
 # shellcheck disable=SC2034
 set -u
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-BS="$W/scripts/bootstrap.sh"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); printf '  PASS  %s\n' "$1"; }
 bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 
-# The real bootstrap.sh is driven here, so the names and accounts are the
-# registry's own.
+# nix may be off PATH while the default profile has it (as test/lib/hosts.sh
+# allows).
+command -v nix >/dev/null 2>&1 || PATH="$PATH:/nix/var/nix/profiles/default/bin"
+command -v nix >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || { echo "SKIP: nix and jq are needed"; exit 77; }
+# shellcheck source=test/lib/two-macs.sh
+. "$W/test/lib/two-macs.sh"
+two_macs "$T/flake" || exit 1
 # shellcheck disable=SC1091
-. "$W/test/lib/hosts.sh" || { echo "SKIP: the host registry cannot be read (nix and jq are needed)"; exit 77; }
+. "$T/flake/test/lib/hosts.sh"
+BS="$T/flake/scripts/bootstrap.sh"
+# The block the flake would publish for these Macs, by its own renderer.
+nix eval --raw "path:$T/flake#packages.aarch64-darwin.bootstrap.text" > "$T/bootstrap.sh" 2>"$T/nix.err" \
+  && cp "$T/bootstrap.sh" "$BS" \
+  || { printf 'FAIL  bootstrap.sh did not render: %s\n' "$(grep error "$T/nix.err" | tail -1)"; exit 1; }
 WORK="$REG_WORK_ACCOUNT"
 PERS="$REG_PERSONAL_ACCOUNT"
 H="$T/home"; BIN="$H/.local/bin"; mkdir -p "$BIN"
