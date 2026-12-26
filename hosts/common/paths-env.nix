@@ -207,7 +207,6 @@ in
     # switch rebuilds the menu-bar apps without waiting out the 24h cache.
     SC_SRC_USAGE_METER='${sideProjects.usageMeter}'
     SC_SRC_STAY_AWAKE='${sideProjects.stayAwake}'
-    SC_SRC_IPA_INSTALL='${sideProjects.ipaInstall}'
     # Read by tools-update.sh (the wrapper-app build), by generate-mcp-config.sh
     # (the `claude-safari` stdio MCP child is this input's bridge) and by the
     # hub agent. The app and the hub speak ONE protocol, so they must move
