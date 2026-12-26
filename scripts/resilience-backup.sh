@@ -104,6 +104,9 @@ _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BAS
 # does not hold.
 # shellcheck disable=SC1091
 . "$_LIBDIR/checkout-layout.sh"
+# cloud_fetch_tree: the settings folder below may be in iCloud.
+# shellcheck disable=SC1091
+. "$_LIBDIR/fs.sh"
 unset _LIBDIR
 
 sc_seed_path "/usr/bin" "/bin"
@@ -1130,7 +1133,10 @@ tar_state claude-settings  "$HOME" .claude/settings.json .claude/skills
 # are the person's, not this Mac's side's, so they stay in the iCloud account
 # they are already in: never an employer's Drive.
 if [ -n "$SYSTEM_REPO" ] && [ ! -e "$SYSTEM_REPO/.git" ] && [ -f "$SYSTEM_REPO/flake.nix" ]; then
-  if [ -n "${RESILIENCE_DIR:-}" ] || [ "$DEST_ROOT" = "$LEGACY_ROOT" ]; then
+  # iCloud evicts a file nothing has read for a while, and tar cannot read one.
+  if ! cloud_fetch_tree "$SYSTEM_REPO" 60; then
+    log "  FAILED: settings: iCloud has not delivered every file of $SYSTEM_REPO"; note_fail settings
+  elif [ -n "${RESILIENCE_DIR:-}" ] || [ "$DEST_ROOT" = "$LEGACY_ROOT" ]; then
     tar_state settings "$(dirname "$SYSTEM_REPO")" "$(basename "$SYSTEM_REPO")"
   else
     _settings_dest="$LEGACY_ROOT/$HOST/$(basename "$DEST")"

@@ -382,7 +382,7 @@ in {
         Claude Code, set up: its settings floor (~/.claude/settings.json
         merged from claude-settings.base.json, hooks, status line, MCP
         permissions), the personal second identity (~/.claude-personal), the
-        shared agents and rules, the session helpers in ~/.local/bin
+        shared agents and rules (with claudeHive), the session helpers in ~/.local/bin
         (claude-launch, claude-session, title and guard hooks) and the
         conversation archive hook. The program itself is installed by
         toolsUpdate; with that off, install Claude Code yourself (`pending`
@@ -622,8 +622,9 @@ in {
         cdrkit.
       '';
       macosDock = toggle false ''
-        The Dock as code (inside macosDefaults): auto-hide, sizes, the pinned
-        apps and the Downloads stack. Off, the Dock is left as it is.
+        The Dock's behaviour as code (inside macosDefaults): auto-hide, size,
+        gestures, the Quick Note corner. The apps you pinned stay as they
+        are. Off, the Dock is left alone altogether.
       '';
       macosTrackpad = toggle false ''
         Trackpad settings (inside macosDefaults): tap to click, two-finger

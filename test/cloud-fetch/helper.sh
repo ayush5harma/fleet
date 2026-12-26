@@ -158,6 +158,21 @@ mkdir -p "$T/set tings/sub"; echo a > "$T/set tings/a file"; echo b > "$T/set ti
 eq   "every file here: 0"         "$(sed -n 's/^all=//p' "$T/tree.out")" 0
 eq   "one that never comes: 1"    "$(sed -n 's/^one=//p' "$T/tree.out")" 1
 eq   "only that one was asked for" "$(cat "$REQLOG")" "$T/set tings/sub/b"
+# More files than one batch, every one evicted: each is asked for once and the
+# answer waits for all of them.
+mkdir -p "$T/many"; for i in 1 2 3 4 5 6 7 8 9 10 11; do echo x > "$T/many/f$i"; done
+: > "$REQLOG"
+( set -u
+  has_local_bytes() { [ -f "$1" ] && grep -qxF "$1" "$REQLOG"; }
+  CLOUD_FETCH_POLL=0.01 cloud_fetch_tree "$T/many" 2 2>/dev/null; echo "many=$?"
+  mkdir -p "$T/empty"; cloud_fetch_tree "$T/empty" 1 2>/dev/null; echo "empty=$?"
+  cloud_fetch_tree "$T/nothing here" 1 2>/dev/null; echo "absent=$?"
+  mkdir -p "$T/shut/in"; chmod 000 "$T/shut/in"; cloud_fetch_tree "$T/shut" 1 2>/dev/null; echo "shut=$?"; chmod 755 "$T/shut/in" ) > "$T/tree.out"
+eq   "eleven evicted files: 0"    "$(sed -n 's/^many=//p' "$T/tree.out")" 0
+eq   "each asked for once"        "$(sort -u "$REQLOG" | wc -l | tr -d ' ')/$(wc -l < "$REQLOG" | tr -d ' ')" 11/11
+eq   "nothing to fetch: 0"        "$(sed -n 's/^empty=//p' "$T/tree.out")" 0
+eq   "no such folder: 1"          "$(sed -n 's/^absent=//p' "$T/tree.out")" 1
+eq   "one that cannot be listed: 1" "$(sed -n 's/^shut=//p' "$T/tree.out")" 1
 
 echo
 echo "cloud-fetch: $PASS passed, $FAIL failed"

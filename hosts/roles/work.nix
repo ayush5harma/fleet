@@ -1,6 +1,8 @@
 # What the label "work" turns on, on every Mac that carries it. See
 # personal.nix for what a role file is.
 { lib, config, ... }: {
+  imports = [ ./dock.nix ];
+
   # This file describes the maintainer's own work Mac, and it is shipped
   # under a label any host may type (2026-12-20). The build says so until the
   # host has read it and set sc.acceptShippedRole; copying the file under a

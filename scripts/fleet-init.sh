@@ -183,6 +183,9 @@ US=$(printf '\037')
 # F_CAUT: the catalogue's optional `caution`, present when a feature moves or
 # deletes data or opens access; F_OK: confirmed in this run's menu.
 F_NAME=(); F_GROUP=(); F_DEF=(); F_DESC=(); F_REQ=(); F_ON=(); F_CAUT=(); F_OK=()
+# F_SAID: somebody turned it on or off by name, here or in the block already
+# written. F_OUT: what the host's file sets it to outside the block, or empty.
+F_SAID=(); F_OUT=()
 A_NAME=(); A_GROUP=(); A_DEF=(); A_DESC=(); A_ON=()
 JQ_ROWS='to_entries | sort_by((.value.group // "other"), .key)[]
   | [ .key, (.value.group // "other"), (if .value.default then "1" else "0" end),
@@ -192,7 +195,7 @@ JQ_ROWS='to_entries | sort_by((.value.group // "other"), .key)[]
 while IFS="$US" read -r n g d desc req caut; do
   [ -n "$n" ] || continue
   F_NAME+=("$n"); F_GROUP+=("$g"); F_DEF+=("$d"); F_DESC+=("$desc"); F_REQ+=("$req"); F_ON+=("$d")
-  F_CAUT+=("$caut"); F_OK+=(0)
+  F_CAUT+=("$caut"); F_OK+=(0); F_SAID+=(0); F_OUT+=("")
 done <<EOF
 $("$JQ" -r ".features | $JQ_ROWS" "$CATALOGUE")
 EOF
@@ -258,6 +261,7 @@ enable_f() {  # enable_f INDEX [WHY]
 }
 disable_f() {  # disable_f INDEX [WHY]
   local i=$1 why=${2:-} j=0
+  F_SAID[$i]=1   # also when it is off already: --disable means it
   [ "${F_ON[$i]}" = 0 ] && return 0
   F_ON[$i]=0
   [ -z "$why" ] || note "off: ${F_NAME[$i]} ($why)"
@@ -296,23 +300,40 @@ HOSTFILE="$DIR/hosts/$HOST/default.nix"
 has_block() { [ -f "$HOSTFILE" ] && grep -qF "$BEGIN_MARK" "$HOSTFILE" && grep -qF "$END_MARK" "$HOSTFILE"; }
 block_lines() { awk -v b="$BEGIN_MARK" -v e="$END_MARK" 'index($0,b){p=1;next} index($0,e){p=0} p' "$HOSTFILE"; }
 
+# One statement a line, comments gone: a person may have written a list over
+# several lines, or a note beside a value. A # inside quotes stays.
+statements() {
+  awk '{
+    for (k = 1; k <= length($0); k++) {
+      c = substr($0, k, 1)
+      if (c == "\"") q = !q
+      if (c == "#" && !q) break
+      if (c == ";" && !q) { flush(";"); continue }
+      s = s c
+    }
+    s = s " "
+  }
+  function flush(end) { gsub(/[ \t]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s); if (s != "") print s end; s = "" }
+  END { flush("") }'
+}
 # Start state: --preset, else what this host's block already says (features
 # it does not name keep their default), else the `recommended` preset.
 load_block() {
-  local line n v i skips
+  local line n v i skips re='^sc\.features\.([A-Za-z0-9_-]+) ?= ?(true|false);$'
   while IFS= read -r line; do
-    case "$line" in
-      *sc.features.*=*)
-        n=$(printf '%s' "$line" | sed -nE 's/^[[:space:]]*sc\.features\.([A-Za-z0-9_-]+)[[:space:]]*=[[:space:]]*(true|false)[[:space:]]*;.*/\1/p')
-        v=$(printf '%s' "$line" | sed -nE 's/^[[:space:]]*sc\.features\.[A-Za-z0-9_-]+[[:space:]]*=[[:space:]]*(true|false)[[:space:]]*;.*/\1/p')
-        [ -n "$n" ] || continue
+    [ -n "$line" ] || continue
+    n=$(printf '%s' "$line" | sed -nE "s/$re/\1/p")
+    v=$(printf '%s' "$line" | sed -nE "s/$re/\2/p")
+    case "${n:+toggle}$line" in
+      toggle*)
         if i=$(f_index "$n"); then
+          F_SAID[$i]=1
           if [ "$v" = true ]; then F_ON[$i]=1; else F_ON[$i]=0; fi
         else
           say "  dropping sc.features.$n: the catalogue no longer lists it"
         fi ;;
-      *sc.apps.skip*)
-        skips=$(printf '%s' "$line" | sed -n 's/.*\[\(.*\)\].*/\1/p' | grep -o '"[^"]*"' | tr -d '"')
+      "sc.apps.skip = ["*"];")
+        skips=$(printf '%s' "$line" | grep -o '"[^"]*"' | tr -d '"')
         while IFS= read -r n; do
           [ -n "$n" ] || continue
           if i=$(a_index "$n"); then A_ON[$i]=0
@@ -321,9 +342,26 @@ load_block() {
 $skips
 SKIPS
         ;;
+      *) die "hosts/$HOST/default.nix holds a line between the two fleet-init markers that fleet-init did not write, and would lose: $line
+  Move it below the line \"$END_MARK\" and run this again. Nothing was changed." ;;
     esac
   done <<EOF
-$(block_lines)
+$(block_lines | statements)
+EOF
+}
+# A toggle the host's file sets outside the block is its owner's own. A second
+# line for it would be an error to Nix ("already defined"), so it is taken as
+# the choice and never written here. F_OUT holds what it says, for write_block.
+load_outside() {
+  local line n i
+  [ -f "$HOSTFILE" ] || return 0
+  while IFS= read -r line; do
+    n=$(printf '%s' "$line" | sed -nE 's/^sc\.features\.([A-Za-z0-9_-]+) ?=.*/\1/p')
+    [ -n "$n" ] && i=$(f_index "$n") || continue
+    case "${line#*=}" in *true*) F_ON[$i]=1 ;; *false*) F_ON[$i]=0 ;; esac
+    F_OUT[$i]=${F_ON[$i]}
+  done <<EOF
+$(awk -v b="$BEGIN_MARK" -v e="$END_MARK" 'index($0,b){p=1} !p; index($0,e){p=0}' "$HOSTFILE" | sed -nE '/^[[:space:]]*sc\.features\./p' | statements)
 EOF
 }
 
@@ -340,6 +378,7 @@ elif preset_known recommended; then
   PRESET=recommended
   apply_preset recommended
 fi
+load_outside
 for n in $(words "$ENABLE"); do enable_f "$(f_index "$n")" "--enable"; done
 FLAG_PHASE=1
 for n in $(words "$DISABLE"); do disable_f "$(f_index "$n")" "--disable"; done
@@ -354,7 +393,6 @@ short_desc() {  # the first sentence, cut to fit one line
   [ "${#d}" -le 72 ] || d="${d:0:69}..."
   printf '%s' "$d"
 }
-onoff() { [ "$1" = 1 ] && printf on || printf off; }
 show_menu() {
   local i=0 g="" mark
   say ""
@@ -362,14 +400,17 @@ show_menu() {
   while [ "$i" -lt "$NF" ]; do
     if [ "${F_GROUP[$i]}" != "$g" ]; then g=${F_GROUP[$i]}; say ""; say "  $g"; fi
     mark=" "; [ "${F_ON[$i]}" = 1 ] && mark=x
-    printf '  %3d [%s] %-22s %s (default %s)\n' "$((i + 1))" "$mark" "${F_NAME[$i]}" \
-      "$(short_desc "${F_DESC[$i]}")" "$(onoff "${F_DEF[$i]}")"
+    printf '  %3d [%s] %-22s %s%s\n' "$((i + 1))" "$mark" "${F_NAME[$i]}" \
+      "$(short_desc "${F_DESC[$i]}")" "$([ "${F_DEF[$i]}" = 0 ] || printf ' (default on)')"
     [ -z "${F_REQ[$i]}" ] || printf '              requires: %s\n' "${F_REQ[$i]}"
     [ -z "${F_CAUT[$i]}" ] || printf '              CAUTION: %s\n' "${F_CAUT[$i]}"
     i=$((i + 1))
   done
   if [ "$NA" -gt 0 ]; then
-    say ""; say "  Apps (installed by appInstallers; unticked ones are skipped)"
+    say ""
+    if i=$(f_index appInstallers) && [ "${F_ON[$i]}" = 0 ]; then
+      say "  Apps (none is installed while appInstallers, number $((i + 1)), is off)"
+    else say "  Apps (installed by appInstallers; unticked ones are skipped)"; fi
     i=0; g=""
     while [ "$i" -lt "$NA" ]; do
       mark=" "; [ "${A_ON[$i]}" = 1 ] && mark=x
@@ -523,8 +564,9 @@ local_tz() {
   printf '%s' "$z"
 }
 label_prefix() { printf 'local.%s' "$(id -un | tr -c 'A-Za-z0-9-' '-' | sed -e 's/--*/-/g' -e 's/^-//' -e 's/-$//')"; }
+in_home() { case "$DIR" in "$HOME"/?*) return 0 ;; esac; return 1; }
 repo_dir() {  # DIR under the home directory, as owner.nix's repoDir wants it
-  case "$DIR" in "$HOME"/?*) printf '%s' "${DIR#"$HOME"/}" ;; *) printf 'Github/my-macs' ;; esac
+  if in_home; then printf '%s' "${DIR#"$HOME"/}"; else printf 'Github/my-macs'; fi
 }
 # DIR below the iCloud Drive folder, or nothing when it is not in there.
 ICLOUD_DRIVE="$HOME/Library/Mobile Documents/com~apple~CloudDocs"
@@ -533,7 +575,7 @@ icloud_rel() { case "$DIR" in "$ICLOUD_DRIVE"/?*) printf '%s' "${DIR#"$ICLOUD_DR
 where_lines() {
   local rel up; rel=$(icloud_rel)
   if [ -z "$rel" ]; then
-    printf '  repoDir     = "%s";\n' "$(repo_dir)"
+    printf '  repoDir     = "%s";%s\n' "$(repo_dir)" "$(in_home || printf '  # PLACEHOLDER: where this folder will be, under your home folder')"
     printf '  repoUrl     = "https://github.com/you/my-macs.git";  # PLACEHOLDER: the remote this flake will live at\n'
     return 0
   fi
@@ -566,6 +608,9 @@ create_flake() {
   # Store copies are read-only, and the user will edit these.
   chmod -R u+w "$DIR"
   [ "$HOST" = my-mac ] || mv "$DIR/hosts/my-mac" "$DIR/hosts/$HOST"
+  if [ -n "$(icloud_rel)" ] && [ -f "$TEMPLATE/../icloud-folder.md" ]; then
+    cat "$TEMPLATE/../icloud-folder.md" >"$DIR/README.md"
+  fi
   {
     say "# Every Mac this flake builds, one entry each; the key is the Mac's hostname."
     say "# Written by fleet-init; fleet's hosts/registry.nix documents each field."
@@ -625,11 +670,18 @@ render_block() {
   local i skips=""
   say "  $BEGIN_MARK"
   say "  # fleet-init writes this block from fleet's catalogue (\`nix eval --json"
-  say "  # <fleet>#fleetCatalogue\`). Re-run it to choose again, or edit the values"
-  say "  # here: a re-run without --preset starts from them."
+  say "  # <fleet>#fleetCatalogue\`): what is on, and what was turned off by name."
+  say "  # The rest is as your role file, or else fleet's default, has it. Add, change"
+  say "  # or remove lines here yourself, or re-run it to choose again: without"
+  say "  # --preset it starts from what is here."
   for i in $(i=0; while [ "$i" -lt "$NF" ]; do printf '%s %s\n' "${F_NAME[$i]}" "$i"; i=$((i + 1)); done | LC_ALL=C sort | awk '{print $2}'); do
+    [ -z "${F_OUT[$i]}" ] || continue
+    # An explicit false beats a role's default, so it is written only for what
+    # somebody turned off, or for what fleet turns on unasked. Every feature used
+    # to be written: a line added as the documentation says was then a second
+    # definition, and a role file did nothing (review, 2026-12-26).
     if [ "${F_ON[$i]}" = 1 ]; then say "  sc.features.${F_NAME[$i]} = true;"
-    else say "  sc.features.${F_NAME[$i]} = false;"; fi
+    elif [ "${F_SAID[$i]}" = 1 ] || [ "${F_DEF[$i]}" = 1 ]; then say "  sc.features.${F_NAME[$i]} = false;"; fi
   done
   i=0
   while [ "$i" -lt "$NA" ]; do [ "${A_ON[$i]}" = 1 ] || skips="$skips,${A_NAME[$i]}"; i=$((i + 1)); done
@@ -639,7 +691,12 @@ render_block() {
 # Replace the block in place, or put it before the module's closing brace
 # (the first line that is only "}"), which is where the starter's ends.
 write_block() {
-  local out="$TMPD/default.nix"
+  local out="$TMPD/default.nix" i=0
+  while [ "$i" -lt "$NF" ]; do
+    [ -z "${F_OUT[$i]}" ] || [ "${F_OUT[$i]}" = "${F_ON[$i]}" ] \
+      || say "  hosts/$HOST/default.nix sets sc.features.${F_NAME[$i]} below fleet-init's lines: change it there, it is left as it is"
+    i=$((i + 1))
+  done
   render_block >"$TMPD/block"
   if has_block; then
     awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v f="$TMPD/block" '
@@ -698,6 +755,16 @@ if [ "$NEW" = 1 ] || ! grep -qE "^[[:space:]]*\"?$HOST\"?[[:space:]]*=" "$DIR/re
   case "$ACCOUNT" in *@*.*|*@*) ;; *) usage_die "'$ACCOUNT' is not an email address (--account)" ;; esac
 fi
 
+# owner.nix names the folder, and flake.nix (validateOwner) refuses a name it
+# cannot carry: said before anything is written, not at the first switch.
+if [ "$NEW" = 1 ]; then
+  if [ -n "$(icloud_rel)" ]; then
+    case "$(icloud_rel)" in *[\'\"\`\$\\\#\?]*) usage_die "--dir: a folder in iCloud Drive whose path has none of ' \" \` \$ \\ # ? in it ($DIR)" ;; esac
+  elif in_home; then
+    case "$(repo_dir)" in *[!A-Za-z0-9._/-]*) usage_die "--dir: only letters, digits, dots, dashes and underscores in the folder's path ($DIR)" ;; esac
+  fi
+fi
+
 [ "$YES" = 1 ] || interactive
 # Unattended, the flags are the explicit choice; the cautions are still said.
 i=0
@@ -720,7 +787,18 @@ if [ -n "$(icloud_rel)" ] && [ ! -e "$DIR/.git" ]; then
 elif command -v git >/dev/null 2>&1; then
   if [ "$NEW" = 1 ] && [ ! -d "$DIR/.git" ]; then git -C "$DIR" init -q -b main 2>/dev/null || git -C "$DIR" init -q; fi
   if git -C "$DIR" rev-parse --git-dir >/dev/null 2>&1; then
-    if [ "$NEW" = 1 ]; then git -C "$DIR" add -A
+    if [ "$NEW" = 1 ]; then
+      git -C "$DIR" add -A
+      # The first switch is what writes git's identity, and the folder is to be
+      # committed before that.
+      if [ -z "$(git -C "$DIR" config user.email 2>/dev/null)" ]; then
+        if [ "${EMAIL_INVENTED:-0}" = 1 ] && [ "$EMAIL_SRC" = "$DEF_EMAIL_SRC" ]; then
+          say "  git has no name and address for you yet, and asks for them at the first commit"
+        else
+          git -C "$DIR" config user.name "$FULLNAME" && git -C "$DIR" config user.email "$EMAIL" \
+            && say "  git has no identity on this Mac yet: commits in this folder are by $FULLNAME, $EMAIL"
+        fi
+      fi
     else git -C "$DIR" add -- "hosts/$HOST" 2>/dev/null
       for f in registry.nix hosts/registry.nix; do [ -f "$DIR/$f" ] && git -C "$DIR" add -- "$f"; done
     fi
@@ -758,7 +836,12 @@ review_notes() {
     else
       say "  owner.nix     repoUrl = https://github.com/you/my-macs.git is a PLACEHOLDER. Set it to the remote this flake"
       say "                will live at before another Mac bootstraps from it."
-      say "  owner.nix     timeZone = $(local_tz) (from this Mac), repoDir = $(repo_dir) (from --dir)"
+      if in_home; then say "  owner.nix     timeZone = $(local_tz) (from this Mac), repoDir = $(repo_dir) (from --dir)"
+      else
+        say "  owner.nix     timeZone = $(local_tz) (from this Mac)"
+        say "  owner.nix     repoDir = $(repo_dir) is a PLACEHOLDER: $DIR is not in your home folder,"
+        say "                where fleet's commands look for it. Move the folder there, or change repoDir to match."
+      fi
     fi
   fi
   say "  Edit them in $DIR before the switch; nothing else in the flake needs a value from you."
@@ -768,8 +851,14 @@ if [ "$NEW" = 1 ] || [ -n "$EMAIL_SRC" ]; then review_notes; fi
 sh_path() {   # quoted only where a shell needs it
   case "$1" in *[!A-Za-z0-9/._#-]*) printf '"%s"' "$1" ;; *) printf '%s' "$1" ;; esac
 }
+THIS_MAC=$(sanitise_host "$(scutil --get LocalHostName 2>/dev/null || hostname -s 2>/dev/null)")
 say ""
-say "Next: the first switch builds exactly this (sudo asks for your password):"
+if [ "$HOST" = "$THIS_MAC" ]; then
+  say "Next: the first switch builds exactly this (sudo asks for your password):"
+else
+  say "Next, on the Mac that is to be $HOST, with this folder there too (sudo asks for your password)."
+  say "This Mac is $THIS_MAC: run here, the switch would turn it into $HOST, name included."
+fi
 if grep -Eq 'inherit \(fleet\) apps|^[[:space:]]*apps = .*fleet\.apps' "$DIR/flake.nix" 2>/dev/null; then
   say "  sudo nix run $(sh_path "$DIR#darwin-rebuild") -- switch --flake $(sh_path "$DIR#$HOST")"
 else

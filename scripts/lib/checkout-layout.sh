@@ -102,3 +102,17 @@ sc_lock_node() {
          else $n[$r].inputs[$i] // empty end)
       | node | strings' "$1" 2>/dev/null
 }
+
+# sc_cloud_reads_on <script> [args...]: run the script again, once, with a read
+# of a file iCloud has evicted downloading it instead of failing. That is the
+# system's own default, and a terminal has it; a Claude Code session switches it
+# off for itself and all it starts, and nix then dies on the settings folder
+# with "Resource deadlock avoided". Fetching the folder first is not enough:
+# with the disk 98% full iCloud evicted all 33 files again 25 seconds after they
+# had arrived (2026-12-26). filing-system.sh has what the call is.
+sc_cloud_reads_on() {
+  [ -z "${_SC_CLOUD_READS:-}" ] && [ -x /usr/bin/perl ] || return 0
+  export _SC_CLOUD_READS=1
+  exec /usr/bin/perl -e 'my $p = pack("iii", 0, 3, 2); syscall(322, 2, $p); exec { $ARGV[0] } @ARGV or exit 127' \
+    "${BASH:-/bin/bash}" "$@"
+}

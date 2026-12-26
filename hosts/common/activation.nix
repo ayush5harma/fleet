@@ -68,7 +68,9 @@ in {
   # requested from iCloud here, which a plain `sudo -u` from root cannot
   # reach (see mcp-config below); the readers later in the switch ask.
   # `pkgs.age` is the fallback behind the profiles restore-secrets puts on
-  # PATH, for a fresh Mac's first switch.
+  # PATH, for a fresh Mac's first switch. The key and the settings are named
+  # here because /etc is linked later: paths.env is still the previous
+  # generation's, and a switch that moves either would be gated on the old pair.
   #
   # Escape hatch: `activate` runs under `env -i`, so it is a root-owned file.
   # While /var/db/system-config/secrets-gate.off (sc.maintStateDir) exists a
@@ -82,6 +84,7 @@ in {
     act_root_env ${rootEnv}
     ${actRunRequired "etc-preflight"} env ETC_PREFLIGHT_ACTIVATE="$systemConfig/activate" /bin/bash ${scriptsDir}/etc-preflight.sh
     ${actRunRequired "secrets-decrypt"} sudo -H -u ${user} env PATH="${pkgs.age}/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+      SC_AGE_KEY=${lib.escapeShellArg ageKey} SC_SYSTEM_REPO=${lib.escapeShellArg systemRepo} \
       SECRETS_AGE_KEY_FETCH_TIMEOUT=0 SC_SECRETS_GATE_FILE=${gateOffFile} \
       SC_SECRETS_GATE="$(if [ -e ${gateOffFile} ]; then echo off; else echo on; fi)" \
       ${pkgs.bash}/bin/bash ${scriptsDir}/restore-secrets.sh --check

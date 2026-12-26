@@ -39,8 +39,17 @@ if ! sc_own_flake "$dir"; then
   exit
 fi
 
+[ -e "$dir/.git" ] || sc_cloud_reads_on "$0" "$@"
 cd "$dir" || exit 1
 echo "nix-check: $dir is a flake of your own"
+# A folder in iCloud Drive (owner.nix cloud.config): iCloud may have evicted
+# any file of it, and nix then fails with "Resource deadlock avoided".
+if [ ! -e "$dir/.git" ]; then
+  # shellcheck source=lib/fs.sh
+  . "$SC_OWN_SCRIPTS/lib/fs.sh" || exit 1
+  cloud_fetch_tree "$dir" 60 \
+    || { echo "nix-check: FAILED: iCloud has not delivered every file of $dir (above); let it sync, then run nix-check again" >&2; exit 1; }
+fi
 nix flake check --no-build "$@" || { echo "nix-check: FAILED: nix flake check (above); fix it and run nix-check again" >&2; exit 1; }
 
 hosts="$(nix eval --json .#darwinConfigurations --apply builtins.attrNames "$@" | jq -r '.[]')" \

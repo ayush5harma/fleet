@@ -25,20 +25,31 @@
 #                     old path — the key must keep resolving.
 
 # These are intentionally not `readonly` so callers can override via env.
+_sec_root_given="${ICLOUD_ROOT:-}"
 : "${ICLOUD_ROOT:=$HOME/Library/Mobile Documents/com~apple~CloudDocs}"
-# SC_AGE_KEY (paths.env) when the caller has loaded it, then the declared new
-# path, then the retired root one. Only a file that EXISTS wins a probe; with
-# none present the declared path is named, so an error message and
-# secrets-init point at where the key belongs rather than at the retired spot.
+# SC_AGE_KEY from the environment or paths.env, then the default place, then
+# the retired root one. Only a file that EXISTS wins a probe; with none present
+# the declared path is named, so an error message and secrets-init point at
+# where the key belongs rather than at the retired spot. paths.env is read here
+# because most callers source this before loading it: with a `cloud.system` of
+# the owner's own, restore-secrets looked at the default place alone, reported
+# the key missing and skipped every restore with exit 0 (review, 2026-12-26).
+# A caller that names an iCloud root of its own means that one, so paths.env
+# is not asked then.
 if [ -z "${AGE_KEY_FILE:-}" ]; then
-  for _sec_k in "${SC_AGE_KEY:-}" \
+  _sec_key="${SC_AGE_KEY:-}"
+  if [ -z "$_sec_key" ] && [ -z "$_sec_root_given" ] && [ -r "${SC_PATHS_ENV:-/etc/system-config/paths.env}" ]; then
+    _sec_key="$(sed -n "s/^SC_AGE_KEY='\(.*\)'\$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" | head -1)"
+  fi
+  for _sec_k in "$_sec_key" \
                 "$ICLOUD_ROOT/Documents/[90] System/age-key.txt" \
                 "$ICLOUD_ROOT/age-key.txt"; do
     if [ -n "$_sec_k" ] && [ -f "$_sec_k" ]; then AGE_KEY_FILE="$_sec_k"; break; fi
   done
-  : "${AGE_KEY_FILE:=${SC_AGE_KEY:-$ICLOUD_ROOT/Documents/[90] System/age-key.txt}}"
-  unset _sec_k
+  : "${AGE_KEY_FILE:=${_sec_key:-$ICLOUD_ROOT/Documents/[90] System/age-key.txt}}"
+  unset _sec_k _sec_key
 fi
+unset _sec_root_given
 # The clone is the one place it lives; before the clone exists (a fresh Mac)
 # error messages still name where it should be. The clone is where paths.env
 # declares it (SC_SYSTEM_REPO, the owner file's repoDir), read here because

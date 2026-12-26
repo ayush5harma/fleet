@@ -241,12 +241,13 @@ _selfdir="$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")"
 if [ -r "$_selfdir/lib/checkout-layout.sh" ]; then
   # shellcheck source=lib/checkout-layout.sh
   . "$_selfdir/lib/checkout-layout.sh"
+  if [ "$SETTINGS_FOLDER" -eq 1 ]; then sc_cloud_reads_on "$0" "$@"; fi
   if sc_own_flake "$REPO"; then
     OWN_FLAKE=1
     FLEET_SCRIPTS="$(sc_fleet_scripts "$REPO")"
     if ! sc_scripts_complete "$FLEET_SCRIPTS"; then
       echo "nix-switch: $REPO is a flake of your own, and fleet's scripts were not found beside this command or in paths.env (SC_SCRIPTS_DIR)." >&2
-      echo "  Switch once with: sudo darwin-rebuild switch --flake $REPO#$HOST" >&2
+      echo "  Switch once with: sudo darwin-rebuild switch --flake $(printf %q "$REPO#$HOST")" >&2
       exit 1
     fi
   fi
@@ -979,8 +980,9 @@ fi
 # ── The settings folder's bytes ──────────────────────────────────────────────
 # nix reads the folder whole, and iCloud may have evicted any file of it. Asked
 # for here, once and bounded, before anything reads it: a file that does not
-# come ends the run with its name instead of a nix error about a read.
-if [ "$SETTINGS_FOLDER" -eq 1 ] && [ "$DRYRUN" -eq 0 ]; then
+# come ends the run with its name instead of a nix error about a read. A dry
+# run evaluates the folder too, so it needs the bytes as much.
+if [ "$SETTINGS_FOLDER" -eq 1 ]; then
   # shellcheck source=lib/fs.sh
   . "$FLEET_SCRIPTS/lib/fs.sh"
   if ! cloud_fetch_tree "$REPO" 60; then

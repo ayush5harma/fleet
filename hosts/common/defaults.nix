@@ -6,7 +6,7 @@
 # survive. The opt-out therefore writes the stock value back where one is
 # documented, and `defaults delete`s the keys whose stock state is "key
 # absent" (the postActivation block at the bottom).
-{ config, lib, pkgs, username, userHome, paths, scriptsDir, ... }: let
+{ config, lib, pkgs, username, userHome, scriptsDir, ... }: let
   zeroAnim = config.appearance.zeroAnimations;
 
   # The duration keys whose STOCK state is "key absent" — ONE table drives both
@@ -81,9 +81,10 @@ in {
     });
     default = [ ];
     description = ''
-      Safari web apps written by every switch into ~/Applications and pinned
-      right after Safari in the Dock, in this order (2026-10-26;
-      scripts/safari-web-apps.sh has how and the measurements). Empty by
+      Safari web apps written by every switch into ~/Applications
+      (2026-10-26; scripts/safari-web-apps.sh has how and the measurements).
+      The shipped roles also pin them, in this order, right after Safari in
+      the Dock (hosts/roles/dock.nix). Empty by
       default: which sites a Mac keeps as apps is its owner's, so the list
       is set from the host layer.
     '';
@@ -226,38 +227,11 @@ in {
       showMissionControlGestureEnabled = true;
       showLaunchpadGestureEnabled     = true;
       showDesktopGestureEnabled       = true;
-      # The Downloads stack, declared: the DRIVE folder every download ends up in
-      # (downloads-sweep), addressed by path — the stock tile is an alias to the
-      # original ~/Downloads inode and showed a "?" folder from the day that
-      # directory was replaced (2026-09-05). Sort/display/fan-out are stock.
-      persistent-others = [
-        { folder = { path = paths.driveDownloads; arrangement = "date-added"; displayas = "stack"; showas = "fan"; }; }
-      ];
-      # The pinned apps, declared (2026-09-07), in this order on both Macs; a
-      # host appends its own with lib.mkAfter. Finder is the Dock's own first
-      # tile and is not listed. Third-party tiles name manifest-installed apps,
-      # so a fresh Mac shows a "?" for each until install-apps has run and the
-      # Dock next restarts.
-      persistent-apps = [
-        "/System/Applications/System Settings.app"   # beside Finder, both hosts (2026-09-10)
-        # The REAL bundle, not /Applications/Safari.app: that path is a symlink
-        # into the App cryptex (Safari ships there since macOS 13) and the Dock
-        # badges a symlink tile with the alias arrow (the personal Mac, 2026-09-07).
-        "/System/Cryptexes/App/System/Applications/Safari.app"
-      ] ++ map (a: "${userHome}/Applications/${a.name}.app") safariWebApps ++ [
-        "/System/Applications/Siri AI.app"
-        "/Applications/Gemini.app"
-        "/System/Applications/Notes.app"
-        "/System/Applications/Mail.app"
-        "/System/Applications/Phone.app"
-        "/System/Applications/Messages.app"
-        "/System/Applications/FaceTime.app"
-        "/Applications/Xcode.app"
-        "/Applications/Reveal.app"
-        "/System/Applications/Utilities/Terminal.app"
-        "/Applications/TablePro.app"
-        "/System/Applications/iPhone Mirroring.app"
-      ];
+      # What is pinned is not here: a Mac's Dock keeps its own tiles. The shipped
+      # roles declare the maintainer's (../roles/dock.nix); pin yours in a host's
+      # folder with system.defaults.dock.persistent-apps and persistent-others.
+      # Until 2026-12-26 this list was, and the starter's recommended set replaced
+      # a stranger's Dock with it.
     };
   }) {
     finder = {

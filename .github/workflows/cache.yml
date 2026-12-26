@@ -31,6 +31,8 @@ concurrency:
 jobs:
   build-and-push:
     name: build the stand-in hosts and push to the fleet cache
+    # Hours of a macOS runner: in a fork only when somebody starts it by hand.
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'ayush5harma/fleet'
     runs-on: macos-26
     timeout-minutes: 240
     env:

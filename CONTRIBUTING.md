@@ -2,9 +2,9 @@
 
 Thank you for looking. fleet started as one person's working Mac
 configuration and is developed here, in the open: the maintainer's own Macs
-run a private fork that merges this repository's `main`, replaces the
-example files with their own and adds their hosts, secrets and work
-material. So the bar for a change is that it keeps
+build from this repository's `main`, with a private settings folder that adds
+their hosts, secrets and work material (since December 2026; a private fork
+did that before). So the bar for a change is that it keeps
 working on real Macs: prove it, keep it small, and keep it free of anything
 personal.
 

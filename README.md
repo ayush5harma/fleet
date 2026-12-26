@@ -188,6 +188,10 @@ iCloud Drive or in git, and the same folder rebuilds your Macs later. The lock
 pins what Nix builds; vendor apps and the tools kept outside Nix are fetched
 at their newest version ([What comes from where](#what-comes-from-where)).
 
+To see the files with your own names in them before you make anything, open
+[Start here](https://ayush5harma.github.io/fleet/#start) in the illustrated
+guide.
+
 **The short version.** You need an Apple silicon Mac signed in to iCloud, with
 Nix installed. This keeps everything in one iCloud folder, `System`, with no
 repository of your own:
@@ -255,7 +259,7 @@ nix flake init -t github:ayush5harma/fleet
 mv hosts/my-mac hosts/<hostname>      # then edit owner.nix and registry.nix
 git init -b main && git add -A
 nix flake lock && git add flake.lock  # as yourself, so that root does not own the lock
-git commit -m "My Macs"
+git commit -m "My Macs"               # a new Mac: git first asks for your name and address
 ```
 
 In a folder the template has already filled, `nix run
@@ -417,7 +421,8 @@ top of [`app-sources.json`](app-sources.json).
 #### `roles/<role>.nix` (optional)
 
 Defaults for every Mac whose `role` is that label. A Mac's own file overrides
-them. A file named after one of fleet's roles (`personal`, `work`) replaces
+them: a feature `fleet-init` wrote there as `true` or `false` stays that way
+whatever the role says, and one it does not name is the role's to decide. A file named after one of fleet's roles (`personal`, `work`) replaces
 that role.
 
 ```nix
@@ -559,7 +564,9 @@ them. The first switch made with `darwin-rebuild` or
 `--init` does not publish the bundle, so run `nix-switch` once before you rely
 on it.
 
-One branch is published, the one checked out in the folder `repoDir` names. A
+One branch is published: the one checked out, in the folder `repoDir` names,
+the first time. While another is checked out the copy is left as it is, and
+`flake-publish --force` replaces it with that branch. A
 folder that was not cloned from the bundle has no `origin`, so it does not
 fetch what another Mac published: there `flake-publish` leaves the newer copy
 alone and prints the `git pull --rebase` command that takes it.
@@ -696,7 +703,7 @@ first, from a Mac that already runs the flake.
 
    ```nix
    NewMac = {
-     role = "mac";                         # a label of your own; with no hosts/roles/mac.nix the Mac gets the minimal base
+     role = "mac";                         # a label of your own; with no role file of that name the Mac gets the minimal base
      system = "aarch64-darwin";
      user = "you";                         # the admin account's short name, the same on every host
      claudeAccount = "you@example.com";    # the Google account that owns this Mac's hive, archive and artifacts
@@ -742,17 +749,29 @@ first, from a Mac that already runs the flake.
    host sets `sc.features.bootstrapCopy = false` (both shipped roles turn it
    on).
 2. Optional: `hosts/<name>/default.nix` and `home.nix` for what only this Mac
-   needs, importing `../common/default.nix` and `../common/home.nix` (see
-   [`template/hosts/example/`](template/hosts/example/)). For a role label of your own, write
-   `hosts/roles/<label>.nix`, or none. `git add` every new file: a flake reads
-   tracked files only, and an untracked role module is silently not applied.
+   needs, and a role file for a label of your own. `git add` every new file: in
+   a git checkout a flake reads tracked files only, and an untracked role module
+   is silently not applied.
+
+   | | A flake of your own | A fork |
+   | --- | --- | --- |
+   | `default.nix` imports | `inputs.self.darwinModules.default` | `../common/default.nix` |
+   | `home.nix` imports | `inputs.self.homeModules.default` | `../common/home.nix` |
+   | Role file | `roles/<label>.nix` | `hosts/roles/<label>.nix` |
+   | To copy from | [`template/starter/hosts/my-mac/`](template/starter/hosts/my-mac/) | [`template/hosts/example/`](template/hosts/example/) |
 3. Optional: apps for this Mac alone in `hosts/<name>/app-sources.json`
    (`{"apps": {"<File>": {...}}}`, the same entry format as the root
    `app-sources.json`).
-4. In a flake of your own there is no host block to paste: commit, then
-   `nix-switch` on a configured Mac, which republishes the bootstrapper from
-   your registry, and run that copy on the new Mac
-   ([Get it back](#6-get-it-back-on-a-fresh-or-erased-mac)). In a fork, run
+4. In a flake of your own there is no host block to paste. Set
+   `sc.features.bootstrapCopy = true;` on a Mac you already have (the
+   recommended set leaves it off), commit if the folder is a git checkout, and
+   run `nix-switch` there: that publishes the bootstrapper with the new Mac in
+   its list. Run that copy on the new Mac
+   ([Get it back](#6-get-it-back-on-a-fresh-or-erased-mac)). Without
+   `bootstrapCopy`, install Nix on the new Mac, bring the folder there and run
+   `sudo nix run .#darwin-rebuild -- switch --flake .#<name>` in it.
+
+   In a fork, run
    `nix flake check`. Its `bootstrap-block` check fails until the host
    block in `scripts/bootstrap.sh` matches the registry, and prints the lines
    to paste between the `# BEGIN host registry` and `# END host registry`
@@ -815,6 +834,20 @@ This repository has no uninstaller and no test of one. What follows is read
 from the code: the commands that exist, and a list of what a switch puts on
 the Mac, so that you can check what is left.
 
+**Before the first switch**, keep a copy of the preferences it will change.
+macOS preferences are written, not layered: nothing below brings an old value
+back by itself.
+
+```sh
+mkdir -p ~/Desktop/before-fleet && cd ~/Desktop/before-fleet
+for d in com.apple.dock com.apple.finder com.apple.Safari com.apple.screencapture NSGlobalDomain; do
+  defaults export "$d" "$d.plist"      # put one back with: defaults import <domain> <file>
+done
+```
+
+Safari's needs Full Disk Access for the terminal. Time Machine, or any other
+backup you trust, covers the rest.
+
 ### Roll back one switch
 
 ```sh
@@ -847,6 +880,7 @@ Six of them, read from the modules and not run:
 | `claudeCode` | Nothing of Claude Code is installed or configured any more. The `~/.claude/settings.json` the switch merged is a plain file, and the agents and rules it copied stay in `~/.claude`. |
 | `mcpConfigs` | The switch skips its MCP step, so the config files it wrote stay in place. |
 | `migrations` | Stops the one-time clean-ups. The files they already deleted are gone. |
+| `macosDefaults`, `macosDock`, `macosTrackpad`, `macosScreenshots`, `safariSettings`, `terminalProfile` | Every preference stays as the last switch wrote it: the Dock's behaviour, Finder's views, dark mode, the black wallpaper, the display scaling, the keyboard and trackpad, Safari's settings. Change them in System Settings, or import the copy you made before the first switch. The same holds after a rollback, and after removing everything. |
 | `terminalTmux` | The saved pane text stays in `~/.local/state/system-config/tmux-windows`, and nothing deletes it any more. Delete the folder. |
 
 The things in

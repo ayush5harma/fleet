@@ -291,7 +291,10 @@ in {
       # and of any hive run, so on the switch that first mounted the Drive it still
       # printed "hive unmounted?" and copied nothing, and the agents and rules
       # arrived only after the next login re-ran the launchd agent.
-      claudeDevAssets = lib.hm.dag.entryAfter [ "writeBoundary" "claudeHive" ] ''
+      # Only with the hive: these are the maintainer's agents and working rules, and
+      # without it ~/.claude/agents and rules are the user's own folders, where a
+      # file of the same name would be overwritten (review, 2026-12-26).
+      claudeDevAssets = lib.hm.dag.entryAfter [ "writeBoundary" "claudeHive" ] (lib.optionalString osConfig.sc.features.claudeHive ''
         for pair in "${../../../agents}:${userHome}/.claude/agents" "${../../../claude-rules}:${userHome}/.claude/rules" "${agentRules}/claude:${userHome}/.claude/rules"; do
           src="''${pair%%:*}"; dst="''${pair#*:}"
           if [ -d "$dst" ]; then
@@ -313,6 +316,7 @@ in {
             echo "claude-dev: $dst is not a directory (hive unmounted?) — agents/rules not copied" >&2
           fi
         done
+      '' + ''
         # ECC's rule packs (eccRulePacks). ~/.claude/rules/ecc is wholly the
         # flake's, so --delete drops a file upstream removes or a pack taken off
         # the list; -c leaves an unchanged file alone, the reason for install -C
@@ -323,7 +327,7 @@ in {
               && $DRY_RUN_CMD ${pkgs.rsync}/bin/rsync -rcL --delete --chmod=D755,F644 ${eccRules}/ "$rules/ecc/"; } \
             || echo "claude-dev: WARNING: could not sync ECC rules into $rules/ecc (cloud mount busy?) — left as they were" >&2
         fi
-      '';
+      '');
 
       # After `claudeSharedDirs` (claude.nix), which is what makes
       # ~/.claude/plugins a real directory on a fresh Mac (it is one of the two

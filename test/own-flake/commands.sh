@@ -125,6 +125,28 @@ says   "outside any flake: the declared one" "$out" "$T/own is a flake of your o
 mkdir -p "$T/project"; printf '{ outputs = _: { }; }\n' >"$T/project/flake.nix"
 out="$(check "$T/project")"
 says   "in a project's own flake too"  "$out" "$T/own is a flake of your own"
+SF="$T/Mobile Documents/System/Config"; mkdir -p "$SF"
+(cd "$T/own" && tar -cf - --exclude .git .) | tar -xf - -C "$SF"
+out="$(check "$SF")"; rc=$?
+is     "a settings folder with no git: exit 0" "$rc" 0
+says   "... its hosts evaluated"       "$out" "testhost evaluates"
+# In a session that has turned downloading on a read off, nix gets it back on
+# (1 is off, 2 is on; the second number is the policy the stub nix runs under).
+policy='my $p = pack("iii", 0, 3, 0); syscall(322, 1, $p); print((unpack("iii", $p))[2])'
+sed -i '' "2i\\
+/usr/bin/perl -e '$policy' >\"$T/policy\"
+" "$T/stubs/nix"
+off() { /usr/bin/perl -e 'my $p = pack("iii", 0, 3, 1); syscall(322, 2, $p); exec { $ARGV[0] } @ARGV' "$@"; }
+is     "control: this shell has it off" "$(off /usr/bin/perl -e "$policy")" 1
+(cd "$SF" && PATH="$T/stubs:$PATH" off bash "$T/gen1/scripts/nix-check.sh" >/dev/null 2>&1)
+is     "a settings folder: nix may download what it reads" "$(cat "$T/policy" 2>/dev/null)" 2
+mv "$T/gen1/scripts/lib/fs.sh" "$T/fs.real"
+printf 'cloud_fetch_tree() { echo "cloud-fetch: owner.nix still has no local bytes" >&2; return 1; }\n' >"$T/gen1/scripts/lib/fs.sh"
+out="$(check "$SF")"; rc=$?
+is     "a file iCloud does not deliver fails it" "$rc" 1
+says   "... with the reason"           "$out" "iCloud has not delivered every file of $SF"
+saysnt "... and before nix reads it"   "$(cat "$RAN")" "nix:"
+mv -f "$T/fs.real" "$T/gen1/scripts/lib/fs.sh"
 out="$(check "$T/fork" --show-trace)"; rc=$?
 is     "a fork: exit 0"                "$rc" 0
 is     "a fork: the alias's two commands, as before" "$(sed 's/ \[in .*//' "$RAN")" \
@@ -171,6 +193,33 @@ if command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1; then
   "$T/bin/secrets-init" >/dev/null 2>&1; rc=$?
   is "secrets-init as a command finds the declared flake" "$rc" 0
   says "... and seeds it" "$(age --decrypt --identity "$SC_AGE_KEY" "$T/own/secrets.env.age" 2>/dev/null)" "FLEET_EXAMPLE=from-gen1"
+  # The file is the only copy of the secrets: a key that does not open it, or
+  # is not here, ends the run with the file as it was (2026-12-26). There is
+  # something to import, which is what used to be written over it.
+  printf '#!/bin/sh\necho imported\n' >"$HOME/.local/bin/security"
+  was="$(/usr/bin/shasum "$T/own/secrets.env.age")"; right="$SC_AGE_KEY"
+  age-keygen -o "$T/other.key" 2>/dev/null
+  out="$(SC_AGE_KEY="$T/other.key" "$T/bin/secrets-init" 2>&1)"; rc=$?
+  is     "secrets-init with a key that does not open the file: exit 1" "$rc" 1
+  says   "... says so"                 "$out" "does not open"
+  is     "... and leaves the file"     "$(/usr/bin/shasum "$T/own/secrets.env.age")" "$was"
+  out="$(SC_AGE_KEY="$T/absent.key" "$T/bin/secrets-init" 2>&1)"; rc=$?
+  is     "with no key here: exit 1"    "$rc" 1
+  says   "... names where it looked"   "$out" "its key is not at $T/absent.key"
+  is     "... makes no second key"     "$(ls "$T/absent.key" 2>/dev/null)" ""
+  is     "... and leaves the file"     "$(/usr/bin/shasum "$T/own/secrets.env.age")" "$was"
+  is     "no temporary file is left"   "$(find "$T/own" -maxdepth 1 -name '*.new.*' | wc -l | tr -d ' ')" 0
+  # The key's declared place reaches a command through paths.env alone.
+  unset SC_AGE_KEY ICLOUD_ROOT
+  mkdir -p "$T/my cloud/Keys"; mv "$right" "$T/my cloud/Keys/k.txt"
+  printf "SC_AGE_KEY='%s'\n" "$T/my cloud/Keys/k.txt" >>"$SC_PATHS_ENV"
+  got="$(bash -c '. "$1/scripts/lib/secrets.sh"; printf "%s" "$AGE_KEY_FILE"' _ "$W")"
+  is     "the library reads the declared key's place" "$got" "$T/my cloud/Keys/k.txt"
+  got="$(ICLOUD_ROOT="$T/icloud" bash -c '. "$1/scripts/lib/secrets.sh"; printf "%s" "$AGE_KEY_FILE"' _ "$W")"
+  saysnt "a caller's own iCloud root wins over it" "$got" "my cloud"
+  out="$("$T/bin/secrets-init" 2>&1)"; rc=$?
+  is     "secrets-init uses it too"    "$rc" 0
+  says   "... reusing that key"        "$out" "Reusing existing age key: $T/my cloud/Keys/k.txt"
 else
   echo "  SKIP secrets: no age on PATH"; SKIPPED=1
 fi

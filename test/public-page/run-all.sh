@@ -16,7 +16,10 @@
 #     public tree does not declare does (a private-only feature or app);
 #   - the page is one self-contained file: tabs with panels, anchors that
 #     resolve, balanced markup, both colour schemes, no external script or
-#     stylesheet, no emoji.
+#     stylesheet, no emoji;
+#   - its links into README.md and docs/*.md name headings that exist;
+#   - the files the Start tab shows are files Nix accepts, for a folder in
+#     iCloud Drive and for one in git, whatever is typed into the tab.
 # Everything runs on scratch copies; the real page is only read.
 set -u
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -170,7 +173,7 @@ p = P(); p.feed(text); p.close()
 for tag, line in p.stack:
     if tag not in ("html", "body", "head", "p", "li"):
         problems.append("<%s> at line %d is never closed" % (tag, line))
-want = ["home", "choose", "fresh", "customise", "cache", "agents", "daily", "reference", "contribute"]
+want = ["home", "start", "choose", "fresh", "customise", "cache", "agents", "daily", "reference", "contribute"]
 names = [t for t, _ in p.tabs]
 for w in want:
     if w not in names:
@@ -240,6 +243,92 @@ PY
     if [ "$out" = "ok" ]; then ok "every cache option's default on the page is the option's own"; else bad "cache defaults differ from the options:
 $out"; fi
   fi
+fi
+
+echo "== links into the README and the guides name real headings =="
+# GitHub makes a heading's anchor from its text; a renamed heading breaks the
+# link without breaking anything else.
+out="$(python3 -I - "$W" <<'PY'
+import os, re, sys
+root = sys.argv[1]
+def anchors(path):
+    seen, out, fenced = {}, set(), False
+    for line in open(path, encoding="utf-8"):
+        if line.startswith("```"):
+            fenced = not fenced
+        m = None if fenced else re.match(r"#{1,6}\s+(.*?)\s*$", line)
+        if not m:
+            continue
+        s = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", m.group(1)).lower()
+        s = re.sub(r"[^\w\- ]", "", s).replace(" ", "-")
+        n = seen.get(s, 0); seen[s] = n + 1
+        out.add(s if n == 0 else "%s-%d" % (s, n))
+    return out
+page = open(os.path.join(root, "docs/index.html"), encoding="utf-8").read()
+repo = r"https://github\.com/ayush5harma/fleet"
+links = [("README.md", a) for a in re.findall(repo + r"#([\w-]+)", page)]
+links += [(f, a) for f, a in re.findall(repo + r"/blob/main/([\w./-]+\.md)(?:#([\w-]+))?", page)]
+links += [("README.md", a) for a in re.findall(r'doc: "#([\w-]+)"', page)]
+known, problems = {}, []
+for f, a in links:
+    path = os.path.join(root, f)
+    if not os.path.exists(path):
+        problems.append("no file " + f); continue
+    if f not in known:
+        known[f] = anchors(path)
+    if a and a not in known[f]:
+        problems.append("%s has no heading #%s" % (f, a))
+if len(links) < 20:
+    problems.append("only %d links found: the page changed shape and this check reads nothing" % len(links))
+print("\n".join(sorted(set(problems))) if problems else "ok")
+PY
+)"
+if [ "$out" = "ok" ]; then ok "every link into README.md and docs/ resolves"; else bad "broken links:
+$out"; fi
+
+echo "== the Start tab's files are files Nix accepts =="
+# The tab builds its examples from what the reader types. This writes them
+# out as it shows them, with input that needs quoting, beside the template's
+# own flake.nix (the tab's is marked as shortened), and evaluates the result.
+if ! command -v node >/dev/null 2>&1 || ! command -v nix >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
+  skip "the Start tab's files: node, nix and jq are needed"
+else
+  python3 -I - "$PAGE" > "$T/model.js" <<'PY'
+import re, sys
+print("globalThis.window = {};")
+print(re.search(r'<script id="sx-model">(.*?)</script>', open(sys.argv[1], encoding="utf-8").read(), re.S).group(1))
+PY
+  cat >> "$T/model.js" <<'JS'
+const fs = require("fs"), path = require("path"), M = window.fleetStart, [out, place] = process.argv.slice(2);
+const state = { host: ' 2nd "Mac"; ', user: "Ada$(id)", name: 'A "B" ${c} \\d', place };
+/* Each goal changes one file, so one folder can hold every goal's change. */
+for (const f of M.FILES.filter(x => !x.shown)) {
+  const goal = f.id === "host" ? (place === "git" ? "restore" : "app") : (M.GOALS.find(g => g.file === f.id && g.id !== "setup") || M.GOALS[0]).id;
+  const to = path.join(out, f.path(state));
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.writeFileSync(to, f.lines({ ...state, goal }).map(l => l.add === undefined ? l : l.add).join("\n") + "\n");
+}
+for (const g of M.GOALS) if (!M.FILES.some(f => f.id === g.file)) throw new Error("goal " + g.id + " opens no file");
+process.stdout.write(M.steps(state).map(s => s[2]).concat(M.restore(state)).join("\n"));
+JS
+  for place in icloud git; do
+    D="$T/start-$place"; mkdir -p "$D"; cp "$W/template/starter/flake.nix" "$D/flake.nix"
+    cmds="$(node "$T/model.js" "$D" "$place" 2>"$T/err")" || { bad "$place: the tab's model does not run: $(tail -3 "$T/err")"; continue; }
+    if printf '%s\n' "$cmds" | bash -n 2>"$T/err"; then ok "$place: the commands parse"; else bad "$place: the commands do not parse: $(cat "$T/err")"; fi
+    saysnt "$place: what was typed cannot add a command" "$cmds" ";"
+    got="$(nix --extra-experimental-features 'nix-command flakes' eval --json --override-input fleet "path:$W" "path:$D#darwinConfigurations" --apply 'c: {
+        hosts = builtins.attrNames c;
+        drv = map (h: builtins.match ".*[.]drv" h.system.drvPath != null) (builtins.attrValues c);
+        user = c."2nd-Mac".config.system.primaryUser;
+        features = { inherit (c."2nd-Mac".config.sc.features) appInstallers bootstrapCopy; };
+      }' 2>"$T/err")"
+    if [ -z "$got" ]; then bad "$place: Nix refuses the files: $(tail -4 "$T/err")"; continue; fi
+    want_app=true; want_copy=false; if [ "$place" = git ]; then want_app=false; want_copy=true; fi
+    if printf '%s' "$got" | jq -e --argjson a "$want_app" --argjson b "$want_copy" \
+        '.hosts == ["2nd-Mac", "second-mac"] and .drv == [true, true] and .user == "adaid" and .features == { appInstallers: $a, bootstrapCopy: $b }' >/dev/null; then
+      ok "$place: both Macs evaluate, with the feature the goal turned on"
+    else bad "$place: evaluated to $got"; fi
+  done
 fi
 
 echo

@@ -38,6 +38,8 @@ concurrency:
 jobs:
   fresh-mac:
     name: fresh Mac, preset ${{ matrix.preset }}
+    # Hours of a macOS runner: in a fork only when somebody starts it by hand.
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'ayush5harma/fleet'
     runs-on: macos-26
     timeout-minutes: 300
     strategy:
@@ -146,6 +148,7 @@ jobs:
           for name in $(jq -r '.features | keys[]' "$RUNNER_TEMP/catalogue.json"); do
             n=$((n + 1))
             chosen="$(sed -nE "s/^[[:space:]]*sc\.features\.$name = (true|false);.*/\1/p" "$f")"
+            chosen="${chosen:-false}"   # fleet-init names only what is on, or was turned off by name
             probe="$(jq -r --arg n "$name" '.features[$n].probe // ""' "$RUNNER_TEMP/catalogue.json")"
             if [ -z "$probe" ]; then got=none
             # The user's own login shell, as a person at Terminal would have it.

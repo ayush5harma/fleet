@@ -105,7 +105,7 @@
     backups = { group = "cloud"; probe = localBin "resilience-backup";
       caution = "Writes git bundles and archives of agent memory and ~/Github work into iCloud or Google Drive."; };
     icloudMirror = { group = "cloud"; probe = lineProbe "SC_ICLOUD_MIRROR";
-      caution = "Copies iCloud documents into Google Drive every night. Needs a workAccount in the owner file (the account it must never write into); without one the build fails."; };
+      caution = "Copies iCloud documents into Google Drive every night. Needs a workAccount in owner.nix, the account it must never write into: without one it refuses to run."; };
     messagesBackup = { group = "cloud"; probe = lineProbe "SC_MESSAGES_BACKUP";
       caution = "Copies your Messages database and attachments into Google Drive."; };
     sshKeySync = { group = "cloud"; probe = offProbe "sshKeySync";

@@ -203,11 +203,28 @@ g -C "$A" commit -q --amend -m "three, reworded"
 old="$(sum "$B")"
 run
 is "an amended commit is not silently dropped" "$RC" 3
+says "it says whose commits they are" "$OUT" "an amend or a rebase here"
+saysnt "and blames no other Mac" "$OUT" "another Mac"
 is "the bundle is untouched" "$(sum "$B")" "$old"
 run --force
 is "--force replaces it" "$RC" 0
 says "and says so" "$OUT" "replaced commits"
 is "the bundle is the checkout" "$(pub_head)" "$(head_of "$A")"
+
+echo "== an experiment on another branch is not published over the copy =="
+old="$(sum "$B")"
+g -C "$A" checkout -q -b try && commit "$A" experiment
+run
+is "exit 0" "$RC" 0
+says "it says why not" "$OUT" "is on branch try, and the published copy is of main"
+is "the bundle is untouched" "$(sum "$B")" "$old"
+run --check
+is "--check has nothing to ask for" "$RC/$OUT" "0/"
+g -C "$A" checkout -q main
+run
+is "back on main it is current" "$RC" 0
+says "... and says so" "$OUT" "already current"
+g -C "$A" branch -q -D try
 
 echo "== a published file that is no bundle =="
 printf 'not a bundle\n' > "$B"

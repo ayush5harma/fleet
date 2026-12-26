@@ -94,6 +94,9 @@ git add secrets.env.age && git commit -m "Add encrypted secrets"
 secrets-doctor
 ```
 
+Settings kept as a folder in iCloud Drive (`cloud.config`) have no git
+repository: leave the `git` line out there.
+
 `secrets-init` writes the key by default to `Documents/[90] System/age-key.txt`
 in iCloud Drive, mode 600. Your other Macs get the same key from iCloud; the
 bootstrapper waits for it. **Run `secrets-init` once, on one Mac.** On a Mac

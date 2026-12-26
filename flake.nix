@@ -254,9 +254,10 @@
       # A path flake is copied into the Nix store whole, tracked or not, and
       # every account on the Mac can read the store. So the settings folder
       # may hold none of the other three: the age key is in one of them.
-      cloudInsideConfig = o: lib.filter
+      # Compared without case, as the file system compares them.
+      cloudInsideConfig = o: let config = lib.toLower o.cloud.config; in lib.filter
         (f: let c = (cloudOf o).${f}; in
-          builtins.isString c && (c == o.cloud.config || lib.hasPrefix "${o.cloud.config}/" c))
+          builtins.isString c && (lib.toLower c == config || lib.hasPrefix "${config}/" (lib.toLower c)))
         (lib.attrNames cloudDefaults);
       # Written into bootstrap.sh inside double quotes and into paths.env
       # inside single ones, so no character either gives a meaning to.
@@ -279,7 +280,10 @@
             if !(builtins.isAttrs o.cloud) then [ "cloud must be a set ({ system = \"...\"; })" ]
             else map (f: "unknown field `cloud.${f}`") (lib.filter (f: !(cloudDefaults ? ${f}) && f != "config") (lib.attrNames o.cloud))
               ++ map (f: "cloud.${f} must be a plain path below the iCloud Drive folder (\"Documents/[90] System\")")
-                   (lib.filter (f: (cloudDefaults ? ${f} || f == "config") && !(cloudPathOk o.cloud.${f})) (lib.attrNames o.cloud)))
+                   (lib.filter (f: (cloudDefaults ? ${f} || f == "config") && !(cloudPathOk o.cloud.${f})) (lib.attrNames o.cloud))
+              # The folder is also written as a flake address, <folder>#<Mac>.
+              ++ lib.optional (o.cloud ? config && builtins.isString o.cloud.config && builtins.match ".*[#?].*" o.cloud.config != null)
+                   "cloud.config must not contain # or ?: Nix reads what follows as part of its own address")
           # A launchd label and a shell word in paths.env.
           ++ lib.optional (o ? labelPrefix && !(matches "[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+" o.labelPrefix))
             "labelPrefix must be a reverse-DNS name (\"org.example\")"

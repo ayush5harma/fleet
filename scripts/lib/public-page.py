@@ -294,7 +294,7 @@ def render_block(feats, app_rows, cat, source):
         blurbs = {
             "minimal": "The smallest working Mac: the base modules and only what everything else needs.",
             "recommended": "What most people want on a Mac of their own; the bootstrap's default.",
-            "everything": "Every toggle on, as the maintainer's own Macs run.",
+            "everything": "Every toggle on. The maintainer's own Macs run most of them, not all.",
         }
         for p in PRESETS:
             members = [n for n in (presets.get(p) or []) if n in names]

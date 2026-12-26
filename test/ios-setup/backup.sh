@@ -112,6 +112,22 @@ check("it says what it would do", "would back up testphone" in out.out.getvalue(
 equal("and runs no helper", calls("helper-python"), [])
 check("and makes no folder", not (W / "cache").exists() and not (W / "home" / "drive").exists())
 
+# A set that failed half way is gone again: nothing else would ever remove it.
+def half(stage, udid, out, *_):
+    out.mkdir(parents=True)
+    (out / "part-0000.tar").write_bytes(b"x")
+    raise backup.SetupError("the disk is full")
+real = {n: getattr(backup, n) for n in ("pack", "status", "_helper", "check_local")}
+backup.pack, backup._helper = half, lambda *a, **k: None
+backup.status = lambda d: {"encrypted": True}
+backup.check_local = lambda stage, udid: {"encrypted": True}
+(W / "home").mkdir(exist_ok=True)
+dev, out = device()
+refuses("a set that cannot be packed fails the run", lambda: backup.run(m, dev, out), "the disk is full")
+equal("and leaves no parts in the cloud folder", [p.name for p in (W / "home" / "drive").rglob("part-*")], [])
+for n, f in real.items():
+    setattr(backup, n, f)
+
 for name, state, plist in (("unfinished", "new", True), ("unencrypted", "finished", False)):
     import plistlib
     where = W / name / UDID
