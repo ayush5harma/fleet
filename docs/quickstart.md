@@ -96,8 +96,9 @@ copy of the catalogue instead of asking the flake), `--fleet FLAKEREF` (the
 `fleet` input a new flake points at), `--email`, `--name` (your git identity)
 and `--account` (the Google account whose Drive holds this Mac's data).
 
-The longer routes below do the same by hand, and route B's bootstrapper is
-the full path for a fleet of your own Macs with iCloud-carried secrets.
+The longer routes below do the same by hand. The README's
+[Your own settings](../README.md#your-own-settings-the-files-you-create)
+lists every file of a route A folder, with an example of each.
 
 ## Before either route
 
@@ -150,18 +151,19 @@ the full path for a fleet of your own Macs with iCloud-carried secrets.
 ## Route A: the starter template
 
 ```sh
-mkdir my-macs && cd my-macs
+mkdir -p ~/Github/my-macs && cd ~/Github/my-macs
 nix flake init -t github:ayush5harma/fleet
-git init && git add -A
+git init -b main && git add -A
 ```
 
 This writes `flake.nix`, `owner.nix`, `registry.nix` and `hosts/my-mac/`
 ([`template/starter/`](../template/starter/README.md) in this repository).
 
-1. Edit `owner.nix`: a launchd label prefix you will keep (reverse DNS), a
-   Google account for work material (any address of yours that no host uses
-   as its `personalAccount` if you have no employer), your time zone, where
-   you keep the clone and its remote, and your git name and email.
+1. Edit `owner.nix`: a launchd label prefix you will keep (reverse DNS), your
+   time zone, where this folder is under your home folder (`repoDir`), and
+   your git name and email. `repoUrl` (its git remote) and `workAccount` (an
+   employer's Google account) are optional: delete the line of one you do not
+   have.
 2. Edit `registry.nix`: rename the `my-mac` key to your hostname, and set
    `user`, `role` (`personal`, `work`, or a label of your own: write
    `roles/<label>.nix` to say what it turns on; a file named like one of
@@ -170,12 +172,13 @@ This writes `flake.nix`, `owner.nix`, `registry.nix` and `hosts/my-mac/`
    fleet's shared modules with no overrides. Then `git add -A` again: a flake
    sees tracked files only. `nix run .#init` chooses the features for you
    instead (the checklist of "The short way", step 5).
-4. Evaluate, and lock as yourself (a lock written under `sudo` below would
-   belong to root). An error names the file and the field.
+4. Evaluate, lock as yourself (a lock written under `sudo` below would
+   belong to root) and commit. An error names the file and the field.
 
    ```sh
    nix eval .#darwinConfigurations.<hostname>.system.drvPath
    nix flake lock && git add flake.lock
+   git commit -m "My Macs"
    ```
 
 5. Switch, with the nix-darwin revision your `flake.lock` pins (the starter
@@ -188,11 +191,23 @@ This writes `flake.nix`, `owner.nix`, `registry.nix` and `hosts/my-mac/`
 6. Open a new terminal and run `pending`, which lists what only you can do
    (sign-ins, privacy grants, the secrets key).
 
-Later switches use the same `darwin-rebuild` line from this directory;
-`nix flake update fleet` moves fleet and everything it pins. The upkeep
-commands fleet installs (`nix-switch`, `tools-update`, `clone-repos`) and
-`scripts/bootstrap.sh`'s owner path expect to run from a clone of fleet itself, so they
-are for route B.
+Later switches are `nix-switch`, which also moves fleet and everything it pins
+to their newest versions, or `nix-switch --no-update`, which activates exactly
+what `flake.lock` pins. `nix-check`, `tools-update` and `clone-repos` work from
+this folder too: they act on the clone `repoDir` names, with fleet's scripts
+from the revision your lock pins.
+
+### Keep it, and rebuild a Mac from it
+
+Turn on `sc.features.bootstrapCopy`, so that every switch leaves a
+`bootstrap.sh` that knows your registry in iCloud Drive. Then either name a
+private git remote in `repoUrl` and push, or turn on
+`sc.features.flakeBundle`, which publishes the folder's last commit beside
+that script at each `nix-switch`. The README's
+[Keep it somewhere](../README.md#5-keep-it-somewhere) says what that puts in
+your iCloud account, and
+[Get it back](../README.md#6-get-it-back-on-a-fresh-or-erased-mac) is the
+command for a fresh or erased Mac.
 
 ## Route B: a fork
 
@@ -291,7 +306,9 @@ It needs, before it starts:
   `Documents/[90] System/SSH/` from that Mac yourself. The bootstrapper waits
   for them (`BOOTSTRAP_SECRETS_GRACE`, 180 s by default, for iCloud to list
   them). When neither exists it says so and continues without secrets; when
-  one exists, the old rules apply and it waits for what is missing.
+  one exists, the old rules apply and it waits for what is missing. With your
+  flake's bundle in `Documents/[90] System/Flake/` (`sc.features.flakeBundle`),
+  a missing SSH key is only a note: the clone comes from the bundle and needs none.
 
 Every switch publishes the current bootstrapper to iCloud Drive at
 `Documents/[03] Reference Docs/bootstrap.sh`, so on the new Mac, once iCloud

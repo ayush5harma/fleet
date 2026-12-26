@@ -66,6 +66,7 @@ cache-push  optional   network: pushing the new builds to the binary cache (sc.c
 build       required   no closure, nothing to activate
 activate    required   the switch itself
 lock        required   the relocked flake.lock is not recorded
+flake-copy  optional   the copy of the flake in iCloud (sc.features.flakeBundle); pending repeats it
 '
 step_policy() { printf '%s\n' "$STEP_POLICY" | awk -v k="$1" '$1 == k { print $2; found = 1 } END { if (!found) print "required" }'; }
 

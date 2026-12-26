@@ -188,7 +188,7 @@ in {
       echo "   ${secretsEnc}"
       echo ""
       echo "   A fresh repo — seed the encrypted file from the key you have:"
-      echo "     bash '${systemRepo}/scripts/secrets-init.sh'"
+      echo "     secrets-init"
       echo "════════════════════════════════════════════════════════════════════"
       echo ""
     fi

@@ -34,10 +34,11 @@
     # closure diff. `system-update` is the same thing under its older name.
     system-update = "nix-switch";
     nix-build   = "darwin-rebuild build  --flake .";
-    # Evaluate both hosts (no build: `--no-build` exists in this Nix) and build
-    # only the lint check; a full build of both closures is what the switch
-    # does anyway, and it made `nix-check` too slow to run before every commit.
-    nix-check   = "nix flake check --no-build && nix build .#checks.aarch64-darwin.lint .#checks.aarch64-darwin.public-tree --no-link";
+    # `nix-check` was an alias here until 2026-12-26 (`nix flake check
+    # --no-build`, then the lint and public-tree checks built). It is now
+    # scripts/nix-check.sh, deployed by ./scripts.nix, because in a flake of
+    # one's own those two checks do not exist and `nix flake check` evaluates
+    # no host: an alias could not tell the two layouts apart.
     nix-fmt     = "nix fmt";
     nix-update  = "nix flake update";
     # GC as root so old *system* (darwin) generations — the real disk hog,

@@ -608,6 +608,12 @@ in {
         Every switch republishes bootstrap.sh into iCloud (`paths.bootstrapCopy`),
         so a fresh Mac can start from a copy it can reach before Git.
       '';
+      flakeBundle = toggle false ''
+        Every nix-switch publishes this Mac's checkout of the flake into iCloud
+        (`paths.flakeBundle`, `Flake/` in the machine's area of iCloud): one git bundle, which a
+        fresh Mac clones and another Mac fetches, and a readable snapshot of
+        the same commit. For a flake of your own that has no git host.
+      '';
       terraform = toggle false ''
         HashiCorp terraform from nixpkgs (licensed BSL, built locally).
       '';
@@ -787,6 +793,21 @@ in {
     # two must never disagree; paths-env.nix renders all three for the scripts,
     # which run outside every Nix call site.
     filing = {
+      exempt = lib.mkOption {
+        type = lib.types.listOf (lib.types.strMatching "[^/:'|\n][^:'|\n]*");
+        default = [ ];
+        example = [ "Installers" "Reference Docs/Scans" ];
+        description = ''
+          Folders of your own that filing leaves alone on this Mac, beside the
+          ones it always does (`FILING_EXEMPT` in scripts/lib/filing.sh):
+          never filed into, renamed, tidied or counted. Each is a path below
+          a filing root, a component matching with or without its "[NN] "
+          number, and a root that holds no such folder ignores the entry. For
+          a folder that keeps a shape of its own inside a filing root.
+          Rendered as `SC_FILING_EXEMPT`. The machine's own folders need no
+          entry: wherever owner.nix `cloud` puts them, filing skips them.
+        '';
+      };
       downloadsExpiryDays = lib.mkOption {
         type = lib.types.ints.positive;
         default = 60;

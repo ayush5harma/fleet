@@ -111,6 +111,8 @@
     sshKeySync = { group = "cloud"; probe = offProbe "sshKeySync";
       caution = "Copies SSH private keys from iCloud into ~/.ssh and rebuilds authorized_keys (lines added there by hand are dropped)."; };
     bootstrapCopy = { group = "cloud"; probe = offProbe "bootstrapCopy"; };
+    flakeBundle = { group = "cloud"; probe = offProbe "flakeBundle"; requires = [ "bootstrapCopy" ];
+      caution = "Copies your flake, with its encrypted secrets file when it has one, into iCloud Drive at every switch."; };
 
     # ── Apps and helpers ──
     appInstallers = { group = "apps"; probe = "[ -d \"$HOME/.local/state/nix-app-installer\" ]";

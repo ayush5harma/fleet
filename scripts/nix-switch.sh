@@ -57,6 +57,12 @@
 # The checkout switched is the one you are in when it is a system-config
 # checkout (a worktree included), else the declared SC_SYSTEM_REPO.
 #
+# It may be a flake of your own (template/starter): a flake that builds on
+# fleet and holds none of its scripts. That flake is built, updated and
+# committed like any checkout; the scripts this command runs come from the
+# fleet tree it was installed from, and after activation from the new
+# generation's (SC_SCRIPTS_DIR).
+#
 # Order of the update steps is load-bearing: the Determinate self-upgrade
 # rewrites /etc/zshenv in place (a real file over nix-darwin's symlink), so it
 # runs BEFORE the switch, which re-links the file; running it last left every
@@ -116,19 +122,37 @@ fi
 _this=0
 for _a in "$@"; do [ "$_a" = "--this-checkout" ] && _this=1; done
 _top="$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null || true)"
-if [ -n "$_top" ] && [ -f "$_top/flake.nix" ] && [ -d "$_top/hosts/common" ] && [ "$_top" != "$REPO" ]; then
+# WHAT COUNTS AS A CHECKOUT HERE (2026-12-26). fleet or a fork has
+# hosts/common. A flake of one's own has not: it is any worktree of the
+# declared clone, or a flake that calls mkFleet when the declared clone is
+# itself one or --this-checkout asks. Every other directory with a flake.nix
+# (a project's own) leaves the declared clone as the target, as before.
+if [ -n "$_top" ] && [ -f "$_top/flake.nix" ] && [ "$_top" != "$REPO" ]; then
   _common_here="$(cd "$_top" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P)"
   _common_repo="$( [ -e "$REPO/.git" ] && cd "$REPO" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P)"
-  if [ -z "${SC_SYSTEM_REPO:-}" ] || [ "$_this" -eq 1 ] \
-     || { [ -n "$_common_here" ] && [ "$_common_here" = "$_common_repo" ]; }; then
-    REPO="$_top"
-  else
-    printf 'nix-switch: %s is not a worktree of the declared clone %s.\n' "$_top" "$REPO" >&2
-    printf '  Its scripts would run here, some as root. To build THAT checkout anyway, run: nix-switch --this-checkout\n' >&2
-    printf '  To build the declared clone, run nix-switch from outside this checkout.\n' >&2
-    exit 2
+  _same=0
+  [ -n "$_common_here" ] && [ "$_common_here" = "$_common_repo" ] && _same=1
+  _kind=""
+  if [ -d "$_top/hosts/common" ]; then _kind=fleet
+  elif [ "$_same" -eq 1 ]; then _kind=own
+  elif grep -q 'mkFleet' "$_top/flake.nix" 2>/dev/null \
+       && { [ "$_this" -eq 1 ] || [ ! -d "$REPO/hosts/common" ]; }; then _kind=own
   fi
-  unset _common_here _common_repo
+  if [ -n "$_kind" ]; then
+    if [ -z "${SC_SYSTEM_REPO:-}" ] || [ "$_this" -eq 1 ] || [ "$_same" -eq 1 ]; then
+      REPO="$_top"
+    else
+      printf 'nix-switch: %s is not a worktree of the declared clone %s.\n' "$_top" "$REPO" >&2
+      if [ "$_kind" = fleet ]; then
+        printf '  Its scripts would run here, some as root. To build THAT checkout anyway, run: nix-switch --this-checkout\n' >&2
+      else
+        printf '  What it declares would be activated as root. To build THAT checkout anyway, run: nix-switch --this-checkout\n' >&2
+      fi
+      printf '  To build the declared clone, run nix-switch from outside this checkout.\n' >&2
+      exit 2
+    fi
+  fi
+  unset _common_here _common_repo _same _kind
 fi
 unset _top _this _a
 # ONE VERSION OF THE DRIVER AND ITS LIBRARIES (PR #212 review, L12). The
@@ -139,7 +163,10 @@ unset _top _this _a
 # not found"), and every PR that touches either side would run version N
 # against N+1 once. So the checkout's own driver runs; SC_SWITCH_EXEC stops a
 # loop should that copy not resolve to itself.
-if [ -z "${SC_SWITCH_EXEC:-}" ] && [ -r "$REPO/scripts/nix-switch.sh" ] && ! [ "$0" -ef "$REPO/scripts/nix-switch.sh" ]; then
+# hosts/common: only fleet or a fork carries a driver of its own. A scripts/
+# directory in a flake of one's own is not fleet's and is never run.
+if [ -z "${SC_SWITCH_EXEC:-}" ] && [ -d "$REPO/hosts/common" ] && [ -r "$REPO/scripts/nix-switch.sh" ] \
+   && ! [ "$0" -ef "$REPO/scripts/nix-switch.sh" ]; then
   export SC_SWITCH_EXEC=1
   exec "${BASH:-bash}" "$REPO/scripts/nix-switch.sh" "$@"
 fi
@@ -192,12 +219,38 @@ export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)
 # applies that, and for a host still on the old setting. The floor and target
 # the daemon used to carry are lib/nix-gc.sh's now. An older checkout runs its
 # own older driver (the re-exec above), so the library is always there.
+# WHOSE scripts/ (2026-12-26). The checkout is what gets built. Fleet's
+# scripts are in it only when it is fleet or a fork; a flake of one's own has
+# none, so they come from the tree this command was installed from.
+# lib/checkout-layout.sh says how that tree is found from a copy in
+# ~/.local/bin.
+OWN_FLAKE=0
+FLEET_SCRIPTS="$REPO/scripts"
+_selfdir="$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")"
+if [ -r "$_selfdir/lib/checkout-layout.sh" ]; then
+  # shellcheck source=lib/checkout-layout.sh
+  . "$_selfdir/lib/checkout-layout.sh"
+  if sc_own_flake "$REPO"; then
+    OWN_FLAKE=1
+    FLEET_SCRIPTS="$(sc_fleet_scripts "$REPO")"
+    if ! sc_scripts_complete "$FLEET_SCRIPTS"; then
+      echo "nix-switch: $REPO is a flake of your own, and fleet's scripts were not found beside this command or in paths.env (SC_SCRIPTS_DIR)." >&2
+      echo "  Switch once with: sudo darwin-rebuild switch --flake $REPO#$HOST" >&2
+      exit 1
+    fi
+  fi
+elif [ ! -d "$REPO/hosts/common" ]; then
+  # A copy of this script with no library beside it cannot tell whose scripts/
+  # a checkout without fleet's tree holds, so none of them is read.
+  FLEET_SCRIPTS="$_selfdir"
+fi
+unset _selfdir
 for _lib in nix-gc.sh switch-ui.sh switch-stale.sh proc.sh; do
-  [ -r "$REPO/scripts/lib/$_lib" ] || { echo "nix-switch: $REPO/scripts/lib/$_lib is missing" >&2; exit 1; }
+  [ -r "$FLEET_SCRIPTS/lib/$_lib" ] || { echo "nix-switch: $FLEET_SCRIPTS/lib/$_lib is missing" >&2; exit 1; }
 done
 unset _lib
 # shellcheck source=lib/nix-gc.sh
-. "$REPO/scripts/lib/nix-gc.sh"
+. "$FLEET_SCRIPTS/lib/nix-gc.sh"
 # Only while the daemon does not carry the setting itself (2026-12-12): the
 # primary user is a trusted user only where sc.features.nixTrustedUser is on,
 # and for anyone else the daemon ignores a client's min-free and says so in a
@@ -214,9 +267,9 @@ if [ -f "$LOG" ] && [ "$(/usr/bin/stat -f %z "$LOG" 2>/dev/null || echo 0)" -gt 
 # Per-phase timings, collected warnings, the nom build view and the summary
 # (issue #199) live in the library; the drawing below stays here.
 # shellcheck source=lib/switch-ui.sh
-. "$REPO/scripts/lib/switch-ui.sh"
+. "$FLEET_SCRIPTS/lib/switch-ui.sh"
 # shellcheck source=lib/switch-stale.sh
-. "$REPO/scripts/lib/switch-stale.sh"
+. "$FLEET_SCRIPTS/lib/switch-stale.sh"
 SUM_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nix-switch-sum.XXXXXX")"
 
 # ── Presentation ─────────────────────────────────────────────────────────────
@@ -262,7 +315,7 @@ register_step
 # from the generation that is running, so the switch that first turns it on
 # pushes from the next one.
 CACHE_PUSH_ENV="${SC_CACHE_PUSH_ENV:-/etc/system-config/cache-push.env}"
-cache_push_wanted() { [ "$UPDATE" -eq 1 ] && [ -r "$CACHE_PUSH_ENV" ] && [ -r "$REPO/scripts/cache-push.sh" ]; }
+cache_push_wanted() { [ "$UPDATE" -eq 1 ] && [ -r "$CACHE_PUSH_ENV" ] && [ -r "$FLEET_SCRIPTS/cache-push.sh" ]; }
 cache_push_wanted && register_step
 TOTAL=5; [ "$UPDATE" -eq 1 ] && TOTAL=7
 TOTAL=$((TOTAL + EXTRA_STEPS))
@@ -492,7 +545,7 @@ tools_wanted() {
   # the apps built from the side-project inputs (the Safari wrapper above all,
   # whose extension and hub speak one protocol) must not lag the store path the
   # agents already point at.
-  if bash "$REPO/scripts/src-inputs-stamp.sh" changed; then src_moved=1; else src_moved=0; fi
+  if bash "$FLEET_SCRIPTS/src-inputs-stamp.sh" changed; then src_moved=1; else src_moved=0; fi
   if [ "$TOOLS" -eq 1 ]; then TOOLS_WHY="forced by --tools"; return 0; fi
   if [ "$UPDATE" -eq 0 ]; then
     TOOLS_WHY="--no-update runs no tools step of its own; activation runs a stale one (nix-switch --tools forces it)"
@@ -528,8 +581,44 @@ repos_plan() {
 lock_plan() {
   if [ "$UPDATE" -eq 0 ]; then done_line "would skip: --no-update never relocks"; return 0; fi
   if [ "$COMMIT_LOCK" -eq 0 ]; then done_line "would skip: --no-commit-lock"; return 0; fi
-  bash "$REPO/scripts/relock-commit.sh" --repo "$REPO" --dry-run 2>&1 | render
+  bash "$FLEET_SCRIPTS/relock-commit.sh" --repo "$REPO" --dry-run 2>&1 | render
   done_line "a relock commit would be followed by a background prebuild of the new rev, if it changes flake.lock alone and /nix is above the GC floor (scripts/switch-warm.sh)"
+}
+
+# ── The flake's copy in iCloud (sc.features.flakeBundle) ─────────────────────
+# A flake kept on no git host has one off-machine copy: the bundle in the
+# machine's area of iCloud, which a fresh Mac clones (scripts/flake-publish.sh).
+# It is written under the Lock step, after the lock commit, so that one
+# publish carries the new lock; and on --no-update too, the switch that
+# follows an edit. The destination is asked of the paths.env the activation
+# just wrote, not of the one sourced at the top (2026-12-26): the switch that
+# turns the toggle on publishes, and so does the first switch of a Mac that
+# is moving to another flake (--this-checkout), where the old file names
+# neither. What is published is the declared clone's committed state,
+# whichever checkout was built. Optional in STEP_POLICY and bounded inside
+# the script: a cloud folder that does not answer costs a warning here and a
+# line of `pending`, never the switch.
+flake_copy_value() {
+  sed -n "s/^$1='\(.*\)'\$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1
+}
+flake_copy_plan() {
+  [ -n "${SC_FLAKE_BUNDLE:-}" ] && [ -r "$FLEET_SCRIPTS/flake-publish.sh" ] || return 0
+  bash "$FLEET_SCRIPTS/flake-publish.sh" --repo "${SC_SYSTEM_REPO:-$REPO}" --to "$SC_FLAKE_BUNDLE" --dry-run 2>&1 | render
+}
+flake_copy_publish() {
+  local to repo out rc line t=$SECONDS
+  to="$(flake_copy_value SC_FLAKE_BUNDLE)"
+  [ -n "$to" ] && [ -r "$FLEET_SCRIPTS/flake-publish.sh" ] || return 0
+  repo="$(flake_copy_value SC_SYSTEM_REPO)"
+  out="$(bash "$FLEET_SCRIPTS/flake-publish.sh" --repo "${repo:-$REPO}" --to "$to" 2>&1)"; rc=$?
+  printf '%s\n' "$out" >>"$LOG"
+  line="$(printf '%s\n' "$out" | grep -v '^flake-publish: note: ' | tail -n 1)"
+  line="${line#flake-publish: }"
+  if [ "$rc" -eq 0 ]; then step_ok "$line · $(elapsed "$t")"
+  else step_failed flake-copy "the flake's copy in iCloud was not written: $line"; fi
+  line="$(printf '%s\n' "$out" | sed -n 's/^flake-publish: note: //p' | tail -n 1)"
+  [ -z "$line" ] || done_line "$line"
+  return 0
 }
 
 # ── Root steps as one block ──────────────────────────────────────────────────
@@ -554,9 +643,9 @@ LOCK_OK=1
 MAINT_HELD=0
 MAINT_LOCK="$HOME/.cache/system-config/nix-maintenance.lock"
 # shellcheck disable=SC1090
-. "$REPO/scripts/lib/proc.sh"
+. "$FLEET_SCRIPTS/lib/proc.sh"
 # shellcheck disable=SC1090
-. "$REPO/scripts/lib/switch-ancestry.sh"
+. "$FLEET_SCRIPTS/lib/switch-ancestry.sh"
 # The apps this switch was started from, read HERE on the user side and handed
 # to the root block, because install-apps (root, in activation) would
 # otherwise quit and trash the terminal the switch itself is running in when
@@ -791,6 +880,10 @@ old_gen="$(readlink /nix/var/nix/profiles/system 2>/dev/null | sed 's/system-\([
 old_sys="$(readlink /run/current-system 2>/dev/null)"
 if [ -z "${SC_SWITCH_SYNCED:-}" ]; then
   printf '%s%s%s  %s\n' "$B" "nix-switch" "$R" "${D}$HOST · $(cd "$REPO" && git rev-parse --short HEAD 2>/dev/null)$( [ -n "$(cd "$REPO" && git status --porcelain 2>/dev/null)" ] && echo ' +local changes') · generation ${old_gen:-?}$R"
+  if [ "$OWN_FLAKE" -eq 1 ]; then
+    printf '%s\n' "${D}  a flake of your own ($REPO): fleet's scripts from $FLEET_SCRIPTS$R"
+    printf '%s\n' "own flake $REPO; fleet's scripts from $FLEET_SCRIPTS" >>"$LOG"
+  fi
 else
   printf '%s\n' "the checkout moved from ${SC_SWITCH_SYNCED_FROM:0:7} to $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null); the pulled nix-switch goes on" >>"$LOG"
 fi
@@ -813,15 +906,17 @@ if [ "$UPDATE" -eq 1 ]; then
     summary_note Checkout "fast-forwarded ${SC_SWITCH_SYNCED_FROM:0:7}..$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null) from origin/main"
   else
     banner "Checkout" "update inputs"; t=$SECONDS
-    if [ ! -r "$REPO/scripts/self-sync.sh" ]; then
+    if [ ! -r "$FLEET_SCRIPTS/self-sync.sh" ]; then
       done_line "skipped: this checkout has no scripts/self-sync.sh"
     elif [ "$DRYRUN" -eq 1 ]; then
-      bash "$REPO/scripts/self-sync.sh" --repo "$REPO" --dry-run 2>&1 | render
+      bash "$FLEET_SCRIPTS/self-sync.sh" --repo "$REPO" --dry-run 2>&1 | render
     else
       sync_from="$(git -C "$REPO" rev-parse HEAD 2>/dev/null)"
-      bash "$REPO/scripts/self-sync.sh" --repo "$REPO" 2>&1 | render \
+      bash "$FLEET_SCRIPTS/self-sync.sh" --repo "$REPO" 2>&1 | render \
         || step_failed self-sync "self-sync failed — building the local tree as it is; see $LOG"
-      if [ -r "$REPO/scripts/nix-switch.sh" ] && [ "$(git -C "$REPO" rev-parse HEAD 2>/dev/null)" != "$sync_from" ]; then
+      moved=0
+      [ "$(git -C "$REPO" rev-parse HEAD 2>/dev/null)" = "$sync_from" ] || moved=1
+      if [ "$moved" -eq 1 ] && [ "$OWN_FLAKE" -eq 0 ] && [ -r "$REPO/scripts/nix-switch.sh" ]; then
         step_ok "fast-forwarded · $(elapsed $t) · the pulled nix-switch goes on"
         # SC_SWITCH_SYNCED_FROM is the tree from before the sync, for the way
         # back a failed build prints.
@@ -829,8 +924,15 @@ if [ "$UPDATE" -eq 1 ]; then
           SC_SWITCH_T0_EPOCH="$T0_EPOCH" SC_SWITCH_SYNC_SECS=$((SECONDS - t))
         cleanup; trap - EXIT
         exec "${BASH:-bash}" "$REPO/scripts/nix-switch.sh" "$@"
+      elif [ "$moved" -eq 1 ] && [ "$OWN_FLAKE" -eq 1 ]; then
+        # A flake of one's own holds no driver to hand over to; only what gets
+        # built moved. build_failed still names the way back from here.
+        SC_SWITCH_SYNCED_FROM="$sync_from"
+        step_ok "fast-forwarded · $(elapsed $t)"
+        summary_note Checkout "fast-forwarded ${sync_from:0:7}..$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null) from origin/main"
+      else
+        step_ok "checked · $(elapsed $t)"
       fi
-      step_ok "checked · $(elapsed $t)"
     fi
   fi
   step_close   # the sudo prompt and a collection below are no step's time
@@ -848,7 +950,7 @@ if [ "$DRYRUN" -eq 0 ]; then
   # model-brain's daily Claude probe cost claudeSettingsBase 7-21 s on the first
   # switch of a day (#207); warmed now, it overlaps the GC, update and build.
   # Off the render pipe and bounded: a warm-up never holds the switch.
-  [ -r "$REPO/scripts/switch-warm.sh" ] && bash "$REPO/scripts/switch-warm.sh" brain </dev/null >/dev/null 2>&1 &
+  [ -r "$FLEET_SCRIPTS/switch-warm.sh" ] && bash "$FLEET_SCRIPTS/switch-warm.sh" brain </dev/null >/dev/null 2>&1 &
   # Said before any step's own warnings: the summary shows the first eight.
   if [ "$UPDATE" -eq 0 ]; then
     stale_lock_warning "$REPO"
@@ -957,6 +1059,7 @@ if [ "$DRYRUN" -eq 1 ]; then
   fi
   banner "Lock"
   lock_plan
+  flake_copy_plan
   echo
   printf '%s%s%s dry run — nothing was updated, built, activated or committed%s\n' "$G" "$B" "$OKM" "$R"
   echo "${D}  log: $LOG${R}"
@@ -1049,6 +1152,10 @@ else
 fi
 run_root_block || { echo; fatal activate "switch failed — see $LOG"; }
 LOCK_OK=1   # this lock produced the running generation: it stays, committed or not
+# What runs from here on belongs to the generation just activated. On a flake
+# of one's own an input update can have moved fleet, so paths.env, which the
+# activation just rewrote, is asked again (2026-12-26).
+if [ "$OWN_FLAKE" -eq 1 ] && _new="$(sc_generation_scripts)"; then FLEET_SCRIPTS="$_new"; fi
 rm -f "$TOOLS_AFTER"
 single_flight_release "$MAINT_LOCK"
 MAINT_HELD=0
@@ -1059,7 +1166,7 @@ if tools_wanted; then
   if [ "$src_moved" -eq 1 ]; then
     echo "  a side-project input moved — rebuilding the outside-Nix apps"
   fi
-  if bash "$REPO/scripts/tools-update.sh" "$HOST" 2>&1 | render; then
+  if bash "$FLEET_SCRIPTS/tools-update.sh" "$HOST" 2>&1 | render; then
     touch "$TOOLS_STAMP"
     step_ok "current · $(elapsed $t)"
   else
@@ -1074,7 +1181,7 @@ fi
 # leaving the old app and job alive (measured on the personal Mac, 2026-09-21). Retry
 # retirement after activation, when the new job can be checked by launchd.
 if [ "$UPDATE" -eq 1 ] || [ "$TOOLS" -eq 1 ]; then
-  bash "$REPO/scripts/usage-meter-retire.sh" 2>&1 | render || step_failed retire "usage-meter-retire reported a failure — see $LOG"
+  bash "$FLEET_SCRIPTS/usage-meter-retire.sh" 2>&1 | render || step_failed retire "usage-meter-retire reported a failure — see $LOG"
 fi
 
 # ── Repositories ─────────────────────────────────────────────────────────────
@@ -1090,13 +1197,13 @@ fi
 banner "Repos"; t=$SECONDS
 if [ "$UPDATE" -eq 0 ]; then
   done_line "skipped: --no-update syncs no repository"
-elif [ ! -r "$REPO/scripts/clone-repos.sh" ]; then
+elif [ ! -r "$FLEET_SCRIPTS/clone-repos.sh" ]; then
   done_line "skipped: this checkout has no scripts/clone-repos.sh"
 else
-  repos_last="$(bash "$REPO/scripts/clone-repos.sh" --last 2>&1)"
+  repos_last="$(bash "$FLEET_SCRIPTS/clone-repos.sh" --last 2>&1)"
   printf '%s\n' "$repos_last" | grep -v '^repos: [0-9]* updated, ' | render
   repos_totals="$(printf '%s\n' "$repos_last" | sed -n 's/^repos: \([0-9]* updated, .*\) (.*/\1/p' | tail -n 1)"
-  if bash "$REPO/scripts/clone-repos.sh" --background 2>&1 | render; then
+  if bash "$FLEET_SCRIPTS/clone-repos.sh" --background 2>&1 | render; then
     repos_next="next one started"
   else
     repos_next="the next one did not start"
@@ -1120,7 +1227,7 @@ fi
 # a switch and never holds it longer than its timeout.
 if cache_push_wanted; then
   banner "Cache"; t=$SECONDS
-  cache_out="$(bash "$REPO/scripts/cache-push.sh" --env "$CACHE_PUSH_ENV" /run/current-system 2>&1)"
+  cache_out="$(bash "$FLEET_SCRIPTS/cache-push.sh" --env "$CACHE_PUSH_ENV" /run/current-system 2>&1)"
   cache_rc=$?
   printf '%s\n' "$cache_out" >>"$LOG"
   cache_line="$(printf '%s\n' "$cache_out" | tail -n 1)"
@@ -1144,14 +1251,14 @@ fi
 banner "Lock"; t=$SECONDS
 if [ "$UPDATE_OK" -eq 1 ] && [ "$COMMIT_LOCK" -eq 1 ]; then
   head_was="$(git -C "$REPO" rev-parse HEAD 2>/dev/null)"
-  bash "$REPO/scripts/relock-commit.sh" --repo "$REPO" --closure-diff "$DIFF_FILE" --inputs "$MOVED_FILE" 2>&1 | render \
+  bash "$FLEET_SCRIPTS/relock-commit.sh" --repo "$REPO" --closure-diff "$DIFF_FILE" --inputs "$MOVED_FILE" 2>&1 | render \
     && step_ok "done · $(elapsed $t)" || step_failed lock "relock-commit failed — see $LOG"
   # A relock commit is a new rev: the next switch would re-evaluate it (8-25 s)
   # and rebuild what embeds the rev (6-7 s). Built now in the background, that
   # switch's build takes 0.1-0.3 s (#207). switch-warm builds only a HEAD that
   # moved by flake.lock alone, with /nix above the GC floor, and says why not.
-  if [ -n "$head_was" ] && [ "$(git -C "$REPO" rev-parse HEAD 2>/dev/null)" != "$head_was" ] && [ -r "$REPO/scripts/switch-warm.sh" ]; then
-    bash "$REPO/scripts/switch-warm.sh" prebuild --detach "$REPO" "$HOST" "$head_was" 2>&1 | render
+  if [ -n "$head_was" ] && [ "$(git -C "$REPO" rev-parse HEAD 2>/dev/null)" != "$head_was" ] && [ -r "$FLEET_SCRIPTS/switch-warm.sh" ]; then
+    bash "$FLEET_SCRIPTS/switch-warm.sh" prebuild --detach "$REPO" "$HOST" "$head_was" 2>&1 | render
   fi
 elif [ "$UPDATE" -eq 1 ] && [ "$UPDATE_OK" -eq 0 ]; then
   done_line "skipped: the inputs were not updated, so there is no new lock"
@@ -1160,6 +1267,7 @@ elif [ "$UPDATE" -eq 1 ]; then
 else
   done_line "skipped: --no-update never relocks"
 fi
+flake_copy_publish
 
 step_close
 print_summary

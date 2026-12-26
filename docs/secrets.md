@@ -15,6 +15,11 @@ The separation is deliberate: the ciphertext travels with git, the key with
 iCloud, so neither service alone can read your secrets. The key is never
 copied into the repository, the Nix store or a log.
 
+One toggle ends that separation. `sc.features.flakeBundle` copies your flake,
+its committed `secrets.env.age` included, into the same iCloud Drive as the
+key. Leave it off and keep a private git remote if that is not acceptable
+(README, [Keep it somewhere](../README.md#5-keep-it-somewhere)).
+
 The plaintext format is dotenv: `KEY=VALUE`, one per line, values taken
 literally. The loader (`scripts/lib/secrets.sh`) parses the decrypted text
 line by line and never evaluates it, so a value containing `$(...)` or a
