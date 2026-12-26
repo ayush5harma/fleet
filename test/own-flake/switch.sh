@@ -175,8 +175,9 @@ echo edit >"$T/kept-wt/note"; "${G[@]}" -C "$T/kept-wt" add note; "${G[@]}" -C "
 out="$(run "$T/kept-wt" --no-update)"; rc=$?
 is     "from a task worktree: exit 0"             "$rc" 0
 is     "the copy is still the declared clone's"   "$(bundle_head "$T/cloud/kept.bundle")" "$(git -C "$T/kept" rev-parse HEAD)"
-# A cloud folder that is not there costs a warning, never the switch.
-with_bundle "$T/kept" "$T/gen2/scripts" "$T/gone/deeper/kept.bundle"
+# A cloud folder that is not there costs a warning, never the switch. Three
+# missing levels: flake-publish makes two ([90] System and Flake in it).
+with_bundle "$T/kept" "$T/gen2/scripts" "$T/gone/far/deeper/kept.bundle"
 out="$(run "$T" --no-update)"; rc=$?
 is     "an unreachable destination: still exit 0" "$rc" 0
 says   "it is said as a warning"                  "$out" "the flake's copy in iCloud was not written"

@@ -684,9 +684,11 @@ SPEC
   if [ "$kind" = personal ]; then
     cat <<'SPEC'
 - `[90] System` -- iCloud only, and the MACHINE's area, not yours: the age
-  key, `SSH/`, `Certificates/` and `Apps/`. `filing-system` never files into
-  it, never renames it and never reports on it; nothing else should put
-  anything there.
+  key, `SSH/`, `Credentials/`, `Certificates/` and `Apps/`, and where they
+  are turned on `Flake/` (the copy of a flake kept on no git host) and
+  `iOS Setup/` (what `ios-setup` puts on a phone). `filing-system` never
+  files into it, never renames it and never reports on it; nothing else
+  should put anything there.
 SPEC
   fi
   cat <<'SPEC'

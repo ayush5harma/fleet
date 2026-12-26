@@ -22,7 +22,7 @@ lift() { awk -v n="$1" '$0 ~ "^"n"\\(\\) \\{" {p=1} p {print} p && /^}/ {exit}' 
 {
   echo 'say() { printf "%s\n" "$*"; }; hdr() { printf "== %s ==\n" "$*"; }'
   echo 'ok() { printf "  [done] %s\n" "$*"; }'
-  for f in git_c checkout_ref sync_clone sibling_bundle materialise clone_from step_clone; do lift "$f"; done
+  for f in git_c checkout_ref sync_clone flake_bundle await_bundle materialise clone_from step_clone; do lift "$f"; done
 } > "$T/lib.sh"
 for f in git_c checkout_ref sync_clone step_clone; do
   grep -q "^$f() {" "$T/lib.sh" && ok "lifted $f" || bad "lifted $f"
@@ -47,6 +47,7 @@ push_fix() {   # a new commit on origin/main, as the fix landing upstream
 run_clone() {  # run_clone <ref>: step_clone against the scratch clone
   # shellcheck disable=SC2034  # read by the lifted functions
   ( REPO="$T/repo" REPO_URL="$T/origin.git" REF="$1"
+    REPO_DIR=Github/repo ICLOUD_SYSTEM="$T/icloud/Documents/[90] System" SECRETS_GRACE=0
     # shellcheck source=/dev/null
     . "$T/lib.sh"; step_clone ) 2>&1
 }

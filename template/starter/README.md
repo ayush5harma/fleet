@@ -80,11 +80,11 @@ git host: leave `repoUrl` out and set both of these in
 
 ```nix
 sc.features.bootstrapCopy = true;   # publishes bootstrap.sh into iCloud
-sc.features.flakeBundle = true;     # publishes this folder beside it
+sc.features.flakeBundle = true;     # publishes this folder into iCloud
 ```
 
 Each `nix-switch` then publishes the last commit into
-`Documents/[03] Reference Docs/` in iCloud Drive. The bundle includes
+`Documents/[90] System/Flake/` in iCloud Drive. The bundle includes
 `secrets.env.age` if you have one, and the age key is in iCloud Drive too, so
 key and encrypted file share one cloud account. A private git remote avoids
 that.
@@ -97,8 +97,8 @@ On a fresh or erased Mac, with `bootstrapCopy` on, sign in to iCloud and run:
 bash "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Documents/[03] Reference Docs/bootstrap.sh"
 ```
 
-It installs Nix, clones this folder from `repoUrl` or from the bundle beside
-the script, and switches. The account's short name must equal `user`.
+It installs Nix, clones this folder from `repoUrl` or from the bundle a
+switch published in iCloud, and switches. The account's short name must equal `user`.
 
 ## What stays fleet's
 

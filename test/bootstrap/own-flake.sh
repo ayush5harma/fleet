@@ -32,7 +32,7 @@ lift() {   # one function, a one-line one included
 }
 lift_sub() { awk -v n="$1" '$0 ~ "^"n"\\(\\) \\(" {p=1} p {print} p && /^\)/ {exit}' "$BS"; }
 FNS="declared nix_bin jq_c own_flake fleet_has find_fleet need_fleet self_path self_cmd name_hints
-     sibling_bundle have_bundle git_c checkout_ref sync_clone materialise clone_from step_clone step_fleet
+     flake_bundle have_bundle await_bundle git_c checkout_ref sync_clone materialise clone_from step_clone step_fleet
      manifest_host shared_manifest user_layer manifest_part manifest_merged mas_apps_missing
      xcode_wanted xcode_manifest xcode_signin_cmd xcode_manual_hint step_xcode pick_host
      ic_pick icloud_has_secrets step_icloud step_final"
@@ -275,10 +275,11 @@ grep -q 'bootstrapCopy  *= "${icloudDocs}/\[03\] Reference Docs/bootstrap.sh";' 
   && ok "the published copy is where flake.nix puts it" || bad "the published copy is where flake.nix puts it"
 rm "$DOCS/bootstrap.sh"
 
-echo "== the clone from the bundle beside the script =="
+echo "== the clone from the bundle a switch published in iCloud =="
 seed="$T/seed"; mkdir -p "$seed"; printf '{ }\n' > "$seed/flake.nix"; printf 'one\n' > "$seed/pin"
 g -C "$seed" init -q && g -C "$seed" add -A && g -C "$seed" commit -qm one
-B="$DOCS/my-macs.bundle"
+FLK="$ICL/Documents/[90] System/Flake"; mkdir -p "$FLK"
+B="$FLK/my-macs.bundle"
 g -C "$seed" bundle create -q "$B" HEAD refs/heads/main
 : > "$DOCS/bootstrap.sh"
 g clone -q --bare "$seed" "$T/remote.git"
@@ -288,9 +289,11 @@ clone_run() {   # clone_run <REPO_URL> [script path]: onto an empty home
   clone_again "$@"
 }
 clone_again() {   # the same step, over whatever the last run left
-  env HOME="$T/clonehome" REPO_URL_C="$1" SCRIPT_C="${2:-$DOCS/bootstrap.sh}" PATH="$STUB:$PATH" bash -c '
+  env HOME="$T/clonehome" REPO_URL_C="$1" SCRIPT_C="${2:-$DOCS/bootstrap.sh}" PATH="$STUB:$PATH" \
+      SYS_C="$ICL/Documents/[90] System" GRACE_C="${GRACE:-0}" bash -c '
     set -u
     REPO="$HOME/Github/my-macs"; REPO_DIR=Github/my-macs; REPO_URL="$REPO_URL_C"; SCRIPT_PATH="$SCRIPT_C"; REF=""; FLEET=""
+    ICLOUD_SYSTEM="$SYS_C"; SECRETS_GRACE="$GRACE_C"
     . "$0"; step_clone' "$T/lib.sh" 2>&1
 }
 out="$(clone_run "")"
@@ -298,8 +301,6 @@ says "no remote declared: it says where from" "$out" "No remote is declared (own
 says "and clones it" "$out" "cloned to $C from the bundle $B"
 is "with a branch checked out" "$(git -C "$C" symbolic-ref --short HEAD 2>/dev/null)" main
 is "origin is the bundle file" "$(git -C "$C" remote get-url origin 2>/dev/null)" "$B"
-out="$(cd "$DOCS" && clone_run "" bootstrap.sh)"
-is "run by a relative name: origin is still absolute" "$(git -C "$C" remote get-url origin 2>/dev/null)" "$B"
 out="$(clone_run "$T/no-such-remote.git")"
 says "the remote fails: it says so" "$out" "Clone from $T/no-such-remote.git failed; using the bundle"
 is "and the clone is there" "$(cat "$C/pin" 2>/dev/null)" one
@@ -309,13 +310,34 @@ is "a remote that answers is still what is cloned" "$(git -C "$C" remote get-url
 saysnt "with no word of the bundle" "$out" "bundle"
 out="$(clone_run "$B" /nonexistent)"
 is "BOOTSTRAP_REPO_URL may name a bundle" "$(git -C "$C" remote get-url origin 2>/dev/null)" "$B"
-out="$(clone_run "" /nonexistent; echo "rc=$?")"
-says "neither: it stops and says what is missing" "$out" "no my-macs.bundle is beside this script"
-is "nothing was cloned" "$([ -e "$C" ] && echo yes || echo no)" no
 mv "$B" "$T/bundle.bak"
+out="$(clone_run "" /nonexistent; echo "rc=$?")"
+says "neither: it stops and says what is missing" "$out" "there is no my-macs.bundle in"
+says "and where it looked" "$out" "$FLK or beside this script"
+is "nothing was cloned" "$([ -e "$C" ] && echo yes || echo no)" no
 out="$(clone_run "$T/no-such-remote.git")"
 says "a failed remote with no bundle says what it always did" "$out" "Clone failed (SSH key not yet accepted on GitHub?)"
-mv "$T/bundle.bak" "$B"
+
+echo "== a bundle carried beside the script =="
+cp "$T/bundle.bak" "$DOCS/my-macs.bundle"
+out="$(clone_run "")"
+is "is found when iCloud holds none" "$(git -C "$C" remote get-url origin 2>/dev/null)" "$DOCS/my-macs.bundle"
+out="$(cd "$DOCS" && clone_run "" bootstrap.sh)"
+is "run by a relative name: origin is still absolute" "$(git -C "$C" remote get-url origin 2>/dev/null)" "$DOCS/my-macs.bundle"
+cp "$T/bundle.bak" "$B"
+out="$(clone_run "")"
+is "both: the one a switch keeps current wins" "$(git -C "$C" remote get-url origin 2>/dev/null)" "$B"
+rm "$DOCS/my-macs.bundle" "$B"
+
+echo "== a bundle iCloud lists late is waited for =="
+( sleep 3; cp "$T/bundle.bak" "$B.part" && mv "$B.part" "$B" ) &
+out="$(GRACE=30 clone_run "")"
+wait
+says "it says what it waits for" "$out" "waiting for iCloud to list my-macs.bundle"
+is "and clones it once it is listed" "$(git -C "$C" remote get-url origin 2>/dev/null)" "$B"
+out="$(GRACE=30 clone_run "$T/remote.git")"
+saysnt "a remote that is declared is not kept waiting" "$out" "waiting for iCloud"
+rm -f "$T/bundle.bak"
 
 echo "== a re-run of a flake of one's own syncs from the bundle =="
 clone_run "" >/dev/null
@@ -341,9 +363,13 @@ says "no SSH key, a bundle: the run goes on" "$out" "rc=0"
 says "with a note that other repositories need one" "$out" "other repositories need it"
 out="$(icloud "git@example.com:o/r.git" "$DOCS/bootstrap.sh")"
 says "a remote that may fail over to the bundle: goes on too" "$out" "rc=0"
+mv "$B" "$T/bundle.bak"
 out="$(icloud "git@example.com:o/r.git" /nonexistent)"
 says "no bundle: the key is required, as before" "$out" "rc=1"
 says "and it says so" "$out" "no SSH key in"
+mv "$T/bundle.bak" "$B"
+out="$(icloud "" /nonexistent)"
+says "the published bundle counts whatever script runs" "$out" "rc=0"
 mkdir -p "$SYSD/SSH"; printf 'dummy\n' > "$SYSD/SSH/id_ed25519"
 out="$(icloud "" "$DOCS/bootstrap.sh")"
 says "a key that is there is still taken" "$out" "age key + SSH key present"

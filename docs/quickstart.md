@@ -307,8 +307,8 @@ It needs, before it starts:
   for them (`BOOTSTRAP_SECRETS_GRACE`, 180 s by default, for iCloud to list
   them). When neither exists it says so and continues without secrets; when
   one exists, the old rules apply and it waits for what is missing. With your
-  flake's bundle beside the script (`sc.features.flakeBundle`), a missing SSH
-  key is only a note: the clone comes from the bundle and needs none.
+  flake's bundle in `Documents/[90] System/Flake/` (`sc.features.flakeBundle`),
+  a missing SSH key is only a note: the clone comes from the bundle and needs none.
 
 Every switch publishes the current bootstrapper to iCloud Drive at
 `Documents/[03] Reference Docs/bootstrap.sh`, so on the new Mac, once iCloud

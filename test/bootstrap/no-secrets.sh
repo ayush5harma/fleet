@@ -19,7 +19,7 @@ says(){ case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 (no '$3' in: $2)" ;; esac; }
 saysnt(){ case "$2" in *"$3"*) bad "$1 ('$3' is in: $2)" ;; *) ok "$1" ;; esac; }
 
 lift() { awk -v n="$1" '$0 ~ "^"n"\\(\\) \\{" {p=1} p {print} p && /^}/ {exit}' "$BS"; }
-FNS="ic_pick materialise icloud_has_secrets sibling_bundle have_bundle step_icloud"
+FNS="ic_pick materialise icloud_has_secrets flake_bundle have_bundle step_icloud"
 {
   echo 'say() { printf "%s\n" "$*"; }; hdr() { printf "== %s ==\n" "$*"; }'
   echo 'ok() { printf "  [done] %s\n" "$*"; }; todo() { printf "  [todo] %s\n" "$*"; }'
@@ -35,7 +35,7 @@ done
 run_icloud() {  # run_icloud: step_icloud against the scratch iCloud; prints, returns its status
   # shellcheck disable=SC2034  # read by the lifted functions
   ( ICLOUD="$T/icloud" ICLOUD_SYSTEM="$T/icloud/Documents/[90] System"
-    HANDOVER_WAIT=2 SECRETS_GRACE=2
+    HANDOVER_WAIT=2 SECRETS_GRACE=2 REPO_DIR=Github/my-macs
     # shellcheck source=/dev/null
     . "$T/lib.sh"; step_icloud ) 2>&1
 }

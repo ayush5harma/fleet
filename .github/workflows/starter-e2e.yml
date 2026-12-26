@@ -251,6 +251,10 @@ jobs:
           check "it built the flake with fleet's scripts" grep -q "a flake of your own" "$RUNNER_TEMP/switch2.log"
           built="$(nix build --no-link --print-out-paths ".#darwinConfigurations.$HOST.system")"
           check "/run/current-system is what the flake builds" test "$built" = "$(readlink /run/current-system)"
+          # Where the toggle is on, that switch published the flake itself, in
+          # the folder paths.env declares: two levels a runner does not have.
+          fb="$(sed -n "s/^SC_FLAKE_BUNDLE='\(.*\)'$/\1/p" /etc/system-config/paths.env)"
+          if [ -n "$fb" ]; then check "the switch published the flake where paths.env declares it" test -s "$fb"; fi
 
           pub="$RUNNER_TEMP/published"; mkdir -p "$pub"
           st=0; as_user "flake-publish --to '$pub/my-macs.bundle'" || st=$?

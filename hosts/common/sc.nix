@@ -610,7 +610,7 @@ in {
       '';
       flakeBundle = toggle false ''
         Every nix-switch publishes this Mac's checkout of the flake into iCloud
-        beside bootstrap.sh (`paths.flakeBundle`): one git bundle, which a
+        (`paths.flakeBundle`, in `[90] System/Flake`): one git bundle, which a
         fresh Mac clones and another Mac fetches, and a readable snapshot of
         the same commit. For a flake of your own that has no git host.
       '';

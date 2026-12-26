@@ -5,10 +5,10 @@
 #
 # Publishes the committed state of the checkout SC_SYSTEM_REPO names to the git
 # bundle SC_FLAKE_BUNDLE names (both from paths.env; --repo and --to win), in
-# iCloud beside the published bootstrap.sh, where the fresh-Mac clone step finds
-# it. An empty SC_FLAKE_BUNDLE is the feature off. Beside the bundle, in a
-# folder of the same name without ".bundle", goes a readable snapshot of the
-# same commit.
+# the machine's area of iCloud ([90] System/Flake), where the fresh-Mac clone
+# step finds it. An empty SC_FLAKE_BUNDLE is the feature off. Beside the
+# bundle, in a folder of the same name without ".bundle", goes a readable
+# snapshot of the same commit.
 #
 #   --dry-run  say what a run would do; write nothing
 #   --check    at most one line, "<what is wrong> -- run: <command>", when the
@@ -216,10 +216,15 @@ if [ "$current" -eq 1 ] && snapshot_current; then
 fi
 
 # ── The destination folder ───────────────────────────────────────────────────
-# One level is made (the bootstrap copy's folder, on a Mac that publishes
-# none); a missing parent is iCloud not being there, and is not invented.
+# Two levels are made: Flake/, and [90] System above it on a Mac that keeps no
+# secrets and so has none yet. A missing folder above those is iCloud not
+# being there, and is not invented.
 if ! probe -d "$DIR"; then
-  probe -d "${DIR%/*}" || die "the destination folder does not exist: $DIR (is iCloud Drive signed in?)"
+  UP="${DIR%/*}"
+  if ! probe -d "$UP"; then
+    probe -d "${UP%/*}" || die "the destination folder does not exist: $DIR (is iCloud Drive signed in?)"
+    [ "$DRY" -eq 1 ] || dest /bin/mkdir "$UP" || die "could not make $UP: $(why)"
+  fi
   [ "$DRY" -eq 1 ] || dest /bin/mkdir "$DIR" || die "could not make $DIR: $(why)"
 fi
 

@@ -489,13 +489,14 @@ The folder has to outlive the Mac. Choose one.
 
 ```nix
   sc.features.bootstrapCopy = true;   # publishes bootstrap.sh
-  sc.features.flakeBundle = true;     # publishes this folder beside it
+  sc.features.flakeBundle = true;     # publishes this folder
 ```
 
 Every `nix-switch` then publishes the last commit into
-`Documents/[03] Reference Docs/` in iCloud Drive: `my-macs.bundle`, one git
-bundle that a fresh Mac clones and another Mac fetches, and `my-macs/`, a
-readable snapshot of the same commit (edits there are overwritten). Only
+`Documents/[90] System/Flake/` in iCloud Drive, the folder fleet keeps for
+itself there: `my-macs.bundle`, one git bundle that a fresh Mac clones and
+another Mac fetches, and `my-macs/`, a readable snapshot of the same commit
+(edits there are overwritten). Only
 committed work is published, and `pending` says when the copy is behind or the
 folder has uncommitted changes. `flake-publish` does the same by hand; it does
 not overwrite a copy that holds commits this folder lacks, and says how to take
@@ -526,8 +527,8 @@ bash "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Documents/[03] Referenc
 The account's short name must equal `user` in the registry, and with this
 copy on, every Mac in one registry must share that name. The script asks which
 of your Macs this is when the name does not match, installs Nix, clones your
-folder from `repoUrl` (or from the bundle beside it, when there is no remote or
-the clone fails) and switches. A clone from the bundle needs no SSH key, and
+folder from `repoUrl` (or from the bundle in `[90] System/Flake/`, when there
+is no remote or the clone fails) and switches. A clone from the bundle needs no SSH key, and
 its `origin` is the bundle. Run the same copy later with `--status`, `--auths`
 or `--switch`. It also asks for Full Disk Access and waits for
 Google Drive to be signed in with the accounts that Mac declares

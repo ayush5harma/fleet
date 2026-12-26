@@ -219,7 +219,7 @@
       # Drive: modules see "" and every path built from it is "".
       # repoUrl too (2026-12-26): a flake kept without a git host has no
       # remote to name, and bootstrap.sh then clones the bundle published
-      # beside it (sc.features.flakeBundle).
+      # in iCloud (sc.features.flakeBundle).
       ownerOptional = [ "sshKey" "workAccount" "repoUrl" ];
       validateOwner = o: let
         matches = re: v: builtins.isString v && builtins.match re v != null;
@@ -627,13 +627,17 @@
         # before anything else exists (2026-09-19; <iCloud>/Configuration until
         # then, the one thing that folder still held).
         bootstrapCopy    = "${icloudDocs}/[03] Reference Docs/bootstrap.sh";
-        # The flake's own checkout as ONE file, beside that copy
-        # (sc.features.flakeBundle, scripts/flake-publish.sh; 2026-12-26). A
-        # flake kept without a git host has no other copy off the Mac, and
-        # bootstrap.sh looks for this file next to itself when the owner file
-        # names no remote. Named after the checkout so two flakes can share
-        # the folder.
-        flakeBundle      = "${icloudDocs}/[03] Reference Docs/${baseNameOf owner.repoDir}.bundle";
+        # The flake's own checkout as ONE file, with a readable snapshot in a
+        # folder beside it (sc.features.flakeBundle, scripts/flake-publish.sh;
+        # 2026-12-26). A flake kept without a git host has no other copy off
+        # the Mac, and bootstrap.sh looks here when the owner file names no
+        # remote. Named after the checkout so two flakes can share the folder.
+        # In the machine's area, not beside bootstrap.sh where the first draft
+        # put it: measured that day on a real tree, filing-system counted the
+        # snapshot's 45 files and 15 folders as too deep for a filing area,
+        # and icloud-drive-mirror copies [03] Reference Docs to Drive every
+        # night, which would have taken the encrypted secrets file with it.
+        flakeBundle      = "${icloudSystem}/Flake/${baseNameOf owner.repoDir}.bundle";
         # The work Mac's MDM enrollment profile, beside that copy: only a person
         # can approve a profile, so bootstrap and `pending` name it. bootstrap.sh
         # carries the file name too (it runs before the flake); a test pins both.

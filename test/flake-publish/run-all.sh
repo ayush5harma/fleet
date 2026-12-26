@@ -24,7 +24,7 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=owner@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=owner@example.com
 g() { git -c init.defaultBranch=main -c commit.gpgsign=false "$@"; }
 
-H="$T/home"; DOCS="$T/icloud/Documents/[03] Reference Docs"
+H="$T/home"; DOCS="$T/icloud/Documents/[90] System/Flake"
 mkdir -p "$H" "$DOCS" "$T/tmp"
 B="$DOCS/my-macs.bundle"; SNAP="$DOCS/my-macs"
 A="$H/my-macs"
@@ -256,6 +256,21 @@ penv "$A" "$T/icloud/Documents/Fresh/my-macs.bundle"
 run
 is "one missing level is made" "$RC" 0
 has "with the bundle in it" "$T/icloud/Documents/Fresh/my-macs.bundle"
+# Where paths.env puts it on a Mac that keeps no secrets: [90] System is not
+# there yet either.
+penv "$A" "$T/icloud/Documents/Dry System/Flake/my-macs.bundle"
+run --dry-run
+is "--dry-run of two missing levels: exit 0" "$RC" 0
+hasnt "and makes neither" "$T/icloud/Documents/Dry System"
+penv "$A" "$T/icloud/Documents/New System/Flake/my-macs.bundle"
+run
+is "two missing levels are made" "$RC" 0
+has "with the bundle in it" "$T/icloud/Documents/New System/Flake/my-macs.bundle"
+has "and its snapshot" "$T/icloud/Documents/New System/Flake/my-macs/flake.nix"
+penv "$A" "$T/icloud/Absent/New System/Flake/my-macs.bundle"
+run
+is "three is iCloud not being there: exit 4" "$RC" 4
+hasnt "and nothing was invented" "$T/icloud/Absent"
 penv "$A" "$B"
 
 echo "== a destination that never answers is given up on =="

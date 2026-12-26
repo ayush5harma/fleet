@@ -33,9 +33,9 @@
 # (scripts, the shared app-sources.json) is read from that input's copy in the
 # Nix store, the owner's files from the clone, and the switch is fleet's
 # nix-switch with SC_SYSTEM_REPO naming the clone (find_fleet). A private
-# flake needs no git host: flake-publish keeps a git bundle beside the
-# published copy of this script, and the clone step takes it when no remote is
-# declared or the remote fails.
+# flake needs no git host: flake-publish keeps a git bundle in the machine's
+# area of iCloud ([90] System/Flake), and the clone step takes it when no
+# remote is declared or the remote fails.
 #
 # IDEMPOTENT and resumable: every step detects "already done" and skips, so
 # re-running after an interruption just continues. That matters at the Full
@@ -463,7 +463,6 @@ step_icloud() {
     [ -d "$ICLOUD" ] || { say "  still no iCloud Drive after $((HANDOVER_WAIT / 60)) min -- sign in, then re-run."; exit 1; }
   fi
   local agekey sshdir g=0 bundle=""
-  if have_bundle; then bundle=1; fi
   # A Mac whose fleet keeps no secrets (a fork's or a starter flake's first
   # Mac) has neither the key nor the SSH folder, and the switch needs neither.
   # iCloud lists a folder's entries well before it delivers their bytes, so a
@@ -473,7 +472,7 @@ step_icloud() {
   if ! icloud_has_secrets; then
     say "  No age key and no SSH folder in $ICLOUD_SYSTEM: this Mac has no secrets"
     say "  yet, and the switch needs none. The clone must then be reachable without"
-    say "  an SSH key (an https repoUrl, or the flake's bundle beside this script)."
+    say "  an SSH key (an https repoUrl, or the flake's bundle in $ICLOUD_SYSTEM/Flake)."
     say "  To keep secrets later, run secrets-init on"
     say "  this first Mac: it makes the key and secrets.env.age. A later Mac takes"
     say "  the key from iCloud, never a second secrets-init, which would make a new"
@@ -490,7 +489,9 @@ step_icloud() {
   # The credentials the first switch restores, asked for now so they are local
   # by then: activation restores without waiting on iCloud.
   /usr/bin/brctl download "$ICLOUD_SYSTEM/Credentials" >/dev/null 2>&1 || true
-  [ -z "$bundle" ] || /usr/bin/brctl download "$(sibling_bundle)" >/dev/null 2>&1 || true
+  # The flake's bundle too (flake-publish writes it in Flake/): the clone step
+  # reads it, and a folder asked for now is listed and local by then.
+  /usr/bin/brctl download "$ICLOUD_SYSTEM/Flake" >/dev/null 2>&1 || true
   materialise "$agekey" "$HANDOVER_WAIT" || {
     # A key that arrived under the OTHER spelling while we waited still counts.
     agekey="$(ic_pick age-key.txt)"
@@ -502,6 +503,9 @@ step_icloud() {
   # and never stops the run; the key still serves every other repository, so it
   # is waited for and seeded as before. Only when no remote is declared at all
   # is the wait cut to the listing grace.
+  # Asked only now: the age key has arrived, so iCloud has listed the folder
+  # the bundle is in, which it may not have when this step began.
+  if have_bundle; then bundle=1; fi
   local sshkey="" i=0 bound=$HANDOVER_WAIT
   if [ -n "$bundle" ] && { [ -z "${REPO_URL:-}" ] || [ -f "${REPO_URL:-}" ]; }; then bound=${SECRETS_GRACE:-180}; fi
   while [ -z "$sshkey" ] && [ "$i" -lt "$bound" ]; do
@@ -979,17 +983,37 @@ self_cmd() {   # `bash <that path>`, quoted only where a shell needs it
 }
 name_hints() { if own_flake; then AUTHS_CMD="$(self_cmd) --auths"; fi; }
 
-# The flake's bundle beside this script: <name of the checkout>.bundle, what
-# flake-publish writes there. Prints nothing when there is none.
-sibling_bundle() {
-  local d f
+# The flake's bundle, <name of the checkout>.bundle: in the machine's area of
+# iCloud, where flake-publish writes it (flake.nix paths.flakeBundle), else
+# beside this script, which is how one is carried by hand on a disk. The
+# published one comes first, because every switch keeps it current. Prints
+# nothing when there is none.
+#
+# It was beside the published bootstrap.sh until 2026-12-26. That folder is a
+# filing area: the readable snapshot's nested files were counted as filing
+# violations, and icloud-drive-mirror copies the area to Drive every night,
+# which [90] System never is.
+flake_bundle() {
+  local n="${REPO_DIR##*/}.bundle" d
+  if [ -f "$ICLOUD_SYSTEM/Flake/$n" ]; then printf '%s' "$ICLOUD_SYSTEM/Flake/$n"; return 0; fi
   [ -f "${SCRIPT_PATH:-}" ] || return 0
   d="$(cd "$(dirname "$SCRIPT_PATH")" 2>/dev/null && pwd)" || return 0
-  f="$d/${REPO_DIR##*/}.bundle"
-  if [ -f "$f" ]; then printf '%s' "$f"; fi
+  if [ -f "$d/$n" ]; then printf '%s' "$d/$n"; fi
 }
 # Whether the clone can come from a bundle, so without any SSH key.
-have_bundle() { [ -n "$(sibling_bundle)" ] || [ -f "${REPO_URL:-}" ]; }
+have_bundle() { [ -n "$(flake_bundle)" ] || [ -f "${REPO_URL:-}" ]; }
+# With no remote declared the bundle is the only source, and on a fresh Mac
+# iCloud may not have listed its folder yet: ask for it and give it the
+# listing grace before saying there is none.
+await_bundle() {
+  local g=0
+  while [ -z "$(flake_bundle)" ] && [ "$g" -lt "$SECRETS_GRACE" ]; do
+    [ "$g" -ne 0 ] || printf '  waiting for iCloud to list %s ' "${REPO_DIR##*/}.bundle"
+    /usr/bin/brctl download "$ICLOUD_SYSTEM/Flake" >/dev/null 2>&1 || true
+    printf '.'; sleep 2; g=$((g + 2))
+  done
+  [ "$g" -eq 0 ] || printf '\n'
+}
 
 # No BOOTSTRAP_REF and a clone that already exists: a re-run, usually after a
 # failed switch. Fast-forward it with the switch's own sync (self-sync.sh: a
@@ -1031,12 +1055,13 @@ step_clone() {
   if [ -d "$REPO/.git" ]; then ok "$REPO"; checkout_ref; sync_clone; return 0; fi
   mkdir -p "$HOME/Github"
   local bundle
-  bundle="$(sibling_bundle)"
+  [ -n "$REPO_URL" ] || await_bundle
+  bundle="$(flake_bundle)"
   if [ -n "$REPO_URL" ] && clone_from "$REPO_URL"; then
     ok "cloned to $REPO"
   elif [ -n "$bundle" ] && [ "$bundle" != "$REPO_URL" ]; then
-    if [ -n "$REPO_URL" ]; then say "  Clone from $REPO_URL failed; using the bundle beside this script instead."
-    else say "  No remote is declared (owner.repoUrl): using the bundle beside this script."; fi
+    if [ -n "$REPO_URL" ]; then say "  Clone from $REPO_URL failed; using the bundle instead."
+    else say "  No remote is declared (owner.repoUrl): using the bundle."; fi
     clone_from "$bundle" || { say "  Clone from $bundle failed — fix and re-run."; exit 1; }
     ok "cloned to $REPO from the bundle $bundle"
     [ -z "$REPO_URL" ] || say "  origin is the bundle; to go back to the remote: git -C $REPO remote set-url origin $REPO_URL"
@@ -1045,8 +1070,9 @@ step_clone() {
   elif [ -n "$REPO_URL" ]; then
     say "  Clone failed (SSH key not yet accepted on GitHub?) — fix and re-run."; exit 1
   else
-    say "  No remote is declared (owner.repoUrl) and no ${REPO_DIR##*/}.bundle is beside this script:"
-    say "  run the copy in iCloud that has it beside it, or set BOOTSTRAP_REPO_URL."; exit 1
+    say "  No remote is declared (owner.repoUrl) and there is no ${REPO_DIR##*/}.bundle in"
+    say "  $ICLOUD_SYSTEM/Flake or beside this script: let iCloud Drive finish"
+    say "  syncing and re-run, or set BOOTSTRAP_REPO_URL."; exit 1
   fi
   checkout_ref
 }

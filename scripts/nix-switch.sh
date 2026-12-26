@@ -586,8 +586,8 @@ lock_plan() {
 }
 
 # ── The flake's copy in iCloud (sc.features.flakeBundle) ─────────────────────
-# A flake kept on no git host has one off-machine copy: the bundle beside the
-# published bootstrap.sh, which a fresh Mac clones (scripts/flake-publish.sh).
+# A flake kept on no git host has one off-machine copy: the bundle in the
+# machine's area of iCloud, which a fresh Mac clones (scripts/flake-publish.sh).
 # It is written under the Lock step, after the lock commit, so that one
 # publish carries the new lock; and on --no-update too, the switch that
 # follows an edit. The destination is asked of the paths.env the activation
