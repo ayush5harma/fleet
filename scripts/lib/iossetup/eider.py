@@ -188,5 +188,17 @@ def run(manifest: Manifest, device: Device, ui: Ui, origins: List[Dict[str, str]
                     return confirmed
     finally:
         shutil.rmtree(answer, ignore_errors=True)
-    ui.todo("open Eider on the device once: it imports the setup file when it launches")
+    # Eider removes the file once it has read it. It has not answered, so the file
+    # with the certificate and its password may still be there, where a paired
+    # computer or a device backup can read it: an empty one takes its place.
+    private = Path(tempfile.mkdtemp(prefix="ios-setup-eider."))
+    try:
+        blank = private / SETUP_NAME
+        blank.write_text(json.dumps({"format": setup["format"], "version": setup["version"]}))
+        cleared = device.pmd3("apps", "push", bundle, str(blank), REMOTE + SETUP_NAME, "--documents", timeout=120).ok
+    finally:
+        shutil.rmtree(private, ignore_errors=True)
+    if not cleared:
+        ui.warn(f"{SETUP_NAME}, with the signing certificate in it, is still in Eider's files on the device")
+    ui.todo("Eider did not answer: unlock the device, open Eider, and run this step again while it is in front")
     return False

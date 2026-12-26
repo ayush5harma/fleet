@@ -66,8 +66,8 @@ caution and goes on); none of those is in the `recommended` preset. The
 exceptions have no caution of their own, and `claudeCode` and `devToolchains`
 are in `recommended`; what the last two download at their newest release
 happens only together with `toolsUpdate`, which carries a caution and is not
-in it. The binary cache is an option,
-not a toggle, and is on by default. The shipped `personal` and `work` roles
+in it. The binary cache is an option, not a toggle, and none is named by
+default. The shipped `personal` and `work` roles
 and the `everything` preset turn most of them on, because they describe the
 maintainer's own Macs: read a role before you take it. These are decisions, stated so you can make your own, and a
 report that one of them is unsafe as documented is an ordinary issue.
@@ -79,11 +79,17 @@ report that one of them is unsafe as documented is an ordinary issue.
   pins all of them, and `nix-switch` moves the lock forward unless you pass
   `--no-update`: read the lock's diff, or pin the inputs, if you want to
   decide when.
-- **The maintainer's binary cache.** `sc.cache.substituters` defaults to this
-  project's cache, and the Nix daemon accepts store paths signed with its key
-  as it accepts cache.nixos.org's. Whoever holds that key can hand your Mac a
-  system closure. `sc.cache.substituters = [ ]` builds everything locally
-  instead, `sc.cache.community = [ ]` drops the nix-community cache, and
+- **Your settings, wherever you keep them.** Root activates what they say, so
+  whoever can write that folder decides what runs on every Mac built from it.
+  For a folder in iCloud Drive (`cloud.config`) that is anyone signed in to
+  your Apple Account and every device that syncs it, and there is no commit to
+  review: use a strong password and two-factor authentication, or keep the
+  settings in a private git repository, where a change shows as a diff.
+- **A binary cache you name.** `sc.cache.substituters` is empty by default. If
+  you add this project's cache, the Nix daemon accepts store paths signed with
+  its key as it accepts cache.nixos.org's, and whoever holds that key can hand
+  your Mac a system closure. The nix-community cache is on by default
+  (`sc.cache.community = [ ]` drops it), and
   `FLEET_NO_CACHE=1` keeps the starter's first switch off it too (README,
   "Before you run it").
 - **A trusted Nix user** (`nixTrustedUser`, off unless a role or preset

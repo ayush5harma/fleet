@@ -110,6 +110,7 @@ refused() {   # refused <name> <cloud set> <words> [keep]
 # The folder is copied into the store, which every account can read.
 refused "refused: the folder the key is in"     "$all config = \"System\";"  'cloud.config must be a folder of its own'
 refused "refused: a folder above it"            'system = "A/B"; config = "A";' 'cloud.system ("A/B") is inside it'
+refused "refused: a folder above it, in other letter case" 'config = "documents";'  'cloud.system ("Documents/[90] System") is inside it'
 refused "refused: the installers inside it"     'apps = "Set/Apps"; config = "Set";' 'cloud.apps ("Set/Apps") is inside it'
 refused "refused: a path that is not plain"     'config = "/System/Config";'   'cloud.config must be a plain path below the iCloud Drive folder'
 refused "refused: a character Nix reads as its own" 'config = "Set #1";'         'cloud.config must not contain # or ?'

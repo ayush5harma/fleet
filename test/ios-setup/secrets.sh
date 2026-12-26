@@ -197,6 +197,15 @@ equal("a copy that fails is reported", eider.run(manifest(handover), dev, out, [
 equal("and still leaves nothing behind", leftovers(), [])
 (STUB / "push-fails").unlink()
 
+# Eider alone removes the file. One that never answers must not leave the
+# certificate and its password on the device (security review, 2026-12-26).
+(STUB / "result.json").rename(STUB / "result.later")
+dev, out = device()
+equal("no answer from Eider is not a success", eider.run(manifest(handover), dev, out, [], env, wait=1), False)
+equal("an empty file took the place of the certificate", sorted(json.loads((STUB / "pushed").read_text())), ["format", "version"])
+check("and it says to run the step again", "run this step again" in out.out.getvalue(), out.out.getvalue())
+(STUB / "result.later").rename(STUB / "result.json")
+
 dev, out = device(dry_run=True)
 (STUB / "pushed").unlink()
 equal("a dry run hands nothing over", eider.run(manifest(handover), dev, out, [], env), None)

@@ -254,9 +254,10 @@
       # A path flake is copied into the Nix store whole, tracked or not, and
       # every account on the Mac can read the store. So the settings folder
       # may hold none of the other three: the age key is in one of them.
-      cloudInsideConfig = o: lib.filter
+      # Compared without case, as the file system compares them.
+      cloudInsideConfig = o: let config = lib.toLower o.cloud.config; in lib.filter
         (f: let c = (cloudOf o).${f}; in
-          builtins.isString c && (c == o.cloud.config || lib.hasPrefix "${o.cloud.config}/" c))
+          builtins.isString c && (lib.toLower c == config || lib.hasPrefix "${config}/" (lib.toLower c)))
         (lib.attrNames cloudDefaults);
       # Written into bootstrap.sh inside double quotes and into paths.env
       # inside single ones, so no character either gives a meaning to.

@@ -162,6 +162,12 @@ if [ ! -d "$_LIBDIR" ]; then
   _LIBDIR="$_sc_r/scripts/lib"
 fi
 [ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
+# jq reads ~/.jq by itself, and a file there can redefine jq's own functions.
+# Activation hands a root run the user's HOME, so without this a file the user
+# can write would answer every question root asks of the manifest and of its own
+# records, which uninstall command to run among them (security review, 2026-12-26).
+# /var/empty is macOS's own: root's, and empty.
+if [ "$_strict" = 1 ]; then jq() { HOME=/var/empty command jq "$@"; }; fi
 unset _strict _fsroot _cands _b
 # shellcheck disable=SC1091
 . "$_LIBDIR/paths.sh"

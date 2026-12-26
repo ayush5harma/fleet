@@ -215,9 +215,10 @@ if [ -n "$preflight_stamp" ] && [ -f "$preflight_stamp" ]; then
 fi
 
 if [ "$preflight_cached" -eq 0 ] && command -v curl >/dev/null 2>&1; then
-  preflight_code="$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 2 --max-time 6 \
-    -H "Authorization: Bearer $GRAFANA_SERVICE_ACCOUNT_TOKEN" \
-    "${GRAFANA_URL%/}/api/user" 2>/dev/null)"
+  # The header goes in on stdin: an argument is in `ps` for every account here.
+  preflight_code="$(printf 'Authorization: Bearer %s\n' "$GRAFANA_SERVICE_ACCOUNT_TOKEN" \
+    | curl -s -o /dev/null -w '%{http_code}' --connect-timeout 2 --max-time 6 \
+        -H @- "${GRAFANA_URL%/}/api/user" 2>/dev/null)"
   preflight_exit=$?
   if [ "$preflight_exit" -ne 0 ]; then
     echo "mcp-grafana-launcher: WARNING — could not reach ${GRAFANA_URL} to verify the token (VPN down?); starting anyway." >&2

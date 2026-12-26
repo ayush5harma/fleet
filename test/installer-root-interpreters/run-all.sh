@@ -84,6 +84,15 @@ else
   is "root mode: a library under HOME is never sourced" "$(test -e "$T/sourced" && echo sourced || echo not)" "not"
   is "root mode: it stops" "$rc" "1"
   says "root mode: with one line naming the missing directory" "$out" "$T/lone/lib is missing"
+
+  # jq loads $HOME/.jq unasked, and activation gives a root run the user's HOME.
+  # --help reads no manifest, so the lines before the libraries are run here with
+  # one that asks jq a question (security review, 2026-12-26).
+  printf 'def keys: ["planted"];\n' > "$T/home/.jq"
+  { sed '/^unset _strict _fsroot/q' "$ROOT/scripts/install-apps.sh"; echo "printf '{\"real\":1}' | jq -r 'keys[]'"; } > "$T/lone/ask.sh"
+  mkdir -p "$T/lone/lib"
+  is "control: a user's own run reads ~/.jq" "$(env HOME="$T/home" "$BASH4" "$T/lone/ask.sh")" "planted"
+  is "root mode: ~/.jq is not read" "$(env HOME="$T/home" INSTALL_APPS_STRICT_PATHS=1 "$BASH4" "$T/lone/ask.sh")" "real"
 fi
 
 echo "== 3. the bundle rename needs no interpreter of the user's"
