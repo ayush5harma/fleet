@@ -24,7 +24,8 @@
 #
 # What actually limits it is this module's own hardening: key-only auth
 # (password AND keyboard-interactive off), no root login, and `AllowUsers` one
-# account. That is a real improvement on what was there -- measured on the personal Mac
+# account -- from the private network's addresses only, where one is chosen
+# (below). That is a real improvement on what was there -- measured on the personal Mac
 # before this branch, with Remote Login already on by hand, the effective
 # policy was `PasswordAuthentication yes`, `KbdInteractiveAuthentication yes`,
 # `PermitRootLogin prohibit-password`: a live password-over-network surface.
@@ -36,6 +37,31 @@
 # third lever -- the bind is launchd's, and a `ListenAddress` naming the
 # NetBird utun address, which does not exist at boot, would stop sshd from
 # starting at all.
+#
+# LOGINS FROM THE PRIVATE NETWORK ONLY (2026-12-28). With
+# `sc.remoteShell.networks` naming one, `AllowUsers` carries `user@<range>`
+# patterns, so sshd refuses a key from any other source address. It is not a
+# firewall: port 22 still answers everywhere and what an unauthenticated peer
+# can reach is unchanged. Measured that day with a scratch sshd (OpenSSH
+# 10.6p1) on loopback: a range holding the source admitted the login, one that
+# did not logged "not allowed because not listed in AllowUsers", and a range
+# with host bits set ("10.1.2.3/24") made sshd refuse the WHOLE configuration
+# ("invalid AllowUsers pattern"), which here would mean no login at all --
+# hence the assertion below. The FileVault unlock over SSH before the first
+# login is not affected: this file is on the data volume, which is still locked
+# then (apple_ssh_and_filevault(7)).
+#
+# WHY ONE RANGE FOR BOTH MESHES. Tailscale and NetBird both hand out addresses
+# inside the shared range 100.64.0.0/10 (RFC 6598): measured 2026-12-27,
+# tailscaled routes all of it and NetBird a /16 inside it, on utun interfaces
+# whose numbers are assigned at connect time. So the range, not an interface or
+# one client's address, is what can be declared. Two consequences: choosing
+# either name also admits the other's peers while both run, and a network that
+# gives this Mac a carrier-grade NAT address (some hotspots do) has neighbours
+# inside the range too. A key is still required in every case. Tailscale's
+# IPv6 range is the route tailscaled installed, read the same day. NetBird's
+# IPv6 overlay, where a server turns one on, is not listed: put its range in
+# `sc.remoteShell.allowFrom`.
 #
 # WHY IT IS COMMON AND NOT PERSONAL-MAC-ONLY. Until this module existed the Remote
 # Login assertion was a `lib.mkAfter` block in the personal host's default.nix, so
@@ -53,8 +79,71 @@
   # there, so this module adds no packages of its own; adding them again would
   # give the system profile two claims on one bin/ entry).
   moshServer = "${pkgs.mosh}/bin/mosh-server";
+
+  # The private networks sshd can be limited to, and the ranges each uses.
+  meshRanges = {
+    tailscale = [ "100.64.0.0/10" "fd7a:115c:a1e0::/48" ];
+    netbird = [ "100.64.0.0/10" ];
+  };
+  inherit (cfg.remoteShell) networks allowFrom;
+  admitted = lib.unique (lib.concatMap (n: meshRanges.${n} or [ ]) networks
+    ++ allowFrom ++ [ "127.0.0.0/8" "::1/128" ]);
+  allowUsers =
+    if networks == [ ] then "AllowUsers ${username}"
+    else lib.concatStringsSep "\n" [
+      "# Only from the private network (sc.remoteShell.networks), the ranges of"
+      "# sc.remoteShell.allowFrom and this Mac itself. sshd still ANSWERS on every"
+      "# address; a login from any other is what it refuses."
+      "AllowUsers ${lib.concatMapStringsSep " " (r: "${username}@${r}") admitted}"
+    ];
+
+  # Is this a range sshd will accept in AllowUsers: an address, a prefix length
+  # and no bit set beyond it.
+  pow2 = n: lib.foldl' (a: _: a * 2) 1 (lib.range 1 n);
+  clearBelow = bits: value: value - value / pow2 bits * pow2 bits == 0;
+  ipv4Range = r: let
+    m = builtins.match "([0-9]+)\\.([0-9]+)\\.([0-9]+)\\.([0-9]+)/([0-9]+)" r;
+    n = map lib.toInt m;
+    octets = lib.take 4 n;
+    len = lib.elemAt n 4;
+  in m != null && lib.all (s: builtins.match "0|[1-9][0-9]{0,2}" s != null) m
+    && lib.all (o: o <= 255) octets && len <= 32
+    && clearBelow (32 - len) (lib.foldl' (a: o: a * 256 + o) 0 octets);
+  ipv6Range = r: let
+    m = builtins.match "([0-9A-Fa-f:]+)/(0|[1-9][0-9]{0,2})" r;
+    len = lib.toInt (lib.elemAt m 1);
+    halves = lib.splitString "::" (lib.head m);
+    groupsOf = s: if s == "" then [ ] else lib.splitString ":" s;
+    left = groupsOf (lib.head halves);
+    right = groupsOf (lib.elemAt halves 1);
+    gap = 8 - lib.length left - lib.length right;
+    groups = if lib.length halves == 1 then left else left ++ lib.genList (_: "0") gap ++ right;
+  in m != null && len <= 128
+    && (lib.length halves == 1 || (lib.length halves == 2 && gap >= 1))
+    && lib.length groups == 8
+    && lib.all (g: builtins.match "[0-9A-Fa-f]{1,4}" g != null) groups
+    && lib.all lib.id (lib.imap0
+      (i: g: clearBelow (lib.max 0 (lib.min 16 (16 * (i + 1) - len))) (lib.fromHexString g))
+      groups);
+  unknownNetworks = lib.filter (n: !(meshRanges ? ${n})) networks;
+  badRanges = lib.filter (r: !(ipv4Range r || ipv6Range r)) allowFrom;
 in {
-  config = lib.mkMerge [ (lib.mkIf cfg.features.remoteShell {
+  config = lib.mkMerge [ {
+    # Checked whether or not remoteShell is on, so a typo is found when it is
+    # written and not on the day the route is turned on.
+    assertions = [
+      {
+        assertion = unknownNetworks == [ ];
+        message = "sc.remoteShell.networks: ${lib.concatStringsSep ", " unknownNetworks} is not a network fleet knows (${lib.concatStringsSep ", " (lib.attrNames meshRanges)})";
+      }
+      {
+        assertion = badRanges == [ ];
+        message = "sc.remoteShell.allowFrom: ${lib.concatStringsSep ", " badRanges} is not an address range in CIDR form with no host bits set (192.0.2.0/24, 2001:db8::/32); sshd would refuse its whole configuration";
+      }
+    ];
+    warnings = lib.optional (networks == [ ] && allowFrom != [ ])
+      "sc.remoteShell.allowFrom does nothing while sc.remoteShell.networks is empty: sshd admits logins from any address.";
+  } (lib.mkIf cfg.features.remoteShell {
     # mosh-server refuses to start without a UTF-8 locale (the sshd block
     # below has the measurement), and a client may forward none. A host that
     # names no locale of its own gets this one; sc.locale.lang on the host
@@ -101,7 +190,7 @@ in {
       # has any business here, and every path this flake computes is built
       # from that name (see pending-setup's account check).
       PermitRootLogin no
-      AllowUsers ${username}
+      ${allowUsers}
 
       # mosh-server REFUSES to start without a UTF-8 locale -- measured on
       # the personal Mac 2026-09-20 with LANG and LC_ALL cleared: "mosh-server needs a
