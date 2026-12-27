@@ -84,6 +84,13 @@ _sc_terminal_tmux() {
   # A shell typed into this window later (after a detach, say) stays a shell.
   export SC_TERMINAL_TMUX_SEEN=1
 
+  # Where this Mac has the tmux identity app (sc.features.identities), a
+  # server that is not up yet is started inside it before anything below makes
+  # a session, so the panes answer to the app for macOS privacy and not to
+  # the tmux binary. It does nothing to a server that answers, and without the
+  # app it returns before asking tmux anything (scripts/tmux-gui-server.sh).
+  (( ! $+commands[tmux-gui-server] )) || command tmux-gui-server
+
   local id own=0 hup="" started=$SECONDS rc
   # The id Terminal gives this window, and gives again when it restores it.
   # got: what `tmux-snapshot restore` answered; 4 is "nothing to restore".

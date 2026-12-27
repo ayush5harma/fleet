@@ -18,13 +18,21 @@
 # the fallback for the gap (the server was killed, or never came up): over ssh
 # with no server, it kickstarts that agent and waits for the socket. It never
 # fails the caller: the worst case is the old behaviour, and it says so.
+#
+# AND IN A LOCAL TERMINAL, WHERE THIS MAC HAS THE TMUX APP (2026-12-28,
+# sc.features.identities). The server a local `tmux new-session` starts by
+# itself is its own responsible process for macOS privacy, keyed to a store
+# path. So with the tmux identity app installed and no server answering, the
+# server is started inside the app first (lib/identity.sh), and the session
+# the caller is about to make lands in it. Over ssh nothing changes here: the
+# agent's own starter (tmux-server-start.sh) does the same thing in the login
+# session. A server that answers is never touched, however it was started.
+# Without the app a local terminal is left alone, without even a probe, as
+# before.
 set -uo pipefail
 
 TMUX_BIN="${TMUX_BIN:-tmux}"
 LAUNCHCTL="${LAUNCHCTL:-/bin/launchctl}"
-
-# Only an ssh login lacks the Keychain; a local terminal starts a good server.
-[ -n "${SSH_CONNECTION:-}" ] || exit 0
 
 server_up() {
   # `tmux ls` never starts a server. With one up and no sessions it prints
@@ -34,6 +42,26 @@ server_up() {
   case "$out" in *"no sessions"*) return 0 ;; esac
   return 1
 }
+
+# Only an ssh login lacks the Keychain; a local terminal starts a good server,
+# and needs this script only for the app.
+if [ -z "${SSH_CONNECTION:-}" ]; then
+  _LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib/identity.sh"
+  [ -r "$_LIB" ] || exit 0
+  # shellcheck source=lib/identity.sh
+  . "$_LIB"
+  sc_identity_exe tmux >/dev/null || exit 0
+  server_up && exit 0
+  sc_identity_tmux_start "$TMUX_BIN" || exit 0
+  # Three seconds: past that the caller's own tmux starts a server the plain
+  # way, which is what it did before there was an app.
+  n=0
+  while [ "$n" -lt 30 ]; do
+    server_up && exit 0
+    sleep 0.1; n=$((n + 1))
+  done
+  exit 0
+fi
 
 server_up && exit 0
 
