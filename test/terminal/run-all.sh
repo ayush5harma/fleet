@@ -95,6 +95,12 @@ want("BackgroundBlur", 0.0); want("BackgroundBlurInactive", 0.0)
 want("BackgroundAlphaInactive", 1.0); want("BackgroundSettingsForInactiveWindows", False)
 want("FontAntialias", True); want("FontHeightSpacing", 1.0)
 want("shellExitAction", 1); want("Bell", False)
+# The title tmux gives, not the command and its arguments (2026-12-28).
+for k in ("ShowActiveProcessInTitle", "ShowActiveProcessArgumentsInTitle",
+          "ShowActiveProcessInTabTitle", "ShowActiveProcessArgumentsInTabTitle",
+          "ShowShellCommandInTitle", "ShowCommandKeyInTitle",
+          "ShowComponentsWhenTabHasCustomTitle"):
+    want(k, False)
 want("ShouldLimitScrollback", True)
 if p.get("ScrollbackLines", 0) < 10000:
     fail.append("scrollback is not large")
