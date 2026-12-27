@@ -91,6 +91,11 @@ With the toggle on, look at these:
 
 ### Fixed
 
+- `phone-access remove-key`, once installed, could not find the
+  key sync (only the checkout's file name was tried), so a withdrawn key stayed
+  in `~/.ssh/authorized_keys` until `sync-ssh-keys` was run by hand. A
+  `sync-ssh-keys` run by hand with no folder now reads the declared one
+  instead of a retired location.
 - Agentic Screens was never built or updated on a Mac whose settings are plain
   files in a cloud folder: the repository's owner was read from the git
   address of your flake, and such settings have none. Set the option above.

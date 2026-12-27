@@ -255,5 +255,15 @@ out="$(screen "$T/in")"; has "a line longer than 1024 bytes: enrolled whole" "$o
 printf '#!/bin/sh\ncat "%s/keys/pasted"\n' "$T" >"$T/pbpaste"; chmod 755 "$T/pbpaste"
 has "a private key on the clipboard: refused the same way" "$(pa add-key --clipboard 2>&1)" "PRIVATE key was pasted"
 
+# The installed layout: no `.sh` on any name, `lib` beside the commands.
+I="$T/installed"; mkdir -p "$I"
+cp "$W/scripts/phone-access.sh" "$I/phone-access"; ln -s "$W/scripts/lib" "$I/lib"
+printf '#!/bin/bash\nprintf "%%s\\n" "$1" >"%s/sync.called"\n' "$T" >"$I/sync-ssh-keys"; chmod 755 "$I/phone-access" "$I/sync-ssh-keys"
+printf 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIInstalledLayoutKeyForTheSyncTestOnly0000000 t\n' >"$T/icloud/SSH/authorized_keys.d/installed-layout.pub"
+rm -f "$T/sync.called"
+out="$(PA="$I/phone-access" pa remove-key installed-layout 2>&1)"
+is "installed, remove-key finds the sync beside it" "$(cat "$T/sync.called" 2>/dev/null)" "$T/icloud/SSH"
+case "$out" in *"No such file"*) is "and prints no missing-file error" "printed" "silent" ;; *) is "and prints no missing-file error" ok ok ;; esac
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
