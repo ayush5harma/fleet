@@ -9,7 +9,7 @@ four-letter type, its length and the PNG as it is.
 
 The types are the ones `iconutil -c icns` writes for an .iconset on macOS 27
 (read back 2026-12-28 from a file it made: ic12 ic07 ic13 ic08 ic04 ic14 ic09
-ic05 ic11 ic10 and the table of contents). A size has one entry per role it
+ic05 ic10 ic11 and an `info` entry). A size has one entry per role it
 plays: 32 pixels is both "32" and "16 at 2x". The two smallest are written as
 PNG under icp4 and icp5, which macOS reads; iconutil's ic04 and ic05 hold a
 packed format this does not write. `sips` and `iconutil -c iconset` both read
