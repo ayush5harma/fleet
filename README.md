@@ -368,6 +368,15 @@ because it runs before your folder is cloned; so after changing them, move the
 files, switch once, and use the `bootstrap.sh` that switch published. Filing
 never touches these folders, wherever they are.
 
+**Where Claude's folders go in Google Drive.** A Mac that keeps Claude's
+conversations, artifacts and hive (its memory, rules and agents) in its own
+Google Drive has them as three folders in `[01] Personal`.
+`claudeFolder = "[01] Personal/[09] Claude";` in `owner.nix` puts all three in
+one folder instead, as `[01] Claude Conversations`, `[02] Artifacts & Reports`
+and `[03] Claude Hive`. Move the folders first and switch straight after:
+`~/.claude` links into the hive, and the switch points those links at the new
+place. A work account's Drive keeps its own layout.
+
 #### `hosts/<hostname>/default.nix` and `home.nix` (optional)
 
 `default.nix` is one Mac's system settings, where its toggles go; `home.nix`

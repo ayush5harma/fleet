@@ -37,6 +37,11 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   the bundle's name, so an old copy under a different name stays until you
   remove it.
 
+### Added
+
+- `claudeFolder` in `owner.nix` puts Claude's conversations, artifacts and hive
+  in one folder of your Google Drive. Left out, nothing moves.
+
 ## 26 December 2026
 
 ### Changed: look at these before you update
