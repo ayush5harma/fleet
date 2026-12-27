@@ -52,7 +52,7 @@ title_env="{}"
 # The fleet feature's switch (sc.fleet.enable) is the jq argument `$fleet`; with
 # it false `nofleet` takes the fleet-hook entries back out of the floor.
 NOFLEET='def nofleet: if $fleet then . else .hooks |= with_entries(.value |= (map(.hooks |= map(select((.command // "") | contains("fleet-hook") | not))) | map(select((.hooks | length) > 0)))) end;'
-TAIL='del(.env.CLAUDE_SESSION_TITLE_CLAUDE_BIN, .env.CLAUDE_SESSION_JIRA, .env.CLAUDE_SESSION_JIRA_PROJECTS, .env.CLAUDE_SESSION_JIRA_DEFAULT_PROJECT) | . * ($b[0] | nofleet) * $brain * $titleEnv * { hooks: { SessionEnd: $sessionEnd } }'
+TAIL='del(.env.CLAUDE_SESSION_TITLE_CLAUDE_BIN, .env.CLAUDE_SESSION_JIRA, .env.CLAUDE_SESSION_JIRA_PROJECTS, .env.CLAUDE_SESSION_JIRA_DEFAULT_PROJECT) | if ((.subagentStatusLine.command // "") | endswith("agent-progress claude-subagent-rows")) then del(.subagentStatusLine) else . end | . * ($b[0] | nofleet) * $brain * $titleEnv * { hooks: { SessionEnd: $sessionEnd } }'
 # The footer links are the host's (sc.claude.footerLinks), set last so they
 # replace whatever the file held; $footer_links is what claude.nix passes.
 FOOT='.footerLinksRegexes = $footerLinks'
@@ -127,6 +127,19 @@ is "the archive runs third" \
    "/Users/x/.local/bin/archive-conversation --artifacts-only"
 is "the target's own SessionEnd hook is gone" \
    "$(jq -r '[.hooks.SessionEnd[].hooks[].command] | index("/stale/hook") // "none"' "$T/merged.json")" "none"
+
+echo
+echo "================ keys retired on 2026-12-28 ================"
+is "the floor no longer declares the removed subagent row setting" "$(jq -r 'has("subagentStatusLine")' "$BASE")" "false"
+is "...nor alwaysThinkingEnabled, where true has no effect" "$(jq -r 'has("alwaysThinkingEnabled")' "$BASE")" "false"
+is "the session recap is off: it spends tokens while nobody is there" "$(jq -c '.awaySummaryEnabled' "$T/merged.json")" "false"
+printf '%s\n' '{ "subagentStatusLine": { "type": "command", "command": "~/.local/bin/agent-progress claude-subagent-rows" }, "alwaysThinkingEnabled": false }' > "$T/target.json"
+merge "$brain" "$T/merged-retired.json"
+is "the row command an earlier switch merged is taken out of the live file" "$(jq -r 'has("subagentStatusLine")' "$T/merged-retired.json")" "false"
+is "a person's own alwaysThinkingEnabled is left alone" "$(jq -c '.alwaysThinkingEnabled' "$T/merged-retired.json")" "false"
+printf '%s\n' '{ "subagentStatusLine": { "type": "command", "command": "~/bin/my-rows" } }' > "$T/target.json"
+merge "$brain" "$T/merged-own.json"
+is "a row command of the person's own stays" "$(jq -r '.subagentStatusLine.command' "$T/merged-own.json")" "~/bin/my-rows"
 
 echo
 echo "================ Stale Jira env of claude-session-title (option removed 2026-11-30) ================"

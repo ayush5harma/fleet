@@ -189,19 +189,6 @@ is "the third row is the plan bar" "$(printf '%s\n' "$out" | sed -n 3p)" "▓▓
 pl0=$(jq -cn --arg d "$T" '{session_id:"sl2",model:{display_name:"Opus 5.5"},workspace:{current_dir:$d}}')
 is "no transcript_path: the two rows it always had" "$(printf '%s' "$pl0" | bash "$SL" | wc -l | tr -d ' ')" "2"
 
-echo "================ Claude: subagentStatusLine rows ================"
-nowms=$(( $(date +%s) * 1000 - 65000 ))
-rows=$(jq -cn --arg tp "$PROJ/s-sub.jsonl" --argjson st "$nowms" '{transcript_path:$tp,columns:120,tasks:[{id:"a111",type:"Explore",name:"Explore",description:"find osascript callers",model:"claude-sonnet-5",effort:"medium",startTime:$st,tokenCount:12345},{id:"zzz",type:"Plan",description:"no transcript",model:"claude-opus-5-5"}]}' \
-  | { mkdir -p "$PROJ/s-sub/subagents"; cp "$SUB/agent-a111.jsonl" "$PROJ/s-sub/subagents/"; ap claude-subagent-rows; })
-r1=$(printf '%s\n' "$rows" | jq -r 'select(.id=="a111") | .content')
-has "a row carries the model and effort" "$r1" "Sonnet 5 medium · Explore: find osascript callers"
-has "and the subagent's own plan" "$r1" "▓░░ 1/3 Listing callers"
-has "and elapsed and tokens" "$r1" "1m05s · 12k tok"
-has "a subagent with no transcript still gets its model" "$(printf '%s\n' "$rows" | jq -r 'select(.id=="zzz") | .content')" "Opus 5.5 · Plan: no transcript"
-rows=$(printf '%s' '{"columns":"wide","tasks":[{"id":"odd","model":"claude-opus-5-5","tokenCount":"12k"},{"id":"fine","model":"claude-sonnet-5","type":"Explore"}]}' | ap claude-subagent-rows)
-is "one odd field costs only its own row" "$(printf '%s\n' "$rows" | jq -r .id | tr '\n' ' ')" "fine "
-is "a payload that is not an object prints nothing" "$(printf '[1]' | ap claude-subagent-rows)" ""
-
 echo
 echo "================ Codex: rollout plan, model, tokens, sub-agents ================"
 CH="$HOME/.codex"; D="$CH/sessions/$(date +%Y/%m/%d)"; mkdir -p "$D"

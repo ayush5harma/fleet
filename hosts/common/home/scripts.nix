@@ -125,8 +125,7 @@ in {
     ".local/bin/agy-session-run"        = { source = "${scriptsDir}/agy-session-run.sh"; executable = true; };
     ".local/bin/claude-statusline"      = { source = "${scriptsDir}/claude-statusline.sh"; executable = true; };
     # The plan/subagent reader behind claude-statusline, agy-statusline and
-    # agent-board, deployed under its own name for Claude Code's
-    # subagentStatusLine (claude-settings.base.json) and for debugging
+    # agent-board, deployed under its own name for debugging
     # (`agent-progress json claude <transcript>`).
     ".local/bin/agent-progress"         = { source = "${scriptsDir}/lib/agent-progress.py"; executable = true; };
     ".local/bin/agent-board"            = { source = "${scriptsDir}/agent-board.sh"; executable = true; };
