@@ -329,13 +329,15 @@ drive_wanted() {
 # The host test is the app itself, so a Mac whose build was skipped shows no
 # step; the check is `agent-screen selftest`, which runs the whole path on a
 # stand-in display and says in one line what is missing. It opens displays and
-# Safari windows, so --status never runs it. The bundle id is the app's
-# CFBundleIdentifier, which is what TCC keys the grants on.
+# Safari windows, so --status never runs it. TCC keys the grants on the app's
+# CFBundleIdentifier, so that is read from the app, as pending does, and when
+# the row is printed: the app can appear during this run. Until 2026-12-27 it
+# was typed in here under one user's prefix.
 # BOOTSTRAP_AS_APP and BOOTSTRAP_TAILSCALED_PLIST exist for the offline suite
 # (test/bootstrap/agent-screens-tailscale.sh) and nothing sets them.
 AS_APP="${BOOTSTRAP_AS_APP:-/Applications/AgenticScreens.app}"
-AS_ID=com.ayushsharma.agentic-screens
 agent_screen_host() { [ -d "$AS_APP" ]; }
+as_bundle_id() { /usr/bin/plutil -extract CFBundleIdentifier raw -o - "$AS_APP/Contents/Info.plist" 2>/dev/null; }
 agent_screen_ok()   { command -v agent-screen >/dev/null 2>&1 && agent-screen selftest >/dev/null 2>&1; }
 # The personal tailnet (hosts/common/tailscale.nix, sc.features.tailscale on
 # the personal role). The host test is what the switch installs when the
@@ -1930,11 +1932,15 @@ claude_grant_rows() {
     done
 }
 print_permissions() {
-  local at code reason
+  local at code reason id
   claude_grant_rows
   if agent_screen_host; then
-    perm_row "AgenticScreens: Screen Recording and Accessibility (agent-screen)" "$AS_ID" \
-      "kTCCServiceScreenCapture:Screen Recording" "kTCCServiceAccessibility:Accessibility"
+    if id=$(as_bundle_id) && [ -n "$id" ]; then
+      perm_row "AgenticScreens: Screen Recording and Accessibility (agent-screen)" "$id" \
+        "kTCCServiceScreenCapture:Screen Recording" "kTCCServiceAccessibility:Accessibility"
+    else
+      say "  [ ?  ] AgenticScreens: $AS_APP names no bundle id, so its grants cannot be looked up"
+    fi
     # The selftest opens displays and windows, so it never runs from here;
     # its last verdict ("epoch<TAB>code<TAB>reason") is what pending reads too.
     if [ -r "$AGENT_SCREEN_VERDICT" ]; then

@@ -138,27 +138,17 @@ cat > "$T/photos.json" <<'JSON'
  {"name":"Photos-Backup-0.5.0-macOS-x86_64.dmg","browser_download_url":"https://x/Photos-Backup-0.5.0-macOS-x86_64.dmg","digest":"sha256:626ea33d8e45998d44de662b9db5cbe1e8d2a2f30d68091b5f4d434f7c78d001"},
  {"name":"SHA256SUMS.txt","browser_download_url":"https://x/SHA256SUMS.txt","digest":"sha256:cac768e26263de1ef88a01d5eb72330f2efe03543b32d37133af1e6d82f2858a"}]}
 JSON
-# The entry is one Mac's own, so it lives in that host's manifest
-# (hosts/<host>/app-sources.json, keyed by the file name alone).
-PB_FILES="$(for f in "$W"/hosts/*/app-sources.json; do
-  [ -f "$f" ] && jq -e '.apps | has("PhotosBackup.dmg")' "$f" >/dev/null 2>&1 && echo "$f"; done)"
-eq "exactly one host installs PhotosBackup.dmg" "$(printf '%s\n' "$PB_FILES" | grep -c .)" "1"
-eq "and the shared manifest does not" "$(jq -r '[.apps | keys[] | select(endswith("/PhotosBackup.dmg"))] | length' "$W/app-sources.json")" "0"
-PB_FILE="$(printf '%s\n' "$PB_FILES" | head -1)"
-# Whose it is comes from the registry, where nix can read it: the entry moved
-# into another host's file would install the app on the wrong Mac.
-if command -v nix >/dev/null 2>&1 || [ -x /nix/var/nix/profiles/default/bin/nix ]; then
-  # shellcheck source=test/lib/hosts.sh
-  . "$W/test/lib/hosts.sh"
-  eq "and it is the personal Mac's" "$PB_FILE" "$W/hosts/$REG_PERSONAL/app-sources.json"
-else
-  echo "  SKIP  whose entry it is (nix is needed to read the registry)"
-fi
-PB_REPO="$(jq -r '.apps["PhotosBackup.dmg"].repo // empty' "${PB_FILE:-/dev/null}")"
-PB_ASSET="$(jq -r '.apps["PhotosBackup.dmg"].asset // empty' "${PB_FILE:-/dev/null}")"
-eq "the entry follows the repository's releases" "$PB_REPO" "ayush5harma/google-photos-backup"
-eq "the entry carries no pinned url or sha256" "$(jq -r '.apps["PhotosBackup.dmg"] | [.url, .sha256] | map(select(. != null)) | length' "${PB_FILE:-/dev/null}")" "0"
-eq "the retired zip key is gone" "$(jq -r '.apps | has("PhotosBackup.zip")' "${PB_FILE:-/dev/null}")$(jq -r '[.apps | keys[] | select(endswith("/PhotosBackup.zip"))] | length > 0' "$W/app-sources.json")" "falsefalse"
+# Photos Backup is one owner's app, so its entry lives in that host's own
+# manifest (hosts/<host>/app-sources.json), and this tree holds none: the entry
+# read here is one of the same shape, written for the test (2026-12-27).
+PB_FILE="$T/host-app-sources.json"
+cat > "$PB_FILE" <<'JSON'
+{"apps":{"PhotosBackup.dmg":{"source":"github","repo":"owner/photos-backup",
+  "asset":"^Photos-Backup-.*-macOS-arm64\\.dmg$","trust":"github-digest"}}}
+JSON
+eq "the shared manifest does not install it" "$(jq -r '[.apps | keys[] | select(test("/PhotosBackup\\.(dmg|zip)$"))] | length' "$W/app-sources.json")" "0"
+PB_REPO="$(jq -r '.apps["PhotosBackup.dmg"].repo' "$PB_FILE")"
+PB_ASSET="$(jq -r '.apps["PhotosBackup.dmg"].asset' "$PB_FILE")"
 got="$(STUB_JSON="$T/photos.json" resolve_github "$PB_REPO" "$PB_ASSET")"
 eq "line 1 is the Apple silicon dmg" "$(printf '%s\n' "$got" | sed -n 1p)" "https://x/Photos-Backup-0.5.0-macOS-arm64.dmg"
 eq "line 2 is that asset's digest, hex only" "$(printf '%s\n' "$got" | sed -n 2p)" "88772fab950ef378640fdf9c41641239331106ce5a8e755a0ffb663faec3bdea"
@@ -170,7 +160,6 @@ eq "a digest that is not sha256 is not passed on" "$(STUB_JSON="$T/photos-odd.js
 echo "================ 7. Photos Backup is \"trust\": \"github-digest\", and root picks the asset the fetch picked"
 # The release is ad-hoc signed (no team to check), so the digest is its only
 # authentication (2026-12-05): installer-trust.sh asks the API again as root.
-eq "the entry declares github-digest" "$(jq -r '.apps["PhotosBackup.dmg"].trust // empty' "${PB_FILE:-/dev/null}")" "github-digest"
 cat > "$T/bin/root-curl" <<EOF2
 #!/bin/sh
 cat "$T/photos.json"

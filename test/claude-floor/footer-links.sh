@@ -42,10 +42,29 @@ refused "a link with no url is refused"             '{ type = "regex"; pattern =
 refused "a misspelt field is refused"               "{ $GOOD patern = \"p\"; }" "patern"
 refused "a type Claude Code does not know is refused" '{ type = "glob"; pattern = "p"; url = "https://t.example/{k}"; label = "l"; }' "not of type"
 
-echo "== the real hosts"
-# What these two Macs declare is pinned by SHAPE: the tracker's address and
-# the project key stay in the private layer. (When the hosts leave this tree,
-# this section goes with them.)
+echo "== hosts that declare a link"
+# A tracker is one owner's, so no host in this tree declares one: the two here
+# are a personal and a work Mac (test/lib/two-macs.sh), each declaring a link
+# of its own in its host folder, as an owner would. The apostrophe is there
+# because the list reaches the shell text quoted.
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+# shellcheck source=test/lib/two-macs.sh
+. "$W/test/lib/two-macs.sh"
+two_macs "$T/flake" || exit 1
+for spec in "testpersonal HOME home" "testwork WORK work"; do
+  read -r h key site <<<"$spec"
+  mkdir -p "$T/flake/hosts/$h"
+  cat > "$T/flake/hosts/$h/default.nix" <<EOF
+_: {
+  imports = [ ../common ];
+  sc.claude.footerLinks = [ { type = "regex"; pattern = "\\\\b(?<key>$key-[0-9]+)\\\\b";
+    url = "https://$site.tickets.example.com/browse/{key}"; label = "{key}'s ticket"; } ];
+}
+EOF
+done
+# shellcheck disable=SC1091
+. "$T/flake/test/lib/hosts.sh"
+W="path:$T/flake"
 for h in $REG_HOSTS; do
   role=$(nix eval --raw "$W#darwinConfigurations.\"$h\".config.sc.role" 2>/dev/null)
   links=$(cfg "$h" 'c.config.sc.claude.footerLinks') || { bad "the $role Mac: sc.claude.footerLinks does not evaluate"; continue; }

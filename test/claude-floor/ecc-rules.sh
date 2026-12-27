@@ -8,7 +8,7 @@
 # Three layers: the declaration (read from the .nix text), the sync (the very
 # rsync flags the module uses, run against a scratch tree that has the old
 # folder), and the evaluated result (the plugin copy the flake really builds
-# for the personal Mac, when nix is available).
+# for a Mac with a usage file and one without, when nix is available).
 set -u
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 NIX="$W/hosts/common/home/claude-dev.nix"
@@ -63,11 +63,14 @@ echo "================ the filter is per host: a host with an entry is filtered,
 # `always` and nothing from another host's entry; a host WITHOUT one deploys
 # the whole pack, exactly as before the filter existed. Checked on what the
 # flake really builds (the plugin copy named in the evaluated activation
-# script), for the committed keep-list and for a doctored copy of the tree.
+# script), for the committed shared list and for a doctored copy of the tree.
+# A usage file is one Mac's measurement and no host in this tree has one, so
+# the Macs are a personal and a work one of the test's own
+# (test/lib/two-macs.sh), and the personal one gets a usage file.
 # shellcheck disable=SC1091
 if ! command -v nix >/dev/null 2>&1; then
   echo "  SKIP  nix is not on PATH, so the evaluated plugin copies were not checked"
-elif ! . "$W/test/lib/hosts.sh"; then
+elif ! { . "$W/test/lib/two-macs.sh" && two_macs "$T/flake" && . "$T/flake/test/lib/hosts.sh"; }; then
   echo "  SKIP  the host registry could not be read, so the evaluated plugin copies were not checked"
 else
   PERS="$REG_PERSONAL"; WORK="$REG_WORK"
@@ -80,15 +83,16 @@ else
   names() { ls "$1/$2" 2>/dev/null | sed 's/\.md$//' | sort | tr '\n' ' '; }
   count() { ls "$1/$2" 2>/dev/null | wc -l | tr -d ' '; }
 
-  cd "$W" || exit 1
-  pers="$(ecc_copy . "$PERS")"; work="$(ecc_copy . "$WORK")"
+  S="$T/flake"; mkdir -p "$S/hosts/$PERS"
+  printf '%s\n' '{"skills": {"tdd-workflow": 3}, "agents": {"ecc:code-reviewer": 2}, "slash": {"ecc:plan": 1}}' > "$S/hosts/$PERS/claude-skills-keep.json"
+  pers="$(ecc_copy "path:$S" "$PERS")"; work="$(ecc_copy "path:$S" "$WORK")"
   if [ -z "$pers" ] || [ ! -d "$pers" ] || [ -z "$work" ] || [ ! -d "$work" ]; then
     bad "both hosts' evaluated ECC plugin copies were found ($(head -c 200 "$T/eval.err"))"
   else
     ok "both hosts' evaluated ECC plugin copies were found"
-    OWN="$W/hosts/$PERS/claude-skills-keep.json"
+    OWN="$S/hosts/$PERS/claude-skills-keep.json"
     is "the personal Mac has a usage file in its host folder and the work host has none" \
-       "$([ -f "$OWN" ] && echo true || echo false),$([ -f "$W/hosts/$WORK/claude-skills-keep.json" ] && echo true || echo false)" "true,false"
+       "$([ -f "$OWN" ] && echo true || echo false),$([ -f "$S/hosts/$WORK/claude-skills-keep.json" ] && echo true || echo false)" "true,false"
     is "and the shared list names no host" "$(jq -r 'has("hosts")' "$KEEP")" "false"
     # The personal Mac: only its own entry's names plus `always` (bare or ecc:), nothing else.
     jq -r -s '[(.[0] | (.skills, .slash) | keys[]), .[1].always.skills[], .[1].always.slash[]] | map(select(startswith("ecc:") or (contains(":") | not)) | sub("^ecc:"; "")) | unique[]' "$OWN" "$KEEP" > "$T/keep-skills"
@@ -119,8 +123,7 @@ else
   # different ECC skill: each host gets its own and never the other's. And a
   # copy with an entry for the work host only: the personal Mac, now without one, keeps
   # the whole pack.
-  R="$T/repo"; mkdir -p "$R"
-  git -C "$W" ls-files -z | rsync -a -0 --files-from=- "$W/" "$R/"
+  R="$T/repo"; two_macs "$R"; mkdir -p "$R/hosts/$PERS" "$R/hosts/$WORK"
   printf '%s\n' '{"skills": {"tdd-workflow": 1}, "agents": {}, "slash": {}}' > "$R/hosts/$PERS/claude-skills-keep.json"
   printf '%s\n' '{"skills": {"python-patterns": 1}, "agents": {"ecc:code-reviewer": 1}, "slash": {}}' > "$R/hosts/$WORK/claude-skills-keep.json"
   jq '.always = {"skills": [], "agents": [], "slash": []}' "$KEEP" > "$R/claude-skills-keep.json"

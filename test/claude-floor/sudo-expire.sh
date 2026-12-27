@@ -102,27 +102,32 @@ echo
 echo "================ both hosts declare the job ================"
 # What the switch will load: a root daemon (launchd.daemons, not agents) that
 # runs this script from the store copy of scripts/, at load and every 300 s.
+# The two hosts are a personal and a work Mac, the roles that turn the job on
+# (test/lib/two-macs.sh).
 # A shell here may lack nix on PATH while the default profile has it; with
 # neither this SKIPs, and test/claude-floor/run-all.sh counts that a failure.
 command -v nix >/dev/null 2>&1 || PATH="$PATH:/nix/var/nix/profiles/default/bin"
 if ! command -v nix >/dev/null 2>&1; then
   printf '  SKIP  no nix on PATH\n'
 else
+  # shellcheck source=test/lib/two-macs.sh
+  . "$W/test/lib/two-macs.sh"
+  two_macs "$T/flake" || exit 1
   # The label's prefix is the owner's (hosts/owner.nix), the hosts are the
-  # registry's: neither is spelled in this test.
+  # registry's: both are read back from the copy, not spelled twice.
   # shellcheck disable=SC1091
-  if ! . "$W/test/lib/hosts.sh"; then
+  if ! . "$T/flake/test/lib/hosts.sh"; then
     printf '  SKIP  the host registry could not be read\n'
     printf '%d passed, %d failed\n' "$PASS" "$FAIL"
     [ "$FAIL" -eq 0 ]; exit
   fi
   prefix="$REG_LABEL_PREFIX"
   for host in $REG_HOSTS; do
-    attr=".#darwinConfigurations.\"$host\".config.launchd.daemons.claude-sudo-expire"
-    sc=$(cd "$W" && nix eval --raw "$attr.serviceConfig" \
+    attr="path:$T/flake#darwinConfigurations.\"$host\".config.launchd.daemons.claude-sudo-expire"
+    sc=$(nix eval --raw "$attr.serviceConfig" \
           --apply 'c: "${c.Label} ${toString c.StartInterval} ${if c.RunAtLoad then "load" else "noload"}"' 2>/dev/null)
     is "$host: a root daemon, at load and every 300 s" "$sc" "$prefix.claude-sudo-expire 300 load"
-    body=$(cd "$W" && nix eval --raw "$attr.script" 2>/dev/null)
+    body=$(nix eval --raw "$attr.script" 2>/dev/null)
     case "$body" in
       *'/nix/store/'*'/scripts/claude-sudo-expire.sh'*) ok "$host: it runs the store copy, which no user can edit" ;;
       *) bad "$host: the job does not run the store copy of the script: '$body'" ;;
