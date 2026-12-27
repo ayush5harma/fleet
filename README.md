@@ -70,9 +70,9 @@ you are expected to read and trim them.
   shipped `personal` role does (it needs a Cachix token in `secrets.env.age`).
   What it pushes is filtered: nothing whose licence forbids redistribution,
   and nothing that names a person or a Mac.
-- **Public inputs.** `flake.nix` names fifteen inputs from fourteen sources
-  (`nixpkgs-android` follows `nixpkgs`). Twelve come from
-  GitHub (four of them repositories under `ayush5harma`) and two from
+- **Public inputs.** `flake.nix` names fourteen inputs from thirteen sources
+  (`nixpkgs-android` follows `nixpkgs`). Eleven come from
+  GitHub (three of them repositories under `ayush5harma`) and two from
   FlakeHub (`determinate`, `flake-schemas`); none needs a login, and
   `flake.lock` pins each. A starter names this repository in
   `inputs.fleet.url`; the lock pins the revision and `nix flake update fleet`
@@ -367,6 +367,15 @@ commented line above does. The published `bootstrap.sh` carries the first two,
 because it runs before your folder is cloned; so after changing them, move the
 files, switch once, and use the `bootstrap.sh` that switch published. Filing
 never touches these folders, wherever they are.
+
+**Where Claude's folders go in Google Drive.** A Mac that keeps Claude's
+conversations, artifacts and hive (its memory, rules and agents) in its own
+Google Drive has them as three folders in `[01] Personal`.
+`claudeFolder = "[01] Personal/[09] Claude";` in `owner.nix` puts all three in
+one folder instead, as `[01] Claude Conversations`, `[02] Artifacts & Reports`
+and `[03] Claude Hive`. Move the folders first and switch straight after:
+`~/.claude` links into the hive, and the switch points those links at the new
+place. A work account's Drive keeps its own layout.
 
 #### `hosts/<hostname>/default.nix` and `home.nix` (optional)
 

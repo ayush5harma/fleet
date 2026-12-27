@@ -25,7 +25,7 @@
 # activation-steps.nix so its name is checked against the step table at
 # evaluation; scripts/lib/activation-steps.sh explains the classes, the record
 # and the completion stamp. Never append `|| true` to one.
-{ config, lib, pkgs, username, userHome, hostname, paths, repoSource, scriptsDir, bootstrapScript, sideProjects, ... }: let
+{ config, lib, pkgs, username, userHome, hostname, paths, repoSource, scriptsDir, bootstrapScript, ... }: let
   inherit (paths) icloud systemRepo secretsEnc ageKey installersCache;
   inherit (import ./activation-steps.nix { inherit lib; }) actRun actRunRequired requiredSteps;
   fleetBin = import ./home/fleet-bin.nix { inherit pkgs scriptsDir; };
@@ -347,11 +347,8 @@ in {
     # still the OLD generation while postActivation runs, so the switch that
     # first adds mas would not find it there. Essential: a failure warns, the
     # switch goes on, and activation.complete is withheld (review L5). Moving
-    # it out of activation (review F5) waits for #199/#200. IPA_INSTALL_BIN is
-    # the pinned ipa-install-on-mac for the manifest's .ipa entries, a store
-    # path for the same reason as MAS_BIN (2026-11-11).
+    # it out of activation (review F5) waits for #199/#200.
     ${actRun "install-apps"} env HOME="${userHome}" MAS_BIN="${pkgs.mas}/bin/mas" \
-      IPA_INSTALL_BIN="${sideProjects.ipaInstall}/bin/ipa-install-on-mac" \
       ${pkgs.bash}/bin/bash ${scriptsDir}/install-apps.sh \
       --manifest "${repoSource}/app-sources.json" --host "${hostname}" "${installersCache}"
     ''}

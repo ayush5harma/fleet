@@ -117,6 +117,25 @@ refused "refused: a character Nix reads as its own" 'config = "Set #1";'        
 refused "refused: repoDir beside it"            "$all config = \"System/Config\";" 'repoDir and cloud.config both say where your settings are' keep
 refused "a neighbour with a longer name is not inside" 'system = "Set2"; config = "Set"; apps = 1;' 'cloud.apps must be a plain path'
 
+echo "== claudeFolder: one folder in the owner's own Drive for Claude's three"
+GD="/Users/tester/Library/CloudStorage/GoogleDrive-owner@example.com/My Drive"
+out=$(declared "$T/none")
+line "left out, the hive is where it was" "$out" SC_HIVE_DIR "$GD/[01] Personal/[10] Claude Hive"
+S="$T/claude"; scratch_flake "$S"; owner_file "$S" 'claudeFolder = "Mine/[09] Claude";'
+out=$(declared "$S")
+line "the conversations"  "$out" SC_ARCHIVE_DIR   "$GD/Mine/[09] Claude/[01] Claude Conversations"
+line "the artifacts"      "$out" SC_ARTIFACTS_DIR "$GD/Mine/[09] Claude/[02] Artifacts & Reports"
+line "the hive"           "$out" SC_HIVE_DIR      "$GD/Mine/[09] Claude/[03] Claude Hive"
+line "and the folder the viewer is deployed for" "$out" SC_PERSONAL_ARTIFACTS_DIR "$GD/Mine/[09] Claude/[02] Artifacts & Reports"
+S="$T/claude-work"; scratch_flake "$S"
+owner_file "$S" 'workAccount = "me@employer.example"; claudeFolder = "Mine/[09] Claude";'
+printf '{ testhost = { role = "mac"; system = "aarch64-darwin"; user = "tester"; claudeAccount = "me@employer.example"; personalAccount = "owner@example.com"; }; }\n' > "$S/hosts/registry.nix"
+out=$(declared "$S")
+line "a work account's Drive keeps its own places" "$out" SC_HIVE_DIR "${GD/owner@example.com/me@employer.example}/[01] Work/[06] Claude Hive"
+line "and that Mac knows the owner's folder"       "$out" SC_PERSONAL_ARTIFACTS_DIR "$GD/Mine/[09] Claude/[02] Artifacts & Reports"
+S="$T/bad"; rm -rf "$S"; scratch_flake "$S"; owner_file "$S" 'claudeFolder = "/Claude";'
+expect "refused: a path that is not plain" "$(nix eval --raw "path:$S#darwinConfigurations.testhost.config.sc.role" 2>&1)" 'claudeFolder must be a plain path below My Drive'
+
 echo "== a malformed cloud is one named error"
 # Each is the literal text Nix is handed inside an indented string.
 # shellcheck disable=SC2016

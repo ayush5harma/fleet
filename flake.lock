@@ -248,22 +248,6 @@
         "type": "github"
       }
     },
-    "ipa-install-on-mac": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1794343895,
-        "narHash": "sha256-FY3Nfz5xDIds4mgHeUzIfME+NnwvQI2zSfdF2F/Zl8g=",
-        "owner": "ayush5harma",
-        "repo": "ipa-install-on-mac",
-        "rev": "802ea033a6b3783165de63c09b7d7b2479fd941b",
-        "type": "github"
-      },
-      "original": {
-        "owner": "ayush5harma",
-        "repo": "ipa-install-on-mac",
-        "type": "github"
-      }
-    },
     "nix": {
       "inputs": {
         "bdwgc": "bdwgc",
@@ -392,7 +376,6 @@
         "flake-schemas": "flake-schemas",
         "fwcSwiftuiSkills": "fwcSwiftuiSkills",
         "home-manager": "home-manager",
-        "ipa-install-on-mac": "ipa-install-on-mac",
         "nix-darwin": "nix-darwin",
         "nixpkgs": "nixpkgs_3",
         "nixpkgs-android": [

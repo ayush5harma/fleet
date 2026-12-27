@@ -4,6 +4,16 @@
 #   . "$(dirname "$0")/lib/installers.sh"
 # (same resolution precedent as scripts/lib/secrets.sh — see its header.)
 
+# What both scripts say about an entry or a cached file ending in `.ipa`.
+# From 2026-11-11 to 2026-12-27 such an entry was built for the Mac by
+# ipa-install-on-mac, a flake input. Eider replaced that tool and is an app
+# with a library, bundle names and updates of its own, so an app list that
+# drove its installer would fight it (a review on 2026-12-27 found the names
+# differ and that it will not replace a bundle it did not install). iOS apps
+# on a Mac are Eider's; the app list no longer has the kind.
+# shellcheck disable=SC2034  # read by fetch-installers.sh and install-apps.sh
+IOS_APPS_NOTE="iOS apps are installed with Eider, not from the app list (eider install <file>; https://github.com/ayush5harma/eider)"
+
 # rec_path <dest>: the record file path under $INSTALLED_DIR for a manifest
 # dest (e.g. "common/Rockxy.dmg"), with the "/" escaped so the record stays a
 # flat file. Both fetch-installers.sh (deciding what's already installed)

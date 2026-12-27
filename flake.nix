@@ -80,8 +80,9 @@
     ecc = { url = "github:affaan-m/ECC"; flake = false; };
 
     # ─── Side projects (PUBLIC repos under github.com/ayush5harma) ─────────────
-    # Five pieces that started here and are useful to anyone on a Mac were
-    # extracted into standalone public repos and are consumed back exactly like
+    # Pieces that started here and are useful to anyone on a Mac were
+    # extracted into standalone public repos; the three below are consumed back
+    # exactly like
     # the vendored sources above: `flake = false`, threaded to the modules as
     # `sideProjects`. The CODE now lives in its own repo with its own README
     # and tests; this flake only decides which rev the fleet runs and how it is
@@ -103,6 +104,11 @@
     # nixpkgs; `agentSkills` carried one until it followed `main`; see their
     # own comments above.
     #
+    # `ipa-install-on-mac` was a fourth until 2026-12-27. Eider
+    # (github.com/ayush5harma/eider) replaced that tool and is an app with a
+    # library of its own, not an input, so the app list's `.ipa` kind went
+    # with it (IOS_APPS_NOTE, scripts/lib/installers.sh).
+    #
     # Two traps a consumer must handle, both a property of the store rather
     # than of these repos (scripts/lib/src.sh, `sc_src_workdir`): a store path
     # is READ-ONLY, so a build.sh that writes beside its own sources fails; and
@@ -116,7 +122,6 @@
     # old -> new table is in README.md, "Side projects".
     usage-meter        = { url = "github:ayush5harma/usage-meter"; flake = false; };
     stay-awake         = { url = "github:ayush5harma/stay-awake"; flake = false; };
-    ipa-install-on-mac = { url = "github:ayush5harma/ipa-install-on-mac"; flake = false; };
     # The Safari extension, its wrapper-app build and the loopback hub. The
     # extension and the hub speak one protocol and it CHANGED at 981b5fa
     # (`/pull` is POST-only), so the built app and the running hub must move
@@ -225,7 +230,7 @@
       # nobody could keep the age key, the published bootstrap.sh or the
       # installers anywhere else, and an owner who wanted one folder for all
       # of it could not have it.
-      ownerOptional = [ "sshKey" "workAccount" "repoUrl" "repoDir" "cloud" ];
+      ownerOptional = [ "sshKey" "workAccount" "repoUrl" "repoDir" "cloud" "claudeFolder" ];
       # Each is a path below the iCloud Drive folder:
       #   system     the machine's area: the age key, SSH/, Credentials/,
       #              Certificates/, Flake/ and iOS Setup/
@@ -284,6 +289,9 @@
               # The folder is also written as a flake address, <folder>#<Mac>.
               ++ lib.optional (o.cloud ? config && builtins.isString o.cloud.config && builtins.match ".*[#?].*" o.cloud.config != null)
                    "cloud.config must not contain # or ?: Nix reads what follows as part of its own address")
+          # A folder, as cloud's are, but below My Drive.
+          ++ lib.optional (o ? claudeFolder && !(cloudPathOk o.claudeFolder))
+            "claudeFolder must be a plain path below My Drive (\"[01] Personal/[09] Claude\")"
           # A launchd label and a shell word in paths.env.
           ++ lib.optional (o ? labelPrefix && !(matches "[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+" o.labelPrefix))
             "labelPrefix must be a reverse-DNS name (\"org.example\")"
@@ -618,6 +626,18 @@
             archive   = "[03] Claude Conversations";
             artifacts = "[04] Artifacts & Reports";
             hive      = "[06] Claude Hive";
+          } else if owner ? claudeFolder then {
+            # One folder of the owner's choosing for all three (owner.nix
+            # `claudeFolder`, 2026-12-27). Three numbers of [01] Personal were
+            # taken by folders only this Drive has, so the ones iCloud has too
+            # ran past [09] and the two trees could not be read side by side.
+            # Their names stay: claude-hive, html-sidecars, the filing table
+            # and the Drive viewer all know the three by name. Never the work
+            # account's, whose Drive is not the owner's to rearrange.
+            area      = owner.claudeFolder;
+            archive   = "[01] Claude Conversations";
+            artifacts = "[02] Artifacts & Reports";
+            hive      = "[03] Claude Hive";
           } else {
             area      = "[01] Personal";
             archive   = "[08] Claude Conversations";
@@ -785,7 +805,6 @@
       sideProjects = {
         usageMeter   = inputs.usage-meter;
         stayAwake    = inputs.stay-awake;
-        ipaInstall   = inputs.ipa-install-on-mac;
         claudeSafari = inputs.claude-for-safari;
       };
 
