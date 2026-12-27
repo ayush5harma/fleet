@@ -447,7 +447,11 @@ cmd_status() {
   for n in $NETWORKS; do
     state="$(mesh_state "$n")" address="$(mesh_address "$n")" name="$(mesh_name "$n")" peers="$(mesh_peers "$n")"
     text="$(mesh_state_text "$state")"
-    [ -n "$address" ] && text="$text, $address${name:+ ($name)}"
+    if [ -n "$address" ]; then
+      # After a sentence, a bare address reads as part of it.
+      [ "$state" = up ] && text="$text, $address" || text="$text; this Mac is $address"
+      text="$text${name:+ ($name)}"
+    fi
     [ "$state" = up ] && [ -n "$peers" ] && text="$text, ${peers%/*} of ${peers#*/} other devices connected"
     line "$n" "$text"
     if [ "$state" = up ]; then up=1; else network_fix "$n" "$state"; fi
