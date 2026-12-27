@@ -463,6 +463,9 @@ def _agy_kept(record, previous, why, waiting):
     return record
 
 
+# What `agy-profile run` exits when its sign-in probe never answered (agy not started).
+AGY_PROBE_TIMED_OUT = 75
+
 # Timeouts in a row after which a sign-in is suspected. A revoked login whose
 # `agy models` hangs reads as slow every time, so it would otherwise be backed
 # off and retried for ever with nothing said.
@@ -509,6 +512,8 @@ def collect_agy(entry, previous, ask_now=False):
     status, out, _ = runner.run(["-p", "/usage", "--print-timeout", "60s"], timeout=90, input_text="")
     if status == 124:
         return _agy_slow(record, previous, "agy /usage timed out (not a refusal)")
+    if status == AGY_PROBE_TIMED_OUT:
+        return _agy_slow(record, previous, "the sign-in probe timed out (not a refusal)")
     windows = parse_agy_usage(out) if status == 0 else {}
     if windows:
         record.update(windows=windows, read_at=common.now())

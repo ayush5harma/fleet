@@ -2187,7 +2187,7 @@ if [ "${SC_FLEET:-0}" = 1 ]; then
         [ -n "$fl_name" ] || continue
         item "agy account '$fl_name' is not signed in, so the fleet cannot send it work" \
              "$fl_alias    # sign in with the right Google account; macOS shows 'Keychain Not Found' once for a profile: choose Cancel"
-      done < <(jq -r '.agy[] | select(.home != null and (.signed_in | not)) | [.name, .alias] | @tsv' "$fl_agy" 2>/dev/null)
+      done < <(jq -r '.agy[] | select(.home != null and .signed_in == false) | [.name, .alias] | @tsv' "$fl_agy" 2>/dev/null)
       # Which Google account is which: until `expect` is declared, the first
       # identity agy-profile sees for an account is pinned and a later mismatch
       # refused. `doctor` names each account's address (masked), whether the

@@ -242,6 +242,20 @@ has "a check that does not answer is said as a timeout" "$(cat "$W/err")" "did n
 hasnt "...not as a failed check" "$(cat "$W/err")" "did not pass"
 is "...agy is still not started without an answer" "$(cat "$FX/agy.stdin" 2>/dev/null)" ""
 is "...and the next candidate runs" "$(field claude.1 CFG)" "$W/home/.claude-personal"
+# The check passed, then the sign-in probe inside `run` did not answer: agy was
+# never started, so this is a skipped candidate, not the run's result.
+reset; route '{"tool":"agy","account":"secondary","model":"gemini-x","fallbacks":[{"tool":"claude","account":"personal","model":"sonnet"}]}'
+printf '75\n' > "$FX/agy.rc"; printf 'agy-profile: run secondary: sign-in probe timed out (not a refusal); agy was not started\n' > "$FX/agy.err"
+arm auto review
+is "a probe that times out inside run goes on to the next candidate" "$RC:$(field claude.1 CFG)" "0:$W/home/.claude-personal"
+has "...saying so" "$(cat "$W/err")" "sign-in probe for account secondary timed out; trying the next candidate"
+is "...and the run that never started is not recorded" "$(flog | grep -c -- '--tool agy')" "0"
+arm agy review
+is "with no other candidate it exits 4" "$RC" "4"
+# agy's own status 75, without that line, is a run that happened: never repeated.
+printf 'something of agy own\n' > "$FX/agy.err"
+arm auto review
+is "a status 75 from agy itself is the run's result, not retried" "$RC:$(rec claude.1)" "75:"
 mv "$W/bin/agy-profile" "$W/agy-profile.away"
 reset; route '{"tool":"agy","account":"secondary","model":"gemini-x","fallbacks":[{"tool":"claude","account":"personal","model":"sonnet"}]}'
 arm auto review

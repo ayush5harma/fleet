@@ -2,7 +2,8 @@
 # agy-profile: one agy per Google account (fleet routing, 2026-11-30).
 #
 #   agy-profile init NAME [--home DIR] [--quiet]   prepare the profile folder
-#   agy-profile run NAME -- ARGS...                exec agy as that account
+#   agy-profile run NAME -- ARGS...                exec agy as that account; 75, agy not
+#                                                  started, when the sign-in probe never answered
 #   agy-profile signed-in NAME                     status 0 when signed in
 #   agy-profile check NAME [--json]                status 0 only for automatic use, 124 timed out
 #   agy-profile pin NAME [ADDRESS]                 record which account NAME is
@@ -206,14 +207,14 @@ is_signed_in() {
     # run_bounded passes the command's own status through (44 for no item),
     # and callers test for plain success; 124 (the bound) is kept so that
     # check can say the probe never answered.
-    run_bounded 10 "$SECURITY_BIN" find-generic-password -s gemini -a antigravity </dev/null || rc=$?
+    run_bounded "${AGY_PROFILE_PROBE_BOUND:-10}" "$SECURITY_BIN" find-generic-password -s gemini -a antigravity </dev/null || rc=$?
   else
     [ -s "$A_HOME/$TOKEN_REL" ] && return 0
     # With a keychain of its own (ensure_keychain) agy keeps the token there
     # and may never write the file: the same attributes-only question, asked
     # of that home's keychain.
     [ -f "$A_HOME/$KEYCHAIN_REL" ] || return 1
-    run_bounded 10 env HOME="$A_HOME" "$SECURITY_BIN" find-generic-password -s gemini -a antigravity </dev/null || rc=$?
+    run_bounded "${AGY_PROFILE_PROBE_BOUND:-10}" env HOME="$A_HOME" "$SECURITY_BIN" find-generic-password -s gemini -a antigravity </dev/null || rc=$?
   fi
   case "$rc" in 0|124) return "$rc" ;; *) return 1 ;; esac
 }
@@ -484,16 +485,27 @@ cmd_run() {
   load_account "$name" || die "run: $name is not a declared agy account ($ACCOUNTS)"
   ( cmd_init "$name" --quiet ) || exit 1
   # A signed-out agy in print mode starts a browser sign-in nobody is there to
-  # finish, so print mode is refused until the account is signed in.
+  # finish, so print mode is refused until the account is signed in. A probe
+  # that never answered says nothing about that: status 75, agy not started,
+  # so a caller can try later or elsewhere. The message is one agent-arm reads,
+  # to tell this from a 75 of agy's own.
+  local probe=0 print=0
+  is_signed_in || probe=$?
   for a in "$@"; do
-    case "$a" in
-      -p|-p=*|--print|--print=*|--prompt|--prompt=*)
-        is_signed_in || { warn "run: $name is signed out; print mode would start a browser sign-in"; exit 3; } ;;
-    esac
+    case "$a" in -p|-p=*|--print|--print=*|--prompt|--prompt=*) print=1 ;; esac
   done
-  if ! is_signed_in; then
-    warn "$name is not signed in: agy will start its sign-in."
+  if [ "$print" -eq 1 ]; then
+    if [ "$probe" -eq 124 ]; then
+      warn "run $name: sign-in probe timed out (not a refusal); agy was not started"
+      exit 75
+    fi
+    [ "$probe" -eq 0 ] || { warn "run: $name is signed out; print mode would start a browser sign-in"; exit 3; }
   fi
+  case "$probe" in
+    0) : ;;
+    124) warn "$name: the sign-in probe timed out; agy will ask if it needs a sign-in." ;;
+    *) warn "$name is not signed in: agy will start its sign-in." ;;
+  esac
   AGY_PROFILE="$name"; AGY_PROFILE_REAL_HOME="$REAL_HOME"
   export AGY_PROFILE AGY_PROFILE_REAL_HOME
   if [ -z "$A_HOME" ]; then
@@ -597,8 +609,13 @@ cmd_pin() {
     esac
     addr=$(lower "$addr")
   else
-    is_signed_in || die "pin: $name is signed out"
-    learn_identity "$PHOME" || die "pin: agy's log does not name the account; give the address: agy-profile pin $name ADDRESS"
+    local rc=0
+    is_signed_in || rc=$?
+    if [ "$rc" -eq 124 ]; then warn "pin: $name: sign-in probe timed out (not a refusal); try again"; exit 75; fi
+    [ "$rc" -eq 0 ] || die "pin: $name is signed out"
+    learn_identity "$PHOME" || rc=$?
+    if [ "$rc" -eq 124 ]; then warn "pin: $name: agy models did not answer in time (not a refusal); try again"; exit 75; fi
+    [ "$rc" -eq 0 ] || die "pin: agy's log does not name the account; give the address: agy-profile pin $name ADDRESS"
     addr="$ID_ADDR"
   fi
   if other=$(address_owner "$name" "$addr"); then
@@ -623,8 +640,14 @@ doctor_one() {
   printf '%s  (%s, %s)\n' "${A_ALIAS:-agy-$name}" \
     "$([ "$A_AUTO" = 1 ] && echo automatic || echo by hand only)" \
     "$([ -z "$A_HOME" ] && echo "real home" || echo "profile")"
-  if is_signed_in; then signed=yes; else bad=1; fi
-  printf '  signed in         %s\n' "$signed"
+  local probe=0
+  is_signed_in || probe=$?
+  case "$probe" in
+    0) signed=yes ;;
+    124) bad=1; signed=unknown ;;
+    *) bad=1 ;;
+  esac
+  printf '  signed in         %s\n' "$signed$([ "$signed" != unknown ] || printf ' (the sign-in probe timed out)')"
   if [ -n "$A_HOME" ]; then
     if in_cloud "$A_HOME"; then
       printf '  profile folder    %s  INSIDE a Drive or iCloud folder: move it\n' "$A_HOME"; bad=1
@@ -703,12 +726,14 @@ cmd_doctor() {
 }
 
 cmd_list() {
-  local json=0 n rows="" signed pinned
+  local json=0 n rows="" signed pinned rc
   [ "${1:-}" = "--json" ] && json=1
   [ -r "$ACCOUNTS" ] || die "list: $ACCOUNTS is missing (the flake renders it)"
   for n in $(names); do
     load_account "$n" || continue
-    is_signed_in && signed=true || signed=false
+    # null and "no-answer" for a probe that never answered: neither yes nor no.
+    rc=0; is_signed_in || rc=$?
+    case "$rc" in 0) signed=true ;; 124) signed=null ;; *) signed=false ;; esac
     pinned=$(read_pin "$n")
     if [ "$json" -eq 1 ]; then
       rows="$rows$(jq -cn --arg name "$n" --arg alias "${A_ALIAS:-agy-$n}" --arg home "$A_HOME" \
@@ -719,7 +744,7 @@ cmd_list() {
 "
     else
       printf '%-14s %-9s %-10s %s\n' "${A_ALIAS:-agy-$n}" "$([ "$A_AUTO" = 1 ] && echo automatic || echo by-hand)" \
-        "$([ "$signed" = true ] && echo signed-in || echo signed-out)" "${A_HOME:-real home}"
+        "$(case "$signed" in true) echo signed-in ;; null) echo no-answer ;; *) echo signed-out ;; esac)" "${A_HOME:-real home}"
     fi
   done
   if [ "$json" -eq 1 ]; then

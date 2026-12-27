@@ -152,6 +152,7 @@ case "\$1" in
     printf '{"name":"%s","ok":false,"reason":"%s","shared_with":%s}\n' "\$2" "\$r" "\$o"; exit 1 ;;
   run)
     n="\$2"; shift 2; [ "\${1:-}" = "--" ] && shift
+    [ -e "$W/run-slow" ] && exit 75
     h=\$(jq -r --arg n "\$n" '[.agy[]? | select(.name == \$n)][0].home // empty' "\$FLEET_CONFIG_DIR/accounts.json")
     case "\$h" in "~/"*) h="\$HOME/\${h#\~/}" ;; esac
     [ -n "\$h" ] && HOME="\$h"; export HOME
@@ -371,6 +372,10 @@ is "... and names the command to check it" "$(FLEET_NOW=$((NOW + 3362)) python3 
 rm -f "$W/check-slow.secondary"
 asked 6963
 is "one answer starts the count again" "$(hint 6963)$(agyq 'print(a.get("check_timeout"))')" "0None"
+
+# The probe inside `agy-profile run` can time out after `check` passed: 75.
+at 0; : > "$W/run-slow"; at 660; rm -f "$W/run-slow"
+is "a probe that times out inside run is a timeout too" "$(agyq 'print(len(a["windows"]), a["error"].split("; ")[0])')" "4 the sign-in probe timed out (not a refusal)"
 
 # --- the parser, on the two rows the brief names -------------------------
 is "parser: the two sample rows" "$(py '

@@ -54,6 +54,8 @@ says  "... and its command is the alias"              "$out" "agy-secondary    #
 says  "... with the one Keychain dialog to cancel"    "$out" "Keychain Not Found"
 saysnt "the primary (the real home) is not asked for here" "$out" "account 'primary'"
 saysnt "no account is signed in, so no doctor item yet" "$out" "agy-profile doctor"
+agy true true null true
+saysnt "a probe that never answered is not a sign-in to ask for" "$(pend)" "is not signed in, so the fleet"
 agy true false true false
 out="$(pend)"
 saysnt "signed in: no sign-in item"         "$out" "is not signed in, so the fleet"

@@ -454,7 +454,16 @@ EOF_CAND
       printf 'agent-arm: provider=%s model=%s role=%s account=%s task=%s\n' "$c_tool" "$c_model" "$role" "${c_account:-none}" "$label" >&2
       out="$work/out.$attempts"; err="$work/err.$attempts"
       started="$(date +%s)"
-      last_rc=0; bounded "$limit_s" "$out" "$err" "$runner" || last_rc=$?
+      prev_rc="$last_rc"; last_rc=0; bounded "$limit_s" "$out" "$err" "$runner" || last_rc=$?
+      # agy-profile's own 75 with its line: the sign-in probe never answered and
+      # agy was not started, so this is a skipped candidate, not an attempt or a
+      # run. A 75 without the line is agy's, and a run that happened is never
+      # repeated.
+      if [ "$c_tool" = agy ] && [ "$last_rc" -eq 75 ] && grep -q '^agy-profile: run .*: sign-in probe timed out' "$err"; then
+        printf 'agent-arm: the sign-in probe for account %s timed out; trying the next candidate\n' "$c_account" >&2
+        attempts=$((attempts - 1)); last_rc="$prev_rc"
+        continue
+      fi
       record_run "$c_tool" "${c_account:-none}" "$c_model" "${c_effort:-none}" "$c_mcp" "$(( $(date +%s) - started ))" "$last_rc"
       if [ "$last_rc" -eq 124 ]; then
         printf 'agent-arm: %s stopped at the %ss limit for %s\n' "$c_tool" "$limit_s" "$role" >&2

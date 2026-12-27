@@ -69,6 +69,7 @@ cat > "$W/bin/security" <<'STUB'
 #!/bin/sh
 echo "security $*" >> "$STUB_LOG"
 [ -e "$STUB_DIR/keychain-slow" ] && exit 124
+[ -e "$STUB_DIR/keychain-hang" ] && exec sleep 30
 [ -e "$STUB_DIR/keychain-signed-in" ] && exit 0
 exit 44
 STUB
