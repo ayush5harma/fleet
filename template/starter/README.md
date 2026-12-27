@@ -3,8 +3,8 @@
 A flake of your own that builds your Macs from
 [fleet](https://github.com/ayush5harma/fleet)'s modules. You keep three
 things here: who you are, which Macs you have, and what each one overrides.
-[Your own settings](https://github.com/ayush5harma/fleet#your-own-settings-the-files-you-create)
-in fleet's README describes every file, with an example of each.
+[Your own settings](https://github.com/ayush5harma/fleet/blob/main/docs/own-flake.md)
+in fleet's documentation describes every file, with an example of each.
 
 ```sh
 mkdir -p ~/Github/my-macs && cd ~/Github/my-macs

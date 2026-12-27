@@ -268,7 +268,8 @@ page = open(os.path.join(root, "docs/index.html"), encoding="utf-8").read()
 repo = r"https://github\.com/ayush5harma/fleet"
 links = [("README.md", a) for a in re.findall(repo + r"#([\w-]+)", page)]
 links += [(f, a) for f, a in re.findall(repo + r"/blob/main/([\w./-]+\.md)(?:#([\w-]+))?", page)]
-links += [("README.md", a) for a in re.findall(r'doc: "#([\w-]+)"', page)]
+# The Start tab's own links: a page under docs/ and a heading of it.
+links += [("docs/" + f, a) for f, a in re.findall(r'doc: "([\w.-]+\.md)#([\w-]+)"', page)]
 known, problems = {}, []
 for f, a in links:
     path = os.path.join(root, f)

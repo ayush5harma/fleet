@@ -41,6 +41,9 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 
 - `claudeFolder` in `owner.nix` puts Claude's conversations, artifacts and hive
   in one folder of your Google Drive. Left out, nothing moves.
+- Reference pages under `docs/`. The README is now a short front page, so a
+  bookmark to a section that moved lands at the top of the README or on the
+  short section that links on.
 
 ## 26 December 2026
 

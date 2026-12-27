@@ -45,6 +45,43 @@ fleet](#using-it-without-fleet)).
 | Mail accounts | Sent as a profile holding addresses and server names | Passwords are never carried. The device asks for each |
 | Everything else | A checklist saying what to set, where and why | Face ID, Wallet cards, eSIM and most of Settings have no interface a tool can use |
 
+## The files you create
+
+What `ios-setup` declares lives in one folder of yours, the setup folder, and
+the same folder serves every reset and every new device: connect the device,
+trust the Mac and run `ios-setup` with it.
+
+| File or folder | Required | Who writes it | Holds |
+| --- | --- | --- | --- |
+| The setup folder | Yes | You, or `capture` | The manifest and the layout files |
+| `manifest.json` | Yes | `ios-setup capture`, then you | The apps, and every option |
+| `layout-iphone.json`, `layout-ipad.json` | For the layout stage | `ios-setup capture` | One Home Screen |
+| `.mobileconfig` profiles | No | Whoever issues them | Wi-Fi, VPN and similar |
+| A folder of `.ipa` files | For your own apps | You | The apps to sign and install |
+| A certificates folder | To sign apps | You | `.mobileprovision` files, and a `.p12` |
+| A backup folder | For backup and restore | `ios-setup backup` | Encrypted backups |
+
+[Where the manifest lives](#where-the-manifest-lives) says which folder is
+used, and [The manifest](#the-manifest) and
+[Home Screen layout](#home-screen-layout) give the two formats.
+
+The certificates folder is `signing.certificates_dir`. On fleet, when the
+manifest names none, it is `Documents/[90] System/Certificates` in iCloud
+Drive, and `signing-import` loads the `.p12` from it.
+
+```
+Certificates/
+  developer.p12                 the certificate and its key
+  my-devices.mobileprovision    lists the device's UDID
+Apps/
+  FieldNotes.ipa
+```
+
+Two shipped files you do not edit: [`ios-setup.json`](../ios-setup.json) holds
+the defaults your manifest is layered over, and
+[`ios-checklist.json`](../ios-checklist.json) the settings checklist
+(`settings.skip` and `settings.extra` change it).
+
 ## First run
 
 Before you start:
@@ -778,7 +815,7 @@ read -rs PW && printf '%s\n' "$PW" | secrets-edit --set-stdin IOS_BACKUP_PASSWOR
 ```
 
 If encryption was already on before you used `ios-setup`, store the password
-you set then.
+you set then. Never put either password in the manifest.
 
 ### Restore
 

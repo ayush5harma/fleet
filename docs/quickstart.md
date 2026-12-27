@@ -2,23 +2,23 @@
 
 Two routes. **A** keeps fleet as a flake input and holds only your own files;
 **B** is a fork of the whole repository. Both need an Apple-silicon Mac, an
-administrator account, and a network connection. Read the
-[README](../README.md) first for what each route gives you.
+administrator account, and a network connection.
+[Two ways to use it](own-flake.md#two-ways-to-use-it) says what each route
+gives you.
 
 Nothing below erases a disk. The Determinate installer the bootstrapper runs
 does add an APFS volume named "Nix Store" and edit `/etc/synthetic.conf` and
-`/etc/fstab` (the README's [Before you run
-it](../README.md#before-you-run-it) says what the one-command route does to
-the Mac, row by row). A toggle you skip adds nothing of its own, but a switch
+`/etc/fstab` ([Before you run it](before-you-run-it.md) says what the
+one-command route does to the Mac, row by row). A toggle you skip adds nothing of its own, but a switch
 also does what [every Mac gets, whatever you
-choose](../README.md#what-every-mac-gets-whatever-you-choose): it replaces
+choose](before-you-run-it.md#what-every-mac-gets-whatever-you-choose): it replaces
 `/etc/zshrc`, `~/.zshrc`, `~/.gitconfig`, `~/.ssh/config` and
 `~/.config/nix/nix.conf`, renames the Mac to its registry key, sets the time
 zone, installs a core set of packages and, unless you turn `nixGc` off, runs
 two root launchd daemons for Nix store housekeeping. If you turn on `sc.features.appInstallers` (off unless you
 choose it, see "App installers" below) it also installs the apps the
 manifests declare. Try it on a Mac you can afford to reconfigure. To take it
-off again, see the README's [Undoing it](../README.md#undoing-it).
+off again, see [Undoing it](undoing.md).
 
 ## The short way: one command, and choose what you get
 
@@ -53,7 +53,8 @@ after any interruption):
    requirements, and the vendor apps. Type numbers to toggle, `p minimal`,
    `p recommended` or `p everything` for a preset, `? N` for the full
    description, Return to accept. Turning a feature on turns on what it
-   requires (it says so); turning one off turns off what requires it. A
+   requires (it says so); turning one off turns off what requires it. Return
+   at the chooser takes `recommended`. A
    feature marked CAUTION (it moves or deletes your files, or opens access)
    needs a typed `yes`. It then writes `~/Github/my-macs`: the starter flake
    with this Mac in `registry.nix`, you in `owner.nix`, and your choices in
@@ -85,20 +86,32 @@ Without a terminal, or to script it, put the choice in the environment:
 
 Any of the first three on a Mac the bootstrapper does not know picks this
 route even without `--init`. An unknown feature or app name stops the run
-before anything is switched.
+before anything is switched. For example:
+
+```sh
+BOOTSTRAP_PRESET=minimal BOOTSTRAP_ENABLE=tailscale BOOTSTRAP_SKIP_APPS=Zoom bash bootstrap.sh --init
+```
+
+An unattended run does not ask for the typed `yes`: the variables you pass are
+the confirmation, and the run prints each caution and goes on.
+
+A Mac whose name the bootstrapper's own registry declares keeps the full
+owner's path ([Every later Mac](#every-later-mac-the-bootstrapper)); any other
+Mac is offered this one at its host prompt (type `new`).
 
 Afterwards `fleet-init` is on your `PATH`. Run it in `~/Github/my-macs` to
 choose again (it edits only the marked block, starting from what the block
 says, so hand edits there are kept), then switch with the line in step 6.
+`nix run .#init` in your flake does the same at the fleet revision it pins.
 `fleet-init --help` lists its flags: `--dir`, `--host`, `--preset`,
 `--enable`, `--disable`, `--skip-apps`, `--yes`, `--catalogue FILE` (a saved
 copy of the catalogue instead of asking the flake), `--fleet FLAKEREF` (the
 `fleet` input a new flake points at), `--email`, `--name` (your git identity)
 and `--account` (the Google account whose Drive holds this Mac's data).
 
-The longer routes below do the same by hand. The README's
-[Your own settings](../README.md#your-own-settings-the-files-you-create)
-lists every file of a route A folder, with an example of each.
+The longer routes below do the same by hand.
+[Your own settings](own-flake.md) lists every file of a route A folder, with an
+example of each.
 
 ## Before either route
 
@@ -206,10 +219,10 @@ settings themselves there too, as plain files with no git
 --dir <a folder in iCloud Drive>` starts that way), or name a
 private git remote in `repoUrl` and push, or turn on
 `sc.features.flakeBundle`, which publishes the folder's last commit beside
-that script at each `nix-switch`. The README's
-[Keep it somewhere](../README.md#5-keep-it-somewhere) says what that puts in
+that script at each `nix-switch`.
+[Keep it somewhere](own-flake.md#5-keep-it-somewhere) says what that puts in
 your iCloud account, and
-[Get it back](../README.md#6-get-it-back-on-a-fresh-or-erased-mac) is the
+[Get it back](own-flake.md#6-get-it-back-on-a-fresh-or-erased-mac) is the
 command for a fresh or erased Mac.
 
 ## Route B: a fork
@@ -276,7 +289,7 @@ command for a fresh or erased Mac.
    once and run it again. The output is saved in
    `~/.cache/system-config/nix-switch.log`.
 8. Open a new terminal. `nix-switch`, `pending`, `nix-check` and the other
-   commands in the README are now on your `PATH`. Run `pending` and work
+   [daily commands](reference.md#daily-operation) are now on your `PATH`. Run `pending` and work
    through what it lists.
 9. Create your secrets key and file with `secrets-init`, then commit
    `secrets.env.age` ([secrets](secrets.md) explains both, and what the switch
@@ -300,8 +313,8 @@ can prove is done.
 
 It needs, before it starts:
 
-- The Mac declared in `hosts/registry.nix`, committed and pushed (README,
-  "Adding a machine"). For a Mac whose name matches none it asks which declared
+- The Mac declared in `hosts/registry.nix`, committed and pushed
+  ([Adding a machine](own-flake.md#adding-a-machine)). For a Mac whose name matches none it asks which declared
   host this is, or `new` for the short way's chooser instead.
 - The age key (`age-key.txt`) and an SSH key (`SSH/id_ed25519` or
   `SSH/id_rsa`) in iCloud Drive under `Documents/[90] System/`. `secrets-init`
@@ -350,9 +363,8 @@ boot.
   preflight and a secrets file that the key present on this Mac cannot
   decrypt ([secrets](secrets.md) has the override).
 - `pending` names the steps the last switch could not run.
-- To take fleet off a Mac again, or to turn one piece off, follow the
-  README's [Undoing it](../README.md#undoing-it): it lists what a switch
-  puts on the Mac. There is no uninstaller, and the list is read from the
+- To take fleet off a Mac again, or to turn one piece off, follow
+  [Undoing it](undoing.md): it lists what a switch puts on the Mac. There is no uninstaller, and the list is read from the
   code, not tested.
 
 ## Permissions macOS asks for (the consent table)

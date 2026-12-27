@@ -39,6 +39,7 @@ Mac for the `aarch64-darwin` builds (no switch needed):
 
 ```sh
 nix flake check --no-build                  # every host and check evaluates
+nix flake check                             # evaluate and build every check
 nix build --no-link .#checks.aarch64-darwin.lint          # statix, deadnix, shellcheck
 nix build --no-link .#checks.aarch64-darwin.mcp-registry  # the MCP registry is well formed
 nix build --no-link .#checks.aarch64-darwin.bootstrap-block
