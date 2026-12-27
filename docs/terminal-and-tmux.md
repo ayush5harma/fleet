@@ -43,7 +43,7 @@ after the conversation) and, for a Claude Code session, what it is doing:
 
 | Word | Meaning | Set when |
 | --- | --- | --- |
-| `working` (blue) | A turn is running | You send a prompt; also when a tool finishes after you allowed it |
+| `working` (blue) | A turn is running | You send a prompt; also when the tool calls you were asked about have run |
 | `needs you` (amber, and an amber border) | Claude Code is waiting for an answer | A permission prompt or a question. A finished pane stays `done`: the idle notice a minute later rings the bell and changes no word, unless the pane still says `working`, which means the turn ended without finishing |
 | `done` (green) | The turn ended | Claude Code stops |
 | none | No session, a new or cleared one, or one you interrupted | |
@@ -59,8 +59,17 @@ a profile of your own may still show the running command.
 The states come from Claude Code's hooks (`tmux-pane-state`), so nothing polls.
 What they do not cover:
 
-- A permission prompt you allow keeps `needs you` until that tool finishes:
-  Claude Code has no event for the answer itself.
+- A permission prompt you allow keeps `needs you` until it has run, together
+  with any other calls Claude made in the same step: Claude Code has no event
+  for the answer itself, and names no call in its permission request. So the
+  pane goes back to `working` when that whole batch of the asking thread (the
+  session or one of its subagents) is over, never while a prompt of it is open.
+  A subagent that is still asking keeps the pane at `needs you` even after the
+  session's own turn has ended.
+- A question that is not a permission request (an MCP server's own form) keeps
+  `needs you` until the turn ends. In bypass mode only questions and plans to
+  approve are marked at once; any other prompt that shows there is marked by
+  Claude Code's notice a few seconds later.
 - Background sessions (`claude --bg`, `claude agents`) get no pane in their
   hooks and mark nothing, also while you are attached to one. `claude -p` run
   by a session in a pane leaves that pane's word alone.

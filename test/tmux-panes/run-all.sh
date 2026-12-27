@@ -56,24 +56,46 @@ run() {
 
 echo "================ 1. as a hook ============================================"
 /bin/bash -n "$SCRIPT" && ok "parses under /bin/bash" || bad "does not parse under /bin/bash"
-for ev in working needs-you 'done'; do
+run '{}' needs-you
+is "needs-you: sets the pane's state" "$calls" "set-option -p -t %7 @fleet_state needs-you"
+is "needs-you: prints nothing and exits 0" "$out/$rc" "/0"
+for ev in working 'done'; do
   run '{}' "$ev"
-  is "$ev: sets the pane's state" "$calls" "set-option -p -t %7 @fleet_state $ev"
+  says "$ev: forgets the main thread's prompts" "$calls" 'set-option -p -F -t %7 @fleet_wait #{s/@main@//:@fleet_wait}'
+  says "$ev: sets $ev only when no prompt is left" "$calls" "if-shell -F -t %7 #{==:#{@fleet_wait},} set-option -p -t %7 @fleet_state $ev set-option -p -t %7 @fleet_state needs-you"
   is "$ev: prints nothing and exits 0" "$out/$rc" "/0"
 done
 run '{}' clear
-is "clear: unsets it" "$calls" "set-option -p -u -t %7 @fleet_state"
+is "clear: unsets the state and the prompts" "$calls" "set-option -p -u -t %7 @fleet_state ; set-option -p -u -t %7 @fleet_wait"
 is "clear: prints nothing and exits 0" "$out/$rc" "/0"
-run '{"hook_event_name":"PostToolUse","tool_name":"Bash"}' resume
-says "resume: asks tmux to turn needs-you back into working" "$calls" 'if-shell -F -t %7 #{==:#{@fleet_state},needs-you} set-option -p -t %7 @fleet_state working'
-is "resume: prints nothing and exits 0" "$out/$rc" "/0"
+run '{"prompt_id":"p","permission_mode":"default","hook_event_name":"PermissionRequest","tool_name":"Bash"}' asking
+is "asking: records the main thread and marks the pane, in one call" "$calls" \
+  "set-option -p -a -t %7 @fleet_wait @main@ ; set-option -p -t %7 @fleet_state needs-you"
+is "asking: prints nothing and exits 0" "$out/$rc" "/0"
+run '{"permission_mode":"default","agent_id":"a94956","agent_type":"general-purpose","hook_event_name":"PermissionRequest"}' asking
+says "asking from a subagent: records that subagent" "$calls" "@fleet_wait @a94956@ "
+run '{"permission_mode":"default","hook_event_name":"PermissionRequest","tool_input":{"agent_id":"a94956"}}' asking
+says "asking: a tool argument called agent_id is not the thread" "$calls" "@fleet_wait @main@ "
+run '{"permission_mode":"default","agent_id":"x}#{y","hook_event_name":"PermissionRequest"}' asking
+says "asking: an id that is no id is not put into a format" "$calls" "@fleet_wait @other@ "
+run '{"permission_mode":"bypassPermissions","hook_event_name":"PermissionRequest","tool_name":"Bash"}' asking
+is "asking in bypass mode (claude-bypass-allow answers): nothing" "$calls/$out/$rc" "//0"
+for tool in AskUserQuestion ExitPlanMode; do
+  run "{\"permission_mode\":\"bypassPermissions\",\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"$tool\"}" asking
+  says "... but $tool is on screen in bypass mode too" "$calls" "@fleet_state needs-you"
+done
+run '{"permission_mode":"default","agent_id":"a94956","hook_event_name":"PostToolBatch","tool_calls":[]}' answered
+says "answered: forgets that thread's prompts" "$calls" 'set-option -p -F -t %7 @fleet_wait #{s/@a94956@//:@fleet_wait}'
+says "answered: turns needs-you into working when it was the only one" "$calls" "set-option -p -t %7 @fleet_state working"
+is "answered: prints nothing and exits 0" "$out/$rc" "/0"
+big="$(printf '{"permission_mode":"default","hook_event_name":"PostToolBatch","tool_calls":["%0400000d"]}' 0)"
+started=$SECONDS
+run "$big" answered
+says "answered: a 400 KB batch is still the main thread's" "$calls" '@main@'
+[ $((SECONDS - started)) -le 3 ] && ok "... and costs no time ($((SECONDS - started))s)" || bad "a large batch took $((SECONDS - started))s"
 run '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' idle
 says "idle: asks tmux to turn working, and only working, into needs-you" "$calls" 'if-shell -F -t %7 #{==:#{@fleet_state},working} set-option -p -t %7 @fleet_state needs-you'
 is "idle: prints nothing and exits 0" "$out/$rc" "/0"
-run '{"hook_event_name":"PostToolUse","agent_id":"a1","tool_name":"Bash"}' resume
-is "resume from a subagent: leaves a waiting prompt marked" "$calls/$out/$rc" "//0"
-run '{"tool_response":"a log that says \"agent_id\": 1","tool_name":"Read"}' resume
-says "resume: a result that only mentions agent_id still counts" "$calls" "if-shell"
 
 IN_TMUX="" run '{}' working
 is "outside tmux: no call, no output, exit 0" "$calls/$out/$rc" "//0"
@@ -216,10 +238,43 @@ else
   out_ resize-window -t o -x 150
   wait_for screen "needs you, " && ok "the counts come back when it widens" || bad "after widening: $(screen | tail -1)"
 
-  hook "$P3" resume
-  is "resume leaves a finished pane alone" "$(in_ show-options -pqv -t "$P3" @fleet_state)" "done"
-  hook "$P2" resume
-  is "resume turns needs-you into working" "$(in_ show-options -pqv -t "$P2" @fleet_state)" "working"
+  state() { in_ show-options -pqv -t "$1" @fleet_state; }
+  asked() {  # asked <pane> [agent id]: a permission prompt opens
+    hook "$1" asking "{\"permission_mode\":\"default\",${2:+\"agent_id\":\"$2\",}\"hook_event_name\":\"PermissionRequest\"}"
+  }
+  batch() {  # batch <pane> [agent id]: that thread's tool calls have all run
+    hook "$1" answered "{\"permission_mode\":\"default\",${2:+\"agent_id\":\"$2\",}\"hook_event_name\":\"PostToolBatch\"}"
+  }
+  batch "$P3"
+  is "a finished batch leaves a finished pane alone" "$(state "$P3")" "done"
+  batch "$P2"
+  is "... and a pane that needs you for something never asked" "$(state "$P2")" "needs-you"
+  asked "$P2"
+  is "a prompt opens: needs-you" "$(state "$P2")" "needs-you"
+  batch "$P2" a1
+  is "a subagent's batch does not clear the main thread's prompt" "$(state "$P2")" "needs-you"
+  batch "$P2"
+  is "the main thread's batch does: the call was answered and ran" "$(state "$P2")" "working"
+  asked "$P2" a1
+  batch "$P2"
+  is "the main thread's batch does not clear a subagent's prompt" "$(state "$P2")" "needs-you"
+  hook "$P2" 'done'
+  is "Stop with a background subagent still asking: needs-you, not done" "$(state "$P2")" "needs-you"
+  hook "$P2" working
+  is "a prompt submitted then (a task notice): the same" "$(state "$P2")" "needs-you"
+  asked "$P2" a2
+  batch "$P2" a1
+  is "one of two subagents answered: the other still asks" "$(state "$P2")" "needs-you"
+  batch "$P2" a2
+  is "both answered: working" "$(state "$P2")" "working"
+  asked "$P2"; asked "$P2"; batch "$P2"
+  is "two prompts of one batch are both forgotten by it" "$(state "$P2")" "working"
+  asked "$P2"; hook "$P2" 'done'
+  is "Stop forgets the main thread's prompt" "$(state "$P2")" "done"
+  asked "$P2" a1; hook "$P2" clear; hook "$P2" working
+  is "clear forgets every prompt" "$(state "$P2")" "working"
+  hook "$P2" needs-you
+
   # The idle notice, a minute after a turn: a finished pane and a pane with no
   # state keep what they have; one still marked working needed its owner.
   hook "$P3" idle

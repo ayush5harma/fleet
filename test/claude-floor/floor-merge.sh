@@ -260,9 +260,9 @@ is "UserPromptSubmit holds the title hook, the hold notice, then the pane state"
    "claude-session-title prompt|claude-hold-notice|tmux-pane-state working"
 is "the hold notice carries a 5 s timeout" \
    "$(jq -r '[.hooks.UserPromptSubmit[].hooks[] | select(.command | endswith("claude-hold-notice")) | .timeout] | tostring' "$T/merged.json")" "[5]"
-is "async is set on nothing else in the floor than the accountant and the pane's resume" \
+is "async is set on nothing else in the floor than the accountant" \
    "$(jq -r '[.hooks[][].hooks[] | select(.async == true) | .command | sub(".*/"; "")] | sort | join("|")' "$T/merged.json")" \
-   "claude-delegation-guard --account|tmux-pane-state resume"
+   "claude-delegation-guard --account"
 
 echo
 echo "================ the pane states (tmux-pane-state) ================"
@@ -284,7 +284,11 @@ is "Stop -> done" "$(state_of Stop)" "- done"
 is "Interrupt (Esc, which fires no Stop) -> clear" "$(state_of Interrupt)" "- clear"
 is "SessionStart -> clear, a compaction left out" "$(state_of SessionStart)" "startup|resume|clear|fork clear"
 is "SessionEnd -> clear" "$(state_of SessionEnd)" "* clear"
-is "PostToolUse -> resume, off the tool's path" "$(state_of PostToolUse):$(async_of PostToolUse 'tmux-pane-state resume')" "* resume:true"
+is "PermissionRequest -> asking, in line" "$(state_of PermissionRequest):$(async_of PermissionRequest 'tmux-pane-state asking')" "* asking:false"
+# In line too: a late one could forget the prompt the next call has opened.
+is "PostToolBatch -> answered, in line" "$(state_of PostToolBatch):$(async_of PostToolBatch 'tmux-pane-state answered')" "- answered:false"
+is "SubagentStop -> answered" "$(state_of SubagentStop)" "- answered"
+is "PostToolUse carries no pane state" "$(state_of PostToolUse)" ""
 is "each carries a short timeout (3 s)" \
    "$(jq -r '[.hooks | to_entries[] | select(.key != "SessionEnd") | .value[].hooks[] | select(.command | contains("tmux-pane-state")) | .timeout] | unique | tostring' "$T/merged.json")" "[3]"
 

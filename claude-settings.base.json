@@ -717,12 +717,6 @@
             "command": "~/.local/bin/claude-delegation-guard --account",
             "timeout": 10,
             "async": true
-          },
-          {
-            "type": "command",
-            "command": "~/.local/bin/tmux-pane-state resume",
-            "timeout": 3,
-            "async": true
           }
         ]
       }
@@ -733,6 +727,28 @@
           {
             "type": "command",
             "command": "~/.local/bin/tmux-pane-state done",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PostToolBatch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/tmux-pane-state answered",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/tmux-pane-state answered",
             "timeout": 3
           }
         ]
@@ -757,6 +773,11 @@
             "type": "command",
             "command": "~/.local/bin/claude-bypass-allow",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "~/.local/bin/tmux-pane-state asking",
+            "timeout": 3
           }
         ]
       }
