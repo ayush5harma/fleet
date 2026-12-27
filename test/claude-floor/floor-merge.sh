@@ -24,10 +24,11 @@ has() { if [ "$(jq -r "$2" "$T/merged.json")" = "true" ]; then ok "$1"; else bad
 sessionEnd='[{"matcher":"*","hooks":[
   {"type":"command","command":"/Users/x/.local/bin/claude-sudo-session --end","timeout":10},
   {"type":"command","command":"/Users/x/.local/bin/claude-session-title end","timeout":5},
-  {"type":"command","command":"/Users/x/.local/bin/archive-conversation --artifacts-only","timeout":30}]}]'
+  {"type":"command","command":"/Users/x/.local/bin/archive-conversation --artifacts-only","timeout":30},
+  {"type":"command","command":"/Users/x/.local/bin/tmux-pane-state clear","timeout":3}]}]'
 
 echo "================ the module still declares both commands ================"
-for c in claude-sudo-session claude-session-title archive-conversation; do
+for c in claude-sudo-session claude-session-title archive-conversation tmux-pane-state; do
   if grep -q "local/bin/$c" "$NIX"; then ok "claude.nix names $c in its SessionEnd value"
   else bad "claude.nix no longer names $c"; fi
 done
@@ -115,7 +116,7 @@ is "the floor's own documentation is stripped" "$(jq -r 'has("_comment")' "$T/me
 
 echo
 echo "================ SessionEnd: all commands, the stale one gone ================"
-is "SessionEnd holds three commands" "$(jq -r '.hooks.SessionEnd[0].hooks | length' "$T/merged.json")" "3"
+is "SessionEnd holds four commands" "$(jq -r '.hooks.SessionEnd[0].hooks | length' "$T/merged.json")" "4"
 is "the sudo grant is removed first" \
    "$(jq -r '.hooks.SessionEnd[0].hooks[0].command' "$T/merged.json")" \
    "/Users/x/.local/bin/claude-sudo-session --end"
@@ -125,6 +126,9 @@ is "the session title worker is detached second" \
 is "the archive runs third" \
    "$(jq -r '.hooks.SessionEnd[0].hooks[2].command' "$T/merged.json")" \
    "/Users/x/.local/bin/archive-conversation --artifacts-only"
+is "the pane's state is cleared fourth" \
+   "$(jq -r '.hooks.SessionEnd[0].hooks[3].command' "$T/merged.json")" \
+   "/Users/x/.local/bin/tmux-pane-state clear"
 is "the target's own SessionEnd hook is gone" \
    "$(jq -r '[.hooks.SessionEnd[].hooks[].command] | index("/stale/hook") // "none"' "$T/merged.json")" "none"
 
@@ -205,14 +209,14 @@ is "on: the existing PreToolUse entries keep their order, fleet last" \
   "$(jq -r '[.hooks.PreToolUse[].matcher] | join(",")' "$T/merged.json")" "Write|Edit,Bash,Read|Grep|Glob|Bash,Bash"
 is "on: SessionStart keeps its three commands first, fleet after them" \
   "$(jq -r '[.hooks.SessionStart[].hooks[].command] | map(sub(".*/"; "")) | join("|")' "$T/merged.json")" \
-  "claude-session-start|agent-worktree-lifecycle register|claude-session-title start|fleet-hook session-start"
+  "claude-session-start|agent-worktree-lifecycle register|claude-session-title start|fleet-hook session-start|tmux-pane-state clear"
 is "off: no fleet-hook anywhere in the merged file" \
   "$(jq -r '[.. | strings | select(contains("fleet-hook"))] | length' "$T/merged-off.json")" "0"
 is "off: PreToolUse is what it was before the feature (no empty entry left)" \
   "$(jq -r '[.hooks.PreToolUse[].matcher] | join(",")' "$T/merged-off.json")" "Write|Edit,Bash,Read|Grep|Glob|Bash"
 is "off: SessionStart is what it was before the feature" \
   "$(jq -r '[.hooks.SessionStart[].hooks[].command] | map(sub(".*/"; "")) | join("|")' "$T/merged-off.json")" \
-  "claude-session-start|agent-worktree-lifecycle register|claude-session-title start"
+  "claude-session-start|agent-worktree-lifecycle register|claude-session-title start|tmux-pane-state clear"
 is "off: a stale fleet hook an earlier generation wrote is removed too" \
   "$(printf '%s' '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"FLEET_BIN=x ~/.local/bin/fleet-hook pre-bash"}]}]}}' > "$T/target.json"; merge "$brain" "$T/merged-off2.json" false; jq -r '[.hooks.PreToolUse[].matcher] | join(",")' "$T/merged-off2.json")" "Write|Edit,Bash,Read|Grep|Glob|Bash"
 is "off and on differ in nothing but the fleet hooks" \
@@ -251,13 +255,33 @@ is "the prompt title hook stays synchronous (it answers with sessionTitle)" "$(a
 # decision fields do nothing, so it must stay synchronous or a held login is
 # never stopped. It sits beside the title hook, which keeps its place first.
 is "the hold notice stays synchronous (an async hook cannot block)" "$(async_of UserPromptSubmit claude-hold-notice)" "false"
-is "UserPromptSubmit holds exactly the title hook, then the hold notice" \
+is "UserPromptSubmit holds the title hook, the hold notice, then the pane state" \
    "$(jq -r '[.hooks.UserPromptSubmit[].hooks[].command] | map(sub(".*/"; "")) | join("|")' "$T/merged.json")" \
-   "claude-session-title prompt|claude-hold-notice"
+   "claude-session-title prompt|claude-hold-notice|tmux-pane-state working"
 is "the hold notice carries a 5 s timeout" \
    "$(jq -r '[.hooks.UserPromptSubmit[].hooks[] | select(.command | endswith("claude-hold-notice")) | .timeout] | tostring' "$T/merged.json")" "[5]"
-is "async is set on nothing else in the floor" \
-   "$(jq -r '[.hooks[][].hooks[] | select(.async == true)] | length' "$T/merged.json")" "1"
+is "async is set on nothing else in the floor than the accountant and the pane's resume" \
+   "$(jq -r '[.hooks[][].hooks[] | select(.async == true) | .command | sub(".*/"; "")] | sort | join("|")' "$T/merged.json")" \
+   "claude-delegation-guard --account|tmux-pane-state resume"
+
+echo
+echo "================ the pane states (tmux-pane-state) ================"
+# The word each event records, from the merged file. SessionStart leaves out
+# `compact`, which fires in the middle of a turn that is still working.
+state_of() { # state_of <event> -> the matcher and word of each tmux-pane-state hook
+  jq -r --arg ev "$1" '[.hooks[$ev][] | (.matcher // "-") as $m | .hooks[] | select(.command | contains("tmux-pane-state")) | "\($m) \(.command | sub(".* "; ""))"] | join(";")' "$T/merged.json"
+}
+is "UserPromptSubmit -> working" "$(state_of UserPromptSubmit)" "- working"
+is "Notification -> needs-you, on the types claude-attention rings for" "$(state_of Notification)" \
+   "$(jq -r '.hooks.Notification[0].matcher' "$T/merged.json") needs-you"
+is "... one group, so the two cannot drift" "$(jq -r '.hooks.Notification | length' "$T/merged.json")" "1"
+is "Stop -> done" "$(state_of Stop)" "- done"
+is "Interrupt (Esc, which fires no Stop) -> clear" "$(state_of Interrupt)" "- clear"
+is "SessionStart -> clear, a compaction left out" "$(state_of SessionStart)" "startup|resume|clear|fork clear"
+is "SessionEnd -> clear" "$(state_of SessionEnd)" "* clear"
+is "PostToolUse -> resume, off the tool's path" "$(state_of PostToolUse):$(async_of PostToolUse 'tmux-pane-state resume')" "* resume:true"
+is "each carries a short timeout (3 s)" \
+   "$(jq -r '[.hooks | to_entries[] | select(.key != "SessionEnd") | .value[].hooks[] | select(.command | contains("tmux-pane-state")) | .timeout] | unique | tostring' "$T/merged.json")" "[3]"
 
 echo
 echo "================ the deny floor, including the rm shapes ================"
