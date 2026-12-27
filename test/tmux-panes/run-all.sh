@@ -254,6 +254,7 @@ mkdir -p "$T/sl/bin" "$T/sl/home" "$T/sl/deleg"
 cat > "$T/sl/bin/tmux" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$*" >> "$STUB_LOG"
+[ -z "${STUB_SLEEP:-}" ] || exec sleep "$STUB_SLEEP"
 printf '%s\n' "${STUB_GEOMETRY:-}"
 STUB
 chmod +x "$T/sl/bin/tmux"
@@ -261,13 +262,20 @@ printf '%s\n' \
   '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"TodoWrite","input":{"todos":[{"content":"Read the code","status":"completed","activeForm":"Reading the code"},{"content":"Write the test","status":"in_progress","activeForm":"Writing the test"}]}}]}}' \
   > "$T/sl/transcript.jsonl"
 payload="$(printf '{"session_id":"panes","transcript_path":"%s","model":{"display_name":"Opus 5.5"},"effort":{"level":"high"},"workspace":{"current_dir":"%s"},"context_window":{"used_percentage":42,"context_window_size":1000000},"rate_limits":{"five_hour":{"used_percentage":31},"seven_day":{"used_percentage":55}}}' "$T/sl/transcript.jsonl" "$T/sl")"
-# sl <geometry: height width panes zoomed active> -> the rows, colours removed
+# The status line reads this Mac's paths.env for the hive; here it is a scratch
+# one whose hive is a folder that exists.
+mkdir -p "$T/sl/hive"
+printf 'SC_HIVE_DIR="%s"\n' "$T/sl/hive" > "$T/sl/paths.env"
+# sl <geometry: height width panes zoomed active> -> the rows, colours removed.
+# /bin/bash, which on a Mac is 3.2.
 sl() {
   : > "$T/calls"
   printf '%s' "$payload" | env HOME="$T/sl/home" PATH="$T/sl/bin:$PATH" STUB_GEOMETRY="$1" \
     TMUX="${IN_TMUX-/scratch/sock,1,0}" TMUX_PANE=%3 CLAUDE_CONFIG_DIR="$T/sl/cfg" \
     SC_DELEGATION_DIR="$T/sl/deleg" FLEET_CACHE_DIR="$T/sl/cache" FLEET_BIN=true \
-    bash "$SL" | sed $'s/\033\\[[0-9;]*m//g'
+    SC_PATHS_ENV="${PATHS_FILE:-$T/sl/paths.env}" CLAUDE_HIVE_DIR="" \
+    SC_STATUSLINE_FULL="${FULL:-}" DELEGATE_BUDGET_BYTES=4096 \
+    /bin/bash "$SL" | sed $'s/\033\\[[0-9;]*m//g'
 }
 rows() { printf '%s\n' "$1" | wc -l | tr -d ' '; }
 if ! command -v jq >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
@@ -288,6 +296,34 @@ else
   is "the zoomed pane keeps it" "$(sl '35 313 4 1 1')" "$full"
   is "... its hidden neighbours do not" "$(rows "$(sl '35 156 4 1 0')")" "1"
   is "no answer from tmux: the full block" "$(sl '')" "$full"
+  is "SC_STATUSLINE_FULL=1 keeps the full block in a small pane" "$(FULL=1 sl '24 48 4 0 1')" "$full"
+  started=$SECONDS
+  out="$(STUB_SLEEP=30 sl '35 156 4 0 1')"
+  is "a tmux that hangs: the full block" "$out" "$full"
+  [ $((SECONDS - started)) -le 5 ] && ok "... within seconds ($((SECONDS - started))s)" || bad "the status line waited $((SECONDS - started))s"
+  printf 'SC_HIVE_DIR="%s"\n' "$T/sl/nowhere" > "$T/sl/gone.env"
+  says "a missing hive is said in the one row" "$(PATHS_FILE="$T/sl/gone.env" sl '35 156 4 0 1')" "42% | hive offline |"
+
+  # A window or the direct figure at its warning colour is something to act
+  # on: it is shown whatever the width, before the plan step, which Claude
+  # Code would cut off first.
+  calm="$payload"
+  payload="${calm/\"used_percentage\":31/\"used_percentage\":96}"
+  is "a 5h window at 96% stays at 48 columns" "$(sl '24 48 4 0 1')" \
+    "Opus 5.5 high | 42% | 5h 96% | ▓░ 1/2 Writing the test"
+  is "... before the step when the pane is wide" "$(sl '35 156 4 0 1')" \
+    "Opus 5.5 high | 42% | 5h 96% | ▓░ 1/2 Writing the test | 7d 55%"
+  is "... on a row of its own where the first has no room for it" "$(sl '24 26 4 0 1')" \
+    "Opus 5.5 high | 42% | ▓░ 1/2 Writing the test
+5h 96%"
+  payload="${calm/\"used_percentage\":55/\"used_percentage\":60}"
+  says "a 7d window turned yellow stays too" "$(sl '24 48 4 0 1')" "42% | 7d 60% |"
+  payload="$calm"
+  printf 'x\tBash\t3072\n' > "$T/sl/deleg/panes.tsv"
+  says "direct bytes at their warning stay" "$(sl '24 48 4 0 1')" "42% | direct 3K |"
+  printf 'x\tBash\t1024\n' > "$T/sl/deleg/panes.tsv"
+  case "$(sl '35 156 4 0 1')" in *direct*) bad "a calm direct figure takes room in a small pane" ;; *) ok "a calm direct figure is left out" ;; esac
+  rm -f "$T/sl/deleg/panes.tsv"
 fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
