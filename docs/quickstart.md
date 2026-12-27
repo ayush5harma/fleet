@@ -182,9 +182,10 @@ This writes `flake.nix`, `owner.nix`, `registry.nix` and `hosts/my-mac/`
    employer's Google account) are optional: delete the line of one you do not
    have.
 2. Edit `registry.nix`: rename the `my-mac` key to your hostname, and set
-   `user`, `role` (`personal`, `work`, or a label of your own: write
-   `roles/<label>.nix` to say what it turns on; a file named like one of
-   fleet's roles replaces it), `claudeAccount` and `personalAccount`.
+   `user`, `role` (any label; `mac` turns nothing on, and
+   `roles/<label>.nix` says what a label of yours does. `personal` and `work`
+   are the maintainer's own Macs, remote login and passwordless `sudo`
+   included, and stop the build until you accept them), `claudeAccount` and `personalAccount`.
 3. Rename `hosts/my-mac/` to `hosts/<hostname>/`, or delete it to take
    fleet's shared modules with no overrides. Then `git add -A` again: a flake
    sees tracked files only. `nix run .#init` chooses the features for you

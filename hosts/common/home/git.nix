@@ -31,16 +31,16 @@ in {
           inherit (owner.git) name email;
         };
 
-        init.defaultBranch = "main";
+        init.defaultBranch = lib.mkDefault "main";
         core = {
-          editor = "nvim";
+          editor = lib.mkDefault "nvim";
           pager  = lib.mkIf usesDelta "delta";
         };
         delta = lib.mkIf usesDelta {
           navigate = true;
           side-by-side = true;
         };
-        pull.rebase = false;
+        pull.rebase = lib.mkDefault false;
         commit.gpgsign = lib.mkIf signs true;
       };
     };
@@ -48,7 +48,7 @@ in {
     gh = {
       enable = true;
       settings = {
-        git_protocol = "ssh";
+        git_protocol = lib.mkDefault "ssh";
         aliases = {
           co = "pr checkout";
         };

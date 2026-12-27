@@ -18,6 +18,7 @@
   # sc.features.claudeRouter: the aliases that put claude-launch in front of
   # the `claude` binary. Off, `claude` is Anthropic's own command, unwrapped.
   routerOn = osConfig.sc.features.claudeCode && osConfig.sc.features.claudeRouter;
+  installerAliases = [ "update-apps" "install-apps" "xcode-signin" ];
   routerAliases = [ "claude" "claude-personal" "claude-extended" "claude-remote" "claude-headless" ];
 
   # ~/.config/tmux/tmux.conf is written only when a toggle here makes tmux the
@@ -26,14 +27,18 @@
   tmuxConf = osConfig.sc.features.terminalTmux || osConfig.sc.features.remoteShell;
 
   # ── Shell aliases ───────────────────────────────────────────────────────────
-  shellAliases = lib.filterAttrs (name: _: routerOn || !(lib.elem name routerAliases)) ({
+  # mkDefault: a host's own alias of the same name wins (2026-12-27).
+  shellAliases = lib.mapAttrs (_: lib.mkDefault) (lib.filterAttrs (name: _:
+    (routerOn || !(lib.elem name routerAliases))
+    && (osConfig.sc.features.appInstallers || !(lib.elem name installerAliases))) ({
     # Nix lifecycle. `nix-switch` is a deployed script (scripts/nix-switch.sh,
     # 2026-09-07): flake update + Determinate Nix upgrade, build as the user,
     # the /etc preflight and the switch as root (one password, or the macOS
     # administrator dialog when there is no terminal), tools-update, then the
     # closure diff. `system-update` is the same thing under its older name.
     system-update = "nix-switch";
-    nix-build   = "darwin-rebuild build  --flake .";
+    # Not `nix-build`, which it was until 2026-12-27: that hid Nix's own command.
+    darwin-build = "darwin-rebuild build --flake .";
     # `nix-check` was an alias here until 2026-12-26 (`nix flake check
     # --no-build`, then the lint and public-tree checks built). It is now
     # scripts/nix-check.sh, deployed by ./scripts.nix, because in a flake of
@@ -175,9 +180,9 @@
     # one since 2026-09-20 (cd-config went with the Configuration folder).
     # The path is `paths.hive`, so this alias follows the move by itself.
     cd-hive          = "cd \"${hive}\"";
-    # Jump straight to the nix-darwin flake repo (~/Github/system-config)
+    # Jump straight to the nix-darwin flake repo (repoDir in owner.nix)
     cd-system-config = "cd \"${systemRepo}\"";
-  } // claudeLoginAliases // agyAliases);
+  } // claudeLoginAliases // agyAliases));
   # The Claude identities: `claude` lets the router pick the login, and
   # `claude-personal` / `claude-extended` name one. With the fleet feature off
   # they are the two aliases that existed before it (no claude-personal then).

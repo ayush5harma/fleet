@@ -70,7 +70,7 @@
     # 256 MiB download buffer saturates gigabit on large nars (Ruby, MySQL).
     download-buffer-size = 268435456;
     # More parallel substituter connections.
-    http-connections = 50;
+    http-connections = lib.mkDefault 50;
     # Fail fast on dead substituters instead of hanging.
     connect-timeout = 5;
     stalled-download-timeout = 30;
@@ -131,7 +131,7 @@
   # upstream warning), so disable the consumers that would realize those empty
   # payloads — but force-keep man pages so `man <cmd>` works for Nix tools.
   documentation = {
-    doc.enable  = false;
+    doc.enable  = lib.mkDefault false;
     man.enable  = false;
     info.enable = false;
   };
@@ -142,10 +142,12 @@
   };
 
   # ── System ────────────────────────────────────────────────────────────────────
-  system.stateVersion = 5;
+  # mkDefault: a Mac that already runs nix-darwin keeps the version it started
+  # with, and two plain values stopped its evaluation (2026-12-27).
+  system.stateVersion = lib.mkDefault 5;
   system.primaryUser  = username;
   networking.hostName = hostname;
-  time.timeZone       = owner.timeZone;   # macOS requires the legacy tz identifier
+  time.timeZone       = lib.mkDefault owner.timeZone;   # macOS requires the legacy tz identifier
 
   # ── Users ─────────────────────────────────────────────────────────────────────
   users.users.${username} = {

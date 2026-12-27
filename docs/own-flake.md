@@ -158,6 +158,34 @@ and make fleet follow it:
   inputs.fleet.inputs.nixpkgs.follows = "nixpkgs";
 ```
 
+**A flake of someone else's, in your own files.** The `inputs` your
+`hosts/<hostname>/` files receive are fleet's. Hand them yours under another
+name, and set what only nixpkgs itself can be told (a host cannot, because
+fleet imports nixpkgs once for all of them):
+
+```nix
+  inputs.sops-nix.url = "github:Mic92/sops-nix";
+  outputs = { self, fleet, ... }@inputs: let
+    mine = fleet.lib.mkFleet {
+      # ... as above, and:
+      specialArgs = { mine = inputs; };
+      nixpkgsConfig.permittedInsecurePackages = [ "example-1.0" ];
+    };
+```
+
+```nix
+# hosts/<hostname>/default.nix
+{ inputs, mine, ... }: {
+  imports = [ inputs.self.darwinModules.default mine.sops-nix.darwinModules.sops ];
+}
+```
+
+**What you set wins.** fleet's own values are defaults, so the plain nix-darwin
+or Home Manager option in your files replaces them:
+`system.stateVersion`, `system.defaults.dock.autohide`, `programs.git.settings`,
+a shell alias. The exceptions are the `Custom...Preferences` groups and what a
+feature is made of; there, add `lib.mkForce`.
+
 ### `flake.lock` (written by Nix)
 
 The exact revision of fleet, and of everything fleet pins, that your Macs are
@@ -512,8 +540,8 @@ already runs the flake.
    `wblock`), `personal` turns on 23 (all but `flakeBundle` and `nixTrustedUser`) and `work`
    19 (not `antigravityCli`, `flakeBundle`, `icloudFiling`, `icloudMirror`,
    `messagesBackup` or `tailscale`). Read the role file before you give a Mac
-   its label. A host that takes a shipped role as it stands gets a build
-   warning that names the role and what it turns on, until its own module
+   its label. A host that carries `personal` or `work` does not build, with an
+   error that says what the role turns on, until its own module
    sets `sc.acceptShippedRole = true;`.
 
    `nix flake check` names a missing, unknown or malformed field.

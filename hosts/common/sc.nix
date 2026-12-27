@@ -131,7 +131,7 @@ in {
         them passwordless sudo for an hour after one dialog, auto-approval of
         agent actions, Remote Login, root installs of apps, and a push of
         this Mac's builds to the maintainer's binary cache. While this is
-        false a host with such a label builds with a warning that says so.
+        false a host with such a label does not build, and the error says so.
         It changes nothing else. The ways to settle it are to read the file
         and set this, or to copy the file under a label of your own (and
         delete its `warnings`), which is the better start. A label with no
@@ -442,9 +442,13 @@ in {
       macosDefaults = toggle false ''
         macOS preferences as code: Dock, Finder, keyboard, trackpad,
         screenshots, dark mode, a black wallpaper, the "More Space" display
-        scaling, Power Nap off, no Time Machine prompt for new disks,
-        TextEdit plain text, animation settings, and the Safari web apps a
-        host declares (`sc.safariWebApps`).
+        scaling, Stage Manager on, Reduce Motion on, macOS updates installed
+        by themselves, no guest login, Power Nap off, no Time Machine prompt
+        for new disks, TextEdit plain text, animation settings, and the
+        Safari web apps a host declares (`sc.safariWebApps`).
+
+        Each is a default: a host sets the same option, for example
+        `system.defaults.WindowManager.GloballyEnabled = false;`, and wins.
       '';
       safariSettings = toggle false ''
         Safari's own settings (tabs, Develop menu, the honest user agent with

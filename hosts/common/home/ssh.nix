@@ -24,14 +24,8 @@
   # two never fight. It seeds /usr/bin itself, which matters because
   # home-manager's activate script REPLACES PATH with a store-only set.
   # Never fails a switch: the script exits 0 and `|| true` covers the rest.
-  #
-  # AFTER cloudLayoutMigrate since 2026-09-19: that step moves <iCloud>/SSH
-  # into Documents/[90] System/SSH, which is the path this is handed. The
-  # script probes the retired root folder too, so either order restores the
-  # keys; declaring the order means the usual case is the declared path rather
-  # than the fallback.
   # sc.features.sshKeySync: off, ~/.ssh is left as it is.
-  home.activation.sshKeysFromICloud = lib.mkIf osConfig.sc.features.sshKeySync (lib.hm.dag.entryAfter [ "cloudLayoutMigrate" ] ''
+  home.activation.sshKeysFromICloud = lib.mkIf osConfig.sc.features.sshKeySync (lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     $DRY_RUN_CMD bash ${scriptsDir}/sync-ssh-keys.sh ${lib.escapeShellArg paths.sshDir} || true
   '');
 

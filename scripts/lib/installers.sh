@@ -208,7 +208,7 @@ merge_manifest_layers() {
 
   if [ -f "$custom" ]; then
     if ! jq -e '.apps | type == "object" and all(.[]; type == "object")' "$custom" >/dev/null 2>&1; then
-      echo "WARNING: $custom is not a manifest ({\"apps\": {<key>: {...}}}) — ignoring it" >&2
+      echo "WARNING: your own app list ($(readlink "$custom" 2>/dev/null || echo "$custom")) is not a manifest ({\"apps\": {<key>: {...}}}), or not valid JSON (jq . <file> names the line) — ignoring all of it" >&2
     else
       tmp=$(mktemp) || { rm -f "$merged"; return 1; }
       jq -s '

@@ -5,14 +5,17 @@
 # modules know no label; they read the options a role sets. Everything is a
 # default, so a host's own folder still decides for itself.
 { lib, config, ... }: {
-  imports = [ ./dock.nix ];
+  imports = [ ./dock.nix ./android.nix ../common/cache.nix ];
 
   # This file describes the maintainer's own Mac, and it is shipped under a
   # label any host may type (2026-12-20). Typing "personal" must not quietly
   # turn on what follows, so the build says so until the host has read it and
   # set sc.acceptShippedRole. Copying the file under a label of your own
   # (and deleting this block) is the better start.
-  warnings = lib.optional (!config.sc.acceptShippedRole) ''
+  # An assertion since 2026-12-27: "personal" is what a person with one Mac of
+  # their own writes first, and a warning scrolled past while the switch
+  # applied all of it.
+  assertions = [ { assertion = config.sc.acceptShippedRole; message = ''
     The host "${config.networking.hostName}" carries the shipped role "personal"
     (hosts/roles/personal.nix), which describes the maintainer's own Mac and
     turns on, as defaults: a passwordless sudo session for Claude Code (one
@@ -25,8 +28,8 @@
     the maintainer's own MCP servers (hosts/roles/personal.mcp-registry.json).
     Read hosts/roles/personal.nix, then set sc.acceptShippedRole = true in
     the host's folder, or copy the file under a role label of your own and
-    delete its `warnings`.
-  '';
+    delete its `assertions`.
+  ''; } ];
   sc = {
     # What this role's Macs build that the fleet cache lacks goes up to it
     # after each switch, so the next Mac like them fetches it (2026-12-05).

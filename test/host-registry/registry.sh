@@ -18,14 +18,14 @@ ev() { nix eval --raw "path:$1#$2" 2>&1; }
 
 echo "== a third Mac is one registry entry"
 S="$T/third"; scratch_flake "$S"
-with_entry "$S" 'NewMac = { role = "work"; system = "aarch64-darwin"; user = "'"$REG_USER"'";
+with_entry "$S" 'NewMac = { role = "lab"; system = "aarch64-darwin"; user = "'"$REG_USER"'";
   claudeAccount = "'"$WORKACCT"'"; personalAccount = "'"$REG_PERSONAL_ACCOUNT"'"; };'
 out=$(nix eval --json "path:$S#darwinConfigurations" --apply builtins.attrNames 2>&1)
 expect "darwinConfigurations lists it" "$out" '"NewMac"'
 out=$(nix eval --json "path:$S#checks.aarch64-darwin" --apply builtins.attrNames 2>&1)
 expect "nix flake check gets a check for it" "$out" '"NewMac"'
 expect "hostName is the registry key" "$(ev "$S" darwinConfigurations.NewMac.config.networking.hostName)" 'NewMac'
-expect "sc.role comes from the entry" "$(ev "$S" darwinConfigurations.NewMac.config.sc.role)" 'work'
+expect "sc.role comes from the entry" "$(ev "$S" darwinConfigurations.NewMac.config.sc.role)" 'lab'
 expect "the primary user comes from the entry" "$(ev "$S" darwinConfigurations.NewMac.config.system.primaryUser)" "$REG_USER"
 out=$(ev "$S" darwinConfigurations.NewMac.system.drvPath)
 expect "its whole system evaluates without a hosts/NewMac directory" "$out" '-darwin-system-'
@@ -316,32 +316,32 @@ else
   fail "the four invented hosts did not evaluate: $(tail -1 "$T/nix.err" | cut -c1-200)"
 fi
 
-echo "== a shipped role warns until its host has accepted it"
+echo "== a shipped role stops the build until its host has accepted it"
 # hosts/roles/personal.nix and work.nix describe the maintainer's own Macs
 # and are shipped under labels anyone may type, so a host that types one gets
-# its dozens of defaults and a build warning, until it sets
-# sc.acceptShippedRole (2026-12-20). A label with no module never warns, and
+# a failed assertion, until it sets sc.acceptShippedRole
+# (2026-12-20; a warning until 2026-12-27). A label with no module never does, and
 # a copy of the file under another label is the user's own file.
 S="$T/shipped"; scratch_flake "$S"
 printf '{ %s }\n' "$(entry HomeMac personal) $(entry DeskMac work) $(entry LabMac lab) $(entry OkMac personal)" > "$S/hosts/registry.nix"
 mkdir -p "$S/hosts/OkMac"
 printf '{ ... }: { imports = [ ../common ]; sc.acceptShippedRole = true; }\n' > "$S/hosts/OkMac/default.nix"
-shipped() { nix eval --json "path:$S#darwinConfigurations.$1.config.warnings" --apply 'ws: builtins.filter (w: builtins.match ".*shipped role.*" w != null) ws' 2>"$T/nix.err" || tail -1 "$T/nix.err"; }
+shipped() { nix eval --json "path:$S#darwinConfigurations.$1.config.assertions" --apply 'as: builtins.filter (w: builtins.match ".*shipped role.*" w != null) (map (a: if a.assertion then "" else a.message) as)' 2>"$T/nix.err" || tail -1 "$T/nix.err"; }
 out=$(shipped HomeMac)
-expect "the personal role's host warns, naming the role" "$out" 'shipped role \"personal\"'
+expect "the personal role's host is refused, naming the role" "$out" 'shipped role \"personal\"'
 expect "... says it describes the maintainer's own Mac" "$out" "maintainer's own Mac"
 expect "... names the passwordless sudo session" "$out" 'passwordless sudo session'
 expect "... names Remote Login" "$out" 'Remote Login'
 expect "... names the cache push and the MCP servers" "$out" 'personal.mcp-registry.json'
 expect "... and says how to proceed" "$out" 'sc.acceptShippedRole = true'
 out=$(shipped DeskMac)
-expect "the work role's host warns, naming the role and the trusted Nix user" "$out" 'shipped role \"work\"'
+expect "the work role's host is refused, naming the role" "$out" 'shipped role \"work\"'
 expect "... and the trusted user" "$out" 'trusting your user'
-is_json "a label with no module does not warn" "$(shipped LabMac)" 'length' '0'
-is_json "a host that accepted the role does not warn" "$(shipped OkMac)" 'length' '0'
+is_json "a label with no module is not refused" "$(shipped LabMac)" 'length' '0'
+is_json "a host that accepted the role is not refused" "$(shipped OkMac)" 'length' '0'
 for h in $REG_HOSTS; do
-  w=$(nix eval --json "path:$W#darwinConfigurations.\"$h\".config.warnings" --apply 'ws: builtins.filter (w: builtins.match ".*shipped role.*" w != null) ws' 2>"$T/nix.err" || tail -1 "$T/nix.err")
-  if [ "$w" = "[]" ]; then pass "a declared host builds without the shipped-role warning"; else fail "a declared host warns: $w"; fi
+  w=$(nix eval --json "path:$W#darwinConfigurations.\"$h\".config.assertions" --apply 'as: map (a: a.message) (builtins.filter (a: !a.assertion) as)' 2>"$T/nix.err" || tail -1 "$T/nix.err")
+  if [ "$w" = "[]" ]; then pass "a declared host meets every assertion"; else fail "a declared host does not build: $w"; fi
 done
 
 echo "== a registry the MCP generator would refuse fails host evaluation"

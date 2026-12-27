@@ -242,7 +242,7 @@ jobs:
       #                                 the keychain, even if only through stubs; code-signing
       #                                 is in the list below, on a scratch HOME and keychain
       #   phone-access                  not run (it must not be run from agent sessions)
-      #   bootstrap, except mas-host-apps.sh   not run: the suites drive the first-run script
+      #   bootstrap, except mas-host-apps, own-flake and new-mac   not run: they drive the first-run script
       #   lib caliper                   helpers and a fixture, not suites
       # bash 4+ where the suites look for it: xcode-archive's fetch run takes the
       # Mac's /run/current-system bash or the default Nix profile's, and the
@@ -263,7 +263,7 @@ jobs:
       - name: more offline suites
         run: |
           rc=0
-          for s in activation-hardening arg-parsing artifact-publish audio-route chrome-web-apps code-signing credentials custom-manifest disk-cleanup flake-publish fleet-init installer-bundle-id installer-copy-apps installer-file-version installer-host-manifest installer-root-home installer-root-interpreters installer-run-ipa installer-trust ios-setup lib-resolution own-flake parallel-steps skip-handling ssh-config ssh-sync-stamp stamp switch-drive-jobs switch-warm toggles xcode-archive; do
+          for s in activation-hardening arg-parsing artifact-publish audio-route chrome-web-apps code-signing credentials custom-manifest disk-cleanup flake-publish fleet-init installer-bundle-id installer-copy-apps installer-file-version installer-host-manifest installer-root-home installer-root-interpreters installer-run-ipa installer-trust ios-setup lib-resolution own-flake parallel-steps public-interface skip-handling ssh-config ssh-sync-stamp stamp switch-drive-jobs switch-warm toggles xcode-archive; do
             echo "::group::test/$s"
             # 77 = skipped for a missing tool: here the tools are installed above, so a skip proved nothing.
             # `|| st=$?`: the step runs under `bash -e`.
@@ -274,7 +274,7 @@ jobs:
             echo "::endgroup::"
           done
           # Directories whose suites are single files, no run-all.sh.
-          for f in switch-updates/root-block-owned pending/claude-missing pending/claude-login-end pending/feature-gates agent-rules/same-safari-block agent-skills/crosscli agent-skills/reference-resolution model-brain/resolver safari/tabs-settings safari/toolbar-repair safari-web-apps/generate safari-web-apps/pending bootstrap/mas-host-apps bootstrap/status-gates bootstrap/own-flake; do
+          for f in bootstrap/new-mac switch-updates/root-block-owned pending/claude-missing pending/claude-login-end pending/feature-gates agent-rules/same-safari-block agent-skills/crosscli agent-skills/reference-resolution model-brain/resolver safari/tabs-settings safari/toolbar-repair safari-web-apps/generate safari-web-apps/pending bootstrap/mas-host-apps bootstrap/status-gates bootstrap/own-flake; do
             echo "::group::test/$f.sh"
             st=0; bash "test/$f.sh" || st=$?
             if [ "$st" -eq 0 ]; then echo "PASS $f"

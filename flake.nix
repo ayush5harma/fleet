@@ -142,6 +142,7 @@
     fleetArgNames = [
       "registry" "owner" "hostsDir" "rolesDir" "reposFile" "appSources"
       "rev" "shortRev" "ownCheckout" "registryName" "ownerName"
+      "specialArgs" "nixpkgsConfig"
     ];
     checkFleetArgs = fleetArgs: result: let
       unknown = lib.subtractLists fleetArgNames (lib.attrNames fleetArgs);
@@ -169,6 +170,11 @@
     #   registryName, ownerName  the file names an error message uses for the
     #             registry and the owner file (this flake's own by default,
     #             hosts/registry.nix and hosts/owner.nix; a starter says its own)
+    #   specialArgs  more arguments for every module of a host, for your own
+    #             flake's inputs (`specialArgs = { mine = inputs; }`); a name
+    #             fleet passes itself is refused, never replaced
+    #   nixpkgsConfig  added to fleet's nixpkgs config, which no host can set
+    #             (`permittedInsecurePackages`, `allowUnfreePredicate`)
     #   rev, shortRev  what a generation records as its revision: the
     #             caller's own (self.rev ...), this flake's by default
     # The scripts, the shared modules, the roles and the published
@@ -342,7 +348,9 @@
       hostOptional = [ "personalAccount" ];
       # The name, user and accounts are also written into the published
       # bootstrap.sh as shell words, so each must be a plain one.
-      validateHost = name: host: let
+      validateHost = name: host: if !(lib.isAttrs host) then
+        throw "${registryName}: ${name} is a ${builtins.typeOf host}; a Mac is a set of fields, such as { role = \"mac\"; system = \"aarch64-darwin\"; user = \"you\"; ... }"
+      else let
         missing = lib.filter (f: !(host ? ${f})) hostFields;
         unknown = lib.filter (f: !(lib.elem f (hostFields ++ hostOptional))) (lib.attrNames host);
         personal = host.personalAccount or null;
@@ -529,7 +537,7 @@
       nixpkgsConfig = {
         allowUnfree                = true;
         android_sdk.accept_license = true;
-      };
+      } // (fleetArgs.nixpkgsConfig or { });
 
       # Without the overlay: nothing in it reaches androidenv, so an overlay
       # edit never forces a local SDK/NDK rebuild (see the input).
@@ -807,7 +815,14 @@
         claudeSafari = inputs.claude-for-safari;
       };
 
-      mkSpecialArgs = host: {
+      mkSpecialArgs = host: let
+        own = fleetSpecialArgs host;
+        extra = fleetArgs.specialArgs or { };
+        taken = lib.attrNames (lib.intersectAttrs own extra);
+      in if taken != [ ] then
+        throw "lib.mkFleet: specialArgs cannot carry ${lib.concatStringsSep ", " taken}, which fleet passes to every module itself; give yours another name"
+      else extra // own;
+      fleetSpecialArgs = host: {
         inherit inputs hosts hostRegistry owner safariUserAgent sideProjects reposFile;
         hostname    = host.name;
         username    = host.user;
@@ -854,6 +869,14 @@
           ++ map (n: { name = "hosts/${n}/app-sources.json"; path = hostsDir + "/${n}/app-sources.json"; })
             callerHostManifests)}";
 
+      # A folder under hosts/ that no Mac in the registry is named for (2026-12-27).
+      # Nothing reads it, and nothing said so: a starter whose registry key was
+      # renamed and hosts/my-mac/ was not got fleet's shared modules and silently
+      # none of its own choices.
+      strayHostDirs = lib.subtractLists (hosts ++ [ "common" "roles" "example" ])
+        (lib.attrNames (lib.filterAttrs (_: t: t == "directory")
+          (if builtins.pathExists hostsDir then builtins.readDir hostsDir else { })));
+
       # A host's own module when hosts/<name>/ has one, else the common one it
       # would import: the directory is for overrides, not for existing.
       hostModule = name: file:
@@ -868,6 +891,7 @@
 
           # The role is registry data, so a host directory never restates it.
           { sc.role = host.role; }
+          { warnings = map (n: "hosts/${n}/ is read by no Mac: ${registryName} has no entry named ${n}. Rename the folder to a Mac's name (${lib.concatStringsSep ", " hosts}), or delete it") strayHostDirs; }
 
           # Provenance — the rev in the system, so a generation can be
           # cross-referenced with git...

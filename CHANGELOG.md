@@ -36,9 +36,33 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   install unless you add `--force`, and it leaves invisible characters out of
   the bundle's name, so an old copy under a different name stays until you
   remove it.
+- The roles `personal` and `work` describe the maintainer's own Macs. A Mac
+  that carries one no longer builds until its `default.nix` says
+  `sc.acceptShippedRole = true;`. It was a warning, and the switch went on to
+  turn on remote login, passwordless `sudo` and the clean-ups that delete files.
+- `safariAutomation` needs `safariSettings`. Without it the toggle did nothing;
+  now the build says so.
+- `androidSdk` installs the newest SDK, build-tools and NDK only. For projects
+  that pin older ones, list them in `mobile.android.extraPlatforms`,
+  `extraBuildTools` and `extraNdks`.
+- The alias `nix-build` is `darwin-build` now: it hid Nix's own command.
+- `secrets-init` run again fills blank keys only. It used to put old Keychain
+  values over newer ones.
+- An app that will not go to the Trash stays, and the next switch tries again.
+  It used to be deleted.
+- Commands refuse a flag they do not know, and each answers `--help`. Several
+  used to run instead.
 
 ### Added
 
+- `lib.mkFleet` takes `specialArgs`, for your own flake's inputs, and
+  `nixpkgsConfig`. [How](docs/own-flake.md#flakenix-required).
+- What a Mac's own files set wins over fleet's values. Setting
+  `system.stateVersion`, a git option or a Dock preference used to stop with
+  "conflicting definition values".
+- A build warning for a folder in `hosts/` that no Mac is named for.
+- The bootstrapper waits before a new Mac's first switch, so that you can
+  correct what it filled in.
 - `claudeFolder` in `owner.nix` puts Claude's conversations, artifacts and hive
   in one folder of your Google Drive. Left out, nothing moves.
 - Reference pages under `docs/`. The README is now a short front page, so a
@@ -51,6 +75,16 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   administrator window, and that approval lasts 15 minutes. The 15 minutes now
   start when you approve. They used to start when the window opened, so
   approving it later than that ended in `sudo: a password is required`.
+- The first switch of a Mac your registry already declares, such as an erased
+  one, stopped with `line 1131: syntax error` before it changed anything:
+  `nix-switch` did not run under macOS's own bash.
+- Ctrl-C in `secrets-init`, or the wrong key in `secrets-edit`, could replace
+  your secrets with an empty file. Both now leave the file alone.
+- Each slice in `darwinModules` and `homeModules` works without the others.
+- The guides said a switch replaces `~/.gitconfig`. It does not, and that file
+  wins over fleet's git settings. It does replace `~/.zprofile`, where Homebrew
+  keeps its `PATH` line:
+  [put it back](docs/before-you-run-it.md#homebrew-and-your-shell-files).
 
 ## 26 December 2026
 

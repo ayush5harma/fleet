@@ -39,6 +39,8 @@ let
     (map lib.trim (lib.splitString "\n" config.environment.etc."system-config/paths.env".text));
 in
 {
+  imports = [ ./finder-tree.nix ];   # its options are read below, for a host that picks slices
+
   assertions = [{
     assertion = badValues == [ ];
     message = "a path or name that scripts read from paths.env has an apostrophe or a line break in it, which would cut the file short: ${lib.concatStringsSep "; " badValues}. Take it out of the option that sets it";

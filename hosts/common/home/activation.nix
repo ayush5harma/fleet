@@ -126,7 +126,7 @@ in {
     # kills mid-rsync); and after claudeDevAssets, which copies agents and
     # rules into the hive the tar then snapshots. A failure of the background
     # run is named by the next switch.
-    driveJobs = lib.hm.dag.entryAfter [ "cloudLayoutMigrate" "claudeHive" "claudeDevAssets" "setupLaunchAgents" ]
+    driveJobs = lib.hm.dag.entryAfter [ "claudeHive" "claudeDevAssets" "setupLaunchAgents" ]
       (lib.optionalString (config.sc.driveJobs != [ ]) ''
         ${actInit}
         if [ -n "''${DRY_RUN_CMD:-}" ]; then
@@ -147,16 +147,7 @@ in {
     # that is not here yet exits 0 and is left to `pending`. `age` comes from
     # /etc/profiles/per-user, linked with /etc long before this runs, and the
     # script seeds that directory onto PATH itself.
-    #
-    # AFTER cloudLayoutMigrate since 2026-09-19: that step moves the age key
-    # from the iCloud root into Documents/[90] System, and this is the first
-    # thing in a switch that reads it. The order is belt AND braces --
-    # scripts/lib/secrets.sh probes the retired root path as well, so a switch
-    # in either order finds the key -- but two entries that both depend only
-    # on linkGeneration are ordered by home-manager's tie-break, and "which
-    # one ran first" is not a thing to leave to a tie-break when one of them
-    # moves the file the other reads.
-    restoreSecrets = lib.hm.dag.entryAfter [ "cloudLayoutMigrate" ] ''
+    restoreSecrets = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
       ${actInit}
       ${actRun "restore-secrets"} $DRY_RUN_CMD bash ${scriptsDir}/restore-secrets.sh
     '';

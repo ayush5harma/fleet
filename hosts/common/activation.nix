@@ -35,6 +35,8 @@
   # The secrets gate's override (see preActivation below).
   gateOffFile = lib.escapeShellArg "${config.sc.maintStateDir}/secrets-gate.off";
 in {
+  imports = [ ./nix-gc.nix ];   # sc.maintStateDir, for a host that picks slices
+
   # A required step stops the switch, so it may run only while nothing has
   # changed: preActivation. actRun refuses a required name; this refuses an
   # actRunRequired written anywhere later, root block or home-manager (review

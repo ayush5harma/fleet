@@ -186,6 +186,7 @@
     };
   }];
 in {
+  imports = [ ./activation.nix ];   # sc.driveJobs, for a host that picks slices
   # sc.features.claudeCode (hosts/common/sc.nix): the whole module; the hive
   # parts below also need sc.features.claudeHive.
   config = lib.mkIf osConfig.sc.features.claudeCode {
@@ -282,7 +283,7 @@ in {
     # queued for switch-drive-jobs too (sc.driveJobs above), which starts it in
     # the background after activation; after a synchronous run that repeat
     # finds little to copy. readlink of a local symlink never touches the mount.
-    claudeHive = lib.mkIf osConfig.sc.features.claudeHive (lib.hm.dag.entryAfter [ "linkGeneration" "cloudLayoutMigrate" "fwcSkillsCrossCli" ] ''
+    claudeHive = lib.mkIf osConfig.sc.features.claudeHive (lib.hm.dag.entryAfter [ "linkGeneration" "fwcSkillsCrossCli" ] ''
       _hive_linked=1
       for _hive_d in rules agents commands plans; do
         if [ "$(readlink "${userHome}/.claude/$_hive_d" 2>/dev/null)" != ${lib.escapeShellArg "${paths.hive}/"}"$_hive_d" ]; then

@@ -247,7 +247,7 @@ in {
     downloads-sweep = mkAgent "downloads-sweep" [ "--sweep" ] {
       RunAtLoad = true;
       WatchPaths = [ "${userHome}/Downloads" ]
-        ++ lib.optional osConfig.finderTree.enable osConfig.finderTree.desktopTarget
+        ++ lib.optional (osConfig.finderTree.enable or false) osConfig.finderTree.desktopTarget
         ++ lib.optional osConfig.sc.features.icloudFiling "${paths.icloud}/Downloads";
       StartInterval = 900;
       ThrottleInterval = 10;

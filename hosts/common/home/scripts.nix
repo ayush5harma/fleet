@@ -247,7 +247,7 @@ in {
     ".local/bin/claude-resume-compact"  = { source = "${scriptsDir}/claude-resume-compact.sh"; executable = true; };
     ".local/bin/artifacts-reconcile"    = { source = "${scriptsDir}/artifacts-reconcile.sh"; executable = true; };
     # Only where the root daemon exists (hosts/common/selective-vpn.nix).
-    ".local/bin/selective-vpn"          = lib.mkIf osConfig.sc.selectiveVpn.enable { source = "${scriptsDir}/selective-vpn.sh"; executable = true; };
+    ".local/bin/selective-vpn"          = lib.mkIf (osConfig.sc.selectiveVpn.enable or false) { source = "${scriptsDir}/selective-vpn.sh"; executable = true; };
     # A stable name for a HUMAN to run (2026-09-12). The two machine consumers
     # deliberately do NOT go through this link: the hub agent names the store
     # path so its plist moves with the input, and generate-mcp-config.sh reads

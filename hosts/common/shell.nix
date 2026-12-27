@@ -5,9 +5,10 @@
     systemPath = [ "${userHome}/.local/bin" ];
 
     variables = {
-      EDITOR = "nvim";
-      VISUAL = "nvim";
-      PAGER  = "less";
+      # 900: over nix-darwin's own mkDefault for the same names, under a host.
+      EDITOR = lib.mkOverride 900 "nvim";
+      VISUAL = lib.mkOverride 900 "nvim";
+      PAGER  = lib.mkOverride 900 "less";
       NIXPKGS_ALLOW_UNFREE = "1";
 
       # Declared here so it survives scripts/etc-preflight.sh discarding the
