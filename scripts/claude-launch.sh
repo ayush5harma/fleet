@@ -667,13 +667,22 @@ fi
 # binary in the store. Empty outside tmux, and whenever the answer above is
 # not the verified bundle, the helper is not installed or CLAUDE_TCC_INHERIT=1
 # asks for the old behaviour; every exec below is then the one it always was.
+# Where this Mac has the "Claude Sessions" identity app and it already holds
+# what Anthropic's entry holds, the same variable is that app's executable
+# and SC_CLAUDE_IDENTITY its name: the session runs as the app's child and
+# answers to the app (sc.features.identities, docs/permissions.md).
 SC_CLAUDE_DISCLAIM=""
+SC_CLAUDE_IDENTITY=""
 if declare -F sc_claude_disclaim >/dev/null; then
   sc_claude_disclaim "$CLAUDE_BIN"
 fi
 # --dry-run names the helper on every path, remote control included.
 disclaim_note() {
-  [ -z "$SC_CLAUDE_DISCLAIM" ] || printf 'claude-launch: as its own responsible process for privacy grants (%s)\n' "$SC_CLAUDE_DISCLAIM"
+  if [ -n "$SC_CLAUDE_IDENTITY" ]; then
+    printf 'claude-launch: inside the app "%s" for privacy grants (%s)\n' "$SC_CLAUDE_IDENTITY" "$SC_CLAUDE_DISCLAIM"
+  elif [ -n "$SC_CLAUDE_DISCLAIM" ]; then
+    printf 'claude-launch: as its own responsible process for privacy grants (%s)\n' "$SC_CLAUDE_DISCLAIM"
+  fi
 }
 # Same guard, same reason: a missing library skips the MCP reset below and
 # never the launch.
