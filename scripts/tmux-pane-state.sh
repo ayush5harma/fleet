@@ -46,6 +46,7 @@
 #   - a subagent runs in the background: the main thread's Stop fired 60 ms
 #     after the subagent's PermissionRequest, with the prompt open. Stop and
 #     UserPromptSubmit therefore forget the main thread's prompts only.
+#   - StopFailure fires for a turn an API error ended.
 #   - refusing the main thread's prompt (No, or Esc) fires Interrupt and no
 #     PostToolBatch; Esc on a subagent's prompt fires that subagent's
 #     PostToolBatch and no Interrupt.

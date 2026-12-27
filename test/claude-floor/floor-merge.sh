@@ -288,6 +288,7 @@ is "PermissionRequest -> asking, in line" "$(state_of PermissionRequest):$(async
 # In line too: a late one could forget the prompt the next call has opened.
 is "PostToolBatch -> answered, in line" "$(state_of PostToolBatch):$(async_of PostToolBatch 'tmux-pane-state answered')" "- answered:false"
 is "SubagentStop -> answered" "$(state_of SubagentStop)" "- answered"
+is "StopFailure (a turn an API error ended) -> needs-you" "$(state_of StopFailure)" "- needs-you"
 is "PostToolUse carries no pane state" "$(state_of PostToolUse)" ""
 is "each carries a short timeout (3 s)" \
    "$(jq -r '[.hooks | to_entries[] | select(.key != "SessionEnd") | .value[].hooks[] | select(.command | contains("tmux-pane-state")) | .timeout] | unique | tostring' "$T/merged.json")" "[3]"

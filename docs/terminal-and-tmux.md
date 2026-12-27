@@ -44,7 +44,7 @@ after the conversation) and, for a Claude Code session, what it is doing:
 | Word | Meaning | Set when |
 | --- | --- | --- |
 | `working` (blue) | A turn is running | You send a prompt; also when the tool calls you were asked about have run |
-| `needs you` (amber, and an amber border) | Claude Code is waiting for an answer | A permission prompt or a question. A finished pane stays `done`: the idle notice a minute later rings the bell and changes no word, unless the pane still says `working`, which means the turn ended without finishing |
+| `needs you` (amber, and an amber border) | Claude Code is waiting for an answer | A permission prompt or a question, or a turn an API error ended. A finished pane stays `done`: the idle notice a minute later rings the bell and changes no word, unless the pane still says `working`, which means the turn ended without finishing |
 | `done` (green) | The turn ended | Claude Code stops |
 | none | No session, a new or cleared one, or one you interrupted | |
 

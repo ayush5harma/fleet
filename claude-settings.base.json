@@ -732,6 +732,17 @@
         ]
       }
     ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/tmux-pane-state needs-you",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
     "PostToolBatch": [
       {
         "hooks": [
