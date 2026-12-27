@@ -42,6 +42,21 @@ With the toggle on, look at these:
 - A tmux server that is already running is left alone. It moves into the tmux
   app the next time it starts: after a restart of the Mac, or after
   `tmux kill-server`.
+- Installing the apps moves nothing by itself. The scheduled jobs run inside
+  Fleet only once it holds Full Disk Access or `privacy grant fleet --check`
+  has read their folders inside it; until then they run as before. Claude
+  Code sessions move to Claude Sessions only if you set
+  `sc.identities.claude.claudeSessions = true;`, because macOS cannot be asked
+  which Automation, Calendar, microphone or folder permissions the "Claude
+  Code" entry holds, and those have to be granted to the new app again.
+- An app that does not run (damaged, or blocked by macOS) is passed over: the
+  job, the session or the tmux server starts the way it did before, one line
+  says why, and `pending` shows it.
+- Fleet runs only the scheduled jobs it was built with and refuses any other
+  command. The tmux and Claude Sessions apps run any command, like a
+  terminal: every program of your user can use what you grant them, as it can
+  with a terminal that holds the same permission. Prefer the folders to Full
+  Disk Access for Fleet.
 - Claude Code sessions in a pane keep answering to Anthropic's "Claude Code"
   entry until the Claude Sessions app holds the same permissions, so nothing
   stops working in between.

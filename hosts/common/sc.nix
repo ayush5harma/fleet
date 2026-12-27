@@ -529,12 +529,17 @@ in {
         certificate this Mac keeps in the login keychain for its own builds,
         and stays alive as the parent of what it hosts. The tmux server is
         started inside its app at the next start of a server (a running one
-        is never restarted); sessions in a pane move to "Claude Sessions"
-        only once that app holds every grant Anthropic's own entry holds; the
-        agents that read cloud or Downloads folders run inside "Fleet". The
-        first grant to each app is still a click: `privacy status` says what
-        is missing, `privacy grant` what to allow, `privacy clean` which old
-        rows to remove by hand. docs/permissions.md has the whole picture.
+        is never restarted). The agents that read cloud or Downloads folders
+        run inside "Fleet" once it holds Full Disk Access or its folders,
+        and by themselves until then; "Fleet" runs only the commands it was
+        built with. Sessions in a pane move to "Claude Sessions" only where
+        `sc.identities.claude.claudeSessions` asks for it. An app that does
+        not run is passed over, with a line saying so. The tmux and Claude
+        Sessions apps run any command, like a terminal, so what you grant
+        them every program of your user can use. The first grant to each app
+        is still a click: `privacy status` says what is missing, `privacy
+        grant` what to allow, `privacy clean` which old rows to remove by
+        hand. docs/permissions.md has the whole picture.
       '';
       windowShortcuts = toggle false ''
         Keyboard shortcuts for macOS's own window tiling (Window > Move &

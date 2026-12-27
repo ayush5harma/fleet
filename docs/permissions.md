@@ -28,6 +28,11 @@ The apps are installed in `/Applications/Fleet`. They have no window and no
 Dock icon; they appear in System Settings and in the menu bar's privacy
 indicator under their names.
 
+**Installing an app moves nothing by itself.** Each tool goes into its app
+only once the app has shown that it runs and holds what the tool needs; until
+then, and whenever an app fails, the tool runs the way it did before. The
+sections below say when each one moves.
+
 ## Turn it on
 
 ```nix
@@ -40,6 +45,10 @@ using key"): choose Always Allow. If signing cannot happen (a locked keychain,
 a switch over ssh), nothing is installed, the switch says so in one warning and
 everything keeps working the way it did. Nothing is ever signed ad hoc: such a
 signature changes with every build and would lose its permissions each time.
+
+The apps are signed with the hardened runtime, and none passes a `DYLD_*`
+variable on to what it hosts, so a library of somebody else's choosing cannot
+be loaded under an app's permissions that way.
 
 Then grant each app what it needs, once:
 
@@ -84,25 +93,79 @@ keeps its old identity until it next starts, which is after a restart of the
 Mac or after you end your sessions with `tmux kill-server`. `privacy status`
 says which of the two the running server is.
 
-**Claude Code sessions.** Inside tmux the launchers (`claude-launch`, which is
-what `claude` runs, and `claude-team`) start a session inside Claude Sessions,
-but only once that app
-holds every permission Anthropic's own "Claude Code" entry holds. Until then
-sessions answer to Anthropic's entry exactly as before, so nothing that works
-today stops working because a new app was installed. Anthropic's app in
-`~/.local/share/claude` is not modified, and stays what Claude Code's own
-background sessions (`--bg`) answer to. `CLAUDE_TCC_INHERIT=1` still makes one
-launch answer to whatever started it.
+If the app does not run (a damaged file, an app macOS blocks), the starter
+says so in one line and starts tmux the plain way at once.
+
+**Claude Code sessions.** They stay where they are unless you ask:
+
+```nix
+sc.identities.claude.claudeSessions = true;
+```
+
+With that, inside tmux the launchers (`claude-launch`, which is what `claude`
+runs, and `claude-team`) start a session inside Claude Sessions once that app
+holds every permission the system database shows for Anthropic's own "Claude
+Code" entry. **That check cannot see everything.** Automation (controlling
+other apps), Calendar, Reminders, Contacts, the microphone, the camera and
+single folders are kept where no command can read them on macOS 27. Whatever
+of those your sessions use has to be allowed again for Claude Sessions, as
+macOS asks, and sessions are without it until you do. That is why the move is
+off as shipped. Anthropic's app in `~/.local/share/claude` is not modified,
+and stays what Claude Code's own background sessions (`--bg`) answer to.
+`CLAUDE_TCC_INHERIT=1` still makes one launch answer to whatever started it.
 
 **Scheduled jobs.** The agents that read a protected folder
 (`downloads-sweep`, `filing-sweep`, `resilience-backup`, `git-wip-backup`,
 `claude-hive`, `archive-backfill`, `icloud-drive-mirror`) run through
-`identity-run fleet`, which starts the job inside the Fleet app when it is
-installed and plainly when it is not.
+`identity-run fleet`. A job runs inside the Fleet app only when all of this is
+true, and by itself, exactly as before, otherwise:
+
+- the app holds Full Disk Access, or `privacy grant fleet --check` has read
+  every folder the jobs need inside the app. A job that works today is not
+  moved into an app nobody has granted anything to;
+- the app runs. It is asked before every job; a damaged or blocked app would
+  otherwise take the job down with it, without a word;
+- the app was built to run exactly this command (next section).
+
+When an installed app is passed over because it did not run, the job's log
+says so in one line, `pending` shows it, and `identity-install` puts the app
+back.
+
+## What an app will run
+
+Any process of your user can start an identity app's executable, and what the
+app starts is covered by the app's permissions. So an app that holds a
+permission and runs any command lends that permission to whoever asks.
+
+**Fleet is restricted.** It runs only the commands it was built with: the
+scheduled jobs above, each by its file in the Nix store (which your user
+cannot write) with its exact arguments, and the folder check of `privacy
+grant`. The list is compiled into the app's executable from the launchd
+agents themselves; `privacy grant fleet` prints it. Anything else is refused
+with exit 126. A restricted app also does not pass the caller's environment
+on: a job gets the account's `HOME`, launchd's `PATH` and the variables its
+agent declares. Because the scripts' place in the store changes whenever fleet
+changes, Fleet is built and signed again at that switch; its signature's
+requirement stays the same, so its permissions stay.
+
+**tmux and Claude Sessions cannot be restricted.** A terminal pane runs
+whatever is typed in it, so these two run any command, and whatever you grant
+them every program of your user can use by starting the app. That is no worse
+than today, and no better: a terminal app that holds Full Disk Access can be
+driven the same way (ask it to run a command, or write to its shell's start-up
+files). Grant them what you would grant your terminal.
+
+For Fleet, prefer the folders to Full Disk Access: a job that reads four
+folders does not need the whole disk, and the list above is then the whole of
+what the permission is for.
+
+Set `sc.identities.<key>.restricted = true;` on an identity of your own to
+get the same: it then runs only the commands of the launchd agents you start
+through `identity-run <key>`, and each must name a file in the Nix store.
 
 ## Rename an app, change its icon, add one
 
-Each identity is three values:
+The three values people change:
 
 ```nix
 sc.identities.claude.name = "Claude in tmux";      # the name in every list
@@ -139,16 +202,39 @@ privacy clean
 
 lists the rows that no longer belong to anything: rows named after one version
 of Claude Code or one build in the Nix store, rows for a file that is gone,
-and rows for a bundle id no app on this Mac has. Each is shown under the list
-it is in, with the name the list shows. macOS does not let a command remove a
-row keyed by a path (`tccutil reset` answers error -10814), so these are
-removed by hand: select the row and press the minus button. The command
-removes nothing itself.
+and rows for an identity app fleet made and no longer declares. Each is shown
+under the list it is in, with the name the list shows. macOS does not let a
+command remove a row keyed by a path (`tccutil reset` answers error -10814),
+so these are removed by hand: select the row and press the minus button. The
+command removes nothing itself.
+
+Rows for a bundle id no app was found for are listed apart, as **not found,
+which is not the same as gone**. Spotlight lists almost no app that lives
+inside another app (a browser's helper, an updater), so `clean` also looks
+inside the installed apps; what is still not found may be an app kept on
+another volume or in a folder of your own. Look before you remove one.
 
 ## Limits
 
 - **A first grant is always a click.** No command can give an app a privacy
   permission, and this does not try.
+- **tmux and Claude Sessions run any command**, so their permissions are
+  usable by every program of your user ("What an app will run", above).
+- **What Fleet's list does not stop.** The listed scripts read their settings
+  from your home folder, and two of the jobs look for tools in `~/.local/bin`:
+  a program that can write there can change what a job does. And the apps are
+  signed with a key in your login keychain that `codesign` may use without
+  asking once you chose Always Allow: a program of your user can sign another
+  program as one of these apps. The list stops a program from simply handing
+  Fleet a command; it is not a wall against one that already controls your
+  account.
+- **If this Mac's signing certificate is made again** (a new login keychain,
+  the certificate deleted), the apps are signed with a new one and macOS
+  keeps every permission under the old one. The switch says so, `privacy
+  status` shows such a permission as "granted to an older signature", and
+  each has to be removed and granted again.
+- **A job's environment inside Fleet is rebuilt**, not inherited: a variable
+  set with `launchctl setenv` does not reach it.
 - **Old rows are removed by hand**, as above.
 - **A running tmux server is adopted only at its next start.** Until then its
   panes answer to the tmux binary, as before.
@@ -159,7 +245,9 @@ removes nothing itself.
   by `tmux` typed by hand; `tmux-server-start` first avoids it.
 - **`privacy status` needs a terminal that can read the privacy database**,
   which means one with Full Disk Access. From anywhere else it says "cannot
-  tell" for every permission rather than "missing".
+  tell" for every permission rather than "missing", and `pending` names the
+  apps it could not tell about unless their permissions were seen in place
+  the last time something could read it.
 - **Folder permissions cannot be read back**; `privacy grant KEY --check` is
   the proof.
 - **The per-user permissions** (Automation, Calendars, Camera and the like)
@@ -181,9 +269,22 @@ Measured on macOS 27.4 with the privacy daemon's own log (2026-12-27 and
   its responsible process, and so does a command run in one of its panes.
 - `tccutil reset <service> <path>` fails with -10814 for a row keyed by a
   path.
+- Signed for real into a scratch folder (2026-12-28): all three apps carry
+  the hardened runtime and verify strictly; a library named in
+  `DYLD_INSERT_LIBRARIES` was loaded by the unsigned build and not by the
+  installed app, and the hosted program saw no `DYLD_*` variable in either;
+  Fleet answered 126 to a command that is not on its list; and with Fleet's
+  executable cut short, `identity-run fleet` said one line and ran the job by
+  itself.
+- With the toggle off, what every agent runs, the deployed files, the steps
+  of a switch and `paths.env` are the same as before this feature existed.
 
 Not measured, because doing so needs a permission to be granted to a new app:
 
+- that macOS honours a grant for the hardened-runtime apps as it did in the
+  attribution measurements above, which were made with an ad hoc signed probe;
+- that a scheduled job behaves the same with the rebuilt environment it gets
+  inside Fleet (no job was run inside the app);
 - that macOS shows its folder dialog under the app's name for a job started
   by launchd inside the app;
 - that a process keeps its permissions when the copy of the app it runs from

@@ -263,7 +263,7 @@ jobs:
       # identities (added 2026-12-28): the helper is built with the runner's
       # compiler and run; signing tools, tmux, launchctl and the privacy
       # database are stubs and a fixture under mktemp -d. Measured on a Mac:
-      # 259 checks in about a minute; not yet on a runner.
+      # 415 checks in about two minutes; not yet on a runner.
       - name: more offline suites
         run: |
           rc=0

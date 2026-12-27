@@ -105,8 +105,10 @@ change pass. A new failure of this kind gets a test first and a line here.
   an update or a rebuild renames (a version file, a store path, `sh` under
   launchd) runs inside an identity app (`scripts/lib/identity.sh`,
   `docs/permissions.md`), signed with this Mac's identity and never ad hoc. A
-  running tmux server is never restarted to move it, and where the app is
-  absent every caller does what it did before. [`identities`]
+  running tmux server is never restarted to move it. Where the app is absent,
+  does not run or does not yet hold its grants, every caller does what it did
+  before; an app that scheduled jobs run in runs only the store commands
+  sealed into it. [`identities`]
 - **A test does not read the Mac it runs on.** Point `SC_PATHS_ENV` at a
   scratch file and unset the `SC_*` variables it is about. A new suite goes in
   the list in `.github/workflows/ci.yml`, or its comment there says why not.
