@@ -61,6 +61,7 @@ These, read from the modules and not run, leave something behind:
 | `macosDefaults`, outside the preference files | Power Nap off and a disk sleep of 10 minutes (`sudo pmset -a powernap 1` and `sudo pmset -a disksleep <minutes>` put yours back), and no Time Machine question about a new disk (`sudo defaults delete /Library/Preferences/com.apple.TimeMachine DoNotOfferNewDisksForBackup`). |
 | `safariAutomation` | Safari still accepts remote automation, and JavaScript from Apple Events. Untick both in Safari > Settings > Developer. |
 | `sshKeySync` | The keys it copied from iCloud stay in `~/.ssh`, with `<name>.pre-fleet.<time>` beside each one it replaced, and so does the `~/.ssh/authorized_keys` it composed: whoever holds one of those keys can still log in while Remote Login is on. Delete what you do not want. |
+| `identities` | Every tool starts the way it did before the apps. The apps stay in `/Applications/Fleet`, and so do their rows in the privacy lists and the signing certificate in the login keychain. Move the folder to the Trash; `privacy clean` no longer runs, so remove the rows in System Settings. A tmux server started inside the tmux app keeps running there until it next starts. |
 | `terminalTmux` | The saved pane text stays in `~/.local/state/system-config/tmux-windows`, and nothing deletes it any more. Delete the folder. |
 
 The things in

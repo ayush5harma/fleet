@@ -101,6 +101,12 @@ change pass. A new failure of this kind gets a test first and a line here.
 - **Someone who updates is told.** What they would notice goes in
   `CHANGELOG.md`, under "Changed: look at these before you update" if their Mac
   could behave differently.
+- **What asks macOS for a permission has a name that stays.** A tool whose file
+  an update or a rebuild renames (a version file, a store path, `sh` under
+  launchd) runs inside an identity app (`scripts/lib/identity.sh`,
+  `docs/permissions.md`), signed with this Mac's identity and never ad hoc. A
+  running tmux server is never restarted to move it, and where the app is
+  absent every caller does what it did before. [`identities`]
 - **A test does not read the Mac it runs on.** Point `SC_PATHS_ENV` at a
   scratch file and unset the `SC_*` variables it is about. A new suite goes in
   the list in `.github/workflows/ci.yml`, or its comment there says why not.

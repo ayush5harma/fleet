@@ -16,6 +16,39 @@ inputs.fleet.url = "github:ayush5harma/fleet/<commit>";
 switching and `nvd diff /run/current-system ./result` lists the difference.
 `git log <old>..<new>` in a clone of fleet has the reason for each change.
 
+## 28 December 2026
+
+### Added
+
+- `sc.features.identities`, off unless you turn it on: three small apps this
+  Mac builds and signs for itself (tmux, Claude Sessions, Fleet), so that
+  macOS privacy lists tmux, the Claude Code sessions started in a pane and the
+  scheduled jobs each under one name, icon and signature. Until now those
+  answered to files whose names change: a Claude Code version file (the rows
+  called "2.1.354" under Screen Recording), a tmux path in the Nix store that
+  is in no list, and `sh` for a launchd job. Each app needs its permissions
+  granted once, by hand. [docs/permissions.md](docs/permissions.md) has the
+  whole of it, and how to rename an app or give it your own icon
+  (`sc.identities.<key>`).
+- `privacy status`, `privacy grant` and `privacy clean`, installed with that
+  toggle: what each app holds and still needs, where to grant it, and the old
+  rows to remove by hand. `pending` lists what is missing.
+
+With the toggle on, look at these:
+
+- The apps are installed in `/Applications/Fleet` and signed with a
+  self-signed certificate in your login keychain; macOS may ask for the login
+  password once at the switch.
+- A tmux server that is already running is left alone. It moves into the tmux
+  app the next time it starts: after a restart of the Mac, or after
+  `tmux kill-server`.
+- Claude Code sessions in a pane keep answering to Anthropic's "Claude Code"
+  entry until the Claude Sessions app holds the same permissions, so nothing
+  stops working in between.
+- The scheduled jobs that read a cloud folder, Downloads or the Desktop answer
+  to the Fleet app from the first switch on. Grant it Full Disk Access, or its
+  folders (`privacy grant fleet`), or those jobs are refused as `sh` was.
+
 ## 27 December 2026
 
 ### Changed: look at these before you update
