@@ -2057,6 +2057,17 @@ step_new_init() {
 }
 step_new_switch() {
   hdr "First switch ($INIT_DIR#$NEW_HOST)"
+  # fleet-init lists what it filled in and says to correct it before the
+  # switch, and the switch then began at once (2026-12-27): labelPrefix names
+  # every launchd job from the first one on, so this is the moment to read it.
+  # An unattended run (choices_given) is not asked, as nowhere else.
+  if [ -t 0 ] && ! choices_given; then
+    say "  Read the values listed above first. They are in owner.nix and registry.nix, in"
+    say "    $INIT_DIR"
+    say "  and labelPrefix is meant to be kept for good. Edit them from another window, or"
+    say "  stop here and run the same command again later: your choices are kept."
+    printf '  Return to make the first switch, Ctrl-C to stop: '; read -r _ || { printf '\n'; exit 1; }
+  fi
   say "  Building and activating what you chose, with the nix-darwin that YOUR"
   say "  flake.lock's fleet pins (sudo will prompt). The first one downloads most"
   say "  of the closure."
