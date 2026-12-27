@@ -243,10 +243,13 @@ mkdb; rm -rf "$STATE"; : > "$T/apps"
 row "$AX" com.anthropic.claude-code 2
 row "$SCREEN" "$H/.local/share/claude/versions/2.1.354" 2 1
 P pending
+hasnt "a row named after a Claude Code version is not an item here: pending lists those already" "$OUT" "privacy clean"
+row "$FDA" "$T/gone/helper" 2 1
+P pending
 is "exit 0" "$RC" 0
 has "a missing grant is an item with the command that shows what to do" "$OUT" "Grant the app tmux: Full Disk Access	privacy grant tmux --open"
 has "  Claude Sessions: what Anthropic's entry holds" "$OUT" "Grant the app Claude Sessions: Accessibility	privacy grant claude --open"
-has "stale rows are one item" "$OUT" "1 stale privacy rows (old versions, apps that are gone) to remove by hand	privacy clean"
+has "rows for files or apps that are gone are one item" "$OUT" "1 privacy rows for files or apps that are gone, to remove by hand	privacy clean"
 is "every line is a title, a tab and a command" "$(printf '%s\n' "$OUT" | awk -F'\t' 'NF != 2' | wc -l | tr -d ' ')" 0
 mkdb
 row "$FDA" org.example.fleet.tmux 2; row "$FDA" org.example.fleet.fleet 2
