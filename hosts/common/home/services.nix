@@ -71,11 +71,30 @@
     ".local/bin/disk-cleanup" = on.diskCleanup;
   };
   gated = gates: lib.filterAttrs (name: _: gates.${name} or true);
+  # The agents that read or write a folder macOS protects (the cloud Drive,
+  # iCloud Drive, Downloads, the Desktop; scripts/lib/disk-access.sh has the
+  # switch's own list): with sc.features.identities each runs inside the
+  # `fleet` identity app, through scripts/identity-run.sh, so macOS lists them
+  # as "Fleet" and not as `sh`, and one grant to that app covers them. Before
+  # that every one of them answered to /bin/sh, which nothing can be granted
+  # to by name: the nightly iCloud copy copied nothing for a week (measured
+  # 2026-12-27). The shim is the plain command where the app is not installed,
+  # and with the toggle off the arguments are the ones they always were.
+  # Not here, because they read no protected folder: disk-cleanup,
+  # chrome-ua-update, mcp-auth-warm, tmux-snapshot, installer-refresh and the
+  # fleet jobs (which were written to stay out of the hive for this reason).
+  # No root daemon reads one either (nix-gc, sysctl, the sudo reaper, the VPN).
+  hostedAgents = [
+    "downloads-sweep" "filing-sweep" "resilience-backup" "git-wip-backup"
+    "claude-hive" "archive-backfill" "icloud-drive-mirror"
+  ];
+  hosted = name: lib.optionals (on.identities && lib.elem name hostedAgents)
+    [ "${userHome}/.local/bin/identity-run" "fleet" ];
   mkAgent = name: args: schedule: {
     enable = true;
     config = {
       Label = "${owner.labelPrefix}.${name}";
-      ProgramArguments = [ "${userHome}/.local/bin/${name}" ] ++ args;
+      ProgramArguments = hosted name ++ [ "${userHome}/.local/bin/${name}" ] ++ args;
       StandardErrorPath = scLog name;
     } // backgroundBand // schedule;
   };
