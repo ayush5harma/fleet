@@ -305,6 +305,7 @@ in {
       # survives inside tmux, zero escape delay (Esc in vim/zsh-vi-mode), OSC
       # 52 clipboard so a copy inside an SSH/mosh session lands locally. The
       # Option-key splits and pane keys for Terminal.app are tmux-keys.conf,
+      # and the pane states, status line and tab titles tmux-panes.conf, both
       # appended at the end.
       ".config/tmux/tmux.conf".text = ''
         set -g mouse on
@@ -359,22 +360,7 @@ in {
         set -g base-index 1
         setw -g pane-base-index 1
         set -g renumber-windows on
-        # Status line: the SESSION NAME and the HOST, left, and nothing else
-        # of substance (2026-09-20). On a phone the status line is the only
-        # thing on screen that says which machine and which of the
-        # claude/codex/main sessions you are actually typing into -- a mosh
-        # client shows no window title, and `claude-session` and
-        # `codex-session` exist precisely so those are different sessions.
-        # Kept to one line and one colour so it costs a single row of a small
-        # screen; the clock earns its half of the right side, a load average
-        # would not.
-        set -g status-style "bg=default,fg=colour245"
-        set -g status-left "#[bold]#S#[default]@#h "
-        set -g status-left-length 40
-        set -g status-right "%a %d %b %H:%M"
-        set -g status-right-length 24
-        set -g window-status-current-style "fg=colour39,bold"
-      '' + builtins.readFile ./tmux-keys.conf;
+      '' + builtins.readFile ./tmux-keys.conf + builtins.readFile ./tmux-panes.conf;
     };
   };
 

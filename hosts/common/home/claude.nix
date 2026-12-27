@@ -175,6 +175,13 @@
         command = "${userHome}/.local/bin/agent-worktree-lifecycle close";
         timeout = 30;
       }
+      {
+        # The pane's state goes with its session. Here and not in the base
+        # file: the merge replaces its SessionEnd with this list.
+        type = "command";
+        command = "${userHome}/.local/bin/tmux-pane-state clear";
+        timeout = 3;
+      }
     ] ++ lib.optional fleetOn {
       # `fleet export`, then `claude-hive --sessions-only`, from a detached
       # worker that returns at once (scripts/fleet-session-end.sh). Here and

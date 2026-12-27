@@ -121,6 +121,11 @@ in {
     # What a Terminal window's tmux session held, saved and built again after
     # the server has gone (terminal-tmux.zsh).
     ".local/bin/tmux-snapshot"          = { source = "${scriptsDir}/tmux-snapshot.sh"; executable = true; };
+    # Which pane's Claude Code session is working, waiting or done: called by
+    # hooks in claude-settings.base.json and by keys in tmux-panes.conf. Core,
+    # not gated: those two follow different toggles, and a hook or a key whose
+    # command is missing is an error on screen.
+    ".local/bin/tmux-pane-state"        = { source = "${scriptsDir}/tmux-pane-state.sh"; executable = true; };
     ".local/bin/agy-session"            = { source = "${scriptsDir}/agy-session.sh"; executable = true; };
     ".local/bin/agy-session-run"        = { source = "${scriptsDir}/agy-session-run.sh"; executable = true; };
     ".local/bin/claude-statusline"      = { source = "${scriptsDir}/claude-statusline.sh"; executable = true; };

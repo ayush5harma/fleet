@@ -95,6 +95,12 @@ want("BackgroundBlur", 0.0); want("BackgroundBlurInactive", 0.0)
 want("BackgroundAlphaInactive", 1.0); want("BackgroundSettingsForInactiveWindows", False)
 want("FontAntialias", True); want("FontHeightSpacing", 1.0)
 want("shellExitAction", 1); want("Bell", False)
+# The title tmux gives, not the command and its arguments (2026-12-28).
+for k in ("ShowActiveProcessInTitle", "ShowActiveProcessArgumentsInTitle",
+          "ShowActiveProcessInTabTitle", "ShowActiveProcessArgumentsInTabTitle",
+          "ShowShellCommandInTitle", "ShowCommandKeyInTitle",
+          "ShowComponentsWhenTabHasCustomTitle"):
+    want(k, False)
 want("ShouldLimitScrollback", True)
 if p.get("ScrollbackLines", 0) < 10000:
     fail.append("scrollback is not large")
@@ -222,6 +228,9 @@ if command -v tmux >/dev/null 2>&1; then
       says "the generated tmux.conf loads and carries the Option bindings" "$full_list" 'split-window -h -c "#{pane_current_path}"'
       says "its truecolor override names the terminal that is used" "$full_list" "xterm-256color:RGB"
       saysnt "and no longer names xterm-ghostty" "$full_list" "ghostty"
+      says "it carries the pane states and the tab title (test/tmux-panes draws them)" "$full" "set -g pane-border-status top"
+      says "... with titles on" "$full" "set -g set-titles on"
+      is "and no status line in it runs a shell" "$(printf '%s\n' "$full" | grep -c -E '^[[:space:]]*set.*(status|set-titles).*#\(')" "0"
     else
       bad "could not evaluate the generated tmux.conf"
     fi

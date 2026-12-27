@@ -21,6 +21,9 @@ one Mac without a switch.
 | Option + `c` | New tmux window in the pane's directory |
 | Option + Shift + `]` or `[` | Next or previous tmux window |
 | Option + `1` to `9` | Jump to a tmux window by number |
+| Option + `s` | Pick a pane: every pane of every session with its state and title, type to filter, Enter goes there (tmux's own tree where `fzf` is not installed). zsh loses its own Option + `s` (spell-word) inside tmux |
+| Option + `a` | Go to the next pane that needs you, in any session; says so when there is none. zsh loses its own Option + `a` (accept-and-hold) inside tmux |
+| Option + `=` | Make the window's panes the same size (tiled). Not Option + `t`: Claude Code uses it for thinking |
 | Ctrl-b `d` | Detach: back to a plain shell, everything keeps running |
 | Ctrl-b `[` | Scroll and copy mode (`q` leaves); a mouse drag copies to the clipboard |
 | Ctrl-b `&` | Close the tmux window and all its panes (asks y/n) |
@@ -32,6 +35,56 @@ one Mac without a switch.
 
 The stock tmux keys still work behind the prefix (Ctrl-b `%` and `"` split,
 `x` closes a pane, `z` zooms, Ctrl-b Option + arrows resize).
+
+## Telling panes and tabs apart
+
+Each pane has a line above it with its number, its title (Claude Code names it
+after the conversation) and, for a Claude Code session, what it is doing:
+
+| Word | Meaning | Set when |
+| --- | --- | --- |
+| `working` (blue) | A turn is running | You send a prompt; also when the tool calls you were asked about have run |
+| `needs you` (amber, and an amber border) | Claude Code is waiting for an answer | A permission prompt or a question, or a turn an API error ended. A finished pane stays `done`: the idle notice a minute later rings the bell and changes no word, unless the pane still says `working`, which means the turn ended without finishing |
+| `done` (green) | The turn ended | Claude Code stops |
+| none | No session, a new or cleared one, or one you interrupted | |
+
+The bottom line shows `session@host` on the left, and on the right how many
+panes of all sessions need you, are working or are done, then the date and
+time; a client under 80 columns gets the time alone, so that the window list
+stays. A
+Terminal tab is titled `session · pane title`, with the number of tmux windows
+when there is more than one. The titles come from the flake's Terminal profile;
+a profile of your own may still show the running command.
+
+The states come from Claude Code's hooks (`tmux-pane-state`), so nothing polls.
+What they do not cover:
+
+- A permission prompt you allow keeps `needs you` until it has run, together
+  with any other calls Claude made in the same step: Claude Code has no event
+  for the answer itself, and names no call in its permission request. So the
+  pane goes back to `working` when that whole batch of the asking thread (the
+  session or one of its subagents) is over, never while a prompt of it is open.
+  A subagent that is still asking keeps the pane at `needs you` even after the
+  session's own turn has ended.
+- A question that is not a permission request (an MCP server's own form) keeps
+  `needs you` until the turn ends. In bypass mode only questions and plans to
+  approve are marked at once; any other prompt that shows there is marked by
+  Claude Code's notice a few seconds later.
+- Background sessions (`claude --bg`, `claude agents`) get no pane in their
+  hooks and mark nothing, also while you are attached to one. `claude -p` run
+  by a session in a pane leaves that pane's word alone.
+- Codex, agy and other programs set no state. A Claude Code session killed
+  without a chance to end (`kill -9`) leaves its last word on the pane.
+
+In a small pane the Claude Code status line is one row: model and effort,
+context used and the current plan step. A rate-limit window that has turned
+yellow or red (from 60%), and the `direct` bytes figure likewise, are always
+shown, ahead of the step, on a second row where the first has no room; the calm
+windows and the fleet's word follow if the pane is wide enough. Small means
+under 30 rows, or under 40 in a window with more than one pane; a zoomed pane
+counts as the only one. Claude Code redraws it at its next update, not at the
+moment you zoom or resize. `SC_STATUSLINE_FULL=1` in the environment Claude
+Code is started from keeps the full block at every size.
 
 ## What closing Terminal does to running work
 
