@@ -296,6 +296,24 @@ def next_cooldown_minutes(previous_minutes, policy):
     return min(cap, previous_minutes * 2)
 
 
+# How far past its own wait a stored retry time may lie and still be believed.
+BACKOFF_SLACK_SECONDS = 60
+
+
+def backed_off_until(waiting, now):
+    """When a login that timed out may next be asked, or None if it may be asked now.
+
+    `waiting` is the record's `check_timeout`. A retry time further off than the
+    wait it was written with came from a clock that was ahead: honouring it
+    would leave the login off until that date."""
+    if not isinstance(waiting, dict):
+        return None
+    until = waiting.get("retry_at") or 0
+    if now < until <= now + (waiting.get("minutes") or 0) * 60 + BACKOFF_SLACK_SECONDS:
+        return until
+    return None
+
+
 def cooldown_cleared(cooldown, record):
     """A cooldown ends for good when a reading taken after it expired exists.
 

@@ -7,7 +7,8 @@
 # malformed field) and hands it to every module as the `owner` argument, so a
 # shared module takes a value from here and never spells one.
 #
-# Fields (all required, except workAccount, repoUrl and sshKey):
+# Fields (all required, except workAccount, repoUrl, sshKey, cloud and
+# claudeFolder):
 #   labelPrefix   reverse-DNS prefix of every launchd job the flake declares
 #                 ("<prefix>.tmux-server"). Scripts read the same value as
 #                 SC_LABEL_PREFIX from /etc/system-config/paths.env. Changing

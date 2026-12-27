@@ -35,7 +35,8 @@ defaults for every Mac that carries it, and one Mac can override them. A Mac
 with no role gets the `minimal` preset. The features are listed in:
 
 - [docs/features.md](docs/features.md): what each part does and what it writes,
-  with [Terminal and tmux](docs/terminal-and-tmux.md) on a page of its own;
+  with [Terminal and tmux](docs/terminal-and-tmux.md) and
+  [Privacy permissions](docs/permissions.md) on pages of their own;
 - the [catalogue](https://ayush5harma.github.io/fleet/#catalogue): every toggle
   and vendor app, with its default and presets;
 - [`hosts/common/sc.nix`](hosts/common/sc.nix): the declarations, with their
@@ -60,10 +61,12 @@ says what you trust with each piece.
   Yes makes macOS quit the terminal: reopen it and run the same command. No
   carries on without it. It also asks before installing Rosetta, which accepts
   Apple's licence.
-- **Your files.** A switch replaces `/etc/zshrc`, `~/.zshrc`, `~/.gitconfig`,
-  `~/.ssh/config` and `~/.config/nix/nix.conf`, and renames the Mac to its
-  registry key. A file moved aside gets `.bak`; a second collision overwrites
-  that `.bak`.
+- **Your files.** A switch replaces `/etc/zshrc`, `~/.zshrc`, `~/.zprofile`,
+  `~/.zshenv`, `~/.ssh/config`, `~/.config/git/config`,
+  `~/.config/gh/config.yml` and `~/.config/nix/nix.conf`, and renames the Mac
+  to its registry key. A file moved aside gets `.bak`; a second collision
+  overwrites that `.bak`. If you use Homebrew,
+  [put its `PATH` line back](docs/before-you-run-it.md#homebrew-and-your-shell-files).
 - **Preferences.** Return at the chooser takes `recommended`, which changes
   macOS, Terminal and Safari settings (dark mode, a black wallpaper, display
   scaling, the Dock, the trackpad), clears the desktop widgets and installs a
@@ -162,9 +165,10 @@ architecture.
 - **A flake of your own, with fleet as an input** (what the three ways above
   make). Your folder holds only your settings; the scripts and shared modules
   stay fleet's, at the revision your `flake.lock` pins.
-- **A fork**, for changing fleet's shared modules or scripts. You edit
-  `hosts/registry.nix` and `hosts/owner.nix`, and taking fleet's later changes
-  is a merge you do yourself
+- **A copy of this repository**, for changing fleet's shared modules or
+  scripts. You edit `hosts/registry.nix` and `hosts/owner.nix`, and taking
+  fleet's later changes is a merge you do yourself. A fork made on GitHub is
+  public; a private copy is as easy
   ([route B](docs/quickstart.md#route-b-a-fork)).
 
 ## Your own settings: the files you create
@@ -242,8 +246,10 @@ not in a public issue. [SECURITY.md](SECURITY.md) has the scope.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the checks and tests, and the
-[code of conduct](CODE_OF_CONDUCT.md).
+A question or a problem goes into an
+[issue](https://github.com/ayush5harma/fleet/issues/new/choose); the bug form
+says what to include. See [CONTRIBUTING.md](CONTRIBUTING.md) for the checks and
+tests, and the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## License
 

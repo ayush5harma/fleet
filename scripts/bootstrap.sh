@@ -243,17 +243,31 @@ pause_enter() {
 
 # ── Detections (shared by the chain and --status) ────────────────────────────
 user_ok()     { [ "$(id -un)" = "$EXPECTED_USER" ]; }
+# A copy of the block in scripts/lib/disk-access.sh, because this script runs
+# before there is a checkout; test/disk-access holds the two equal.
+# BEGIN disk-access whole grant
 # The SYSTEM TCC database, deliberately: `~/Library/Application Support/
 # com.apple.TCC/` DOES NOT EXIST on macOS 27 (measured 2026-09-12, 27.0
-# 26A428), so the per-user probe this replaced was false on every Mac —
-# step_fda could never pass and exited 1 after its five minutes, which means
-# the documented fresh-Mac path could not get past step 2. The system file is
-# there on every Mac as `-rw-r--r-- root wheel`: its permissions let anyone
-# read it, so TCC is the ONLY thing that can refuse, which is exactly what
-# makes it a probe. Measured the same day: a launchd-spawned /bin/sh got
-# `head: ... Operation not permitted` (rc 1) on it while a terminal holding
-# Full Disk Access read it (rc 0).
-have_fda()    { /usr/bin/head -c1 "/Library/Application Support/com.apple.TCC/TCC.db" >/dev/null 2>&1; }
+# 26A428). The system file is there on every Mac as `-rw-r--r-- root wheel`:
+# its permissions let anyone read it, so TCC is the only thing that can refuse,
+# which is what makes it a probe. Measured the same day: a launchd-spawned
+# /bin/sh got `head: ... Operation not permitted` (rc 1) on it while a terminal
+# holding Full Disk Access read it (rc 0).
+DA_TCC_DB="${SC_DA_ROOT:-}/Library/Application Support/com.apple.TCC/TCC.db"
+da_full_grant() { /usr/bin/head -c 1 "$DA_TCC_DB" >/dev/null 2>&1; }
+# END disk-access whole grant
+have_fda()    { da_full_grant; }
+# Which folders are enough is known once a switch has rendered paths.env and
+# the checkout carries the table. Before that nothing says what this Mac will
+# enable, so only the whole grant passes.
+disk_access_ready() {
+  have_fda && return 0
+  [ -r "$STATUS_PATHS_ENV" ] && [ -r "$REPO/scripts/lib/disk-access.sh" ] || return 1
+  # Unattended, folders macOS may raise a dialog for are not opened, and an
+  # unopened folder is not ready.
+  ( [ -z "${BOOTSTRAP_UNATTENDED:-}" ] || export DA_ATTENDED=0
+    SC_PATHS_ENV="$STATUS_PATHS_ENV" /bin/bash "$REPO/scripts/lib/disk-access.sh" ready )
+}
 have_nix()    { command -v nix >/dev/null 2>&1 || [ -x /nix/var/nix/profiles/default/bin/nix ]; }
 # "The first switch RAN TO THE END", which is what step_switch may skip — not
 # "nix-darwin exists". /run/current-system was the wrong test for that:
@@ -723,15 +737,19 @@ step_drive() {
 step_fda() {
   hdr "Full Disk Access for this terminal"
   if have_fda; then ok "granted"; return 0; fi
+  if disk_access_ready; then ok "the folders this Mac's features need are readable"; return 0; fi
   say "  The first switch writes TCC-gated defaults, so FDA must come first."
   say "  Toggle THIS terminal app on in the pane that opens. macOS will"
   say "  FORCE-QUIT the terminal when you toggle it — that kills this script;"
   say "  just reopen the terminal and re-run the same command (it resumes)."
+  say "  Once a switch has run, \`grant-fda\` lists the folders that are enough."
   open "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles" 2>/dev/null || true
   # The hand-over's bound, not a budget of its own: the person may still be
   # in the Apple Account sign-in when this pane opens.
   local i=0
   while [ "$i" -lt "$HANDOVER_WAIT" ]; do
+    # Only the whole grant: asking the folders every 3 s could raise a prompt
+    # each time, and a slow one would stretch the bound.
     have_fda && { ok "granted"; return 0; }
     sleep 3; i=$((i + 3))
   done
@@ -1900,7 +1918,7 @@ tcc_q() {
 # only when every service reads 2 (allowed).
 perm_row() {
   local label=$1 client=$2 pair v missing=""; shift 2
-  if ! have_fda; then say "  [ ?  ] $label: needs Full Disk Access to read"; return 0; fi
+  if ! have_fda; then say "  [ ?  ] $label: cannot tell without the full grant"; return 0; fi
   for pair in "$@"; do
     v=$(tcc_q auth "${pair%%:*}" "$client") || { say "  [ ?  ] $label: the privacy database did not answer"; return 0; }
     case "$v" in
@@ -1917,7 +1935,7 @@ perm_row() {
 # so not a step.
 claude_grant_rows() {
   local out kind who what
-  if ! have_fda; then say "  [ ?  ] Claude Code grants (Terminal and the Claude Code bundle): needs Full Disk Access to read"; return 0; fi
+  if ! have_fda; then say "  [ ?  ] Claude Code grants (Terminal and the Claude Code bundle): cannot tell without the full grant"; return 0; fi
   out=$(tcc_q status --porcelain) || { say "  [ ?  ] Claude Code grants: claude-tcc did not answer"; return 0; }
   printf '%s\n' "$out" | awk -F'\t' '
     $1 == "granted" || $1 == "missing" || $1 == "denied" { if (!($3 in seen)) { seen[$3] = 1; order[++n] = $3 } }
@@ -2004,10 +2022,10 @@ nix_bin() {
   else printf '%s' /nix/var/nix/profiles/default/bin/nix; fi
 }
 step_new_fda() {
-  if have_fda; then hdr "Full Disk Access for this terminal"; ok "granted"; return 0; fi
+  if disk_access_ready; then hdr "Full Disk Access for this terminal"; ok "granted"; return 0; fi
   if choices_given || [ -n "${BOOTSTRAP_UNATTENDED:-}" ]; then
     hdr "Full Disk Access for this terminal"
-    todo "not granted: the switch leaves the defaults macOS protects for later (pending lists them)"
+    todo "not granted: the switch leaves the defaults macOS protects for later (pending lists them); with macosDefaults on the switch also writes Reduce Motion, and a Mac that refuses that write stops there"
     return 0
   fi
   # On a person's own Mac this is asked, never assumed (a newcomer's review,
@@ -2019,10 +2037,11 @@ step_new_fda() {
     say "  Full Disk Access lets the first switch write the settings macOS protects."
     say "  Granting it makes macOS quit this terminal; run the same command again and"
     say "  it resumes. Without it the switch still runs and leaves those settings for"
-    say "  later (pending lists them)."
+    say "  later (pending lists them); with macosDefaults on it also writes Reduce"
+    say "  Motion, and a Mac that refuses that write stops there."
     if ! ask "  Grant it now?"; then
       hdr "Full Disk Access for this terminal"
-      todo "not granted: the switch leaves the defaults macOS protects for later (pending lists them)"
+      todo "not granted: the switch leaves the defaults macOS protects for later (pending lists them); with macosDefaults on the switch also writes Reduce Motion, and a Mac that refuses that write stops there"
       return 0
     fi
   fi
@@ -2057,6 +2076,17 @@ step_new_init() {
 }
 step_new_switch() {
   hdr "First switch ($INIT_DIR#$NEW_HOST)"
+  # fleet-init lists what it filled in and says to correct it before the
+  # switch, and the switch then began at once (2026-12-27): labelPrefix names
+  # every launchd job from the first one on, so this is the moment to read it.
+  # An unattended run (choices_given) is not asked, as nowhere else.
+  if [ -t 0 ] && ! choices_given; then
+    say "  Read the values listed above first. They are in owner.nix and registry.nix, in"
+    say "    $INIT_DIR"
+    say "  and labelPrefix is meant to be kept for good. Edit them from another window, or"
+    say "  stop here and run the same command again later: your choices are kept."
+    printf '  Return to make the first switch, Ctrl-C to stop: '; read -r _ || { printf '\n'; exit 1; }
+  fi
   say "  Building and activating what you chose, with the nix-darwin that YOUR"
   say "  flake.lock's fleet pins (sudo will prompt). The first one downloads most"
   say "  of the closure."
@@ -2101,7 +2131,8 @@ print_status() {
   name_hints
   hdr "Bootstrap status"
   user_ok     && ok "account short name ($EXPECTED_USER)" || todo "account short name is '$(id -un)', the flake declares '$EXPECTED_USER'"
-  have_fda    && ok "Full Disk Access"            || todo "Full Disk Access"
+  disk_access_ready && ok "Full Disk Access, or the folders this Mac's features need" \
+              || todo "Full Disk Access, or the folders this Mac's features need (grant-fda lists them; with macosDefaults on, Reduce Motion needs the whole grant)"
   have_nix    && ok "Determinate Nix"             || todo "Determinate Nix"
   if settings_folder; then
     [ -f "$REPO/flake.nix" ] && ok "settings at $REPO" || todo "settings folder: no flake.nix at $REPO"
@@ -2155,6 +2186,12 @@ print_status() {
   print_permissions
 }
 
+# One flag a run. Only the first was ever read, so `--init --dry-run`, or
+# `--init` with a second flag meant for another program, started the real
+# thing (2026-12-27).
+if [ "$#" -gt 1 ]; then
+  say "one flag at a time, and nothing was done: got $* (try --help)"; exit 2
+fi
 case "${1:-}" in
   --status) print_status; exit 0 ;;
   --auths)  rm -f "$SIGN_DEFER"; find_fleet || true; name_hints; run_auths; run_after_switch; exit 0 ;;

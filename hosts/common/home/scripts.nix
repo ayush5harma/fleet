@@ -39,6 +39,9 @@
     ".local/bin/tmux-snapshot" = on.terminalTmux;
     ".local/bin/filing-system" = on.filing;
     ".local/bin/downloads-to-drive" = on.filing;
+    # What the phone's app and its owner run (status, pair, keys, sessions):
+    # there is nothing to report where the route is off.
+    ".local/bin/phone-access" = on.remoteShell;
     ".local/bin/claude-tab" = on.safariBridge;
     ".local/bin/safari-open" = on.safariBridge;
     ".local/bin/agent-screen" = on.safariBridge;
@@ -118,9 +121,24 @@ in {
     ".local/bin/codex-session"          = { source = "${scriptsDir}/codex-session.sh"; executable = true; };
     ".local/bin/claude-session"         = { source = "${scriptsDir}/claude-session.sh"; executable = true; };
     ".local/bin/tmux-gui-server"        = { source = "${scriptsDir}/tmux-gui-server.sh"; executable = true; };
+    ".local/bin/phone-access"           = { source = "${scriptsDir}/phone-access.sh"; executable = true; };
+    # sc.features.identities (docs/permissions.md): what the tmux-server agent
+    # runs, the shim the scheduled jobs go through, the installer for a run by
+    # hand, the `privacy` report and its `pending` item. The apps themselves
+    # are installed by activation.nix.
+    ".local/bin/tmux-server-start"      = lib.mkIf on.identities { source = "${scriptsDir}/tmux-server-start.sh"; executable = true; };
+    ".local/bin/identity-run"           = lib.mkIf on.identities { source = "${scriptsDir}/identity-run.sh"; executable = true; };
+    ".local/bin/identity-install"       = lib.mkIf on.identities { source = "${scriptsDir}/identity-install.sh"; executable = true; };
+    ".local/bin/privacy"                = lib.mkIf on.identities { source = "${scriptsDir}/privacy.sh"; executable = true; };
+    ".config/system-config/pending.d/identities" = lib.mkIf on.identities { source = "${scriptsDir}/pending-identities.sh"; executable = true; };
     # What a Terminal window's tmux session held, saved and built again after
     # the server has gone (terminal-tmux.zsh).
     ".local/bin/tmux-snapshot"          = { source = "${scriptsDir}/tmux-snapshot.sh"; executable = true; };
+    # Which pane's Claude Code session is working, waiting or done: called by
+    # hooks in claude-settings.base.json and by keys in tmux-panes.conf. Core,
+    # not gated: those two follow different toggles, and a hook or a key whose
+    # command is missing is an error on screen.
+    ".local/bin/tmux-pane-state"        = { source = "${scriptsDir}/tmux-pane-state.sh"; executable = true; };
     ".local/bin/agy-session"            = { source = "${scriptsDir}/agy-session.sh"; executable = true; };
     ".local/bin/agy-session-run"        = { source = "${scriptsDir}/agy-session-run.sh"; executable = true; };
     ".local/bin/claude-statusline"      = { source = "${scriptsDir}/claude-statusline.sh"; executable = true; };
@@ -247,7 +265,7 @@ in {
     ".local/bin/claude-resume-compact"  = { source = "${scriptsDir}/claude-resume-compact.sh"; executable = true; };
     ".local/bin/artifacts-reconcile"    = { source = "${scriptsDir}/artifacts-reconcile.sh"; executable = true; };
     # Only where the root daemon exists (hosts/common/selective-vpn.nix).
-    ".local/bin/selective-vpn"          = lib.mkIf osConfig.sc.selectiveVpn.enable { source = "${scriptsDir}/selective-vpn.sh"; executable = true; };
+    ".local/bin/selective-vpn"          = lib.mkIf (osConfig.sc.selectiveVpn.enable or false) { source = "${scriptsDir}/selective-vpn.sh"; executable = true; };
     # A stable name for a HUMAN to run (2026-09-12). The two machine consumers
     # deliberately do NOT go through this link: the hub agent names the store
     # path so its plist moves with the input, and generate-mcp-config.sh reads

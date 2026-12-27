@@ -196,11 +196,17 @@ reset
 route '{"tool":"codex","account":"default","model":"gpt-x","effort":"high","mcp":["safari","atlassian"],"fallbacks":[]}'
 printf 'mcp_servers.safari.enabled=true\nmcp_servers.atlassian.enabled=true\nmcp_servers.groww.enabled=false\n' > "$FX/codex.overrides"
 arm codex implement
-is "codex implement: exec, one -c per server, the answer's model, the sandbox, as today" "$(field codex.1 ARGV)" \
-  "exec -c mcp_servers.safari.enabled=true -c mcp_servers.atlassian.enabled=true -c mcp_servers.groww.enabled=false --model gpt-x --sandbox workspace-write --approve-for-me -"
+is "codex implement: exec, one -c per server, the answer's model and effort, the sandbox" "$(field codex.1 ARGV)" \
+  "exec -c mcp_servers.safari.enabled=true -c mcp_servers.atlassian.enabled=true -c mcp_servers.groww.enabled=false --model gpt-x --effort high --sandbox workspace-write --approve-for-me -"
 has "built through fleet mcp-config for codex" "$(flog)" "mcp-config --client codex --servers safari,atlassian --out"
 is "codex takes the preamble and the task on stdin" "$(tail -1 "$FX/codex.1.stdin")" "the task text"
 has "the codex run is recorded" "$(flog)" "run record --role implement --tool codex --account default --model gpt-x"
+has "...with the effort it ran at" "$(flog)" "--model gpt-x --effort high --servers"
+# Measured 2026-12-27: a task routed at low ran at the config's medium, because
+# the arm blanked the effort before starting Codex.
+route '{"tool":"codex","account":"default","model":"gpt-x","effort":"low","fallbacks":[]}'
+arm codex explore
+is "the routed effort reaches codex in a read-only role too" "$(field codex.1 ARGV)" "exec --model gpt-x --effort low --sandbox read-only --skip-git-repo-check -"
 printf -- '-c mcp_servers.a.enabled=false\n' > "$FX/codex.overrides"
 route '{"tool":"codex","account":"default","model":"gpt-x","mcp":[],"fallbacks":[]}'
 arm codex explore
@@ -230,6 +236,26 @@ is "auto: the fallback ran" "$(field claude.1 CFG)" "$W/home/.claude-personal"
 is "auto: and agy never ran" "$(cat "$FX/agy.stdin" 2>/dev/null)" ""
 arm agy review
 is "a named agy with a failed check and no agy fallback: exit 4" "$RC" "4"
+printf '124\n' > "$FX/agy-profile.check.rc"
+arm auto review
+has "a check that does not answer is said as a timeout" "$(cat "$W/err")" "did not answer in time (timed out, not a refusal)"
+hasnt "...not as a failed check" "$(cat "$W/err")" "did not pass"
+is "...agy is still not started without an answer" "$(cat "$FX/agy.stdin" 2>/dev/null)" ""
+is "...and the next candidate runs" "$(field claude.1 CFG)" "$W/home/.claude-personal"
+# The check passed, then the sign-in probe inside `run` did not answer: agy was
+# never started, so this is a skipped candidate, not the run's result.
+reset; route '{"tool":"agy","account":"secondary","model":"gemini-x","fallbacks":[{"tool":"claude","account":"personal","model":"sonnet"}]}'
+printf '75\n' > "$FX/agy.rc"; printf 'agy-profile: run secondary: sign-in probe timed out (not a refusal); agy was not started\n' > "$FX/agy.err"
+arm auto review
+is "a probe that times out inside run goes on to the next candidate" "$RC:$(field claude.1 CFG)" "0:$W/home/.claude-personal"
+has "...saying so" "$(cat "$W/err")" "sign-in probe for account secondary timed out; trying the next candidate"
+is "...and the run that never started is not recorded" "$(flog | grep -c -- '--tool agy')" "0"
+arm agy review
+is "with no other candidate it exits 4" "$RC" "4"
+# agy's own status 75, without that line, is a run that happened: never repeated.
+printf 'something of agy own\n' > "$FX/agy.err"
+arm auto review
+is "a status 75 from agy itself is the run's result, not retried" "$RC:$(rec claude.1)" "75:"
 mv "$W/bin/agy-profile" "$W/agy-profile.away"
 reset; route '{"tool":"agy","account":"secondary","model":"gemini-x","fallbacks":[{"tool":"claude","account":"personal","model":"sonnet"}]}'
 arm auto review
@@ -254,7 +280,7 @@ is "and claude did not run" "$(rec claude.1)" ""
 route '{"tool":"claude","account":"personal","model":"sonnet","fallbacks":[]}'
 arm codex explore
 is "a named tool with no candidate: exit 4" "$RC" "4"
-has "and says so" "$(cat "$W/err")" "no codex login with allowance"
+has "and says so" "$(cat "$W/err")" "the router offers nothing on codex for this work"
 printf '%s\n' '{"tool":null,"hold_until":4102444800,"reason":"both logins past 80%"}' > "$FX/route.json"; printf '3\n' > "$FX/route.rc"
 arm auto explore
 is "the router holding everything: exit 4" "$RC" "4"

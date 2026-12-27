@@ -58,7 +58,10 @@ says   "a missing upstream names the command" "$(sync_ "$T/consumer")" "branch -
 echo "================ 3. relock-commit =========================================="
 MARK="$HOME/.cache/system-config/relock-push.pending"
 move_lock() { sed 's/"rev-fleet-[0-9]*"/"rev-fleet-'"$RANDOM"'"/' "$1/flake.lock" >"$T/l" && mv "$T/l" "$1/flake.lock"; }
-relock() { SC_RELOCK_PUSH=1 bash "$W/scripts/relock-commit.sh" --repo "$1" 2>&1; }
+# Without the folders that hold a flake-publish: a Mac built by fleet has one
+# on PATH, and relock-commit then names that command instead of git's.
+BARE="$(printf '%s' "$PATH" | tr ':' '\n' | while IFS= read -r d; do [ -x "$d/flake-publish" ] || printf '%s:' "$d"; done)"
+relock() { SC_RELOCK_PUSH=1 PATH="${2:-}$BARE" bash "$W/scripts/relock-commit.sh" --repo "$1" 2>&1; }
 declare_mac "$T/own"
 move_lock "$T/own"; out="$(relock "$T/own")"
 says   "no origin: committed"          "$out" "lock: committed flake.lock on main"
@@ -73,7 +76,10 @@ is     "... an older marker of this checkout goes" "$([ -e "$MARK" ] && echo yes
 cmd="$(sed -n 's/^lock:   to put this lock in the bundle: //p' <<<"$out")"
 says   "... it names the next command" "$cmd" "bundle create '$T/flake.bundle' main"
 eval "$cmd" >/dev/null 2>&1
+mkdir -p "$T/fp"; printf '#!/bin/sh\n' >"$T/fp/flake-publish"; chmod +x "$T/fp/flake-publish"
 is     "... which works" "$(git bundle list-heads "$T/flake.bundle" 2>/dev/null | cut -d' ' -f1 | head -n 1)" "$(git -C "$T/consumer" rev-parse HEAD)"
+move_lock "$T/consumer"
+says   "... or fleet's own, where it is installed" "$(relock "$T/consumer" "$T/fp:")" "to put this lock in the bundle: flake-publish"
 printf 'sha=x\nrepo=/somewhere/else\n' >"$MARK"
 move_lock "$T/consumer"; relock "$T/consumer" >/dev/null
 is     "another checkout's marker stays" "$([ -e "$MARK" ] && echo yes || echo no)" yes

@@ -22,6 +22,9 @@
 set -u
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 S="$W/scripts/claude-delegation-guard.sh"
+# Run from a tmux pane, the status line would ask that server for the pane's
+# size and print its short form.
+unset TMUX TMUX_PANE
 SL="$W/scripts/claude-statusline.sh"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 PASS=0; FAIL=0

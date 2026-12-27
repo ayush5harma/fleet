@@ -133,6 +133,8 @@ in {
     ] ++ lib.optionals on.remoteShell [
       mosh            # roaming-friendly remote shell — the iPhone -> tmux path
                       # (Blink/Termius over NetBird) survives cellular/Wi-Fi hops
+      qrencode        # `phone-access pair` draws the pairing URL for the app's
+                      # camera (516 KB closure with libpng and zlib, 2026-12-28)
     ] ++ [
       gitleaks        # secret scanner, from Nix rather than a corp-installed binary
       # NOTE: mysides (Finder sidebar CLI) is NOT here — the nixpkgs build is

@@ -9,7 +9,7 @@ in fleet's documentation describes every file, with an example of each.
 ```sh
 mkdir -p ~/Github/my-macs && cd ~/Github/my-macs
 nix flake init -t github:ayush5harma/fleet
-git init -b main && git add -A
+git init -b main
 ```
 
 ## Fill it in
@@ -25,13 +25,17 @@ git init -b main && git add -A
    `home.nix` import everything fleet's Macs share; the comments in each show
    how to pick slices instead. Delete the folder to take the whole set with
    no overrides.
+4. `git add -A`, now and after every new or renamed file: Nix reads only the
+   files git knows, so a folder you renamed and did not add is ignored without
+   a word.
 
 `nix run github:ayush5harma/fleet#init` offers fleet's features as a checklist
 (presets `minimal`, `recommended`, `everything`) and writes the choice into
 `hosts/<hostname>/default.nix` between two marker lines. It names what is on and
 what you turned off, and you may add and change lines there yourself. In
 this folder it adds this Mac to `registry.nix` and `hosts/` when it is missing,
-and leaves `owner.nix` and the example `my-mac` for you to edit. Run in an
+and leaves `owner.nix` for you to edit. Delete the example then: the `my-mac`
+entry in `registry.nix` and `hosts/my-mac/`. Run in an
 empty folder instead, it writes all of these files, filled in for this Mac and
 you; read them before the first switch. `nix run .#init` runs it again later,
 at the fleet revision your lock pins.
@@ -50,6 +54,7 @@ and the field.
 With Nix installed (fleet expects Determinate Nix's daemon):
 
 ```sh
+git add -A
 nix eval .#darwinConfigurations.<hostname>.system.drvPath   # evaluates
 nix flake lock && git add flake.lock                         # as you, not root
 git commit -m "My Macs"      # a new Mac: git first asks for your name and address

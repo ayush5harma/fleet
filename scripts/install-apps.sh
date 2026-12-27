@@ -326,6 +326,8 @@ record_installed() {
     appids=$(sed -n '/^appid=/p' "$f" 2>/dev/null)
     [ -z "$appids" ] || appids+=$'\n'
   fi
+  # Installed again: what the Trash once refused of it is no longer news.
+  for a in "$@"; do trash_refused_set "$a" no; done
   # The uninstall argv is copied into the record because phase 2 runs when
   # the manifest entry -- and with it the declaration -- is already gone.
   # Always from the manifest (the store), never from another record.
@@ -2164,6 +2166,18 @@ trash_move() {
 # ancillary state goes to the Trash beside it instead of being deleted. Every
 # path is an EXACT match on the bundle ID or the app name — never broad user
 # folders like "Documents" or "Group Containers/group.*".
+# trash_refused <app>: it would not go to the Trash at an earlier switch.
+trash_refused() { /usr/bin/grep -qxF -- "$1" "${STATE_DIR:-/nonexistent}/trash-refused" 2>/dev/null; }
+# trash_refused_set <app> yes|no
+trash_refused_set() {
+  local f="${STATE_DIR:-/nonexistent}/trash-refused"
+  if [ "$2" = yes ]; then trash_refused "$1" || printf '%s\n' "$1" >> "$f" 2>/dev/null || true
+  elif trash_refused "$1"; then
+    /usr/bin/grep -vxF -- "$1" "$f" > "$f.tmp" 2>/dev/null
+    if [ -s "$f.tmp" ]; then mv -f "$f.tmp" "$f"; else rm -f "$f.tmp" "$f"; fi
+  fi
+}
+
 # uninstall_app <app> [<bundle id the install record holds for it>]
 # (the opening line stays bare: test/installer-bundle-id lifts it by that text)
 uninstall_app() {
@@ -2178,7 +2192,7 @@ uninstall_app() {
   fi
   if [ ! -d "$path" ]; then
     echo "    (already gone) $app"
-    [ "$DRY_RUN" -eq 1 ] || switch_host_app_clear "$app"
+    [ "$DRY_RUN" -eq 1 ] || { switch_host_app_clear "$app"; trash_refused_set "$app" no; }
     return 0
   fi
 
@@ -2244,11 +2258,19 @@ uninstall_app() {
   # app. TERM, two seconds, then KILL whatever is left; best effort, and
   # nothing here may fail an uninstall. Phase 3 never reaches this -- it skips
   # a running app instead of killing it.
-  local pids
+  local pids pids_quit=""
   pids="$(app_processes "$path")"
+  # Quit for a removal once, not at every switch: some bundles never move
+  # (trash_move refuses one with a hard link in it), and each switch would
+  # have killed the app under somebody who had opened it again (2026-12-27).
+  if [ -n "$pids" ] && trash_refused "$app"; then
+    echo "    $app is running, and it would not go to the Trash before: left alone. Quit it and move it there yourself"
+    return 4
+  fi
   if [ -n "$pids" ]; then
     # shellcheck disable=SC2086  # deliberate word splitting: a pid list
     kill $pids 2>/dev/null || true
+    pids_quit=1
     sleep 2
     pids="$(app_processes "$path")"
     # shellcheck disable=SC2086
@@ -2262,19 +2284,18 @@ uninstall_app() {
   # Finder's "Put Back" does not prompt for admin.
   if trash_move "$path" "$trash"; then
     echo "    Trashed $app → ~/.Trash/$(basename "$trash")"
-  elif [ "$UNMANAGED_UNINSTALL" -eq 1 ]; then
-    # Phase 3 removes apps this flake never installed, on a rule rather than
-    # on a record: it may never delete one outright. A move that failed
-    # leaves the app exactly as it was -- no state swept, no removed-stamp,
-    # so the next switch simply tries again.
-    echo "    could not move $app to Trash; left in place"
-    return 1
   else
-    rm -rf "$path"
-    echo "    Removed $app (Trash unavailable)"
+    # Never deleted outright. A move that failed leaves the app exactly as it
+    # was -- no state swept, no removed-stamp, and Phase 2 keeps the record --
+    # so the next switch simply tries again. Until 2026-12-27 an app this flake
+    # had installed was then removed with `rm -rf` as root, which nobody can
+    # put back and which the guides do not say.
+    echo "    could not move $app to Trash; left in place${pids_quit:+, but it was quit} (move it there yourself, or let the next switch try again)"
+    trash_refused_set "$app" yes
+    return 4
   fi
 
-  switch_host_app_clear "$app"
+  switch_host_app_clear "$app"; trash_refused_set "$app" no
   if [ -n "$bundle_id" ]; then
     cleanup_bundle_state "$bundle_id" "$base" "$path" "$sys_ok"
   fi
@@ -2314,6 +2335,7 @@ bundle_pkgids() {
 # An uninstaller that is no longer on disk is nothing to run (return 0: the
 # bundles are then handled as leftovers); one that runs and fails returns
 # its status, and the caller keeps the record so the next run retries.
+# (vendor_uninstall, below, is what the removal of an entry calls)
 run_uninstaller() {
   local -a argv=()
   local a
@@ -2327,6 +2349,20 @@ run_uninstaller() {
   ensure_sudo || return 1
   "${INSTALLER_PREFIX[@]}" "${argv[@]}" </dev/null 2>&1 | sed 's/^/      /'
   return "${PIPESTATUS[0]}"
+}
+
+# vendor_uninstall <record>: its uninstaller, once. A record outlives the run
+# when an app of it would not go (uninstall_app's 3 and 4), and the uninstaller
+# would then have run as root at every switch. The mark is in the record, which
+# a new install of the same entry rewrites (record_installed), so a later
+# removal runs it again (2026-12-27).
+vendor_uninstall() {
+  local rec="$1" un
+  un=$(sed -n 's/^uninstall=//p' "$rec" | head -1)
+  [ -n "$un" ] || return 0
+  grep -qx 'uninstalled=1' "$rec" 2>/dev/null && return 0
+  run_uninstaller "$un" || return 1
+  [ "$DRY_RUN" -eq 1 ] || printf 'uninstalled=1\n' >> "$rec"
 }
 
 # The bundle ids of the apps installed at depth 1 in /Applications, built
@@ -2964,7 +3000,7 @@ if [ "$NO_UNINSTALL" -eq 0 ]; then
       echo "    its vendor uninstaller runs as root at the next switch, from root's record; record kept"
       continue
     fi
-    if [ -n "$un" ] && ! run_uninstaller "$un"; then
+    if ! vendor_uninstall "$rec"; then
       echo "    WARNING: vendor uninstaller failed — record kept; uninstall by hand and re-run"
       continue
     fi
@@ -2987,9 +3023,10 @@ if [ "$NO_UNINSTALL" -eq 0 ]; then
         echo "    keep $app — on this host's leave list"
         count_orphan_kept=$((count_orphan_kept + 1))
       else
-        uninstall_app "$app" "$(rec_appid "$rec" "$app")"
-        # 3 = the switch runs inside this app: keep the record, retry next time.
-        if [ $? -eq 3 ]; then deferred=1; else count_uninstalled=$((count_uninstalled + 1)); fi
+        urc=0; uninstall_app "$app" "$(rec_appid "$rec" "$app")" || urc=$?
+        # 3 = the switch runs inside this app, 4 = it would not go to the
+        # Trash: keep the record, retry next time.
+        case "$urc" in 3|4) deferred=1 ;; *) count_uninstalled=$((count_uninstalled + 1)) ;; esac
       fi
     done
     if [ "$DRY_RUN" -eq 0 ] && [ "$deferred" -eq 0 ]; then

@@ -15,9 +15,10 @@ The separation is deliberate: the ciphertext travels with git, the key with
 iCloud, so neither service alone can read your secrets. The key is never
 copied into the repository, the Nix store or a log.
 
-One toggle ends that separation. `sc.features.flakeBundle` copies your flake,
-its committed `secrets.env.age` included, into the same iCloud Drive as the
-key. Leave it off and keep a private git remote if that is not acceptable
+Two choices end that separation, because both put `secrets.env.age` into the
+same iCloud Drive as the key: `sc.features.flakeBundle`, which copies your
+flake there, and settings kept as a folder in iCloud Drive (`cloud.config`).
+Use neither and keep a private git remote if that is not acceptable
 ([Keep it somewhere](own-flake.md#5-keep-it-somewhere)).
 
 The plaintext format is dotenv: `KEY=VALUE`, one per line, values taken
@@ -32,15 +33,15 @@ modules read.
 
 | Command | What it does |
 | --- | --- |
-| `secrets-init` | Creates the age key in iCloud Drive if there is none (reusing one that exists), then creates `secrets.env.age` from `secrets.env.example`, or re-encrypts the existing file. Plaintext is held in a temporary file that is overwritten and removed on exit. |
+| `secrets-init` | Creates the age key in iCloud Drive if there is none (reusing one that exists), then creates `secrets.env.age` from `secrets.env.example`, or takes the existing file. It fills blank keys from this Mac ([which](#starting-your-own)) and never replaces a value. Plaintext is held in a private temporary directory and overwritten and removed on every exit path. |
 | `secrets-edit` | Decrypts into a private temporary directory, opens `$EDITOR`, re-encrypts to the same recipient, and overwrites and removes the plaintext on every exit path. A missing file starts from `secrets.env.example`. |
 | `secrets-edit --set KEY=VALUE ...` | Sets keys without an editor. |
 | `secrets-edit --set-stdin KEY` | Sets one key from the first line of stdin, so the value never reaches the command line (where `ps` would show it). Prefer it for anything sensitive. |
-| `secrets-doctor` | Reports whether the key is present and readable, whether the file decrypts, which expected variables are set or blank, and whether the files derived from them are in place. Run it first when anything about secrets looks wrong. |
+| `secrets-doctor` | Reports whether the key is present and readable, whether the file decrypts, which variables are set or blank (blank is not a failure), and whether the files made from them are in place. Run it first when anything about secrets looks wrong. |
 | `sync-credentials` | Restores, checks and captures the local-only credential files this Mac declares (below). |
 
-All of these are installed on `PATH` by the first switch; before that, run
-them as `bash scripts/<name>.sh` from the clone.
+All of these are installed on `PATH` by the first switch, and so is `age`, which
+they need: make your secrets after it. Each answers `--help`.
 
 ## What reads the secrets
 
@@ -89,10 +90,18 @@ carries none. On your first Mac, after its first switch:
 
 ```sh
 secrets-init                      # mints age-key.txt in iCloud Drive and encrypts secrets.env.example
-secrets-edit                      # fill in the values you use; leave the rest blank
+secrets-edit                      # READ what is in it, then fill in what you use; leave the rest blank
 git add secrets.env.age && git commit -m "Add encrypted secrets"
 secrets-doctor
 ```
+
+**`secrets-init` takes some values from this Mac by itself**, for keys that are
+still blank: `~/.kube/config`, as `KUBECONFIG_B64`, and whatever the login
+Keychain holds under the names fleet used before it had this file
+(`mcp-github`, `mcp-elasticsearch`, `mcp-prometheus`, `aws-credentials`,
+`kubeconfig`). It prints the name of each key it filled. Look at them in
+`secrets-edit` before you commit, above all where the repository is not yours
+alone.
 
 Settings kept as a folder in iCloud Drive (`cloud.config`) have no git
 repository: leave the `git` line out there.

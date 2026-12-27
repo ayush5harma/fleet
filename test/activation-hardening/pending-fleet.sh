@@ -54,6 +54,8 @@ says  "... and its command is the alias"              "$out" "agy-secondary    #
 says  "... with the one Keychain dialog to cancel"    "$out" "Keychain Not Found"
 saysnt "the primary (the real home) is not asked for here" "$out" "account 'primary'"
 saysnt "no account is signed in, so no doctor item yet" "$out" "agy-profile doctor"
+agy true true null true
+saysnt "a probe that never answered is not a sign-in to ask for" "$(pend)" "is not signed in, so the fleet"
 agy true false true false
 out="$(pend)"
 saysnt "signed in: no sign-in item"         "$out" "is not signed in, so the fleet"
@@ -68,6 +70,19 @@ paths 1 0; agy false false false false
 out="$(pend)"
 saysnt "a host without agy is not asked to sign one in" "$out" "agy account"
 paths 1
+
+# A login whose check keeps timing out: the collector marks it in quota.json.
+slow() { printf '{"accounts":[{"tool":"agy","account":"secondary","check_timeout":{"count":%s,"may_need_sign_in":%s}}]}\n' "$1" "$2" > "$CACHE/quota.json"; }
+paths 1; agy true true true true
+slow 2 false
+saysnt "two timeouts in a row: nothing to do yet" "$(pend)" "may need sign-in"
+slow 3 true
+out="$(pend)"
+says  "three in a row: the login is named"      "$out" "agy account 'secondary' has not answered 3 checks in a row: it may need sign-in"
+says  "... with the command to check it"        "$out" "agy-profile run secondary"
+paths 0
+saysnt "... and nothing with the feature off"   "$(pend)" "may need sign-in"
+paths 1; rm -f "$CACHE/quota.json"
 
 echo "================ 3. fleet doctor's last report ================================"
 agy true true true true

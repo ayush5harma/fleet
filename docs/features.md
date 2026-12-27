@@ -59,7 +59,7 @@ The toggles, all declared with their reasons in
 `minimal` preset; `recommended` adds the safe choices most people want, and
 `everything` every toggle one Mac can take (the one that marks a Mac as
 employer-managed excepted). The generated catalogue on the
-[illustrated guide](index.html) lists every toggle with its group, default and the
+[illustrated guide](https://ayush5harma.github.io/fleet/#catalogue) lists every toggle with its group, default and the
 presets it belongs to; `fleet-init` reads the same catalogue.
 
 | Option | Off by default unless noted; what it turns on |
@@ -68,16 +68,17 @@ presets it belongs to; `fleet-init` reads the same catalogue.
 | `sc.features.icloudMirror` | A one-way iCloud to Drive document mirror (refused on a managed Mac). |
 | `sc.features.mdmEnrollment` | The Mac is meant to be enrolled in device management; `pending` names the profile until it is. |
 | `sc.features.messagesBackup` | A dated copy of the Messages database into the Mac's own Drive on every switch. |
-| `sc.features.codexCli`, `sc.features.antigravityCli` | Install and configure Codex and agy (with their MCP blocks, session routes and settings floors). |
-| `sc.features.safariIosExport` | Hand the iOS build of the Safari extension over through iCloud. |
+| `sc.features.codexCli`, `sc.features.antigravityCli` | Install Codex and agy, with their session routes (each needs `toolsUpdate`). Their MCP blocks and settings floors are written where `mcpConfigs` is on. |
+| `sc.features.safariIosExport` | Hand the iOS build of the Safari extension over through iCloud (needs `safariBridge`). |
 | `sc.features.devenvCache` | The devenv binary cache as a substituter. |
 | `sc.features.nixTrustedUser` | Your user as a trusted user of the Nix daemon. Root-equivalent, so off unless a tool you use needs it; the shipped `work` role turns it on. |
 | `sc.features.tailscale` | nixpkgs' `tailscaled` as a root daemon, so a phone reaches the Mac on a fixed tailnet address. |
-| `sc.features.remoteShell` | Remote Login asserted on and hardened to keys only, plus the firewall allowance Mosh needs, and the tmux server started at login so a phone session finds Claude Code signed in. Both shipped roles turn it on. |
+| `sc.features.remoteShell` | Remote Login asserted on and hardened to keys only, plus the firewall allowance Mosh needs, and the tmux server started at login so a phone session finds Claude Code signed in, with the [`phone-access`](phone-access.md) command and `qrencode`. Naming a network in `sc.remoteShell.networks` (`tailscale`, `netbird`; none by default) limits where a login may come from, with `sc.remoteShell.allowFrom` for further ranges. Both shipped roles turn it on. |
 | `sc.features.sudoTouchId` | Manage sudo's PAM stack: Touch ID and `pam_reattach` through `/etc/pam.d/sudo_local`, with a load check at every switch. Off by default; both shipped roles turn it on. |
 | `sc.features.watchIdSudo` | Apple Watch as the first `sudo` authenticator, before Touch ID and the password. Requires `sudoTouchId`; both shipped roles turn both on. |
 | `sc.features.terminalProfile` | A dark Terminal.app profile ("Warp Dark") set as the default, with the JetBrains Mono Nerd Font it renders in, and Option sent as Meta. In the `recommended` preset. |
 | `sc.features.terminalTmux` | A new Terminal.app window opens into tmux, with the Option-key splits and pane keys (see [Terminal and tmux](terminal-and-tmux.md)); a Claude Code session in a pane answers to the one "Claude Code" privacy entry. Its keys need Option as Meta, so it wants `terminalProfile` or your own profile set that way (the build warns otherwise). In the `everything` preset and both shipped roles, not in `recommended`: inside a pane a command you type answers to tmux for macOS privacy, not to Terminal, so a `nix-switch` typed there runs without Terminal's Full Disk Access (detach with prefix then `d` for a plain shell that has it). |
+| `sc.features.identities` | Small apps this Mac builds and signs for itself (tmux, Claude Sessions, Fleet), so that macOS privacy lists tmux, Claude Code sessions in a pane and the scheduled jobs each under a name, icon and signature that stay the same after an update (see [Privacy permissions](permissions.md)). Each app needs its permissions granted once, by hand; `privacy status` says what is missing. The jobs move only once their app holds its permissions, Claude Code sessions only where `sc.identities.claude.claudeSessions` asks, and the tmux and Claude Sessions apps run any command, like a terminal. Off unless you turn it on. |
 | `sc.features.claudeCode` | Claude Code set up: the settings floor, hooks, status line, the second identity, shared agents and rules, the session helpers. |
 | `sc.features.fleet` | The `fleet` routing, quota, ledger and memory wiring (sets `sc.fleet.enable`). |
 | `sc.agy.accounts` | The agy accounts of this Mac, one `agy-<name>` alias each. |
@@ -126,8 +127,8 @@ the table.
    and 15 hook commands in 7 events (counted from the file). One of them, `claude-guard`, refuses a Bash command that names a credential store (`~/.aws/credentials`, an SSH private key, `~/.netrc` and the like), even in passing; it is a string match, not a sandbox ([SECURITY.md](../SECURITY.md)). A key the floor
    names is reset by the next switch, so change it in the base file. The
    rules in `claude-rules/` and `agent-rules/` are copied into
-   `~/.claude/rules` when that folder exists, and the agents into
-   `~/.claude/agents`; otherwise the switch warns and copies nothing. A second
+   `~/.claude/rules`, and the agents into `~/.claude/agents`, only where
+   `claudeHive` is on; without it both folders stay yours. A second
    profile, `~/.claude-personal`, shares `settings.json` and the other
    shared files with `~/.claude` by link. With `claudeRouter`, `claude` starts
    the launcher `claude-launch`. With `fleet` on it picks the login
@@ -191,7 +192,22 @@ gets the language-server plugins for C and C++, Python, Ruby, Swift and
 TypeScript; `devToolchains` supplies the Python, Ruby and TypeScript servers.
 `pending` names a Claude Code login that ends within seven days.
 
+With `sc.features.safariBridge`, `agent-screen` gives an agent a Safari
+window on a display of its own, so a page that must be visible can run
+without taking over your screen. The app behind it, Agentic Screens, is built
+on the Mac from a GitHub repository. Name that repository when your settings
+are plain files in a cloud folder, or when it is not under the account your
+flake is cloned from:
+
+```nix
+sc.agenticScreens.repo = "your-name/agentic-screens";
+```
+
+Without it the build is skipped and `pending` says so.
+
 `claude-session`, `codex-session` and `agy-session` start a session over Mosh
 and tmux from a phone or tablet
-([Terminal and tmux](terminal-and-tmux.md)). `bash
+([Terminal and tmux](terminal-and-tmux.md)). `phone-access` reports what can
+carry one, pairs a phone and lists every session
+([Phone access](phone-access.md)). `bash
 test/fleet/run-all.sh` runs fleet's offline suite.

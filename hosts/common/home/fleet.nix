@@ -35,6 +35,8 @@
   copy = source: { inherit source; force = true; };
   fleetBin = import ./fleet-bin.nix { inherit pkgs scriptsDir; };
 in {
+  imports = [ ./activation.nix ];   # sc.driveJobs, for a host that picks slices
+
   config = {
     home.file = lib.mkIf osConfig.sc.fleet.enable {
       "${dir}/accounts.json" = { text = builtins.toJSON accounts + "\n"; force = true; };

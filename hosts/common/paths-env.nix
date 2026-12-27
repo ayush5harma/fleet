@@ -27,8 +27,16 @@ let
   ownLine = [
     "icloudFiling" "safariIosExport" "devenvCache" "icloudMirror" "mdmEnrollment"
     "messagesBackup" "codexCli" "antigravityCli" "watchIdSudo" "tailscale"
-    "remoteShell" "fleet"
+    "remoteShell" "fleet" "identities"
   ];
+  # null where sc.features.identities is off (./identity-apps.nix).
+  # The agents are the user's, read through home-manager where it is part of
+  # this system: a restricted app is built with the commands of the agents it
+  # hosts, and home/activation.nix passes the same ones.
+  identityApps = import ./identity-apps.nix {
+    inherit lib pkgs scriptsDir; inherit (config) sc;
+    agents = ((config.home-manager.users or { }).${username} or { }).launchd.agents or { };
+  };
   featuresOff = lib.attrNames (lib.filterAttrs (name: on: !on && !(lib.elem name ownLine)) config.sc.features);
   # Scripts source this file, and copies of them read single values out of it
   # with sed, so a value may hold anything but the quote around it and a line
@@ -39,6 +47,8 @@ let
     (map lib.trim (lib.splitString "\n" config.environment.etc."system-config/paths.env".text));
 in
 {
+  imports = [ ./finder-tree.nix ];   # its options are read below, for a host that picks slices
+
   assertions = [{
     assertion = badValues == [ ];
     message = "a path or name that scripts read from paths.env has an apostrophe or a line break in it, which would cut the file short: ${lib.concatStringsSep "; " badValues}. Take it out of the option that sets it";
@@ -72,7 +82,13 @@ in
     # hardened sshd + the mosh firewall step, hosts/common/remote-shell.nix).
     # `pending` reads it so a host that deliberately turns the route off is
     # never nagged about an sshd it does not want.
-    SC_REMOTE_SHELL='${if config.sc.features.remoteShell then "1" else "0"}'
+    SC_REMOTE_SHELL='${if config.sc.features.remoteShell then "1" else "0"}'${
+      # The private networks sshd admits logins from, and the further ranges
+      # (sc.remoteShell): `phone-access` and `pending` read them. No line, and
+      # no blank one, where none is chosen.
+      lib.optionalString (config.sc.features.remoteShell && config.sc.remoteShell.networks != [ ]) (
+        "\nSC_REMOTE_NETWORKS='${lib.concatStringsSep " " config.sc.remoteShell.networks}'"
+        + "\nSC_REMOTE_ALLOW_FROM='${lib.concatStringsSep " " config.sc.remoteShell.allowFrom}'")}
     # Whether this host declares the Messages backup (sc.features.messagesBackup,
     # scripts/messages-backup.sh). Read by the script itself and by `pending`,
     # so a host that turns it off is never nagged about a backup it does not
@@ -315,6 +331,18 @@ in
   # option's type allows no quote or space inside a name.
   + lib.optionalString (config.sc.apps.skip != [ ]) ''
     SC_APPS_SKIP='${lib.concatStringsSep " " config.sc.apps.skip}'
+  ''
+  # sc.agenticScreens.repo, for scripts/agentic-screens-install.sh. The
+  # option's type allows no quote or space, so the value needs no escaping.
+  + lib.optionalString (config.sc.agenticScreens.repo != null) ''
+    SC_AGENTIC_SCREENS_REPO='${config.sc.agenticScreens.repo}'
+  ''
+  # sc.features.identities: the built identity apps and their table
+  # (./identity-apps.nix), for scripts/lib/identity.sh. Only where the toggle
+  # is on, so every other Mac renders the file it did; an absent line reads as
+  # off, and each script then does what it did before the apps existed.
+  + lib.optionalString (identityApps != null) ''
+    SC_IDENTITIES_SRC='${identityApps}'
   ''
   # The sc.features toggles that have no SC_* line of their own and are off,
   # for scripts that act on them outside a switch (tools-update.sh reads it

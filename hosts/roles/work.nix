@@ -1,13 +1,16 @@
 # What the label "work" turns on, on every Mac that carries it. See
 # personal.nix for what a role file is.
 { lib, config, ... }: {
-  imports = [ ./dock.nix ];
+  imports = [ ./dock.nix ./android.nix ../common/cache.nix ];
 
   # This file describes the maintainer's own work Mac, and it is shipped
   # under a label any host may type (2026-12-20). The build says so until the
   # host has read it and set sc.acceptShippedRole; copying the file under a
   # label of your own (and deleting this block) is the better start.
-  warnings = lib.optional (!config.sc.acceptShippedRole) ''
+  # An assertion since 2026-12-27: "personal" is what a person with one Mac of
+  # their own writes first, and a warning scrolled past while the switch
+  # applied all of it.
+  assertions = [ { assertion = config.sc.acceptShippedRole; message = ''
     The host "${config.networking.hostName}" carries the shipped role "work"
     (hosts/roles/work.nix), which describes the maintainer's own work Mac and
     turns on, as defaults: the Nix daemon trusting your user (root-equivalent
@@ -19,8 +22,8 @@
     migrations, the devenv binary cache, and the expectation of an MDM
     enrolment profile. Read hosts/roles/work.nix, then set
     sc.acceptShippedRole = true in the host's folder, or copy the file under
-    a role label of your own and delete its `warnings`.
-  '';
+    a role label of your own and delete its `assertions`.
+  ''; } ];
   sc = {
     # The transcripts of work sessions are archived whole, into that Mac's own
     # Drive; a Mac without this keeps to the published artifacts.

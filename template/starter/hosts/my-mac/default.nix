@@ -15,7 +15,7 @@
   # sc.cache.substituters = [ { inherit (import "${inputs.self}/hosts/common/fleet-cache.nix") url publicKey; } ];
 }
 
-# Or only some of it (`nix flake show fleet` lists the slices). `sc` and
+# Or only some of it (`nix flake show github:ayush5harma/fleet` lists the slices). `sc` and
 # `mcp-registry` are always needed: every other slice and fleet's roles read
 # the options they declare. `default` also makes the few settings below, so a
 # slice list makes them itself:

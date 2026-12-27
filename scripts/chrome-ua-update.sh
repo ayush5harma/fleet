@@ -31,6 +31,12 @@
 
 set -uo pipefail
 
+case "${1:-}" in
+  ""|--force) ;;
+  -h|--help) echo "Usage: chrome-ua-update [--force]    look up the current Chrome version for the Safari user agent, at most once in 20 hours unless --force"; exit 0 ;;
+  *) echo "chrome-ua-update: unknown argument: $1 (try --help)" >&2; exit 2 ;;
+esac
+
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
 [ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
   [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"

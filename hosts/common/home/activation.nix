@@ -51,6 +51,11 @@
   # belongs to the Mac whose account it is.
   filingRoots = lib.optional osConfig.sc.features.icloudFiling paths.icloudDocs ++ [ paths.myDrive ];
   filingRootArgs = lib.concatMapStringsSep " " (r: "--filing-root ${lib.escapeShellArg r}") filingRoots;
+  # The built identity apps, or null with sc.features.identities off
+  # (../identity-apps.nix; paths-env.nix names the same derivation).
+  identityApps = import ../identity-apps.nix {
+    inherit lib pkgs scriptsDir; inherit (osConfig) sc; inherit (config.launchd) agents;
+  };
 in {
   # The jobs switch-drive-jobs.sh runs after activation, detached (2026-10-07:
   # on the work Mac these steps held the switch for minutes, and nothing at a
@@ -115,6 +120,24 @@ in {
       ${actRun "user-dirs"} $DRY_RUN_CMD mkdir -p "${paths.installersCache}"
     '';
 
+    # ── The identity apps (sc.features.identities) ───────────────────────────
+    # Each built app is copied to /Applications/Fleet and signed with this
+    # Mac's local identity (scripts/identity-install.sh): here, as the user,
+    # because the signing key is in the login keychain, and before
+    # setupLaunchAgents, so that the tmux-server agent and the scheduled jobs
+    # find their app the first time they are loaded. An app whose content did
+    # not change is left as it is, so most switches only compare three
+    # digests. Without the identity nothing is installed and the step is one
+    # warning; every caller then does what it did before the apps existed.
+    # Absent, not empty, with the toggle off: an empty entry is still a step
+    # a switch names (found 2026-12-28 by comparing the toggle-off system with
+    # the branch this grew from).
+    identityApps = lib.mkIf (identityApps != null) (lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "writeBoundary" ] ''
+      ${actInit}
+      ${actRun "identity-apps"} $DRY_RUN_CMD env PATH="$PATH:${sysPath}" \
+        bash ${scriptsDir}/identity-install.sh ${identityApps}
+    '');
+
     # ── The Drive-bound tail, after activation rather than inside it ─────────
     # (2026-10-07.) Hands config.sc.driveJobs to scripts/switch-drive-jobs.sh,
     # which runs it DETACHED with every bound the jobs had inside the switch
@@ -126,7 +149,7 @@ in {
     # kills mid-rsync); and after claudeDevAssets, which copies agents and
     # rules into the hive the tar then snapshots. A failure of the background
     # run is named by the next switch.
-    driveJobs = lib.hm.dag.entryAfter [ "cloudLayoutMigrate" "claudeHive" "claudeDevAssets" "setupLaunchAgents" ]
+    driveJobs = lib.hm.dag.entryAfter [ "claudeHive" "claudeDevAssets" "setupLaunchAgents" ]
       (lib.optionalString (config.sc.driveJobs != [ ]) ''
         ${actInit}
         if [ -n "''${DRY_RUN_CMD:-}" ]; then
@@ -147,16 +170,7 @@ in {
     # that is not here yet exits 0 and is left to `pending`. `age` comes from
     # /etc/profiles/per-user, linked with /etc long before this runs, and the
     # script seeds that directory onto PATH itself.
-    #
-    # AFTER cloudLayoutMigrate since 2026-09-19: that step moves the age key
-    # from the iCloud root into Documents/[90] System, and this is the first
-    # thing in a switch that reads it. The order is belt AND braces --
-    # scripts/lib/secrets.sh probes the retired root path as well, so a switch
-    # in either order finds the key -- but two entries that both depend only
-    # on linkGeneration are ordered by home-manager's tie-break, and "which
-    # one ran first" is not a thing to leave to a tie-break when one of them
-    # moves the file the other reads.
-    restoreSecrets = lib.hm.dag.entryAfter [ "cloudLayoutMigrate" ] ''
+    restoreSecrets = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
       ${actInit}
       ${actRun "restore-secrets"} $DRY_RUN_CMD bash ${scriptsDir}/restore-secrets.sh
     '';

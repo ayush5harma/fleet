@@ -110,8 +110,12 @@ request](.github/ISSUE_TEMPLATE/feature_request.md)).
 - Commit messages say why the change is needed, not only what it does.
 - The pull request description carries the issue it closes, what changed,
   the commands you ran with their results, and what was not verified.
-- A change meant for one role should leave the build of every other role's
-  hosts unchanged; compare `system.drvPath` before and after when in doubt.
+- A change meant for one role should leave every other role's hosts as they
+  were; build one before and after and compare them with `nvd diff` when in
+  doubt (`system.drvPath` changes with every commit).
+- Read "What must not come back" in [CLAUDE.md](CLAUDE.md), whether or not you
+  work with an agent: it lists the failures this repository has had and the
+  suite that catches each.
 - No emoji in code, comments, documentation or commits.
 
 ## No secrets, no personal details

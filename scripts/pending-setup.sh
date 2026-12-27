@@ -62,6 +62,13 @@ _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BAS
 # claude-launch.
 # shellcheck disable=SC1091
 . "$_LIBDIR/claude-auth.sh"
+# da_report: the protected folders the enabled features need and what macOS
+# answers for them, from the same table the switch and grant-fda read.
+# shellcheck disable=SC1091
+. "$_LIBDIR/disk-access.sh"
+# mesh_load / mesh_state: what the private-network clients say, bounded.
+# shellcheck disable=SC1091
+. "$_LIBDIR/mesh.sh"
 unset _LIBDIR
 
 sc_seed_path
@@ -107,30 +114,26 @@ feat_on() {
   item "This is the '$(id -un)' account, but the flake declares '$SC_USERNAME' — every path it computes is built from that name" \
        "run as $SC_USERNAME (or change 'username' in flake.nix and switch)"
 
-# ── Full Disk Access ─────────────────────────────────────────────────────────
-# Several later steps misbehave quietly without it, so it goes first. A live
-# probe (read one byte of a file TCC gates), not the `fda-prompted` stamp,
-# which only records that the pane was popped once. macOS 27 moved the USER
-# TCC database into a SIP-protected container, so a database read is always
-# false there (measured 2026-09-07 on the personal Mac: this fired from a session that
-# could read ~/Library/Mail) -- probe real gated content instead, files
-# before directories (a read is stronger than a listing), and treat "no probe
-# path on this Mac" as UNKNOWN, never a false accusation.
-fda_state() {
-  local p
-  for p in "$HOME/Library/Safari/Bookmarks.plist" "$HOME/Library/Messages/chat.db"; do
-    [ -f "$p" ] || continue
-    head -c 1 "$p" >/dev/null 2>&1 && { echo granted; return; }
-    echo denied; return
-  done
-  if [ -d "$HOME/Library/Mail" ]; then
-    ls "$HOME/Library/Mail" >/dev/null 2>&1 && { echo granted; return; }
-    echo denied; return
-  fi
-  echo unknown
-}
-[ "$(fda_state)" = "denied" ] && \
-  item "Full Disk Access not granted to this terminal (macOS cannot grant it headlessly)" "grant-fda"
+# ── Protected folders ────────────────────────────────────────────────────────
+# Several later steps misbehave quietly when macOS refuses them a folder, so
+# it goes first. Each needed folder is asked (lib/disk-access.sh), not "is
+# Full Disk Access on": since macOS 27.3 a grant can be limited to chosen
+# folders (reported), and nothing is said when everything needed is readable.
+# Where nobody can answer a prompt (a hook, or the run at the end of a switch,
+# which sets DA_ATTENDED=0) the folders macOS may ask about are not opened and
+# are listed as that. A folder is named by its label: these lines are logged,
+# and a cloud folder's path holds the account's address.
+_da="$(da_report)"
+_da_held=""
+while IFS="$(printf '\t')" read -r state label skipped _; do
+  case "$state" in
+    refused) item "macOS refuses this terminal $label -- skipped: $skipped" "grant-fda" ;;
+    unanswered) item "macOS did not answer for $label (a privacy prompt may be waiting); the folders after it were not asked about" "grant-fda --check" ;;
+    unchecked) _da_held="${_da_held:+$_da_held, }$label" ;;
+  esac
+done <<< "$_da"
+[ -z "$_da_held" ] || item "Protected folders not checked from here: $_da_held" "grant-fda --check    # in a terminal"
+unset _da _da_held state label skipped
 
 # ── Claude Code itself ───────────────────────────────────────────────────────
 # sc.features.claudeCode sets Claude Code up (settings, hooks, the launcher);
@@ -158,8 +161,10 @@ fi
 # ── Claude Code's privacy grants ─────────────────────────────────────────────
 # `claude-tcc` keeps launches on Anthropic's
 # signed bundle identity so a grant covers every later version, and what remains
-# is the one click per service SIP will never let a script do. Reads the SYSTEM
-# database (-rw-r--r-- root:wheel), so this costs no FDA of its own.
+# is the one click per service SIP will never let a script do. Read from the
+# SYSTEM database, which macOS refuses to a terminal without the whole of Full
+# Disk Access whatever its mode says (measured 2026-09-12, scripts/lib/
+# disk-access.sh): claude-tcc then reports no grants, and nothing is listed.
 # ONE LINE PER KIND (2026-09-07: was a line per grant plus a line per stale
 # row, six of ten items on a healthy Mac). Grants macOS 27 cannot read back
 # are not listed: a step nobody can verify is not a step.
@@ -1401,9 +1406,9 @@ fi
 # otherwise decide a pipeline grep had already answered.
 #
 # The other steps this route needs cannot be checked from here at all and are
-# documented instead of nagged about: the PHONE has to be enrolled as a NetBird
-# peer (nothing on the Mac can see whether it is), and a phone client's mosh
-# support may be behind a paid tier. docs/features.md, "Agent tooling", has
+# documented instead of nagged about: the PHONE has to be on the same private
+# network (nothing on the Mac can see whether it is), and a phone client's mosh
+# support may be behind a paid tier. docs/phone-access.md has
 # the Mac's side of the route. A stamped once-per-host notice was considered
 # and dropped: `pending` has no
 # acknowledge mechanism, and a reminder that cannot be dismissed would print on
@@ -1433,11 +1438,11 @@ if [ "${SC_REMOTE_SHELL:-0}" = 1 ]; then
         # Only while that folder holds nothing: the phone's key is the last
         # step of the route and the only one a Mac can see is still undone.
         item "No phone key yet: $SC_SSH_DIR/authorized_keys.d holds no *.pub, so only this fleet's own keys can log in" \
-             "export the public key from the SSH client on the iPhone and drop it in that folder (Files app), then: sync-ssh-keys"
+             "copy the public key from the SSH client on the iPhone, then: phone-access add-key --clipboard && sync-ssh-keys"
       fi
       ;;
     *)
-      item "Remote Login is not answering on port 22 — the phone's SSH route (mosh + tmux over NetBird) cannot reach this Mac" \
+      item "Remote Login is not answering on port 22 — the phone's SSH route (mosh + tmux over the private network) cannot reach this Mac" \
            "grant-fda && nix-switch    # or System Settings > General > Sharing > Remote Login"
       ;;
   esac
@@ -1629,7 +1634,7 @@ fi
 # and nothing sets them.
 as_app="${PENDING_AGENTIC_SCREENS_APP:-/Applications/AgenticScreens.app}"
 as_result="${PENDING_AGENTIC_SCREENS_RESULT:-$HOME/.local/state/system-config/agentic-screens/last-result}"
-as_tcc="${PENDING_TCC_DB:-/Library/Application Support/com.apple.TCC/TCC.db}"
+as_tcc="${PENDING_TCC_DB:-$DA_TCC_DB}"
 as_grants_missing=0
 # agent-screen, and the app behind it, belong to sc.features.safariBridge.
 if ! feat_on safariBridge; then
@@ -1644,7 +1649,9 @@ elif [ ! -d "$as_app" ]; then
       item "Agent screens (AgenticScreens.app) have not been built on this Mac yet" \
            "tools-update    # builds it from the newest commit; needs Xcode (Swift 6) and git" ;;
   esac
-elif [ -r "$as_tcc" ]; then
+# A database that does not answer is a grant nobody can read, not a missing
+# one: `test -r` asks the file mode, which macOS's privacy refusal is not in.
+elif /usr/bin/sqlite3 -readonly "$as_tcc" "SELECT 1 FROM access LIMIT 1;" >/dev/null 2>&1; then
   as_id="$(/usr/bin/defaults read "$as_app/Contents/Info" CFBundleIdentifier 2>/dev/null)"
   as_missing=""
   if [ -n "$as_id" ]; then
@@ -1709,7 +1716,9 @@ unset as_app as_result as_tcc as_kind as_why as_id as_pair as_auth as_missing as
 # PENDING_TAILSCALE exist for test/bootstrap/agent-screens-tailscale.sh.
 ts_plist="${PENDING_TAILSCALED_PLIST:-/Library/LaunchDaemons/com.tailscale.tailscaled.plist}"
 ts_bin="${PENDING_TAILSCALE:-$(command -v tailscale 2>/dev/null || echo /run/current-system/sw/bin/tailscale)}"
+ts_covered=0
 if [ -f "$ts_plist" ] && [ -x "$ts_bin" ]; then
+  ts_covered=1
   ts_out="$(mktemp "${TMPDIR:-/tmp}/pending-ts.XXXXXX")"
   bounded_capture 10 1 "$ts_out" "$ts_bin" status --json || :
   ts_state="$(jq -r '.BackendState // empty' "$ts_out" 2>/dev/null)"
@@ -1719,6 +1728,38 @@ if [ -f "$ts_plist" ] && [ -x "$ts_bin" ]; then
          "sudo tailscale up --accept-dns=false"
 fi
 unset ts_plist ts_bin ts_out ts_state
+
+# ── The private networks phone access comes in over ──────────────────────────
+# sc.remoteShell.networks, where sshd admits logins from those only
+# (hosts/common/remote-shell.nix): a network that cannot carry the phone leaves
+# a Mac that looks reachable and is not. Named here are the states a person has
+# to clear; a client merely disconnected is the owner's own choice of moment.
+# A tailscaled this flake installed already has its item above. fleet never
+# installs, sets up or signs in NetBird: each NetBird line is for the owner.
+pa_nets=""
+[ "${SC_REMOTE_SHELL:-0}" = 1 ] && pa_nets="${SC_REMOTE_NETWORKS:-}"
+for pa_net in $pa_nets; do
+  [ "$pa_net" = tailscale ] && [ "$ts_covered" = 1 ] && continue
+  mesh_load "$pa_net" || continue
+  case "$pa_net:$(mesh_state "$pa_net")" in
+    tailscale:absent)
+      item "Tailscale is a chosen network for phone access but is not installed here" \
+           "sc.features.tailscale = true; in this host's default.nix, then nix-switch" ;;
+    tailscale:signed-out)
+      item "Tailscale is not signed in -- the phone cannot reach this Mac over it" \
+           "tailscale up    # then: phone-access doctor" ;;
+    netbird:absent)
+      item "NetBird is a chosen network for phone access but its client is not installed here" \
+           "install your organisation's NetBird client (fleet does not set it up), then: phone-access doctor" ;;
+    netbird:signed-out)
+      item "NetBird is not signed in -- the phone cannot reach this Mac over it" \
+           "netbird up    # sign in with your organisation's login" ;;
+    netbird:no-peers)
+      item "NetBird is connected, but the server offers this Mac no devices: its access rules decide that, so the phone cannot reach it" \
+           "ask whoever runs the NetBird server to let your phone reach this Mac, then: phone-access status" ;;
+  esac
+done
+unset pa_nets pa_net ts_covered
 
 # ── The two other agentic CLIs, and the logins only a human can do ──────────
 # Both sign in through a browser, once per Mac, into the owner's own account:
@@ -2183,7 +2224,7 @@ if [ "${SC_FLEET:-0}" = 1 ]; then
         [ -n "$fl_name" ] || continue
         item "agy account '$fl_name' is not signed in, so the fleet cannot send it work" \
              "$fl_alias    # sign in with the right Google account; macOS shows 'Keychain Not Found' once for a profile: choose Cancel"
-      done < <(jq -r '.agy[] | select(.home != null and (.signed_in | not)) | [.name, .alias] | @tsv' "$fl_agy" 2>/dev/null)
+      done < <(jq -r '.agy[] | select(.home != null and .signed_in == false) | [.name, .alias] | @tsv' "$fl_agy" 2>/dev/null)
       # Which Google account is which: until `expect` is declared, the first
       # identity agy-profile sees for an account is pinned and a later mismatch
       # refused. `doctor` names each account's address (masked), whether the
@@ -2197,6 +2238,15 @@ if [ "${SC_FLEET:-0}" = 1 ]; then
     fi
     rm -f "$fl_agy"
     unset fl_agy fl_name fl_alias
+    # A login whose check only ever times out may be signed out: the collector
+    # marks it after three in a row, and only its file is read here.
+    while IFS="$(printf '\t')" read -r fl_name fl_n; do
+      [ -n "$fl_name" ] || continue
+      item "agy account '$fl_name' has not answered $fl_n checks in a row: it may need sign-in" \
+           "agy-profile run $fl_name    # sign in if agy asks, then: fleet quota collect --now"
+    done < <(jq -r '.accounts[]? | select(.tool == "agy" and .check_timeout.may_need_sign_in == true) | [.account, .check_timeout.count] | @tsv' \
+      "${FLEET_CACHE_DIR:-$HOME/.cache/system-config/fleet}/quota.json" 2>/dev/null)
+    unset fl_name fl_n
   fi
 
   # The standing list of skills this Mac uses. ECC is deployed whole on a host

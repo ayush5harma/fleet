@@ -127,4 +127,48 @@ has "doctor warns when two accounts are one Google account" "$out" "same Google 
 lacks "no output carries the token" "$out" "CANARY-TOKEN"
 lacks "no output carries the full address anywhere" "$out" "second.account@example"
 
+# A bound that runs out is its own answer (2026-12-27: a check took 71 s under
+# load and read as a refusal everywhere). Status 124, never a reason that says
+# something about the account.
+rm -rf "$HOME/.agy-profiles" "$FLEET_STATE_DIR/agy-identity"
+"$AP" init secondary --quiet; signin secondary
+: > "$W/agy-hang"
+out="$(AGY_PROFILE_BOUND=1 "$AP" check secondary --json 2>/dev/null)"; rc=$?
+is "check with agy models past its bound exits 124" "$rc" "124"
+is "... reason timed-out, not identity-unknown" "$(jsonf "$out" .reason)" "timed-out"
+is "... and ok is false" "$(jsonf "$out" .ok)" "false"
+rm -f "$W/agy-hang"
+# tertiary again, with a keychain of its own and no token file.
+rm -rf "$(P tertiary)"; "$AP" init tertiary --quiet
+mkdir -p "$(P tertiary)/Library/Keychains"; : > "$(P tertiary)/Library/Keychains/login.keychain-db"
+rm -f "$W/keychain-signed-in"; : > "$W/keychain-slow"
+out="$("$AP" check tertiary --json 2>/dev/null)"; rc=$?
+is "a keychain probe past its bound exits 124" "$rc" "124"
+is "... reason timed-out, not signed-out" "$(jsonf "$out" .reason)" "timed-out"
+rm -f "$W/keychain-slow"
+is "a keychain item that is not there is still signed-out" "$("$AP" check tertiary --json 2>/dev/null | jq -r .reason)" "signed-out"
+
+# The probe hanging for real, so that the limit itself is what ends it.
+: > "$W/keychain-hang"
+start=$(date +%s)
+out="$(AGY_PROFILE_PROBE_BOUND=1 "$AP" check tertiary --json 2>/dev/null)"; rc=$?
+is "a keychain probe that hangs is stopped at its limit and exits 124" "$rc:$(jsonf "$out" .reason)" "124:timed-out"
+[ $(( $(date +%s) - start )) -lt 15 ] && ok "... well before the hang would have ended" || bad "the probe was not stopped at its limit"
+rm -f "$W/keychain-hang"
+
+# run, pin, list and doctor do not call a probe that never answered "signed out".
+: > "$W/keychain-slow"; : > "$STUB_LOG"
+out="$("$AP" run tertiary -- --print=hi 2>&1)"; rc=$?
+is "run in print mode exits 75 when the probe never answered" "$rc" "75"
+has "... saying the probe timed out" "$out" "sign-in probe timed out"
+lacks "... not that the account is signed out" "$out" "is signed out"
+is "... and agy was not started" "$(calls)" "0"
+out="$("$AP" pin tertiary 2>&1)"; rc=$?
+is "pin exits 75 too" "$rc" "75"
+lacks "... and does not say signed out" "$out" "is signed out"
+has "list says there was no answer" "$("$AP" list 2>/dev/null | grep agy-tertiary)" "no-answer"
+is "... and list --json says neither yes nor no" "$("$AP" list --json 2>/dev/null | jq -c '.agy[] | select(.name == "tertiary") | .signed_in')" "null"
+has "doctor says it does not know" "$("$AP" doctor tertiary 2>&1)" "signed in         unknown"
+rm -f "$W/keychain-slow"
+
 done_

@@ -6,13 +6,34 @@
 #   - if secrets.env.age is already in iCloud Drive, reuse it
 #   - otherwise, generate a new key and seed an encrypted file
 #
-# Reads any existing values from macOS Keychain (legacy locations) and from
-# secrets.env.example to seed the encrypted file. Plaintext is held only in
-# /private/tmp and shredded on exit.
+# Starts the encrypted file from secrets.env.example, then fills BLANK keys
+# from this Mac: logins fleet itself once kept in the macOS Keychain, and
+# ~/.kube/config. A key that already has a value is never replaced (until
+# 2026-12-27 a re-run put an old Keychain token over a newer one). Plaintext is
+# held only in a private directory from `mktemp -d` and removed on every exit.
 #
-# Run:  bash scripts/secrets-init.sh
+# Run:  secrets-init          (or: bash scripts/secrets-init.sh)
 
 set -uo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: secrets-init
+
+Creates the age key and secrets.env.age, or reuses the ones that exist. It
+fills only blank keys, from this Mac's Keychain (the entries fleet itself used
+to write) and from ~/.kube/config, and names each one it took. Read the result
+with secrets-edit before you commit it.
+
+  SC_AGE_KEY=<path>       keep the key somewhere other than iCloud Drive
+  SC_SYSTEM_REPO=<path>   the flake that gets secrets.env.age
+EOF
+}
+case "${1:-}" in
+  "") ;;
+  -h|--help) usage; exit 0 ;;
+  *) echo "secrets-init: unknown argument: $1" >&2; usage >&2; exit 2 ;;
+esac
 
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
 [ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
@@ -58,17 +79,31 @@ SECRETS_ENC="$REPO_DIR/secrets.env.age"
 SECRETS_EXAMPLE="$REPO_DIR/secrets.env.example"
 # A flake of your own has no example of its own: fleet's starts the file.
 [ -f "$SECRETS_EXAMPLE" ] || SECRETS_EXAMPLE="$(sc_fleet_file secrets.env.example "$REPO_DIR")"
-PLAIN="/private/tmp/secrets-init.$$"
+die() { echo "ERROR: secrets-init: $*" >&2; exit 1; }
+# A private directory, as in secrets-edit: until 2026-12-27 the plaintext was
+# the predictable /private/tmp/secrets-init.$$, where another account could
+# leave a file or a symlink of its own first.
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/secrets-init.XXXXXX")" || die "could not create a private temporary directory"
+chmod 700 "$WORK_DIR"
+PLAIN="$WORK_DIR/secrets.env"
 ENC_TMP="$SECRETS_ENC.new.$$"
 
 cleanup() {
-  if [ -f "$PLAIN" ]; then
-    /bin/rm -P "$PLAIN" 2>/dev/null || rm -f "$PLAIN"
-  fi
+  local f
+  for f in "$WORK_DIR"/*; do
+    [ -f "$f" ] && { /bin/rm -P "$f" 2>/dev/null || rm -f "$f"; }
+  done
+  rm -rf "$WORK_DIR"
   rm -f "$ENC_TMP"
 }
-die() { echo "ERROR: secrets-init: $*" >&2; exit 1; }
-trap cleanup EXIT INT TERM
+# EXIT does the work; a signal only becomes an exit. Until 2026-12-27 cleanup
+# itself was the INT trap: it removed the plaintext and RETURNED, so after
+# Ctrl-C the run went on, rebuilt the file from what it had yet to import and
+# encrypted that over the only copy of the secrets.
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 if ! command -v age >/dev/null 2>&1; then
   echo "ERROR: age not found in PATH. Install via nix or: nix-shell -p age" >&2
@@ -146,23 +181,24 @@ kc() { security find-generic-password -s "$1" -a "$2" -w 2>/dev/null || echo "";
 # (ENVIRON), not -v, because awk's -v processes C backslash escapes and would
 # mangle a value containing a literal backslash; ENVIRON is byte-exact.
 upsert() {
-  local var="$1" val="$2"
+  local var="$1" val="$2" tmp
   # Keep values single-line — the parser is line-oriented. base64 callers
   # already strip newlines; this is a belt-and-braces guard.
   val="${val//$'\n'/}"
-  local tmp; tmp=$(mktemp "/private/tmp/secrets-upsert.$$.XXXXXX")
-  if [ -f "$PLAIN" ]; then
-    # `val` goes through the environment (ENVIRON) rather than -v so awk never
-    # interprets backslashes in the secret; the key is safe as -v.
-    val="$val" awk -v k="$var" '
-      $0 ~ ("^(export[ \t]+)?" k "=") { print k "=" ENVIRON["val"]; seen=1; next }
+  tmp=$(mktemp "$WORK_DIR/upsert.XXXXXX") || die "could not write to $WORK_DIR"
+  [ -f "$PLAIN" ] || : > "$PLAIN"
+  # The line reaches awk as a FILE, as in secrets-edit, so awk never reads
+  # backslashes in it and no size limit applies. It went through the
+  # environment until 2026-12-27: a kubeconfig over about 750 KB is past the
+  # 1 MiB macOS allows there, awk did not start, and its empty output was
+  # encrypted over every secret with "Done" and exit 0.
+  { printf '%s=%s\n' "$var" "$val" > "$WORK_DIR/line" && awk -v k="$var" '
+      FNR == NR { line = $0; next }
+      $0 ~ ("^(export[ \t]+)?" k "=") { print line; seen=1; next }
       { print }
-      END { if (!seen) print k "=" ENVIRON["val"] }
-    ' "$PLAIN" > "$tmp"
-  else
-    printf '%s=%s\n' "$var" "$val" > "$tmp"
-  fi
-  mv "$tmp" "$PLAIN"
+      END { if (!seen) print line }
+    ' "$WORK_DIR/line" "$PLAIN" > "$tmp" && mv -f "$tmp" "$PLAIN"
+  } || die "could not add $var; nothing was changed"
 }
 
 # One-time migration: files written before the loader dropped eval stored values
@@ -185,10 +221,10 @@ decode_q() {
     \$\'*\')
       v="${v#\$\'}"; v="${v%\'}"
       v="${v//\\\'/\'}"
-      v="$(printf '%b' "$v")"
+      v="$(printf '%b' "$v")" || return 1
       ;;
     *\\*)
-      v="$(printf '%s' "$v" | sed -E 's/\\(.)/\1/g')"
+      v="$(printf '%s' "$v" | sed -E 's/\\(.)/\1/g')" || return 1
       ;;
   esac
   printf '%s' "$v"
@@ -196,40 +232,46 @@ decode_q() {
 normalize_plain() {
   [ -f "$PLAIN" ] || return 0
   head -n 1 "$PLAIN" 2>/dev/null | grep -qF 'secrets-format: literal-v2' && return 0
-  local tmp; tmp=$(mktemp "/private/tmp/secrets-normalize.$$.XXXXXX")
-  printf '%s\n' "$FORMAT_MARKER" > "$tmp"
+  local tmp; tmp=$(mktemp "$WORK_DIR/normalize.XXXXXX") || die "could not write to $WORK_DIR"
   local line key val decoded
+  # One redirection for the whole loop, checked once: a full disk must not
+  # leave half a file to encrypt (2026-12-27).
+  {
+  printf '%s\n' "$FORMAT_MARKER" &&
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
-      ''|'#'*) printf '%s\n' "$line" >> "$tmp"; continue ;;
+      ''|'#'*) printf '%s\n' "$line" || return 1; continue ;;
     esac
     case "$line" in
       [A-Za-z_]*=*) ;;
-      *) printf '%s\n' "$line" >> "$tmp"; continue ;;
+      *) printf '%s\n' "$line" || return 1; continue ;;
     esac
     key="${line%%=*}"; val="${line#*=}"
-    case "$key" in *[!A-Za-z0-9_]*) printf '%s\n' "$line" >> "$tmp"; continue ;; esac
-    decoded="$(decode_q "$val")"
+    case "$key" in *[!A-Za-z0-9_]*) printf '%s\n' "$line" || return 1; continue ;; esac
+    decoded="$(decode_q "$val")" || return 1
     decoded="${decoded//$'\n'/}"
-    printf '%s=%s\n' "$key" "$decoded" >> "$tmp"
+    printf '%s=%s\n' "$key" "$decoded" || return 1
   done < "$PLAIN"
-  mv "$tmp" "$PLAIN"
+  } > "$tmp" || return 1
+  mv -f "$tmp" "$PLAIN"
 }
 
 # Normalize legacy %q-quoted content to literal BEFORE any raw upsert runs (a
 # raw value with spaces/$ must not be fed back through the decoder). Marker-
 # gated no-op for files already migrated.
 if [ "$MIGRATE_LEGACY" -eq 1 ]; then
-  normalize_plain
+  normalize_plain || die "could not rewrite the values to the current format; nothing was changed"
 fi
 
-# ── Load any pre-existing Keychain values into the new file ──────────────────
+# ── Fill blank keys from the Keychain entries fleet once wrote ───────────────
 echo ""
-echo "Importing values from macOS Keychain (where present)..."
+echo "Filling blank keys from the macOS Keychain (where present)..."
 declare -a found_vars=()
 
+has_value() { grep -qE "^(export[[:space:]]+)?$1=.*[^[:space:]]" "$PLAIN"; }
 import_kc() {
   local var="$1" service="$2" account="$3"
+  has_value "$var" && return 0
   local v; v=$(kc "$service" "$account")
   if [ -n "$v" ]; then
     upsert "$var" "$v"
@@ -251,11 +293,11 @@ import_kc KUBECONFIG_B64      kubeconfig        config
 if [ "${#found_vars[@]}" -gt 0 ]; then
   echo "  Imported: ${found_vars[*]}"
 else
-  echo "  No legacy Keychain values found — proceeding with example template."
+  echo "  Nothing to take from it."
 fi
 
 # Also try ~/.kube/config if KUBECONFIG_B64 is still empty
-if ! grep -qE '^KUBECONFIG_B64=[^[:space:]]+' "$PLAIN" && [ -f "$HOME/.kube/config" ]; then
+if ! has_value KUBECONFIG_B64 && [ -f "$HOME/.kube/config" ]; then
   echo "  Importing ~/.kube/config → KUBECONFIG_B64"
   # tr -d '\n' keeps it one line even under a GNU base64 that wraps at 76 cols.
   upsert KUBECONFIG_B64 "$(base64 < "$HOME/.kube/config" | tr -d '\n')"
@@ -272,7 +314,7 @@ mv -f "$ENC_TMP" "$SECRETS_ENC" || die "could not replace $SECRETS_ENC"
 
 echo ""
 echo "Done. Next steps:"
-echo "  1. secrets-edit          # fill in any blanks"
+echo "  1. secrets-edit          # read what is in it, and fill in what you use"
 echo "  2. nix-switch            # apply (regenerates MCP configs, restores ~/.kube/config)"
 echo "  3. secrets-doctor        # verify everything works"
 echo ""

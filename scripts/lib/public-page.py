@@ -159,6 +159,7 @@ def features(root, cat):
             rows.append({
                 "name": name,
                 "description": f.get("description") or "",
+                "caution": f.get("caution") or "",
                 "group": f.get("group") or "",
                 "default": bool(f.get("default")),
                 "requires": [r for r in (f.get("requires") or []) if r in public],
@@ -318,6 +319,8 @@ def render_block(feats, app_rows, cat, source):
         if f["requires"]:
             needs = ' <span class="note">Needs ' + ", ".join("<code>%s</code>" % r for r in f["requires"]) + ".</span>"
         what = inline(first_sentence(f["description"])) + needs
+        if f.get("caution"):   # what fleet-init makes a person type "yes" to
+            what += ' <span class="note caution"><b>Caution.</b> ' + inline(f["caution"]) + "</span>"
         if cat:
             pres = " ".join('<span class="st move">%s</span>' % p for p in f["presets"]) or '<span class="note">none</span>'
             out.append('    <tr id="ft-%s"><td class="nw"><code>%s</code></td><td class="nw">%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'

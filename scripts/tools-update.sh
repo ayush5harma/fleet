@@ -12,6 +12,25 @@
 
 set -uo pipefail
 
+# --help first (2026-12-27): it used to be taken for nothing at all and
+# the command simply ran. Every argument is read, because the shell alias
+# passes this Mac's name first.
+for _a in "$@"; do
+  case "$_a" in
+    -h|--help) cat <<'EOF'
+Usage: tools-update
+
+Installs or updates the tools fleet keeps outside Nix, each only where its
+toggle is on: Claude Code, Codex, agy, the Google Cloud and AWS command line
+tools, the MCP servers' packages, and the apps built from source. A plain
+nix-switch runs it too. It takes no option.
+EOF
+      exit 0 ;;
+    -*) echo "tools-update: unknown flag: $_a (try --help)" >&2; exit 2 ;;
+  esac
+done
+unset _a
+
 # $1 is the nix-darwin hostname, passed by activation.nix and the alias and
 # read by nothing since the last host-gated tool went on 2026-08-30. A future
 # per-host tool resolves it with HostName FIRST (generate-mcp-config.sh has

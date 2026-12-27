@@ -16,6 +16,99 @@ inputs.fleet.url = "github:ayush5harma/fleet/<commit>";
 switching and `nvd diff /run/current-system ./result` lists the difference.
 `git log <old>..<new>` in a clone of fleet has the reason for each change.
 
+## 28 December 2026
+
+### Changed: look at these before you update
+
+- tmux (`terminalTmux` or `remoteShell`): each pane has a title line above it,
+  so a pane is one row shorter. The bottom line counts the Claude Code panes
+  that need you, are working or are done, and Terminal tabs are titled from
+  the session and its active pane.
+- The flake's Terminal profile no longer puts the running command, its
+  arguments or the Command key in window and tab titles. A title you liked
+  from that is gone; a copy of the profile keeps your own settings.
+- Three new keys: Option + `s` picks a pane, Option + `a` goes to the next one
+  that needs you, Option + `=` tiles. Inside tmux, zsh no longer gets
+  Option + `s` or Option + `a`.
+- Claude Code's status line is one row in a small tmux pane (under 30 rows, or
+  under 40 in a split window); a limit at its warning colour stays in it.
+  `SC_STATUSLINE_FULL=1` keeps the full block. Outside tmux and in a large pane
+  it is as before.
+
+### Added
+
+- Claude Code sessions in tmux panes show `working`, `needs you` or `done`,
+  set by hooks through the new `tmux-pane-state` command
+  ([Terminal and tmux](docs/terminal-and-tmux.md)).
+- `sc.agenticScreens.repo` names the GitHub repository Agentic Screens is
+  built from. [How](docs/features.md#agent-tooling).
+- [`phone-access`](docs/phone-access.md), with `remoteShell`: what can carry a
+  session from a phone, a pairing URL and QR code, enrolment of the phone's
+  public key, and every tmux session as JSON.
+- `sc.remoteShell.networks`: name Tailscale, NetBird or both, and sshd admits
+  logins only from them, the Mac itself and `sc.remoteShell.allowFrom`. Empty
+  unless you set it, which leaves sshd as it was. fleet does not install or set
+  up a NetBird client.
+- `pending` names a chosen network that is absent, signed out, or (NetBird)
+  connected with no devices offered.
+- `sc.features.identities`, off unless you turn it on: three small apps this
+  Mac builds and signs for itself (tmux, Claude Sessions, Fleet), so that
+  macOS privacy lists tmux, the Claude Code sessions started in a pane and the
+  scheduled jobs each under one name, icon and signature. Until now those
+  answered to files whose names change: a Claude Code version file (the rows
+  called "2.1.354" under Screen Recording), a tmux path in the Nix store that
+  is in no list, and `sh` for a launchd job. Each app needs its permissions
+  granted once, by hand. [docs/permissions.md](docs/permissions.md) has the
+  whole of it, and how to rename an app or give it your own icon
+  (`sc.identities.<key>`).
+- `privacy status`, `privacy grant` and `privacy clean`, installed with that
+  toggle: what each app holds and still needs, where to grant it, and the old
+  rows to remove by hand. `pending` lists what is missing.
+
+With the toggle on, look at these:
+
+- The apps are installed in `/Applications/Fleet` and signed with a
+  self-signed certificate in your login keychain; macOS may ask for the login
+  password once at the switch.
+- A tmux server that is already running is left alone. It moves into the tmux
+  app the next time it starts: after a restart of the Mac, or after
+  `tmux kill-server`.
+- Installing the apps moves nothing by itself. The scheduled jobs run inside
+  Fleet only once it holds Full Disk Access or `privacy grant fleet --check`
+  has read their folders inside it; until then they run as before. Claude
+  Code sessions move to Claude Sessions only if you set
+  `sc.identities.claude.claudeSessions = true;`, because macOS cannot be asked
+  which Automation, Calendar, microphone or folder permissions the "Claude
+  Code" entry holds, and those have to be granted to the new app again.
+- An app that does not run (damaged, or blocked by macOS) is passed over: the
+  job, the session or the tmux server starts the way it did before, one line
+  says why, and `pending` shows it.
+- Fleet runs only the scheduled jobs it was built with and refuses any other
+  command. The tmux and Claude Sessions apps run any command, like a
+  terminal: every program of your user can use what you grant them, as it can
+  with a terminal that holds the same permission. Prefer the folders to Full
+  Disk Access for Fleet.
+
+### Fixed
+
+- Agentic Screens was never built or updated on a Mac whose settings are plain
+  files in a cloud folder: the repository's owner was read from the git
+  address of your flake, and such settings have none. Set the option above.
+- A Codex delegate (`agent-arm`) now runs at the effort the router chose. It
+  used to start at whatever `~/.codex/config.toml` sets.
+- A slow agy login is no longer treated as a refused one. `fleet quota collect`
+  keeps the last reading, says how old it is, and waits (15 minutes, doubling
+  to 120) before asking that login again. `agy-profile check` exits 124 when
+  one of its own time limits runs out, and `agent-arm` says "timed out". A
+  delegated run skips a login that is backed off and says so;
+  `fleet quota collect --now` asks it again at once. After three timeouts in a
+  row `fleet quota show` and `pending` say it may need sign-in. A keychain
+  probe that times out in `agy-profile run`, `pin`, `list` or `doctor` is no
+  longer reported as signed out, and `agent-arm` moves to the next candidate.
+- `agent-arm --list` now shows the model the router picks for each role (or
+  `none`/`hold`), not the declared tier, so the two no longer disagree.
+  `model-brain show` says its brain and tiers are the unrouted defaults.
+
 ## 27 December 2026
 
 ### Changed: look at these before you update
@@ -36,9 +129,38 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   install unless you add `--force`, and it leaves invisible characters out of
   the bundle's name, so an old copy under a different name stays until you
   remove it.
+- The roles `personal` and `work` describe the maintainer's own Macs. A Mac
+  that carries one no longer builds until its `default.nix` says
+  `sc.acceptShippedRole = true;`. It was a warning, and the switch went on to
+  turn on remote login, passwordless `sudo` and the clean-ups that delete files.
+- `safariAutomation` needs `safariSettings`. Without it the toggle did nothing;
+  now the build says so.
+- `androidSdk` installs the newest SDK, build-tools and NDK only. For projects
+  that pin older ones, list them in `mobile.android.extraPlatforms`,
+  `extraBuildTools` and `extraNdks`.
+- The alias `nix-build` is `darwin-build` now: it hid Nix's own command. The
+  aliases `install-apps`, `update-apps` and `xcode-signin` come with
+  `appInstallers` only.
+- `secrets-init` run again fills blank keys only. It used to put old Keychain
+  values over newer ones.
+- `secrets-doctor` succeeds when a variable you do not use is blank. It still
+  lists it.
+- An app that will not go to the Trash stays, and the next switch tries again.
+  It used to be deleted.
+- Commands refuse a flag they do not know, and each answers `--help`. Several
+  used to run instead.
 
 ### Added
 
+- `lib.mkFleet` takes `specialArgs`, for your own flake's inputs, and
+  `nixpkgsConfig`. [How](docs/own-flake.md#flakenix-required).
+- What a Mac's own files set wins over fleet's preferences. Setting
+  `system.stateVersion`, a git option or a Dock preference used to stop with
+  "conflicting definition values".
+- A build warning when a Mac was renamed in the registry and its folder in
+  `hosts/` was not.
+- The bootstrapper waits before a new Mac's first switch, so that you can
+  correct what it filled in.
 - `claudeFolder` in `owner.nix` puts Claude's conversations, artifacts and hive
   in one folder of your Google Drive. Left out, nothing moves.
 - Reference pages under `docs/`. The README is now a short front page, so a
@@ -51,6 +173,17 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   administrator window, and that approval lasts 15 minutes. The 15 minutes now
   start when you approve. They used to start when the window opened, so
   approving it later than that ended in `sudo: a password is required`.
+- The first switch of a Mac your registry already declares, such as an erased
+  one, stopped with `line 1131: syntax error` before it changed anything:
+  `nix-switch` did not run under macOS's own bash.
+- Your secrets could be replaced with an empty file: by Ctrl-C or a value over
+  1 MB in `secrets-init`, and by the wrong key or an editor that failed in
+  `secrets-edit`. All of these now leave the file alone.
+- Each slice in `darwinModules` and `homeModules` works without the others.
+- The guides said a switch replaces `~/.gitconfig`. It does not, and that file
+  wins over fleet's git settings. It does replace `~/.zprofile`, where Homebrew
+  keeps its `PATH` line:
+  [put it back](docs/before-you-run-it.md#homebrew-and-your-shell-files).
 
 ## 26 December 2026
 

@@ -20,11 +20,21 @@ in {
     # A gui-domain agent starts it at login and tmux.conf's `exit-empty off`
     # keeps it up with no sessions; `start-server` on a running server is a
     # no-op, so the interval only matters after a `tmux kill-server`.
+    #
+    # With sc.features.identities the agent runs a starter instead
+    # (scripts/tmux-server-start.sh): it ends at once when a server answers,
+    # and otherwise starts one inside the tmux identity app, detached into a
+    # session of its own, so a reload of this agent cannot end it. Still one
+    # shot: the agent never keeps the server alive and never restarts one.
+    # A server that was already running when the app arrived keeps answering
+    # to the tmux binary until it next starts.
     launchd.agents.tmux-server = {
       enable = true;
       config = {
         Label = "${owner.labelPrefix}.tmux-server";
-        ProgramArguments = [ "/run/current-system/sw/bin/tmux" "start-server" ];
+        ProgramArguments =
+          if osConfig.sc.features.identities then [ "${userHome}/.local/bin/tmux-server-start" ]
+          else [ "/run/current-system/sw/bin/tmux" "start-server" ];
         EnvironmentVariables.PATH = servicePath;
         RunAtLoad = true;
         StartInterval = 300;

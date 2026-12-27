@@ -301,7 +301,9 @@
     "are strings -- and the trailer is a human's call), terminalProgressBar (no",
     "such key), includeGitInstructions true (the default; nothing here changes",
     "it, so managing it would add a key for no behaviour) and",
-    "CLAUDE_CODE_SUBAGENT_MODEL_FORCE (not in the reference at all). Also",
+    "CLAUDE_CODE_SUBAGENT_MODEL_FORCE (documented since 2.1.257 on the",
+    "environment and subagents pages, checked 2026-12-28; not set, because",
+    "it ignores the model a spawn or an agent file names). Also",
     "recommended but already the default and left alone:",
     "terminalTitleFromRename (the terminal title is the session name).",
     "",
@@ -330,7 +332,11 @@
     "seen that day starting this very command while one of its subagents ran",
     "(the process and its parent were read with ps; whether the row was drawn",
     "with its text could not be seen from a tool call). So it still runs, with",
-    "nothing behind it but the absence of a second removal. The supported way",
+    "nothing behind it but the absence of a second removal. 2026-12-28: the",
+    "2.1.358 binary says the setting is deprecated in favor of mods and will",
+    "stop working in a future release, and still holds its name. Remove it",
+    "when a session is observed not starting the command, not on the note",
+    "alone, which would take the rows away today. The supported way",
     "to draw that row is a mod: a ui.render hook on the AgentRow component,",
     "which is handed the same model, effort, type, description, start time",
     "and token count and answers with the row's body. Kept until the owner",
@@ -596,6 +602,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "startup|resume|clear|fork",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/tmux-pane-state clear",
+            "timeout": 3
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -610,6 +626,11 @@
             "type": "command",
             "command": "~/.local/bin/claude-hold-notice",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "~/.local/bin/tmux-pane-state working",
+            "timeout": 3
           }
         ]
       }
@@ -622,6 +643,26 @@
             "type": "command",
             "command": "~/.local/bin/claude-attention",
             "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/tmux-pane-state needs-you",
+            "timeout": 3
+          }
+        ]
+      },
+      {
+        "matcher": "idle_prompt",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/tmux-pane-state idle",
+            "timeout": 3
           }
         ]
       }
@@ -686,6 +727,61 @@
         ]
       }
     ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/tmux-pane-state done",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/tmux-pane-state needs-you",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PostToolBatch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/tmux-pane-state answered",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/tmux-pane-state answered",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/tmux-pane-state clear",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
     "PermissionRequest": [
       {
         "matcher": "*",
@@ -694,6 +790,11 @@
             "type": "command",
             "command": "~/.local/bin/claude-bypass-allow",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "~/.local/bin/tmux-pane-state asking",
+            "timeout": 3
           }
         ]
       }

@@ -27,6 +27,13 @@
       "QLPanelAnimationDuration"    # Quick Look open/close
     ];
   };
+  # Priority 900 for every value below: a host's plain value wins, where two
+  # plain ones stopped the evaluation, and its mkDefault loses as it always
+  # did, where a second mkDefault here would be a conflict (2026-12-27). Per key, and
+  # not for the Custom* sections: their options are whole attribute sets, where
+  # a host's one key would then replace all of these.
+  soft = lib.mapAttrs (section: keys:
+    if lib.hasPrefix "Custom" section then keys else lib.mapAttrs (_: lib.mkOverride 900) keys);
   zeroedDomain = domain:
     lib.optionalAttrs zeroAnim (lib.genAttrs durationKeys.${domain} (_: 0.0));
   deleteCmds = lib.concatStringsSep "\n      " (lib.flatten (lib.mapAttrsToList
@@ -50,9 +57,9 @@
   # the in-activation FDA helper could even prompt. As an activation step it
   # reads each key first, writes only what differs (so a granted Mac does
   # nothing on every later switch) and a refusal costs one warning line. That
-  # warning needs no new `pending` item: pending-setup.sh already reports
-  # "Full Disk Access not granted to this terminal" with `grant-fda` as the
-  # remedy, which is the same one thing to do. universalaccess stays where it
+  # warning needs no new `pending` item: pending-setup.sh already names the
+  # refused container with `grant-fda` as the remedy (scripts/lib/
+  # disk-access.sh), which is the same one thing to do. universalaccess stays where it
   # is: its bootstrap-only caveat is documented and its keys are not this cheap
   # to re-derive.
   textEditKeys = {
@@ -132,7 +139,7 @@ in {
   # toggles inside it (macosDock, macosTrackpad, macosScreenshots), because
   # those are the groups a person most often wants to keep as they are.
   # mkMerge keeps the merged result identical when all are on.
-  system.defaults = lib.mkIf config.sc.features.macosDefaults (lib.mkMerge [ {
+  system.defaults = lib.mkIf config.sc.features.macosDefaults (lib.mkMerge [ (soft {
     NSGlobalDomain = {
       NSAutomaticSpellingCorrectionEnabled = false;
       # The rest of the auto-text family: none of it belongs in a terminal/IDE
@@ -196,7 +203,7 @@ in {
       "com.apple.springing.delay"         = 0.1;
     };
 
-  } (lib.mkIf config.sc.features.macosDock {
+  }) (lib.mkIf config.sc.features.macosDock (soft {
     dock = {
       autohide            = true;
       # Minimised windows collapse into their app's icon instead of sprouting
@@ -233,7 +240,7 @@ in {
       # Until 2026-12-26 this list was, and the starter's recommended set replaced
       # a stranger's Dock with it.
     };
-  }) {
+  })) (soft {
     finder = {
       AppleShowAllExtensions        = true;
       FXPreferredViewStyle          = "Nlsv";   # List view
@@ -262,7 +269,7 @@ in {
       FXRemoveOldTrashItems         = true;
     };
 
-  } (lib.mkIf config.sc.features.macosTrackpad {
+  }) (lib.mkIf config.sc.features.macosTrackpad (soft {
     trackpad = {
       Clicking                          = true;
       TrackpadRightClick                = true;
@@ -271,7 +278,7 @@ in {
       TrackpadThreeFingerTapGesture     = 0;
       TrackpadThreeFingerVertSwipeGesture = 2;
     };
-  }) (lib.mkIf config.sc.features.macosScreenshots {
+  })) (lib.mkIf config.sc.features.macosScreenshots (soft {
     screencapture = {
       location        = "${userHome}/Pictures/Screenshots";
       type            = "png";
@@ -290,7 +297,7 @@ in {
       "location-screenshot"      = config.system.defaults.screencapture.location;
       "location-screenrecording" = config.system.defaults.screencapture.location;
     };
-  }) {
+  })) (soft {
     loginwindow = {
       GuestEnabled          = false;
       DisableConsoleAccess  = true;
@@ -301,15 +308,14 @@ in {
     # SwiftUI's accessibilityPrefersCrossFadeTransitions follows Reduce Motion
     # alone (Apple documentation checked 2026-10-15); there is no separate Mac
     # toggle.
-    # CAVEAT, and the reason this block
-    # used to be absent: com.apple.universalaccess is FDA-gated and nix-darwin's
-    # user-defaults step runs BEFORE this repo's activation scripts, so on a
-    # terminal without Full Disk Access the first `darwin-rebuild switch` aborts
-    # with "Could not write domain com.apple.universalaccess; exiting" before the
-    # in-activation FDA helper can prompt. Bootstrap-only: on a fresh Mac grant
-    # FDA before the first switch, or comment this block out for that one run.
+    # On older macOS this domain was closed to a terminal without Full Disk
+    # Access, and nix-darwin's user-defaults step then stopped the switch with
+    # "Could not write domain com.apple.universalaccess; exiting". On 27.4 it is
+    # not (2026-12-27): a launchd job with no such grant read the domain and
+    # wrote this same value, exit 0, while Safari's was refused to it. If a
+    # switch ever stops on that line, grant the terminal Full Disk Access.
     universalaccess = {
-      reduceMotion       = true;       # fleet-wide, not tied to zeroAnim; FDA-gated (caveat above)
+      reduceMotion       = true;       # fleet-wide, not tied to zeroAnim
       # Opaque menus, sidebars, Dock, Notification Centre. The price is a gray
       # menu bar: macOS 27 paints it a fixed #202020 over the #000000 wallpaper
       # (sampled 2026-10-26), and no wallpaper or accent colour changes that.
@@ -401,7 +407,7 @@ in {
         WebAutomaticSpellingCorrectionEnabled = false;
       };
     };
-  } ]);
+  }) ]);
 
   # Root and user-context steps alike are idempotent and harmless to re-run:
   # the root Power Nap and Time Machine writes (read first), the sandboxed

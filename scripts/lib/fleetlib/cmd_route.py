@@ -50,6 +50,10 @@ def main(argv):
         status, answer = router.route(request)
     except router.RouteError as error:
         sys.stderr.write("fleet route: %s\n" % error)
+        # Status 1 either way, so a launcher still fails open; --json lets
+        # `agent-arm --list` tell "no candidate" from a route that failed.
+        if args.json and isinstance(error, router.NoCandidate):
+            common.emit({"tool": None, "no_candidate": True, "reason": str(error)})
         return 1
     except Exception as error:  # a launcher treats any failure as "carry on without fleet"
         sys.stderr.write("fleet route: internal error: %s: %s\n" % (type(error).__name__, error))

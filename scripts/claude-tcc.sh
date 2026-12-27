@@ -952,6 +952,14 @@ kTCCServicePostEvent|Sending keystrokes and clicks|Privacy_Accessibility|$ap|una
 SERVICES
 }
 
+# A database that is there and does not answer: macOS refuses the read to a
+# process without Full Disk Access even though the file is world-readable. A
+# terminal allowed only some folders is such a process, and its grants are
+# unknown, never "never asked".
+tcc_unreadable() {
+  [ -e "$SYS_TCC" ] && ! "$SQLITE" -readonly "$SYS_TCC" "SELECT 1 FROM access LIMIT 1;" >/dev/null 2>&1
+}
+
 # auth_value: 0 = denied, 2 = allowed. An absent row means "never asked".
 tcc_auth() {  # tcc_auth <service> <client>
   [ -r "$SYS_TCC" ] || return 0
@@ -1034,6 +1042,7 @@ sessions_disclaim() {   # sessions_disclaim <the executable launches exec>
   fi
   # shellcheck source=lib/claude-bin.sh
   . "$lib"
+  SC_CLAUDE_DISCLAIM=""; SC_CLAUDE_IDENTITY=""
   TMUX="${TMUX:-as-if-in-a-pane}" sc_claude_disclaim "$1"
   [ -n "${SC_CLAUDE_DISCLAIM:-}" ] && return 0
   DISCLAIM_WHY="disclaim-exec is not installed; the next switch installs it"
@@ -1118,7 +1127,13 @@ cmd_status() {
     if [ "$bundle_runs" -ne 1 ]; then
       say "                    no session answers to it until the bundle is there and starts"
       say "  interactive     : $TERMINAL_ID in a plain window; inside tmux a session answers to the tmux binary"
-    elif sessions_disclaim "$launch"; then
+    elif sessions_disclaim "$launch" && [ -n "${SC_CLAUDE_IDENTITY:-}" ]; then
+      # sc.features.identities: the launchers start a session in a pane inside
+      # the identity app, which then is what the session answers to.
+      say "                    headless and --bg sessions"
+      say "  inside tmux     : every session the launchers start answers to the app \"$SC_CLAUDE_IDENTITY\" (see: privacy status)"
+      say "  interactive     : $TERMINAL_ID for a session in a plain window"
+    elif [ -n "${SC_CLAUDE_DISCLAIM:-}" ]; then
       say "                    headless and --bg sessions, and every session the launchers start inside tmux"
       say "  interactive     : $TERMINAL_ID for a session in a plain window; a command typed in a tmux pane answers to the tmux binary"
     else
@@ -1131,7 +1146,12 @@ cmd_status() {
     say ""
   fi
 
-  local svc label anchor pane unasked who wholabel v
+  local svc label anchor pane unasked who wholabel v services
+  services="$(tcc_services)"
+  if tcc_unreadable; then
+    services=""
+    [ "$porcelain" -eq 1 ] || say "  grants: cannot tell without the full grant (the privacy database did not answer)"
+  fi
   while IFS='|' read -r svc label anchor pane unasked; do
     [ -n "$svc" ] || continue
     for who in "$BUNDLE_ID" "$TERMINAL_ID"; do
@@ -1157,7 +1177,7 @@ cmd_status() {
       esac
     done
   done <<EOF
-$(tcc_services)
+$services
 EOF
 
   # Path-keyed rows: a Claude version or a Nix store hash. Both are replaced by
@@ -1275,7 +1295,11 @@ cmd_grant() {
     runs=1
   fi
   say "Two identities need grants, and neither can be granted without a click:"
-  if [ "$runs" -eq 1 ] && sessions_disclaim "$exe"; then
+  if [ "$runs" -eq 1 ] && sessions_disclaim "$exe" && [ -n "${SC_CLAUDE_IDENTITY:-}" ]; then
+    say "  Terminal                      — a session in a plain Terminal window inherits its grants"
+    say "  $app  — every headless session"
+    say "  (a session the launchers start inside tmux answers to the app \"$SC_CLAUDE_IDENTITY\": privacy grant)"
+  elif [ "$runs" -eq 1 ] && [ -n "${SC_CLAUDE_DISCLAIM:-}" ]; then
     say "  Terminal                      — a session in a plain Terminal window inherits its grants"
     say "  $app  — every headless session, and every session the launchers start inside tmux"
   else

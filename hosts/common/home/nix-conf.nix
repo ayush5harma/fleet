@@ -15,7 +15,7 @@
 # generation is replaced and not left asking for settings nothing grants.
 _: {
   home.file.".config/nix/nix.conf".text = ''
-    # Managed by the system-config flake, and empty on purpose: the Nix
+    # Managed by the fleet flake, and empty on purpose: the Nix
     # daemon takes substituters, buffers and timeouts from its own settings
     # (/etc/nix/nix.custom.conf, written from hosts/common/default.nix and
     # hosts/common/cache.nix), not from this file, unless this user is a

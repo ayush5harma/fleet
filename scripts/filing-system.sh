@@ -617,8 +617,8 @@ Drive accounts and iCloud (inside `Documents/`): the same folder NAMES,
 numbered contiguously from `[01]`, with `[01]` the root's primary area. The
 personal system starts at `[01] Personal`; the work Drive holds no personal
 material, so it starts at `[01] Work` and every later area moves down one.
-`scripts/filing-system.sh` in the system-config repo applies this spec to each
-Mac's own roots on every nix-switch and writes this file.
+fleet's `scripts/filing-system.sh` applies this spec to each Mac's own roots on
+every nix-switch and writes this file.
 
 ## Rules
 

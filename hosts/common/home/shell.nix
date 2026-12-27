@@ -18,6 +18,7 @@
   # sc.features.claudeRouter: the aliases that put claude-launch in front of
   # the `claude` binary. Off, `claude` is Anthropic's own command, unwrapped.
   routerOn = osConfig.sc.features.claudeCode && osConfig.sc.features.claudeRouter;
+  installerAliases = [ "update-apps" "install-apps" "xcode-signin" ];
   routerAliases = [ "claude" "claude-personal" "claude-extended" "claude-remote" "claude-headless" ];
 
   # ~/.config/tmux/tmux.conf is written only when a toggle here makes tmux the
@@ -26,14 +27,18 @@
   tmuxConf = osConfig.sc.features.terminalTmux || osConfig.sc.features.remoteShell;
 
   # ── Shell aliases ───────────────────────────────────────────────────────────
-  shellAliases = lib.filterAttrs (name: _: routerOn || !(lib.elem name routerAliases)) ({
+  # 900: a host's own alias of the same name wins (2026-12-27).
+  shellAliases = lib.mapAttrs (_: lib.mkOverride 900) (lib.filterAttrs (name: _:
+    (routerOn || !(lib.elem name routerAliases))
+    && (osConfig.sc.features.appInstallers || !(lib.elem name installerAliases))) ({
     # Nix lifecycle. `nix-switch` is a deployed script (scripts/nix-switch.sh,
     # 2026-09-07): flake update + Determinate Nix upgrade, build as the user,
     # the /etc preflight and the switch as root (one password, or the macOS
     # administrator dialog when there is no terminal), tools-update, then the
     # closure diff. `system-update` is the same thing under its older name.
     system-update = "nix-switch";
-    nix-build   = "darwin-rebuild build  --flake .";
+    # Not `nix-build`, which it was until 2026-12-27: that hid Nix's own command.
+    darwin-build = "darwin-rebuild build --flake .";
     # `nix-check` was an alias here until 2026-12-26 (`nix flake check
     # --no-build`, then the lint and public-tree checks built). It is now
     # scripts/nix-check.sh, deployed by ./scripts.nix, because in a flake of
@@ -175,9 +180,9 @@
     # one since 2026-09-20 (cd-config went with the Configuration folder).
     # The path is `paths.hive`, so this alias follows the move by itself.
     cd-hive          = "cd \"${hive}\"";
-    # Jump straight to the nix-darwin flake repo (~/Github/system-config)
+    # Jump straight to the nix-darwin flake repo (repoDir in owner.nix)
     cd-system-config = "cd \"${systemRepo}\"";
-  } // claudeLoginAliases // agyAliases);
+  } // claudeLoginAliases // agyAliases));
   # The Claude identities: `claude` lets the router pick the login, and
   # `claude-personal` / `claude-extended` name one. With the fleet feature off
   # they are the two aliases that existed before it (no claude-personal then).
@@ -224,14 +229,14 @@ in {
 
   home = {
     sessionVariables = {
-      CLICOLOR = "1";
-      FZF_DEFAULT_COMMAND = "fd --type f --hidden --follow";
-      FZF_DEFAULT_OPTS = "--height 40% --layout=reverse --border";
+      CLICOLOR = lib.mkOverride 900 "1";
+      FZF_DEFAULT_COMMAND = lib.mkOverride 900 "fd --type f --hidden --follow";
+      FZF_DEFAULT_OPTS = lib.mkOverride 900 "--height 40% --layout=reverse --border";
 
       # OpenSSL Setup for Rust
-      PKG_CONFIG_PATH = "${pkgs.openssl.dev}/lib/pkgconfig";
+      PKG_CONFIG_PATH = lib.mkOverride 900 "${pkgs.openssl.dev}/lib/pkgconfig";
 
-      KUBECONFIG = "${userHome}/.kube/config";
+      KUBECONFIG = lib.mkOverride 900 "${userHome}/.kube/config";
 
       # The one variable the phone's mosh route cannot do without (2026-09-20).
       # Measured on the personal Mac with LANG and LC_ALL cleared: "mosh-server needs a
@@ -248,7 +253,7 @@ in {
       # every Mac (2026-12-13 review). Null sets nothing and the system's
       # default stands; remote-shell.nix defaults it to en_US.UTF-8 where
       # remoteShell is on, for exactly the reason above.
-      LANG = lib.mkIf (osConfig.sc.locale.lang != null) osConfig.sc.locale.lang;
+      LANG = lib.mkIf (osConfig.sc.locale.lang != null) (lib.mkOverride 900 osConfig.sc.locale.lang);
 
       # gcloud is installed outside Nix (tools-update.sh) because the nixpkgs
       # build is broken on macOS 27 (Apple libffi; NixOS/nixpkgs#541367). It
@@ -256,7 +261,7 @@ in {
       # 3.9 and the nixpkgs one carries the broken libffi — so tools-update.sh
       # provisions a uv-managed standalone CPython and points this stable
       # symlink at it.
-      CLOUDSDK_PYTHON = "${userHome}/.local/share/gcloud-python";
+      CLOUDSDK_PYTHON = lib.mkOverride 900 "${userHome}/.local/share/gcloud-python";
     } // lib.optionalAttrs osConfig.sc.features.antigravityCli {
       # The Antigravity CLI self-updates in the background on every run, from
       # a Google Cloud Storage bucket, and its own installer says so as the
@@ -300,6 +305,7 @@ in {
       # survives inside tmux, zero escape delay (Esc in vim/zsh-vi-mode), OSC
       # 52 clipboard so a copy inside an SSH/mosh session lands locally. The
       # Option-key splits and pane keys for Terminal.app are tmux-keys.conf,
+      # and the pane states, status line and tab titles tmux-panes.conf, both
       # appended at the end.
       ".config/tmux/tmux.conf".text = ''
         set -g mouse on
@@ -354,22 +360,7 @@ in {
         set -g base-index 1
         setw -g pane-base-index 1
         set -g renumber-windows on
-        # Status line: the SESSION NAME and the HOST, left, and nothing else
-        # of substance (2026-09-20). On a phone the status line is the only
-        # thing on screen that says which machine and which of the
-        # claude/codex/main sessions you are actually typing into -- a mosh
-        # client shows no window title, and `claude-session` and
-        # `codex-session` exist precisely so those are different sessions.
-        # Kept to one line and one colour so it costs a single row of a small
-        # screen; the clock earns its half of the right side, a load average
-        # would not.
-        set -g status-style "bg=default,fg=colour245"
-        set -g status-left "#[bold]#S#[default]@#h "
-        set -g status-left-length 40
-        set -g status-right "%a %d %b %H:%M"
-        set -g status-right-length 24
-        set -g window-status-current-style "fg=colour39,bold"
-      '' + builtins.readFile ./tmux-keys.conf;
+      '' + builtins.readFile ./tmux-keys.conf + builtins.readFile ./tmux-panes.conf;
     };
   };
 

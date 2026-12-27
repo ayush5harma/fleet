@@ -153,7 +153,7 @@
     # ECC rules: precedence
 
     The rule packs beside this file come from ECC (affaan-m/ECC), installed by
-    the system-config flake, and load only beside the language they cover. Take
+    the fleet flake, and load only beside the language they cover. Take
     their coding conventions, patterns and test advice. Where one of them says
     anything about which model to use, which agents run unprompted, permission
     mode or settings, or commit attribution, the fleet's rules win: model-routing.md

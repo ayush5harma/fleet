@@ -30,6 +30,9 @@ usage: agent-arm --list
        agent-arm [--label <short-label>] [--implementer-family <F>] <claude|codex|agy|auto> <explore|implement|review|trivial>
        agent-arm [--label <short-label>] fm <summarise|commit-msg|tokens|title>
 
+--list names, per provider and role, the model the fleet router picks now
+(`none` or `hold` when it picks none), or the declared tier with a note when the
+router does not answer.
 The complete task is read from stdin. The optional label is UI metadata only.
 `auto` lets the fleet router choose the tool; a named tool is kept.
 --implementer-family names the vendor, tool or model that did the work being
@@ -64,9 +67,10 @@ claude_exec() {
   else printf 'claude\n'; fi
 }
 
-# Which model each role runs on is model-brain.json's tiers (2026-09-26), read
-# through the resolver so the ids are declared once; a tier lookup reads the
-# ranking and never probes. The posture (plan mode, sandbox) stays here, where
+# A routed run takes its model from the router. model-brain.json's tiers
+# (2026-09-26) are what an unrouted run takes, and what fills a model the router
+# left empty; they are read through the resolver so the ids are declared once,
+# and a tier lookup reads the ranking and never probes. The posture (plan mode, sandbox) stays here, where
 # the invocation is.
 # In the repo the resolver is model-brain.sh beside this file; deployed, both
 # live in ~/.local/bin without the extension (hosts/common/home/scripts.nix),
@@ -94,18 +98,52 @@ unset _arm_dir
 tier() { bash "$MODEL_BRAIN" get "$1" "tier.$2" </dev/null 2>/dev/null || true; }
 tier_effort() { bash "$MODEL_BRAIN" get "$1" "tier.$2.effort" </dev/null 2>/dev/null || true; }
 
+# The router is the one source of the model a routed run takes, so the list
+# asks it as a run does (2026-12-27: the list read model-brain.json and said
+# review=opus while `fleet route --role review --delegated` picked fable). A
+# cell is that tool's first candidate, `none` when the router has none for it,
+# `hold` when it holds every login. The answer is live: quota moves it, and a
+# run also passes its task, whose size can rule agy out. The
+# declared tiers are what an unrouted run takes, so they are shown only when
+# the router is not there to answer, and the line says so.
 list_providers() {
-  local provider state
+  local provider state role cell cells rc routed_list=0 unanswered note scratch=""
+  if [ -r "$ARM_LIB/fleet-ask.sh" ]; then
+    # shellcheck source=lib/fleet-ask.sh
+    . "$ARM_LIB/fleet-ask.sh"
+    if sc_fleet_ready; then routed_list=1; scratch="$(mktemp "${TMPDIR:-/tmp}/agent-arm.XXXXXX")"; fi
+  fi
   for provider in claude codex agy fm; do
     if available "$provider"; then state=available; else state=missing; fi
-    case "$provider" in
-      claude|codex|agy)
-        printf '%s\t%s\texplore=%s implement=%s review=%s trivial=%s\n' "$provider" "$state" \
-          "$(tier "$provider" explore)" "$(tier "$provider" implement)" \
-          "$(tier "$provider" review)" "$(tier "$provider" trivial)" ;;
-      fm) printf '%s\t%s\tsummarise commit-msg tokens title\n' "$provider" "$state" ;;
+    if [ "$provider" = fm ]; then printf '%s\t%s\tsummarise commit-msg tokens title\n' "$provider" "$state"; continue; fi
+    cells=""; unanswered=""
+    for role in explore implement review trivial; do
+      cell=""
+      if [ "$routed_list" -eq 1 ] && [ "$state" = available ]; then
+        rc=0; sc_fleet_json "$scratch" route --role "$role" --delegated --repo "$PWD" --prefer-tool "$provider" || rc=$?
+        case "$rc" in
+          0) cell="$(jq -r --arg want "$provider" '[., (.fallbacks[]?)] | map(select(.tool == $want))
+               | if length == 0 then "none" else (.[0].model // "") end' "$scratch" 2>/dev/null)" || cell="" ;;
+          3) cell=hold ;;
+          # Status 1 is also what the router says when no login has a model
+          # for the role; anything else is a failure, of this call only.
+          *) if jq -e '.no_candidate == true' "$scratch" >/dev/null 2>&1; then cell=none; fi ;;
+        esac
+      fi
+      if [ -z "$cell" ]; then
+        cell="$(tier "$provider" "$role")"
+        if [ "$state" = available ]; then unanswered="$unanswered${unanswered:+ }$role"; fi
+      fi
+      cells="$cells${cells:+ }$role=$cell"
+    done
+    case "$unanswered" in
+      "") note="" ;;
+      "explore implement review trivial") note=" (declared: the router did not answer)" ;;
+      *) note=" (declared, the router did not answer for: $unanswered)" ;;
     esac
+    printf '%s\t%s\t%s%s\n' "$provider" "$state" "$cells" "$note"
   done
+  [ -z "$scratch" ] || rm -f "$scratch"
 }
 
 label="stdin-task"
@@ -272,11 +310,14 @@ run_claude() {   # sees c_account c_model c_effort c_mcp_file mode claude_bin
     --permission-mode "$mode" --permission-prompts none --strict-mcp-config --mcp-config "$c_mcp_file"
 }
 
-run_codex() {   # sees c_model sandbox role c_overrides codex_bin
+# The effort goes through --effort, the flag `codex exec --help` lists for it in
+# codex-cli 0.180.0 (2026-12-28; -c is listed there as deprecated). No routed
+# effort means no flag: the router names none for a model that lists none.
+run_codex() {   # sees c_model c_effort sandbox role c_overrides codex_bin
   if [ "$role" = implement ]; then
-    "$codex_bin" exec ${c_overrides[@]+"${c_overrides[@]}"} --model "$c_model" --sandbox "$sandbox" --approve-for-me -
+    "$codex_bin" exec ${c_overrides[@]+"${c_overrides[@]}"} --model "$c_model" ${c_effort:+--effort "$c_effort"} --sandbox "$sandbox" --approve-for-me -
   else
-    "$codex_bin" exec ${c_overrides[@]+"${c_overrides[@]}"} --model "$c_model" --sandbox "$sandbox" --skip-git-repo-check -
+    "$codex_bin" exec ${c_overrides[@]+"${c_overrides[@]}"} --model "$c_model" ${c_effort:+--effort "$c_effort"} --sandbox "$sandbox" --skip-git-repo-check -
   fi
 }
 
@@ -322,7 +363,12 @@ if [ "$routed" -eq 1 ] && [ "$provider" != fm ]; then
       if [ "$provider" = auto ]; then
         printf 'agent-arm: the router named no tool this arm can run; choose another arm\n' >&2
       else
-        printf 'agent-arm: the router has no %s login with allowance for this work; choose another arm\n' "$provider" >&2
+        jq -r --arg want "$provider" '.skipped[]? | select(.tool == $want) | "agent-arm: \(.tool) \(.account): \(.why)"' \
+          "$work/answer" >&2 2>/dev/null || true
+        # Not "no allowance": the answer also leaves a tool out when its models
+        # score too low for the role or its reading is old (2026-12-28: codex got
+        # trivial and nothing else, on one login).
+        printf 'agent-arm: the router offers nothing on %s for this work (allowance, reading age or model score; see fleet quota show); choose another arm\n' "$provider" >&2
       fi
       exit 4
     fi
@@ -365,7 +411,6 @@ EOF_CAND
         codex)
           available codex || { printf 'agent-arm: codex is not on PATH; trying the next candidate\n' >&2; continue; }
           [ -n "$c_model" ] || c_model="$(tier codex "$role")"
-          c_effort=""
           codex_file="$(mcp_file_for codex "$c_mcp" "$c_mcp_present")"
           if [ -n "$codex_file" ]; then
             # One -c override per entry. An entry may already carry its own -c.
@@ -385,7 +430,22 @@ EOF_CAND
           if [ -z "$c_account" ]; then
             printf 'agent-arm: the router named no agy account; trying the next candidate\n' >&2; continue
           fi
-          if ! available agy-profile || ! sc_fleet_bounded 20 /dev/null "$agy_profile_bin" check "$c_account"; then
+          # 60 s, the collector's bound. It was 20 s, below the 30 s that
+          # agy-profile itself allows `agy models` inside one check, so the arm
+          # gave up on a check still within its own bounds. Under heavy load a
+          # check was measured at 71 s (2026-12-27): that is a timeout, said as
+          # one, and agy is still not started without an answer.
+          check_rc=0
+          if available agy-profile; then
+            sc_fleet_bounded "${AGENT_ARM_CHECK_LIMIT:-60}" /dev/null "$agy_profile_bin" check "$c_account" || check_rc=$?
+          else
+            check_rc=1
+          fi
+          if [ "$check_rc" -eq 124 ]; then
+            printf 'agent-arm: agy-profile check for account %s did not answer in time (timed out, not a refusal); trying the next candidate\n' "$c_account" >&2
+            continue
+          fi
+          if [ "$check_rc" -ne 0 ]; then
             printf 'agent-arm: agy account %s did not pass agy-profile check; trying the next candidate\n' "$c_account" >&2
             continue
           fi
@@ -400,7 +460,16 @@ EOF_CAND
       printf 'agent-arm: provider=%s model=%s role=%s account=%s task=%s\n' "$c_tool" "$c_model" "$role" "${c_account:-none}" "$label" >&2
       out="$work/out.$attempts"; err="$work/err.$attempts"
       started="$(date +%s)"
-      last_rc=0; bounded "$limit_s" "$out" "$err" "$runner" || last_rc=$?
+      prev_rc="$last_rc"; last_rc=0; bounded "$limit_s" "$out" "$err" "$runner" || last_rc=$?
+      # agy-profile's own 75 with its line: the sign-in probe never answered and
+      # agy was not started, so this is a skipped candidate, not an attempt or a
+      # run. A 75 without the line is agy's, and a run that happened is never
+      # repeated.
+      if [ "$c_tool" = agy ] && [ "$last_rc" -eq 75 ] && grep -q '^agy-profile: run .*: sign-in probe timed out' "$err"; then
+        printf 'agent-arm: the sign-in probe for account %s timed out; trying the next candidate\n' "$c_account" >&2
+        attempts=$((attempts - 1)); last_rc="$prev_rc"
+        continue
+      fi
       record_run "$c_tool" "${c_account:-none}" "$c_model" "${c_effort:-none}" "$c_mcp" "$(( $(date +%s) - started ))" "$last_rc"
       if [ "$last_rc" -eq 124 ]; then
         printf 'agent-arm: %s stopped at the %ss limit for %s\n' "$c_tool" "$limit_s" "$role" >&2

@@ -52,6 +52,18 @@
 #   SSH_SYNC_STAMP   stamp file (default ~/.local/state/system-config/ssh-sync.stamp)
 
 set -uo pipefail
+
+case "${1:-}" in
+  -h|--help) cat <<'EOF'
+Usage: sync-ssh-keys [<folder>]          restore ~/.ssh from the folder and compose authorized_keys
+       sync-ssh-keys --check [<folder>]  report what is missing; change nothing
+
+The folder is the SSH folder of fleet's area in iCloud Drive unless you name one.
+EOF
+    exit 0 ;;
+  ""|--check|[!-]*) ;;
+  *) echo "sync-ssh-keys: unknown flag: $1 (try --help)" >&2; exit 2 ;;
+esac
 export PATH="/usr/bin:/bin:/usr/sbin:$PATH"
 
 # Resolve scripts/lib/*.sh — same probe order as scripts/lib/secrets.sh.

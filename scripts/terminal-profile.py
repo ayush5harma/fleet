@@ -138,6 +138,18 @@ def profile(name: str) -> dict:
         # a Terminal session, build 489.11); TERM stays the long-standing
         # xterm-256color, which every remote host and tmux knows.
         "TerminalType": "xterm-256color",
+        # A tab and a window show the title they are given, which tmux sets
+        # from the session and its active pane (tmux-panes.conf), and not the
+        # command they run: three tabs read `tmux attach-session -t $0`, `$1`
+        # and `$2` (2026-12-28). The names are the ones Terminal 489 holds in
+        # its binary; its built-in profiles set none of them.
+        "ShowActiveProcessInTitle": False,
+        "ShowActiveProcessArgumentsInTitle": False,
+        "ShowActiveProcessInTabTitle": False,
+        "ShowActiveProcessArgumentsInTabTitle": False,
+        "ShowShellCommandInTitle": False,
+        "ShowCommandKeyInTitle": False,
+        "ShowComponentsWhenTabHasCustomTitle": False,
     }
     ansi = [("ANSI%sColor", NORMAL), ("ANSIBright%sColor", BRIGHT)]
     for pattern, colors in ansi:

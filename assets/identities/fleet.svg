@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The Fleet identity's icon: a teal tile with a circular arrow, for the
+     jobs that run on a schedule. Drawn for fleet. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f8272"/>
+      <stop offset="1" stop-color="#17695c"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/>
+  <path d="M709 546.7A200 200 0 1 1 580.4 324.1" fill="none" stroke="#f2fbf8" stroke-width="64" stroke-linecap="round"/>
+  <polygon points="684,362 603,236 541,405" fill="#f2fbf8" stroke="#f2fbf8" stroke-width="18" stroke-linejoin="round"/>
+</svg>

@@ -42,6 +42,24 @@
 
 set -uo pipefail
 
+usage() {
+  cat <<'EOF'
+Usage: secrets-edit                      open the secrets in $EDITOR, then encrypt them again
+       secrets-edit --set KEY=VALUE ...  set the given keys
+       secrets-edit --set-stdin KEY      set one key to the first line of stdin
+       secrets-edit --set-stdin-lines    set every KEY=VALUE line of stdin
+
+EDITOR may carry flags ("code --wait"); quote a path in it that has a space.
+A value given to --set is visible to every user of this Mac through ps while it
+runs; --set-stdin keeps it off the command line.
+EOF
+}
+case "${1:-}" in
+  ""|--set|--set-stdin|--set-stdin-lines) ;;
+  -h|--help) usage; exit 0 ;;
+  *) echo "secrets-edit: unknown argument: $1" >&2; usage >&2; exit 2 ;;
+esac
+
 # Resolve scripts/lib/*.sh — same probe order as scripts/lib/secrets.sh itself.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _LIBDIR="$SCRIPT_DIR/lib"
@@ -107,7 +125,12 @@ umask 077
 
 if [ -f "$SECRETS_ENC" ]; then
   echo "Decrypting $SECRETS_ENC..."
-  age --decrypt --identity "$KEY_FILE" -o "$PLAIN" "$SECRETS_ENC"
+  # Checked since 2026-12-27: with a key that does not open it, the editor used
+  # to start on an empty file, and what was saved there was encrypted to that
+  # other key over the only copy, with "Done" and exit 0.
+  age --decrypt --identity "$KEY_FILE" -o "$PLAIN" "$SECRETS_ENC" || {
+    echo "ERROR: the key at $KEY_FILE does not open $SECRETS_ENC; nothing was changed (secrets-doctor checks both)" >&2
+    exit 1; }
 elif [ -f "$SECRETS_EXAMPLE" ]; then
   echo "secrets.env.age missing — starting from secrets.env.example"
   cat "$SECRETS_EXAMPLE" >"$PLAIN"   # not cp: a store copy is read-only, and cp keeps that
@@ -167,6 +190,7 @@ if [ "${1:-}" = "--set" ]; then
   shift
   [ "$#" -gt 0 ] || { echo "usage: secrets-edit --set KEY=VALUE [KEY=VALUE ...]" >&2; exit 2; }
   for kv in "$@"; do
+    case "$kv" in *=*) ;; *) echo "ERROR: --set takes KEY=VALUE; nothing was changed" >&2; exit 2 ;; esac
     queue_key "${kv%%=*}" "${kv#*=}"
   done
   apply_updates
@@ -196,8 +220,16 @@ elif [ "${1:-}" = "--set-stdin-lines" ]; then
   grep -q '[^[:space:]]' "$UPDATES" || { echo "ERROR: no KEY=VALUE lines on stdin" >&2; exit 2; }
   apply_updates
 else
-  "${EDITOR:-nvim}" "$PLAIN"
+  # Through sh, as git does it, so that EDITOR="code --wait" works. An editor
+  # that failed, or was left with :cq, means "do not keep this"; its status was
+  # ignored until 2026-12-27, and a truncated file went over the only copy.
+  sh -c "${EDITOR:-nvim} \"\$1\"" secrets-edit "$PLAIN" || {
+    echo "ERROR: the editor (${EDITOR:-nvim}) did not finish normally; nothing was changed" >&2; exit 1; }
 fi
+
+# However it came about, an empty file is never what somebody meant to keep.
+grep -q '[^[:space:]]' "$PLAIN" || {
+  echo "ERROR: the edited file is empty; nothing was changed" >&2; exit 1; }
 
 POST_HASH=$(shasum -a 256 "$PLAIN" | awk '{print $1}')
 if [ "$PRE_HASH" = "$POST_HASH" ] && [ -f "$SECRETS_ENC" ]; then

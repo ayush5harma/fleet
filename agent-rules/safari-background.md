@@ -1,4 +1,4 @@
-<!-- BEGIN safari-background (one source for Claude Code, Codex and agy: agent-rules/safari-background.md in system-config) -->
+<!-- BEGIN safari-background (one source for Claude Code, Codex and agy: agent-rules/safari-background.md in fleet) -->
 # Safari without interrupting the owner (every agent, both Macs)
 
 The owner keeps working in Safari while agents run. Any agent that drives

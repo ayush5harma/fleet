@@ -171,9 +171,29 @@ sc_claude_bin() {
 # executable means none, which is how a test keeps the installed helper out.
 # Without it: PATH, then the system profile, because launchd and activation
 # run with a PATH that has neither (see the header above).
+#
+# THE IDENTITY APP INSTEAD (2026-12-28, sc.features.identities). Anthropic's
+# bundle executable is a hardlink to the current version, and macOS names a
+# hardlinked program by whichever of its names the kernel holds: rows called
+# "2.1.354" and "2.1.358" appeared under Screen Recording on macOS 27.4,
+# copies macOS made of the bundle's own grant for a file named by its version.
+# "Claude Sessions" (lib/identity.sh, helpers/identity-host.c) is one file
+# with one name that stays the session's parent, so the same call returns its
+# executable in place of disclaim-exec and sets SC_CLAUDE_IDENTITY to the
+# app's name, for a caller that reports which entry a session answers to. It
+# does that only when the move was asked for
+# (sc.identities.claude.claudeSessions), the app already holds every grant
+# the system database records for Anthropic's entry
+# (sc_identity_claude_ready says why) and the app has shown that it runs
+# (sc_identity_usable: a damaged one would end the session as it starts), in
+# the same cases as before: inside tmux, for the verified bundle. Anthropic's bundle
+# stays untouched and stays the identity of Claude Code's own `--bg` path.
+# With SC_DISCLAIM_EXEC set the app is not looked for: the caller named its
+# helper.
 sc_claude_disclaim() {
   local h
   SC_CLAUDE_DISCLAIM=""
+  SC_CLAUDE_IDENTITY=""
   [ "${CLAUDE_TCC_INHERIT:-}" = 1 ] && return 0
   [ -n "${TMUX:-}" ] || return 0
   case "${1:-}" in
@@ -183,6 +203,15 @@ sc_claude_disclaim() {
   if [ -n "${SC_DISCLAIM_EXEC+x}" ]; then
     h="$SC_DISCLAIM_EXEC"
   else
+    # shellcheck source=identity.sh
+    declare -F sc_identity_exe >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/identity.sh" 2>/dev/null || true
+    if declare -F sc_identity_usable >/dev/null && sc_identity_exe claude >/dev/null && sc_identity_claude_ready && h="$(sc_identity_usable claude)"; then
+      SC_CLAUDE_DISCLAIM="$h"
+      h="${h##*/}"
+      # shellcheck disable=SC2034  # read by the caller, which sources this file
+      SC_CLAUDE_IDENTITY="$h"
+      return 0
+    fi
     h="$(command -v disclaim-exec 2>/dev/null)" || h=""
     [ -n "$h" ] || h="/run/current-system/sw/bin/disclaim-exec"
   fi

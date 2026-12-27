@@ -533,12 +533,15 @@ cmd_show() {
   for p in claude codex agy; do
     r=$(resolve_one "$p") || continue
     jq -r '"\(.provider)\tbrain=\(.brain) effort=\(.effort // "-") fallback=\(.fallback | join(",") | if . == "" then "-" else . end)"
-           + "\n\ttiers: " + ([.tiers | to_entries[] | "\(.key)=\(.value.model)"] | join(" "))
+           + "\n\ttiers when unrouted: " + ([.tiers | to_entries[] | "\(.key)=\(.value.model)"] | join(" "))
            + "\n\tverified=\(.verified): \(.evidence)"
            + "\n\tskipped: " + ([.candidates[] | select(.status == "retired" or .status == "unavailable") | "\(.model) (\(.status)\(if .resolved_to then " -> " + .resolved_to else "" end))"] | join(", ") | if . == "" then "none" else . end)' <<< "$r"
   done
   printf 'trivial\tfm-task %s first, then the provider trivial tier on any non-zero exit\n' \
     "$(jq -r '.apple.trivial.tasks | join("|")' "$RANKING")"
+  # The brain is the owner's order and what a session starts on; it is not what
+  # a routed run takes (2026-12-27: brain=opus, `fleet route` picked fable).
+  printf 'routed\tbrain is the session default. A routed run takes its model from `fleet route --role R --delegated` (agent-arm --list shows it)\n'
 }
 
 # The keys of ~/.claude/settings.json this script owns: the brain, the next

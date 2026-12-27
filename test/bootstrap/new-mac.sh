@@ -147,13 +147,16 @@ H="$T/i1"; mkhome "$H" "Test Mac"
 # prompt, then fleet-init's (an empty preset start of `recommended`, toggle
 # tailscale on, "yes" to its caution, Return to write).
 cat >"$T/pty.py" <<'PY'
-import os, pty, sys, time, select
-home, bs, script = sys.argv[1], sys.argv[2], sys.argv[3:]
+import os, pty, signal, sys, time, select
+home, bs, last = sys.argv[1], sys.argv[2], sys.argv[3]
 env = {"HOME": home, "USER": os.environ.get("USER", ""), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
        "GIT_CONFIG_GLOBAL": home + "/.gitconfig", "GIT_CONFIG_NOSYSTEM": "1",
        "__ETC_PROFILE_NIX_SOURCED": "1", "BOOTSTRAP_HANDOVER_WAIT": "1", "BOOTSTRAP_UNATTENDED": "1"}
 pid, fd = pty.fork()
 if pid == 0:
+    # A suite run in the background inherits SIGINT ignored, and a program born
+    # ignoring it never sees the Ctrl-C below (hung a run, 2026-12-27).
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
     os.execve("/bin/bash", ["/bin/bash", bs], env)
 out = b""
 def read_some():
@@ -174,14 +177,24 @@ def wait_count(token, n, limit=60):
 for token, n, answer in [(b"Host name:", 1, "new"), (b"Return to write", 1, "7"), (b"Type yes", 1, "yes"), (b"Return to write", 2, "")]:
     if not wait_count(token, n): break
     os.write(fd, (answer + "\n").encode())
+# The pause before the first switch: Return goes on, Ctrl-C stops there.
+if wait_count(b"Return to make the first switch", 1):
+    os.write(fd, b"\x03" if last == "stop" else b"\n")
 end = time.time() + 60
 while time.time() < end and read_some():
     pass
-_, status = os.waitpid(pid, 0)
+# Never wait for a bootstrap that did not stop: say so instead.
+end = time.time() + 5
+done, status = os.waitpid(pid, os.WNOHANG)
+while not done and time.time() < end:
+    time.sleep(0.1); done, status = os.waitpid(pid, os.WNOHANG)
+if not done:
+    os.kill(pid, signal.SIGKILL); os.waitpid(pid, 0)
+    print("bootstrap was still running and had to be killed"); sys.exit(0 if last == "stop" else 1)
 sys.stdout.write(out.decode("utf-8", "replace"))
 sys.exit(os.waitstatus_to_exitcode(status))
 PY
-out=$(/usr/bin/python3 -I "$T/pty.py" "$H" "$BS"); rc=$?
+out=$(/usr/bin/python3 -I "$T/pty.py" "$H" "$BS" go); rc=$?
 is "exit 0" "$rc" "0"
 says "the prompt offers a Mac of one's own" "$out" "type 'new' to make this a Mac of your own"
 says "then the chooser route" "$out" "A Mac of your own: Test-Mac"
@@ -190,7 +203,15 @@ saysnt "not the account check" "$out" "macOS account short name"
 F="$H/Github/my-macs/hosts/Test-Mac/default.nix"
 grep -q 'sc.features.tailscale = true;' "$F" 2>/dev/null && ok "the toggle written" || bad "the toggle written"
 grep -q 'sc.features.codexCli = true;' "$F" 2>/dev/null && ok "recommended as the start" || bad "recommended as the start"
+says "it waits before the first switch" "$out" "labelPrefix is meant to be kept for good"
 says "then the switch" "$(cat "$H/calls" 2>/dev/null)" "switch --flake $H/Github/my-macs#Test-Mac"
+
+echo "== interactive: Ctrl-C at that pause =="
+H="$T/i2"; mkhome "$H" "Test Mac"
+out=$(/usr/bin/python3 -I "$T/pty.py" "$H" "$BS" stop); rc=$?
+[ "$rc" -ne 0 ] && ok "not a success" || bad "not a success (exit 0)"
+[ -f "$H/Github/my-macs/owner.nix" ] && ok "the settings are written, to be corrected" || bad "the settings are written"
+saysnt "nothing is switched" "$(cat "$H/calls" 2>/dev/null)" "darwin-rebuild"
 
 echo
 echo "bootstrap new-mac: $PASS passed, $FAIL failed"

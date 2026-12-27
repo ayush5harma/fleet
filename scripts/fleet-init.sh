@@ -633,7 +633,10 @@ $(where_lines)
 }
 EOF
   if [ -n "$FLEET_REF" ]; then
-    sed -i.bak "s#^\([[:space:]]*inputs\.fleet\.url[[:space:]]*=[[:space:]]*\)\"[^\"]*\";#\1\"$FLEET_REF\";#" "$DIR/flake.nix" \
+    # Escaped for sed's replacement: in "...?ref=a&dir=b" a bare & put the whole
+    # matched line into the address (2026-12-27).
+    local ref; ref="$(nix_str "$FLEET_REF" | sed 's/[\\&#]/\\&/g')"
+    sed -i.bak "s#^\([[:space:]]*inputs\.fleet\.url[[:space:]]*=[[:space:]]*\)\"[^\"]*\";#\1\"$ref\";#" "$DIR/flake.nix" \
       && rm -f "$DIR/flake.nix.bak"
   fi
   say "  created $DIR from fleet's starter template (host $HOST, user $(id -un))"

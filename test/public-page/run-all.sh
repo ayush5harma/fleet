@@ -125,7 +125,7 @@ python3 "$PP" build --no-nix --page "$T/cat-page.html" --check >/dev/null 2>&1
 rc=$?; if [ "$rc" -eq 3 ]; then ok "a catalogue block is not compared with the sc.nix fallback (exit 3)"; else bad "want exit 3, got $rc"; fi
 
 echo "== the page is a working, self-contained page =="
-out="$(python3 - "$PAGE" <<'PY'
+cat >"$T/check-1.py" <<'PY'
 import re, sys
 from html.parser import HTMLParser
 text = open(sys.argv[1], encoding="utf-8").read()
@@ -200,7 +200,7 @@ if re.search(r"\b(?:src|href)=\"(?:https?:)?//[^\"]+\.(?:js|css)\b", text):
     problems.append("an external script or stylesheet URL")
 print("\n".join(problems) if problems else "ok")
 PY
-)"
+out="$(python3 "$T/check-1.py" "$PAGE")"
 if [ "$out" = "ok" ]; then ok "markup, tabs, anchors, schemes, no external assets, no emoji"; else bad "page problems:
 $out"; fi
 
@@ -219,7 +219,7 @@ else
       tokenSecret = o.push.tokenSecret.default; pushPublic = o.push.public.default; }' 2>/dev/null)"
   if [ -z "$H" ] || [ -z "$D" ]; then bad "the cache options did not evaluate (host '$H')"
   else
-    out="$(DEFAULTS="$D" python3 -I - "$PAGE" <<'PY'
+    cat >"$T/check-2.py" <<'PY'
 import json, os, re, sys
 d = json.loads(os.environ["DEFAULTS"])
 page = open(sys.argv[1], encoding="utf-8").read()
@@ -239,7 +239,7 @@ want("sc.cache.push.tokenSecret", lambda c: d["tokenSecret"] in c, "the option's
 want("sc.cache.push.public", lambda c: c.strip() == ("true" if d["pushPublic"] else "false"), "the option's default is %r" % d["pushPublic"])
 print("\n".join(problems) if problems else "ok")
 PY
-)"
+    out="$(DEFAULTS="$D" python3 -I "$T/check-2.py" "$PAGE")"
     if [ "$out" = "ok" ]; then ok "every cache option's default on the page is the option's own"; else bad "cache defaults differ from the options:
 $out"; fi
   fi
@@ -248,7 +248,7 @@ fi
 echo "== links into the README and the guides name real headings =="
 # GitHub makes a heading's anchor from its text; a renamed heading breaks the
 # link without breaking anything else.
-out="$(python3 -I - "$W" <<'PY'
+cat >"$T/check-3.py" <<'PY'
 import os, re, sys
 root = sys.argv[1]
 def anchors(path):
@@ -283,7 +283,7 @@ if len(links) < 20:
     problems.append("only %d links found: the page changed shape and this check reads nothing" % len(links))
 print("\n".join(sorted(set(problems))) if problems else "ok")
 PY
-)"
+out="$(python3 -I "$T/check-3.py" "$W")"
 if [ "$out" = "ok" ]; then ok "every link into README.md and docs/ resolves"; else bad "broken links:
 $out"; fi
 
@@ -331,6 +331,27 @@ JS
     else bad "$place: evaluated to $got"; fi
   done
 fi
+
+echo "---------------- the keys table names every Option key tmux binds ----------------"
+# The owner reads the keys from the page (2026-12-28: "or I will forget
+# them"). Each row of the table carries the tmux key names it documents in
+# data-keys; the set must equal what the two key files bind with `bind -n`,
+# so a key added or removed without its row fails here, in both directions.
+bound="$(sed -nE 's/^bind -n (M-[^ ]+) .*/\1/p' "$W/hosts/common/home/tmux-keys.conf" "$W/hosts/common/home/tmux-panes.conf" 2>/dev/null \
+  | sed 's/^M-\\\(.\)$/M-\1/' | LC_ALL=C sort -u)"
+documented="$(python3 - "$PAGE" <<'PY' | LC_ALL=C sort -u
+import html, re, sys
+page = open(sys.argv[1], encoding="utf-8").read()
+for row in re.findall(r'<tr data-keys="([^"]*)"', page):
+    for key in html.unescape(row).split():
+        print(key)
+PY
+)"
+[ -n "$bound" ] && ok "the key files bind Option keys ($(printf '%s\n' "$bound" | wc -l | tr -d ' '))" || bad "no bind -n M- line found in the key files"
+missing="$(LC_ALL=C comm -23 <(printf '%s\n' "$bound") <(printf '%s\n' "$documented") | tr '\n' ' ')"
+extra="$(LC_ALL=C comm -13 <(printf '%s\n' "$bound") <(printf '%s\n' "$documented") | tr '\n' ' ')"
+[ -z "$missing" ] && ok "every bound key has a row on the page" || bad "bound but not on the page: $missing"
+[ -z "$extra" ] && ok "the page documents no key that is not bound" || bad "on the page but not bound: $extra"
 
 echo
 echo "public-page: $PASS passed, $FAIL failed, $SKIP skipped"

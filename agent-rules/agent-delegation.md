@@ -1,4 +1,4 @@
-<!-- BEGIN agent-delegation (one source for Claude Code, Codex and agy: agent-rules/agent-delegation.md in system-config) -->
+<!-- BEGIN agent-delegation (one source for Claude Code, Codex and agy: agent-rules/agent-delegation.md in fleet) -->
 # Delegate by tier (every agent CLI, both Macs)
 
 The session model is the brain: the best model the owner ranked that this CLI

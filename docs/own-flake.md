@@ -23,9 +23,9 @@ that gets built, and taking fleet's later changes is a merge you do yourself.
 
 [The quickstart](quickstart.md) takes both routes from a fresh Mac
 to a first switch, command by command.
-[`docs/index.html`](index.html) is the illustrated guide: the architecture,
-every toggle you can choose or skip, customisation, the cache and the agents.
-It is rendered at <https://ayush5harma.github.io/fleet/>.
+The [illustrated guide](https://ayush5harma.github.io/fleet/)
+(`docs/index.html` here) shows the architecture, every toggle you can choose or
+skip, customisation, the cache and the agents.
 
 ## What the folder is
 
@@ -94,7 +94,8 @@ nix run github:ayush5harma/fleet#init
 It writes the same folder, including `owner.nix` and `registry.nix` for this
 Mac, runs `git init` and locks the flake. It does not switch.
 
-After either of these, read `owner.nix` and `registry.nix`: the values are
+Read `owner.nix` and `registry.nix` before the first switch (the one command
+waits for you there, when it runs in a terminal): the values are
 filled in from this account and not verified. In a git checkout `repoUrl` is a placeholder:
 replace it, or delete the line ([Keep it somewhere](#5-keep-it-somewhere)).
 Then `git commit`, which neither does for you.
@@ -113,8 +114,10 @@ git commit -m "My Macs"               # a new Mac: git first asks for your name 
 In a folder the template has already filled, `nix run
 github:ayush5harma/fleet#init` treats it as your flake: it adds this Mac to
 `registry.nix`, creates `hosts/<hostname>/` and writes your choices there. It
-leaves `owner.nix` and the example `my-mac` (its registry entry and
-`hosts/my-mac/`) for you to change.
+leaves `owner.nix` for you to fill in, and the example Mac for you to delete:
+its `my-mac` entry in `registry.nix` and `hosts/my-mac/`. Left in, its user
+`you` is a second user in your registry, which stops the evaluation once
+`bootstrapCopy` is on.
 
 ## 2. The files
 
@@ -154,6 +157,36 @@ and make fleet follow it:
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
   inputs.fleet.inputs.nixpkgs.follows = "nixpkgs";
 ```
+
+**A flake of someone else's, in your own files.** The `inputs` your
+`hosts/<hostname>/` files receive are fleet's. Hand them yours under another
+name, and set what only nixpkgs itself can be told (a host cannot, because
+fleet imports nixpkgs once for all of them):
+
+```nix
+  inputs.sops-nix.url = "github:Mic92/sops-nix";
+  outputs = { self, fleet, ... }@inputs: let
+    mine = fleet.lib.mkFleet {
+      # ... as above, and:
+      specialArgs = { mine = inputs; };
+      nixpkgsConfig.permittedInsecurePackages = [ "example-1.0" ];
+    };
+```
+
+```nix
+# hosts/<hostname>/default.nix
+{ inputs, mine, ... }: {
+  imports = [ inputs.self.darwinModules.default mine.sops-nix.darwinModules.sops ];
+}
+```
+
+**What you set wins.** For fleet's preferences, write the plain nix-darwin or
+Home Manager option in your files and it replaces fleet's value:
+`system.stateVersion`, `system.defaults.dock.autohide`, `programs.git.settings`,
+a shell alias. Write it plainly: a value in `lib.mkDefault` loses to fleet's.
+Some values are part of how a feature works, and the `Custom...Preferences`
+groups are set whole. There the build stops with "conflicting definition
+values" and names the option; put `lib.mkForce` before your value.
 
 ### `flake.lock` (written by Nix)
 
@@ -339,11 +372,13 @@ and never in the folder. After the first switch, on one Mac only:
 
 ```sh
 secrets-init      # makes the key and the encrypted file
-secrets-edit      # fill in what you use
-git add secrets.env.age && git commit -m "Add encrypted secrets"
+secrets-edit      # read what is in it, and fill in what you use
+git add secrets.env.age && git commit -m "Add encrypted secrets"   # not in an iCloud folder: it has no git
 ```
 
-[`docs/secrets.md`](secrets.md) has the rest.
+`secrets-init` fills some keys from this Mac by itself
+([which](secrets.md#starting-your-own)). [`docs/secrets.md`](secrets.md) has the
+rest.
 
 ## 3. Check it, then switch the first time
 
@@ -507,8 +542,8 @@ already runs the flake.
    `wblock`), `personal` turns on 23 (all but `flakeBundle` and `nixTrustedUser`) and `work`
    19 (not `antigravityCli`, `flakeBundle`, `icloudFiling`, `icloudMirror`,
    `messagesBackup` or `tailscale`). Read the role file before you give a Mac
-   its label. A host that takes a shipped role as it stands gets a build
-   warning that names the role and what it turns on, until its own module
+   its label. A host that carries `personal` or `work` does not build, with an
+   error that says what the role turns on, until its own module
    sets `sc.acceptShippedRole = true;`.
 
    `nix flake check` names a missing, unknown or malformed field.
@@ -534,7 +569,8 @@ already runs the flake.
    `app-sources.json`).
 4. In a flake of your own there is no host block to paste. Set
    `sc.features.bootstrapCopy = true;` on a Mac you already have (the
-   recommended set leaves it off), commit if the folder is a git checkout, and
+   recommended set leaves it off), commit and push if the folder is a git
+   checkout (the new Mac clones `repoUrl`), and
    run `nix-switch` there: that publishes the bootstrapper with the new Mac in
    its list. Run that copy on the new Mac
    ([Get it back](#6-get-it-back-on-a-fresh-or-erased-mac)). Without

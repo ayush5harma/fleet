@@ -26,6 +26,9 @@
 set -uo pipefail
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TCC="${TCC_UNDER_TEST:-$W/scripts/claude-tcc.sh}"
+# Run from a tmux pane, the status line would ask that server for the pane's
+# size and print its short form.
+unset TMUX TMUX_PANE
 SL="${SL_UNDER_TEST:-$W/scripts/claude-statusline.sh}"
 PROBE="$W/test/claude-tcc/vnode-name.py"
 # Physical path: the kernel reports /private/var/..., mktemp answers /var/...

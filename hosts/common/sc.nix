@@ -27,6 +27,10 @@
 # system; catalogue.nix, which evaluates this module alone, gets the default.
 { lib, config, ... }@args: let
   reposFile = args.reposFile or ../../repos.json;
+  # The owner's label prefix, for an identity's default bundle id. Read off the
+  # argument set like reposFile: catalogue.nix evaluates this module alone,
+  # with no owner, and reads no identity there.
+  labelPrefix = (args.owner or { }).labelPrefix or null;
   cfg = config.sc;
   toggle = default: description: lib.mkOption {
     type = lib.types.bool;
@@ -131,12 +135,26 @@ in {
         them passwordless sudo for an hour after one dialog, auto-approval of
         agent actions, Remote Login, root installs of apps, and a push of
         this Mac's builds to the maintainer's binary cache. While this is
-        false a host with such a label builds with a warning that says so.
+        false a host with such a label does not build, and the error says so.
         It changes nothing else. The ways to settle it are to read the file
         and set this, or to copy the file under a label of your own (and
-        delete its `warnings`), which is the better start. A label with no
+        delete its `assertions`), which is the better start. A label with no
         role module here is only a label and never warns.
       '';
+    };
+    agenticScreens = {
+      repo = lib.mkOption {
+        type = lib.types.nullOr (lib.types.strMatching "[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+");
+        default = null;
+        example = "your-name/agentic-screens";
+        description = ''
+          The GitHub repository Agentic Screens is built from, as owner/name.
+          Unset, the owner is taken from the owner file's repoUrl; settings
+          kept as plain files in a cloud folder have no repoUrl, and such a
+          Mac then never builds or updates the app (measured 2026-12-28: the
+          update had been skipped on every run since the settings left git).
+        '';
+      };
     };
     iosSetup = {
       dir = lib.mkOption {
@@ -326,7 +344,7 @@ in {
       tailscale = toggle false ''
         The personal Tailscale mesh (hosts/common/tailscale.nix): nixpkgs'
         tailscaled as a root daemon, so the iPhone reaches this Mac on a
-        fixed 100.x address from anywhere, and the home Pixel relay that unlocks
+        fixed 100.x address from anywhere, and a relay at home that unlocks
         FileVault after a cold boot sits on the same tailnet.
 
         Turned on by the personal role's module only: a company-managed Mac's mesh is the corporate NetBird, and a
@@ -442,15 +460,19 @@ in {
       macosDefaults = toggle false ''
         macOS preferences as code: Dock, Finder, keyboard, trackpad,
         screenshots, dark mode, a black wallpaper, the "More Space" display
-        scaling, Power Nap off, no Time Machine prompt for new disks,
-        TextEdit plain text, animation settings, and the Safari web apps a
-        host declares (`sc.safariWebApps`).
+        scaling, Stage Manager on, Reduce Motion on, macOS updates installed
+        by themselves, no guest login, Power Nap off, no Time Machine prompt
+        for new disks, TextEdit plain text, animation settings, and the
+        Safari web apps a host declares (`sc.safariWebApps`).
+
+        Each is a default: a host sets the same option, for example
+        `system.defaults.WindowManager.GloballyEnabled = false;`, and wins.
       '';
       safariSettings = toggle false ''
         Safari's own settings (tabs, Develop menu, the honest user agent with
         a per-site Chrome spoof kept current by a weekly agent, remote
-        automation for safaridriver). Needs Full Disk Access for the
-        terminal that runs the switch.
+        automation for safaridriver). The terminal that runs the switch
+        must be allowed into Safari's container (`grant-fda` says how).
       '';
       networkTuning = toggle false ''
         Larger TCP socket buffers (a boot-time sysctl daemon), for faster
@@ -509,6 +531,30 @@ in {
         `touch ~/.config/system-config/no-tmux-restore` stops saving and
         restoring; old snapshots are still deleted.
       '';
+      identities = toggle false ''
+        Small apps this Mac builds and signs for itself, so that macOS
+        privacy lists tmux, Claude Code sessions and the scheduled jobs each
+        under one name, icon and signature that stay the same when the tool
+        behind it is updated. Without them macOS keys a grant to a file whose
+        name changes: Claude Code's version number after each update, tmux's
+        store path after each rebuild, `sh` or `bash` for every launchd job.
+        Each app (`sc.identities`: tmux, Claude Sessions and Fleet as shipped)
+        is installed in /Applications/Fleet, signed with the self-signed
+        certificate this Mac keeps in the login keychain for its own builds,
+        and stays alive as the parent of what it hosts. The tmux server is
+        started inside its app at the next start of a server (a running one
+        is never restarted). The agents that read cloud or Downloads folders
+        run inside "Fleet" once it holds Full Disk Access or its folders,
+        and by themselves until then; "Fleet" runs only the commands it was
+        built with. Sessions in a pane move to "Claude Sessions" only where
+        `sc.identities.claude.claudeSessions` asks for it. An app that does
+        not run is passed over, with a line saying so. The tmux and Claude
+        Sessions apps run any command, like a terminal, so what you grant
+        them every program of your user can use. The first grant to each app
+        is still a click: `privacy status` says what is missing, `privacy
+        grant` what to allow, `privacy clean` which old rows to remove by
+        hand. docs/permissions.md has the whole picture.
+      '';
       windowShortcuts = toggle false ''
         Keyboard shortcuts for macOS's own window tiling (Window > Move &
         Resize): control-option with the arrows and u/i/j/k for halves and
@@ -558,9 +604,10 @@ in {
       '';
       claudeSudoSession = toggle false ''
         The Claude session sudo grant: a hook that, after an administrator
-        dialog, writes a passwordless sudo rule for the running Claude Code
-        session, removed when the session ends and by a five-minute expiry
-        daemon. Off, Claude Code's commands ask for sudo like any other.
+        dialog, writes a passwordless sudo rule for your user (so for every
+        program you run, not only the running Claude Code session), removed
+        when the session ends, by a five-minute expiry daemon, and after an
+        hour at most. Off, Claude Code's commands ask for sudo like any other.
       '';
       claudeAutoApprove = toggle false ''
         Claude Code starts in auto permission mode and every MCP server the
@@ -715,6 +762,56 @@ in {
         its file ("Gemini.dmg") or its full key ("common/Gemini.dmg"). A
         skipped app is never fetched, installed or updated, and never
         uninstalled either: a copy already on the Mac is left alone.
+      '';
+    };
+
+    # The identity apps of sc.features.identities (hosts/common/
+    # identity-apps.nix builds them, scripts/identity-install.sh installs and
+    # signs them). Declared here and not beside that code, because the home
+    # modules read it and a host of slices has `sc` and nothing else.
+    identities = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.submodule ({ name, ... }: {
+        options = {
+          name = lib.mkOption {
+            # It is the app's file name, its executable's and what System
+            # Settings shows; scripts read it from a tab-separated table.
+            type = lib.types.strMatching "[A-Za-z0-9][A-Za-z0-9 ._-]*";
+            description = "What macOS calls this identity: the app is `<name>.app` and System Settings lists it under this name.";
+          };
+          bundleId = lib.mkOption {
+            type = lib.types.strMatching "[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+";
+            default =
+              if labelPrefix == null then throw "sc.identities.${name}.bundleId: no owner label prefix to build the default from; set it"
+              else "${labelPrefix}.${name}";
+            defaultText = lib.literalExpression ''"<owner.labelPrefix>.<key>"'';
+            description = "The app's bundle identifier, which macOS keys its privacy grants to. Changing it makes a new app as far as macOS is concerned: every grant is made again.";
+          };
+          icon = lib.mkOption {
+            type = lib.types.path;
+            description = "The app's icon: an .svg (drawn on a 1024 by 1024 canvas, rendered at every size an icon file holds) or a finished .icns.";
+          };
+          restricted = lib.mkOption {
+            type = lib.types.bool;
+            default = false;
+            description = "Whether the app runs only the commands sealed into it when it is built: those of the launchd agents that go through `identity-run <key>`, each by its file in the Nix store with its exact arguments, and the folder check of `privacy grant`. Anything else is refused. Any process of your user can start an identity app, so an app that holds a grant and runs any command lends that grant out; `fleet` is restricted as shipped. An app a terminal runs in (`tmux`, `claude`) cannot be.";
+          };
+          claudeSessions = lib.mkOption {
+            type = lib.types.bool;
+            default = false;
+            description = "Read for the `claude` identity: whether Claude Code sessions started in a tmux pane move into this app once it holds every grant the system keeps for Anthropic's own \"Claude Code\" entry. Off as shipped, because macOS cannot be asked about the grants it keeps per user (Automation, Calendar, the microphone, single folders): whatever of those Anthropic's entry holds has to be granted to this app again by hand, and sessions lose it until then.";
+          };
+        };
+      }));
+      default = { };
+      description = ''
+        The apps `sc.features.identities` builds, by key. Three are shipped:
+        `tmux` (the tmux server and everything typed in a pane), `claude`
+        ("Claude Sessions": Claude Code sessions started in a pane) and
+        `fleet` ("Fleet": the scheduled jobs that read protected folders).
+        Set a field of one to rename it or give it your own icon; add a key
+        for an app of your own and start a program in it with
+        `identity-run <key> <command>`. A key is lowercase letters, digits and
+        hyphens.
       '';
     };
 
@@ -1109,6 +1206,39 @@ in {
       it on.
     '';
 
+    # Which private networks the phone's terminal route comes in over
+    # (hosts/common/remote-shell.nix). Empty unless a host names one, whatever
+    # the tailscale toggle says: a limit is opted into, so that an update never
+    # takes LAN logins away from a Mac that had them.
+    remoteShell = {
+      networks = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        example = [ "tailscale" ];
+        description = ''
+          The private networks an SSH login may come from: `tailscale`,
+          `netbird`, both, or none. With any named, and `remoteShell` on, sshd
+          admits this Mac's account only from those networks' addresses, from
+          `sc.remoteShell.allowFrom` and from loopback; with none, from any
+          address. Naming a network installs and signs in nothing: Tailscale
+          comes with `sc.features.tailscale`, and fleet never configures a
+          NetBird client.
+        '';
+      };
+      allowFrom = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        example = [ "192.0.2.0/24" ];
+        description = ''
+          Further address ranges, in CIDR form, that sshd admits logins from
+          besides the chosen networks: a home LAN, or a mesh that uses
+          addresses of its own. Read only while `sc.remoteShell.networks` names
+          a network. No host bits may be set, since sshd then refuses its whole
+          configuration.
+        '';
+      };
+    };
+
     locale.lang = lib.mkOption {
       type = lib.types.nullOr (lib.types.strMatching "[A-Za-z_]+([.][A-Za-z0-9-]+)?(@[A-Za-z0-9]+)?");
       default = null;
@@ -1122,11 +1252,21 @@ in {
     };
   };
 
-  # Each side's default on its own, so a host that adds a side or replaces one
-  # list keeps the others (an option default would be dropped whole).
-  config.sc.eraseReady.gitOwners.sides = lib.mapAttrs
-    (_: owners: lib.mkDefault (lib.subtractLists (ambiguousOwners ++ cfg.eraseReady.gitOwners.thirdParty) owners))
-    sideOwnersRaw;
+  config.sc = {
+    # Each side's default on its own, so a host that adds a side or replaces
+    # one list keeps the others (an option default would be dropped whole).
+    eraseReady.gitOwners.sides = lib.mapAttrs
+      (_: owners: lib.mkDefault (lib.subtractLists (ambiguousOwners ++ cfg.eraseReady.gitOwners.thirdParty) owners))
+      sideOwnersRaw;
+
+    # Per field, at fleet's own priority: a host that renames one identity or
+    # gives it an icon keeps every other field and the other two apps.
+    identities = lib.mapAttrs (_: lib.mapAttrs (_: lib.mkOverride 900)) {
+      tmux = { name = "tmux"; icon = ../../assets/identities/tmux.svg; };
+      claude = { name = "Claude Sessions"; icon = ../../assets/identities/claude-sessions.svg; };
+      fleet = { name = "Fleet"; icon = ../../assets/identities/fleet.svg; restricted = true; };
+    };
+  };
 
   config.assertions = let
     owners = cfg.eraseReady.gitOwners;
@@ -1155,7 +1295,23 @@ in {
     credShared = lib.unique (lib.filter (s: lib.count (x: x == s) credSecrets > 1) credSecrets);
     # TablePro's own: its --force name and the secrets of its two zips.
     credTaken = lib.intersectLists credSecrets [ "TABLEPRO" "TABLEPRO_SUPPORT_ZIP" "TABLEPRO_SUPPORT_PREV_ZIP" ];
+    # Checked only where the apps are built: the defaults need the owner.
+    identityList = lib.optionals cfg.features.identities (lib.attrValues cfg.identities);
+    identityKeysBad = lib.optionals cfg.features.identities
+      (lib.filter (k: builtins.match "[a-z][a-z0-9-]*" k == null) (lib.attrNames cfg.identities));
+    twice = xs: lib.unique (lib.filter (x: lib.count (y: y == x) xs > 1) xs);
+    # macOS compares both without regard to case on the default file system.
+    identityNamesTwice = twice (map (i: lib.toLower i.name) identityList);
+    identityIdsTwice = twice (map (i: lib.toLower i.bundleId) identityList);
   in [
+    {
+      assertion = identityKeysBad == [ ];
+      message = "sc.identities: ${lib.concatStringsSep ", " identityKeysBad} cannot be a key (lowercase letters, digits and hyphens, starting with a letter)";
+    }
+    {
+      assertion = identityNamesTwice == [ ] && identityIdsTwice == [ ];
+      message = "sc.identities: two identities share a name or a bundle id (${lib.concatStringsSep ", " (identityNamesTwice ++ identityIdsTwice)}); each app needs its own of both";
+    }
     {
       assertion = credShared == [ ];
       message = "sc.credentials.files: more than one name becomes the secret CRED_${lib.concatStringsSep "_B64, CRED_" credShared}_B64 (a name's dots and hyphens both become `_`); every file needs a secret of its own";

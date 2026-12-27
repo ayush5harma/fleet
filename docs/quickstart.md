@@ -1,7 +1,7 @@
 # Quickstart: from a fresh Mac to a first switch
 
 Two routes. **A** keeps fleet as a flake input and holds only your own files;
-**B** is a fork of the whole repository. Both need an Apple-silicon Mac, an
+**B** is your own copy of the whole repository. Both need an Apple-silicon Mac, an
 administrator account, and a network connection.
 [Two ways to use it](own-flake.md#two-ways-to-use-it) says what each route
 gives you.
@@ -12,7 +12,8 @@ does add an APFS volume named "Nix Store" and edit `/etc/synthetic.conf` and
 one-command route does to the Mac, row by row). A toggle you skip adds nothing of its own, but a switch
 also does what [every Mac gets, whatever you
 choose](before-you-run-it.md#what-every-mac-gets-whatever-you-choose): it replaces
-`/etc/zshrc`, `~/.zshrc`, `~/.gitconfig`, `~/.ssh/config` and
+`/etc/zshrc`, your zsh files (`~/.zprofile`, where Homebrew keeps its `PATH`
+line, among them), `~/.ssh/config`, `~/.config/git/config` and
 `~/.config/nix/nix.conf`, renames the Mac to its registry key, sets the time
 zone, installs a core set of packages and, unless you turn `nixGc` off, runs
 two root launchd daemons for Nix store housekeeping. If you turn on `sc.features.appInstallers` (off unless you
@@ -43,7 +44,8 @@ after any interruption):
 
 1. Full Disk Access for the terminal, if you grant it (the first switch
    writes defaults macOS protects; without it they wait, and `pending` says
-   so).
+   so; with `macosDefaults` on the switch also writes Reduce Motion, and a Mac
+   that refuses that write stops there).
 2. The Command Line Tools, headlessly where macOS allows it.
 3. Rosetta 2, only if you say yes (installing it accepts Apple's licence).
 4. Determinate Nix, from a version-tagged installer whose SHA-256 is pinned in
@@ -59,7 +61,7 @@ after any interruption):
    needs a typed `yes`. It then writes `~/Github/my-macs`: the starter flake
    with this Mac in `registry.nix`, you in `owner.nix`, and your choices in
    `hosts/<hostname>/default.nix` between `# BEGIN fleet-init choices` and
-   `# END fleet-init choices`, every feature written as `true` or `false`.
+   `# END fleet-init choices`: what is on, and what you turned off.
    The flake is a git repository and is locked as you, before anything runs
    as root. It also prints a "Review before the first switch" list of the
    values it filled in for you and where each came from: your git address
@@ -67,7 +69,10 @@ after any interruption):
    address, in which case they hold the placeholder `you@example.com`), a
    `labelPrefix` it invented from your user name (it names every launchd job
    and is meant to be kept for good), and the placeholder `repoUrl` in
-   `owner.nix`. Check them before the switch; none is verified.
+   `owner.nix`. None is verified. Without a git address on this Mac,
+   `git.email` is invented as `<user>@example.com`. In a terminal the run then
+   waits for Return, so that you can correct them first; an unattended run
+   goes on.
 6. The first switch:
    `sudo nix run ~/Github/my-macs#darwin-rebuild -- switch --flake ~/Github/my-macs#<hostname>`,
    the `darwin-rebuild` of the fleet your lock pins. It prints its wall time.
@@ -132,7 +137,8 @@ example of each.
 4. **Full Disk Access for your terminal.** System Settings > Privacy &
    Security > Full Disk Access, turn your terminal app on. The first switch
    writes defaults that macOS protects. macOS quits the terminal when you
-   grant it; reopen it.
+   grant it; reopen it. You can [narrow the grant](#what-the-terminal-reads-and-granting-only-that)
+   to the folders your features need once that switch has run.
    With Terminal opening into tmux, Claude Code sessions use the "Claude Code"
    entry instead (a first prompt per service, answered once), and a command
    you type by hand in a pane is not covered by Terminal's grant.
@@ -178,9 +184,10 @@ This writes `flake.nix`, `owner.nix`, `registry.nix` and `hosts/my-mac/`
    employer's Google account) are optional: delete the line of one you do not
    have.
 2. Edit `registry.nix`: rename the `my-mac` key to your hostname, and set
-   `user`, `role` (`personal`, `work`, or a label of your own: write
-   `roles/<label>.nix` to say what it turns on; a file named like one of
-   fleet's roles replaces it), `claudeAccount` and `personalAccount`.
+   `user`, `role` (any label; `mac` turns nothing on, and
+   `roles/<label>.nix` says what a label of yours does. `personal` and `work`
+   are the maintainer's own Macs, remote login and passwordless `sudo`
+   included, and stop the build until you accept them), `claudeAccount` and `personalAccount`.
 3. Rename `hosts/my-mac/` to `hosts/<hostname>/`, or delete it to take
    fleet's shared modules with no overrides. Then `git add -A` again: a flake
    sees tracked files only. `nix run .#init` chooses the features for you
@@ -229,14 +236,22 @@ command for a fresh or erased Mac.
 
 ### The first Mac
 
-1. Fork `ayush5harma/fleet` on GitHub and clone it where `hosts/owner.nix`
-   will say it lives (`repoDir`, relative to your home directory; the example
-   is `Github/fleet`):
+1. Make your copy. **GitHub's Fork button makes a public repository**, and a
+   fork cannot be made private: your account addresses, the names of your Macs
+   and your encrypted secrets would be there for anyone to read. For a private
+   one, create an empty private repository and push a clone to it. Put the
+   clone where `hosts/owner.nix` will say it lives (`repoDir`, relative to your
+   home directory; the example is `Github/fleet`):
 
    ```sh
-   git clone https://github.com/<you>/fleet.git ~/Github/fleet
+   git clone https://github.com/ayush5harma/fleet.git ~/Github/fleet
    cd ~/Github/fleet
+   git remote rename origin upstream      # fleet, for its later changes: git fetch upstream && git merge upstream/main
+   git remote add origin https://github.com/<you>/<your private repository>.git
+   git push -u origin main
    ```
+
+   This page says "fork" for either kind.
 
 2. Edit `hosts/owner.nix` (fields as in route A, plus `repoUrl`: your fork's
    URL, which a fresh Mac clones from) and `hosts/registry.nix` (rename the
@@ -326,7 +341,8 @@ It needs, before it starts:
   flake's bundle in `Documents/[90] System/Flake/` (`sc.features.flakeBundle`),
   a missing SSH key is only a note: the clone comes from the bundle and needs none.
 
-Every switch publishes the current bootstrapper to iCloud Drive at
+With `sc.features.bootstrapCopy` on (both shipped roles turn it on; it is off
+otherwise), every switch publishes the current bootstrapper to iCloud Drive at
 `Documents/[03] Reference Docs/bootstrap.sh`, so on the new Mac, once iCloud
 is signed in:
 
@@ -334,7 +350,7 @@ is signed in:
 bash "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Documents/[03] Reference Docs/bootstrap.sh"
 ```
 
-Or fetch it from your fork (a public fork, or any URL you can reach):
+Or fetch it from your fork (only a public one answers at this address):
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/<you>/fleet/main/scripts/bootstrap.sh
@@ -367,20 +383,97 @@ boot.
   [Undoing it](undoing.md): it lists what a switch puts on the Mac. There is no uninstaller, and the list is read from the
   code, not tested.
 
+## What the terminal reads, and granting only that
+
+The terminal you switch from reads or writes a few places macOS protects. Which
+ones depends on the features that are on:
+
+| Folder | Features that need it | What it is for |
+|---|---|---|
+| `~/Library/Containers/com.apple.Safari` | `safariSettings` | Safari's settings |
+| `~/Library/Containers/com.apple.TextEdit` | `macosDefaults` | TextEdit's plain-text settings |
+| `/Library/Preferences` | `macosDefaults` | turning off Time Machine's new-disk prompt |
+| `~/Library/Preferences` | `macosDefaults` | Reduce Motion; a refusal stops the switch, and only the whole grant is known to cover it |
+| `~/Library/Containers/com.apple.notificationcenterui` | `finderDefaults` | removing desktop widgets |
+| `~/Library/Messages` and its `Attachments` | `messagesBackup` | the Messages backup |
+| this Mac's Google Drive folder | `claudeCode`, `claudeHive`, `filing`, `backups` (whatever the destination), `fleet`, `messagesBackup` when the copy is kept there, `finderTree`, and viewer links beside pages once a viewer is deployed | the artifacts folder and conversation archive, agent memory, filing, the backup copies |
+| iCloud Drive | `icloudFiling` with `filing`, `bootstrapCopy`, `sshKeySync`, `backups` to iCloud, `messagesBackup` when the copy is kept there, `safariBridge` or `wblock`, `safariIosExport`, secrets, `finderTree` | the copies and keys the switch takes from or puts there |
+| `~/Desktop`, `~/Documents` | `finderTree.enable`, until they have become links | moving them into the filing tree |
+| `~/Downloads` | `finderTree.enable` | restoring the inbox |
+
+Nothing here reads Mail's folder, and no launchd job is granted anything.
+
+`grant-fda` lists the folders this Mac needs, with why, and opens the pane.
+`grant-fda --check`, run in a terminal, asks macOS about each one and names it
+by a short label. Its exit status:
+
+- `0`: every folder needed is readable, or absent (an app never opened has no
+  container, and a link whose target is not there counts as absent);
+- `1`: at least one is refused (a link into a refused folder, and a folder
+  inside one, are refused, not absent);
+- `2`: none is refused, but one could not be told: no answer in time, not
+  checked, an error that is not a refusal, or Reduce Motion without the whole
+  grant. The last line names them. Nothing is read after a folder that does
+  not answer, so a refusal behind it also shows as `2`, never as `0`.
+
+A terminal holding the whole grant has one read made, of the privacy database
+that only that grant opens, and every folder is reported readable without being
+opened. Otherwise the switch and `pending` name each folder macOS refuses and
+what was skipped because of it, and say nothing about a folder that can be read.
+
+What is asked when depends on what macOS does without the grant:
+
+- **Safari, Messages and its attachments, and Time Machine's preferences** are
+  refused without a dialog, so every switch and every `pending` asks about
+  them. (Safari's container is assumed to behave as Safari's own folder, which
+  earlier versions read on every switch did; that is not measured.)
+- **Another app's container (TextEdit, the Notification Center), Desktop,
+  Documents, Downloads, iCloud Drive and the Google Drive folder** are places
+  macOS can ask about with a dialog, so they are opened only from a terminal
+  somebody is at. A switch prints one line saying how many it did not check,
+  and `pending` there lists them.
+
+Whether asking about the second group raises a dialog on a Mac that declined the
+grant has not been measured. Neither has whether macOS can refuse a write where
+the read it is checked with succeeds (TextEdit, Time Machine, the widgets).
+
+macOS 27.3 or later is reported to let you grant only those: in Full Disk
+Access remove your terminal, add it again with **+**, pick **Choose Folder**
+and add each folder. It is then listed under Files & Folders. macOS quits the
+terminal when its grant changes. If a folder grant does not work, or on older
+macOS, turn the whole grant on instead.
+
+Reported about the folder choice and not verified by this project, so check
+with `grant-fda --check`:
+
+- the link that should open the Full Disk Access pane opens only Privacy &
+  Security on 27.3; choose Full Disk Access there;
+- choosing a folder can answer "This protected folder contains too many other
+  folders";
+- a folder grant on Messages reached the database but not the attachments;
+- whether a folder grant covers another app's container (Safari's, TextEdit's)
+  is not known.
+
+Reduce Motion needs the whole grant: it cannot be checked without writing it,
+and a switch refused it stops at "Could not write domain
+com.apple.universalaccess".
+
 ## Permissions macOS asks for (the consent table)
 
 macOS has no headless grant for any of these: each is one click by a person.
 `scripts/bootstrap.sh --auths` opens each pane in turn, and
 `scripts/bootstrap.sh --status` and `pending` report what is still open.
-Both read the system privacy database, which a terminal with Full Disk Access
-can read. Without that access a row shows as `[ ? ]` (unknown), never as
-open. A few consents macOS hides from every reader (Automation, Reminders,
+For the per-app rows (Claude Code's grants, Accessibility, Screen Recording
+and the like) both read the system privacy database, which only a terminal with
+the whole of Full Disk Access can read. Without that a row shows as `[ ? ]` or
+is left out, never as open. Folder access is asked of each folder, which needs
+no such grant. A few consents macOS hides from every reader (Automation, Reminders,
 Calendars, Contacts, Bluetooth, Notifications, the Safari extension) stay
 `[ ? ]` for good.
 
 | Consent | What it gains |
 |---|---|
-| Full Disk Access for the terminal you switch from | The first switch's writes to protected preferences and any backup that reads protected folders; a launchd agent cannot hold this grant itself. Inside tmux a pane answers to the tmux binary, so a command typed by hand there is not covered by it |
+| Full Disk Access for the terminal you switch from, or [only the folders it needs](#what-the-terminal-reads-and-granting-only-that) | The first switch's writes to protected preferences and any backup that reads protected folders; a launchd agent cannot hold this grant itself. Inside tmux a pane answers to the tmux binary, so a command typed by hand there is not covered by it |
 | `claude-tcc grant`: Full Disk Access, Accessibility and Screen Recording for Claude Code and for the terminal | Agent sessions that read protected folders and drive the screen, under one identity that carries to new Claude Code versions (a session already running during an update may need a restart) |
 | Accessibility for `WorkflowServiceRunner.xpc` | Keyboard shortcuts that run Shortcuts actions (the Mail filing keys) |
 | Screen Recording for the terminal | Tools built on `screencapture` |

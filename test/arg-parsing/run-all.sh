@@ -111,6 +111,17 @@ PASS=$((PASS + $(printf '%s\n' "$ov_out" | grep -c '^  PASS')))
 FAIL=$((FAIL + $(printf '%s\n' "$ov_out" | grep -c '^  FAIL')))
 [ "$ov_rc" -eq 0 ] || [ "$ov_rc" -eq 77 ] || [ "$(printf '%s\n' "$ov_out" | grep -c '^  FAIL')" -gt 0 ] || FAIL=$((FAIL + 1))
 
+# Two whole files beside the option tables: --help and unknown flags of the
+# commands a person types, and every script under macOS's own bash.
+for f in help macos-bash; do
+  echo "================ $f.sh"
+  x_out="$(bash "$(dirname "${BASH_SOURCE[0]}")/$f.sh" 2>&1)"; x_rc=$?
+  printf '%s\n' "$x_out" | grep -E 'PASS|FAIL|SKIP'
+  PASS=$((PASS + $(printf '%s\n' "$x_out" | grep -c '^  PASS')))
+  FAIL=$((FAIL + $(printf '%s\n' "$x_out" | grep -c '^  FAIL')))
+  [ "$x_rc" -eq 0 ] || [ "$x_rc" -eq 77 ] || [ "$(printf '%s\n' "$x_out" | grep -c '^  FAIL')" -gt 0 ] || FAIL=$((FAIL + 1))
+done
+
 echo
 echo "arg-parsing: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

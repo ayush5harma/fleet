@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The Claude Sessions identity's icon: a coral tile with a speech bubble
+     that holds a prompt chevron and a cursor. Drawn for fleet; it is not
+     Anthropic's logo. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d9684c"/>
+      <stop offset="1" stop-color="#c8553a"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/>
+  <path fill="#fff6ee" d="M322 262h380a96 96 0 0 1 96 96v236a96 96 0 0 1-96 96H476L338 792a14 14 0 0 1-24-11V689a96 96 0 0 1-88-95V358a96 96 0 0 1 96-96z"/>
+  <polyline points="372,396 468,476 372,556" fill="none" stroke="#c8553a" stroke-width="48" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="508" y="532" width="150" height="48" rx="24" fill="#c8553a"/>
+</svg>

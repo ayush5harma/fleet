@@ -68,24 +68,24 @@
     # only as a trusted user's overrides: an untrusted client's are dropped
     # without a word. Substituters and their keys are in cache.nix.
     # 256 MiB download buffer saturates gigabit on large nars (Ruby, MySQL).
-    download-buffer-size = 268435456;
+    download-buffer-size = lib.mkOverride 900 268435456;
     # More parallel substituter connections.
-    http-connections = 50;
+    http-connections = lib.mkOverride 900 50;
     # Fail fast on dead substituters instead of hanging.
-    connect-timeout = 5;
-    stalled-download-timeout = 30;
+    connect-timeout = lib.mkOverride 900 5;
+    stalled-download-timeout = lib.mkOverride 900 30;
     # If a substituter advertises a path but the download fails, build it
     # locally instead of aborting the whole rebuild. With connect-timeout=5 a
     # dead cache fails fast; fallback turns that failure into a local build
     # rather than a failed nix-switch you have to re-run. Never slower on the
     # happy path (only consulted after substitution already failed).
-    fallback = true;
+    fallback = lib.mkOverride 900 true;
     # Upstream's default (#207): Determinate turns it on for FlakeHub Cache,
     # which this fleet does not substitute from, so allowSubstitutes = false
     # derivations only cost lookups that all miss. Narinfo lookups for a new
     # rev's ~17 missing paths: 5.85 s -> 3.52 s (this) -> 2.41 s (+ devenv gone,
     # personal role).
-    always-allow-substitutes = false;
+    always-allow-substitutes = lib.mkOverride 900 false;
 
     # NOTE: do NOT set `narinfo-cache-negative-ttl = 0` (the Confluence guide's
     # original recommendation). This flake has many overlays / vendored sources
@@ -131,9 +131,9 @@
   # upstream warning), so disable the consumers that would realize those empty
   # payloads — but force-keep man pages so `man <cmd>` works for Nix tools.
   documentation = {
-    doc.enable  = false;
-    man.enable  = false;
-    info.enable = false;
+    doc.enable  = lib.mkOverride 900 false;
+    man.enable  = lib.mkOverride 900 false;
+    info.enable = lib.mkOverride 900 false;
   };
   programs = {
     man.enable  = lib.mkForce true;
@@ -142,10 +142,12 @@
   };
 
   # ── System ────────────────────────────────────────────────────────────────────
-  system.stateVersion = 5;
+  # 900, under a plain value: a Mac that already runs nix-darwin keeps the version it started
+  # with, and two plain values stopped its evaluation (2026-12-27).
+  system.stateVersion = lib.mkOverride 900 5;
   system.primaryUser  = username;
   networking.hostName = hostname;
-  time.timeZone       = owner.timeZone;   # macOS requires the legacy tz identifier
+  time.timeZone       = lib.mkOverride 900 owner.timeZone;   # macOS requires the legacy tz identifier
 
   # ── Users ─────────────────────────────────────────────────────────────────────
   users.users.${username} = {

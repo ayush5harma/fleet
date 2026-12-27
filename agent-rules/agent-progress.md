@@ -1,4 +1,4 @@
-<!-- BEGIN agent-progress (one source for Claude Code, Codex and agy: agent-rules/agent-progress.md in system-config) -->
+<!-- BEGIN agent-progress (one source for Claude Code, Codex and agy: agent-rules/agent-progress.md in fleet) -->
 # Keep a plan, tick it as you go (every agent, both Macs)
 
 The owner watches progress bars instead of reading transcripts: Claude Code's

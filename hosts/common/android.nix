@@ -13,9 +13,8 @@
 # the SDK must be a SUPERSET of every component the ~/Github checkouts pin, or
 # AGP tries to *install* the missing one, dies on the read-only store ("The SDK
 # directory is not writable") and takes the whole Gradle import — and an
-# editor's Java classpath — with it. Hence the legacy pins below, which include
-# the talkback pins (NDK 21.4.7075529 is the UNPATCHED ask, DF_patches/0004
-# moves it to 29; both stay so the import works either side of that patch).
+# editor's Java classpath — with it. Hence the three `extra` options below: name
+# there what your own checkouts pin.
 #
 # The SDK comes from `pkgsAndroid`, the main nixpkgs imported without the
 # overlay (flake.nix, input `nixpkgs-android`, which follows `nixpkgs` since
@@ -29,18 +28,11 @@
   latestBuildTools = lib.removePrefix "android-sdk-build-tools-" (builtins.head androidPkgs.build-tools).name;
   latestNdk        = lib.removePrefix "android-sdk-ndk-" androidPkgs.ndk-bundle.name;
 
-  # Pinned by checkouts still off the newest release. Drop an entry once no
-  # ~/Github project references it — each is a permanent store resident (NDK
-  # 21.4 alone is ~780 MiB).
-  legacyPlatforms  = [ "36" ];            # talkback: shared.gradle compileSdkVersion 36
-  legacyBuildTools = [ "36.0.0" ];        # talkback: flake.nix buildToolsVersions
-  legacyNdks       = [ "21.4.7075529" ];  # talkback: braille/{brltty,translate} unpatched
-
   androidSdk = pkgsAndroid.androidenv.composeAndroidPackages ({
-    platformVersions   = lib.unique ([ latestPlatform ]   ++ legacyPlatforms);
-    buildToolsVersions = lib.unique ([ latestBuildTools ] ++ legacyBuildTools);
+    platformVersions   = lib.unique ([ latestPlatform ]   ++ cfg.extraPlatforms);
+    buildToolsVersions = lib.unique ([ latestBuildTools ] ++ cfg.extraBuildTools);
     includeNDK         = true;
-    ndkVersions        = lib.unique ([ latestNdk ]        ++ legacyNdks);
+    ndkVersions        = lib.unique ([ latestNdk ]        ++ cfg.extraNdks);
     # platform-tools (adb/fastboot) and cmdline-tools (sdkmanager): no flag needed.
     extraLicenses = [
       "android-googletv-license"
@@ -79,6 +71,17 @@ in {
   options.mobile.android = {
     withEmulator = lib.mkEnableOption
       "the Android emulator + system image (multi-GB; currently no host)";
+  } // lib.mapAttrs (_: what: lib.mkOption {
+    type = lib.types.listOf lib.types.str;
+    default = [ ];
+    description = ''
+      ${what} to install beside the newest, for projects that pin an older
+      one. Each stays in the Nix store as long as it is listed.
+    '';
+  }) {
+    extraPlatforms = "Android platform versions (\"36\")";
+    extraBuildTools = "Build-tools versions (\"36.0.0\")";
+    extraNdks = "NDK versions (\"21.4.7075529\")";
   };
 
   # sc.features.androidSdk (hosts/common/sc.nix); the SDK above is lazy, so
