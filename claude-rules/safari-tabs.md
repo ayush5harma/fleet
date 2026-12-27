@@ -2,7 +2,7 @@
 
 Rules for a Claude Code session that has a page to show, or a browser to
 drive, on this fleet. Measured 2026-09-07 on Safari 27; the mechanism is
-`scripts/safari-open.sh` in system-config; the
+`scripts/safari-open.sh` in fleet; the
 extension and its bridge are the public claude-for-safari repo, pinned there
 as a flake input.
 

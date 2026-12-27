@@ -1,4 +1,4 @@
-<!-- BEGIN fleet-ledger (one source for Claude Code, Codex and agy: agent-rules/fleet-ledger.md in system-config) -->
+<!-- BEGIN fleet-ledger (one source for Claude Code, Codex and agy: agent-rules/fleet-ledger.md in fleet) -->
 # Share the machine with the other agent sessions: `fleet` (every agent, both Macs)
 
 Claude Code, Codex and agy sessions on this Mac see each other through the

@@ -1,4 +1,4 @@
-<!-- BEGIN artifact-publication (one source for Claude Code, Codex and agy: agent-rules/artifact-publication.md in system-config) -->
+<!-- BEGIN artifact-publication (one source for Claude Code, Codex and agy: agent-rules/artifact-publication.md in fleet) -->
 # Publish final artifacts the same way from every agent
 
 When the owner asks for a report, dashboard or other final file, publish it
