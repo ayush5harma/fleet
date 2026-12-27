@@ -85,9 +85,22 @@ if ! "$LAUNCHCTL" kickstart "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
   printf 'tmux-gui-server: starting it from ssh, so Claude Code in it will not see its Keychain login\n' >&2
   exit 0
 fi
-for _ in 1 2 3 4 5 6 7 8 9 10; do
+# Three seconds, as before; eight where the tmux identity app is installed.
+# The agent's starter (tmux-server-start.sh) gives a hosted server five
+# seconds and then starts tmux the plain way, still in the login session: an
+# ssh login that gave up at three would start its own server, without the
+# Keychain, a moment before the good one came (reviewed 2026-12-28).
+ticks=10
+_LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib/identity.sh"
+if [ -r "$_LIB" ]; then
+  # shellcheck source=lib/identity.sh
+  . "$_LIB"
+  ! sc_identity_exe tmux >/dev/null || ticks=27
+fi
+n=0
+while [ "$n" -lt "$ticks" ]; do
   server_up && exit 0
-  sleep 0.3
+  sleep 0.3; n=$((n + 1))
 done
 printf 'tmux-gui-server: %s did not bring tmux up; continuing from ssh\n' "$LABEL" >&2
 exit 0
