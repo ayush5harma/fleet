@@ -952,6 +952,14 @@ kTCCServicePostEvent|Sending keystrokes and clicks|Privacy_Accessibility|$ap|una
 SERVICES
 }
 
+# A database that is there and does not answer: macOS refuses the read to a
+# process without Full Disk Access even though the file is world-readable. A
+# terminal allowed only some folders is such a process, and its grants are
+# unknown, never "never asked".
+tcc_unreadable() {
+  [ -e "$SYS_TCC" ] && ! "$SQLITE" -readonly "$SYS_TCC" "SELECT 1 FROM access LIMIT 1;" >/dev/null 2>&1
+}
+
 # auth_value: 0 = denied, 2 = allowed. An absent row means "never asked".
 tcc_auth() {  # tcc_auth <service> <client>
   [ -r "$SYS_TCC" ] || return 0
@@ -1131,7 +1139,12 @@ cmd_status() {
     say ""
   fi
 
-  local svc label anchor pane unasked who wholabel v
+  local svc label anchor pane unasked who wholabel v services
+  services="$(tcc_services)"
+  if tcc_unreadable; then
+    services=""
+    [ "$porcelain" -eq 1 ] || say "  grants: cannot tell without the full grant (the privacy database did not answer)"
+  fi
   while IFS='|' read -r svc label anchor pane unasked; do
     [ -n "$svc" ] || continue
     for who in "$BUNDLE_ID" "$TERMINAL_ID"; do
@@ -1157,7 +1170,7 @@ cmd_status() {
       esac
     done
   done <<EOF
-$(tcc_services)
+$services
 EOF
 
   # Path-keyed rows: a Claude version or a Nix store hash. Both are replaced by

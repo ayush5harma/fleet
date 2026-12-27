@@ -14,7 +14,7 @@ unhide-library	optional	~/Library could not be unhidden (cosmetic)
 nix-channels-dir	optional	the empty root channels directory was not created (cosmetic: Nix keeps printing a search-path warning)
 uv-tools-reclaim	optional	something under ~/.local/share/uv/tools belongs to another user and is not a bytecode cache, so the switch left it; uv cannot reinstall that tool until it is yours (look at it, then: sudo chown -R "$USER" ~/.local/share/uv/tools)
 nix-daemon-kickstart	optional	nix-daemon was not restarted after a nix.conf change; it keeps its old config until the next switch retries
-fda-check	optional	the Full Disk Access probe or the pane prompt failed (cosmetic)
+fda-check	optional	the protected-folder check or the pane prompt failed (cosmetic)
 bootstrap-publish	optional	bootstrap.sh was not published to iCloud (mount not ready?)
 mcp-config	optional	Claude, Codex and agy MCP config were not regenerated; the previous config stays in place
 fetch-installers	optional	some vendor installers were not fetched (network or iCloud); cached ones still install
