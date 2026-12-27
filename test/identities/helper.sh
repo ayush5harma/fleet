@@ -100,6 +100,34 @@ wait_for "$T/ready" || bad "INT: the program never started"
 kill -INT "$hp"; kill -QUIT "$hp"
 wait "$hp"; is "SIGINT and SIGQUIT sent to the helper alone do not end it: the program's status comes back" "$?" 5
 
+# A stop is mirrored where a shell does job control over the host (Ctrl-Z in a
+# pane): the program stops, the host stops too so that the shell sees its job
+# stopped, and continuing the host continues the program.
+rm -f "$T/ready" "$T/pid"
+"$H" /bin/sh -c 'echo "$$" > "$1/pid"; echo up > "$1/ready"; while :; do sleep 0.1; done' _ "$T" &
+hp=$!
+if wait_for "$T/ready"; then
+  cp="$(cat "$T/pid")"
+  stat_of() { /bin/ps -o stat= -p "$1" 2>/dev/null | tr -d ' '; }
+  until_stat() {   # until_stat <pid> <T|not-T>: up to 3 s
+    local n=0 s
+    while [ "$n" -lt 30 ]; do
+      s="$(stat_of "$1")"
+      case "$2/$s" in T/T*) return 0 ;; not-T/T*) ;; not-T/?*) return 0 ;; esac
+      sleep 0.1; n=$((n + 1))
+    done
+    return 1
+  }
+  kill -STOP "$cp"
+  until_stat "$hp" T && ok "the program stops: the host stops too" || bad "the host did not stop with its program (stat $(stat_of "$hp"))"
+  kill -CONT "$hp"
+  until_stat "$cp" not-T && ok "the host is continued: it continues the program" || bad "the program stayed stopped (stat $(stat_of "$cp"))"
+  kill -TERM "$hp"; wait "$hp" 2>/dev/null
+  is "  and both still end on SIGTERM" "$?" 143
+else
+  bad "stop: the program never started"; kill -KILL "$hp" 2>/dev/null
+fi
+
 echo "================ 4. --detach"
 rm -f "$T/pid" "$T/done"
 start=$(date +%s)
