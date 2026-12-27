@@ -30,5 +30,6 @@ user-dirs	optional	the installer cache directory was not created
 restore-secrets	optional	~/.kube/config or this host's Claude login snapshots (~/.local/state/system-config/claude-auth) were not restored from secrets.env.age; run restore-secrets and read its output
 skills-crosscli	optional	a skill pack was not linked for Codex or agy (agent-skills-crosscli.sh failed); the next switch retries
 drive-jobs	optional	the Drive-bound job queue was not started; the next switch runs it
+identity-apps	optional	an identity app was not installed or signed; the next switch tries again (privacy status says which)
 tools-update	optional	the outside-Nix tools refresh failed; it is retried on the next switch (its 24h stamp was not touched)
 
