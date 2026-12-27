@@ -272,9 +272,14 @@ state_of() { # state_of <event> -> the matcher and word of each tmux-pane-state 
   jq -r --arg ev "$1" '[.hooks[$ev][] | (.matcher // "-") as $m | .hooks[] | select(.command | contains("tmux-pane-state")) | "\($m) \(.command | sub(".* "; ""))"] | join(";")' "$T/merged.json"
 }
 is "UserPromptSubmit -> working" "$(state_of UserPromptSubmit)" "- working"
-is "Notification -> needs-you, on the types claude-attention rings for" "$(state_of Notification)" \
-   "$(jq -r '.hooks.Notification[0].matcher' "$T/merged.json") needs-you"
-is "... one group, so the two cannot drift" "$(jq -r '.hooks.Notification | length' "$T/merged.json")" "1"
+# A question marks the pane; the idle notice a minute after a turn does not
+# (it turned every finished pane amber, 2026-12-28) and has a verb of its own.
+is "Notification -> needs-you for a prompt or a question, idle for the idle notice" "$(state_of Notification)" \
+   "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input needs-you;idle_prompt idle"
+is "... and every type that marks a pane also rings the bell" \
+   "$(jq -r '(.hooks.Notification[0].matcher | split("|")) as $bell | [.hooks.Notification[1:][].matcher | split("|")[] | select(. as $t | $bell | index($t) | not)] | join(",")' "$T/merged.json")" ""
+is "... the bell's group is first and holds only the bell" \
+   "$(jq -r '[.hooks.Notification[0].hooks[].command | sub(".*/"; "")] | join("|")' "$T/merged.json")" "claude-attention"
 is "Stop -> done" "$(state_of Stop)" "- done"
 is "Interrupt (Esc, which fires no Stop) -> clear" "$(state_of Interrupt)" "- clear"
 is "SessionStart -> clear, a compaction left out" "$(state_of SessionStart)" "startup|resume|clear|fork clear"

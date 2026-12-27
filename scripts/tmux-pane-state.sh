@@ -8,6 +8,7 @@
 #
 #   tmux-pane-state working|needs-you|done|clear   a Claude Code hook
 #   tmux-pane-state resume                         PostToolUse: needs-you only
+#   tmux-pane-state idle                           the idle notice: working only
 #   tmux-pane-state next <client> <pane>           M-a, the next pane that needs you
 #   tmux-pane-state pick <client> <pane>           M-s, the session picker
 #
@@ -26,7 +27,7 @@
 #   - a background session (`claude --bg`), even one started from a pane, hands
 #     its hooks no TMUX_PANE: it marks nothing.
 usage() {
-  echo "usage: tmux-pane-state working|needs-you|done|clear|resume | next <client> <pane> | pick <client> <pane>"
+  echo "usage: tmux-pane-state working|needs-you|done|clear|resume|idle | next <client> <pane> | pick <client> <pane>"
 }
 
 # The tmux server's own PATH is what `run-shell` and a popup get, and a server
@@ -71,6 +72,14 @@ hook() {
       case "$input" in *'"agent_id":'*) return 0 ;; esac
       bounded if-shell -F -t "$pane" '#{==:#{@fleet_state},needs-you}' \
         "set-option -p -t $pane @fleet_state working" ;;
+    idle)
+      # Claude Code's notice that it has waited a minute for input. After a
+      # turn that ended it says nothing new, and marking it turned every
+      # finished pane amber a minute later (seen 2026-12-28), so `done` and
+      # no state are left alone. A pane still marked working is one whose
+      # turn ended without Stop (an API error): that one does need its owner.
+      bounded if-shell -F -t "$pane" '#{==:#{@fleet_state},working}' \
+        "set-option -p -t $pane @fleet_state needs-you" ;;
     *) bounded set-option -p -t "$pane" @fleet_state "$1" ;;
   esac
 }
@@ -116,7 +125,7 @@ pick_list() {
 }
 
 case "${1:-}" in
-  working|needs-you|done|clear|resume) hook "$1" ;;
+  working|needs-you|done|clear|resume|idle) hook "$1" ;;
   next|pick|pick-list)
     command -v tmux >/dev/null 2>&1 || exit 0
     case "$1" in

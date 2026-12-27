@@ -67,6 +67,9 @@ is "clear: prints nothing and exits 0" "$out/$rc" "/0"
 run '{"hook_event_name":"PostToolUse","tool_name":"Bash"}' resume
 says "resume: asks tmux to turn needs-you back into working" "$calls" 'if-shell -F -t %7 #{==:#{@fleet_state},needs-you} set-option -p -t %7 @fleet_state working'
 is "resume: prints nothing and exits 0" "$out/$rc" "/0"
+run '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' idle
+says "idle: asks tmux to turn working, and only working, into needs-you" "$calls" 'if-shell -F -t %7 #{==:#{@fleet_state},working} set-option -p -t %7 @fleet_state needs-you'
+is "idle: prints nothing and exits 0" "$out/$rc" "/0"
 run '{"hook_event_name":"PostToolUse","agent_id":"a1","tool_name":"Bash"}' resume
 is "resume from a subagent: leaves a waiting prompt marked" "$calls/$out/$rc" "//0"
 run '{"tool_response":"a log that says \"agent_id\": 1","tool_name":"Read"}' resume
@@ -205,6 +208,14 @@ else
   is "resume leaves a finished pane alone" "$(in_ show-options -pqv -t "$P3" @fleet_state)" "done"
   hook "$P2" resume
   is "resume turns needs-you into working" "$(in_ show-options -pqv -t "$P2" @fleet_state)" "working"
+  # The idle notice, a minute after a turn: a finished pane and a pane with no
+  # state keep what they have; one still marked working needed its owner.
+  hook "$P3" idle
+  is "idle leaves a finished pane done" "$(in_ show-options -pqv -t "$P3" @fleet_state)" "done"
+  hook "$P4" idle
+  is "idle leaves a pane with no state alone" "$(in_ show-options -pqv -t "$P4" @fleet_state)" ""
+  hook "$P2" idle
+  is "idle turns a pane stuck on working into needs-you" "$(in_ show-options -pqv -t "$P2" @fleet_state)" "needs-you"
   hook "$P2" clear
   is "clear removes the state" "$(in_ show-options -pqv -t "$P2" @fleet_state)" ""
   in_ kill-pane -t "$P3"

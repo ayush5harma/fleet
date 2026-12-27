@@ -637,10 +637,25 @@
             "type": "command",
             "command": "~/.local/bin/claude-attention",
             "timeout": 5
-          },
+          }
+        ]
+      },
+      {
+        "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input",
+        "hooks": [
           {
             "type": "command",
             "command": "~/.local/bin/tmux-pane-state needs-you",
+            "timeout": 3
+          }
+        ]
+      },
+      {
+        "matcher": "idle_prompt",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/tmux-pane-state idle",
             "timeout": 3
           }
         ]
