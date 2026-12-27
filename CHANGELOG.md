@@ -45,6 +45,9 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 - [`phone-access`](docs/phone-access.md), with `remoteShell`: what can carry a
   session from a phone, a pairing URL and QR code, enrolment of the phone's
   public key, and every tmux session as JSON.
+- Phone access was tested end to end from an iPhone over Tailscale with
+  [Fleet Remote](https://github.com/ayush5harma/fleet-remote)
+  ([Phone access](docs/phone-access.md#the-app)).
 - `sc.remoteShell.networks`: name Tailscale, NetBird or both, and sshd admits
   logins only from them, the Mac itself and `sc.remoteShell.allowFrom`. Empty
   unless you set it, which leaves sshd as it was. fleet does not install or set
