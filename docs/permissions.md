@@ -152,6 +152,11 @@ removes nothing itself.
 - **Old rows are removed by hand**, as above.
 - **A running tmux server is adopted only at its next start.** Until then its
   panes answer to the tmux binary, as before.
+- **A bare `tmux` typed with no server running starts one the plain way**:
+  nothing stands in front of the tmux command itself. A new Terminal window,
+  `tm`, the phone sessions and (with `remoteShell`) the login agent all start
+  it inside the app, so this only happens after a `tmux kill-server` followed
+  by `tmux` typed by hand; `tmux-server-start` first avoids it.
 - **`privacy status` needs a terminal that can read the privacy database**,
   which means one with Full Disk Access. From anywhere else it says "cannot
   tell" for every permission rather than "missing".
