@@ -49,6 +49,7 @@ Usage: secrets-edit                      open the secrets in $EDITOR, then encry
        secrets-edit --set-stdin KEY      set one key to the first line of stdin
        secrets-edit --set-stdin-lines    set every KEY=VALUE line of stdin
 
+EDITOR may carry flags ("code --wait"); quote a path in it that has a space.
 A value given to --set is visible to every user of this Mac through ps while it
 runs; --set-stdin keeps it off the command line.
 EOF

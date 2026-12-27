@@ -326,6 +326,8 @@ record_installed() {
     appids=$(sed -n '/^appid=/p' "$f" 2>/dev/null)
     [ -z "$appids" ] || appids+=$'\n'
   fi
+  # Installed again: what the Trash once refused of it is no longer news.
+  for a in "$@"; do trash_refused_set "$a" no; done
   # The uninstall argv is copied into the record because phase 2 runs when
   # the manifest entry -- and with it the declaration -- is already gone.
   # Always from the manifest (the store), never from another record.
@@ -2333,6 +2335,7 @@ bundle_pkgids() {
 # An uninstaller that is no longer on disk is nothing to run (return 0: the
 # bundles are then handled as leftovers); one that runs and fails returns
 # its status, and the caller keeps the record so the next run retries.
+# (vendor_uninstall, below, is what the removal of an entry calls)
 run_uninstaller() {
   local -a argv=()
   local a
@@ -2346,6 +2349,20 @@ run_uninstaller() {
   ensure_sudo || return 1
   "${INSTALLER_PREFIX[@]}" "${argv[@]}" </dev/null 2>&1 | sed 's/^/      /'
   return "${PIPESTATUS[0]}"
+}
+
+# vendor_uninstall <record>: its uninstaller, once. A record outlives the run
+# when an app of it would not go (uninstall_app's 3 and 4), and the uninstaller
+# would then have run as root at every switch. The mark is in the record, which
+# a new install of the same entry rewrites (record_installed), so a later
+# removal runs it again (2026-12-27).
+vendor_uninstall() {
+  local rec="$1" un
+  un=$(sed -n 's/^uninstall=//p' "$rec" | head -1)
+  [ -n "$un" ] || return 0
+  grep -qx 'uninstalled=1' "$rec" 2>/dev/null && return 0
+  run_uninstaller "$un" || return 1
+  [ "$DRY_RUN" -eq 1 ] || printf 'uninstalled=1\n' >> "$rec"
 }
 
 # The bundle ids of the apps installed at depth 1 in /Applications, built
@@ -2983,9 +3000,7 @@ if [ "$NO_UNINSTALL" -eq 0 ]; then
       echo "    its vendor uninstaller runs as root at the next switch, from root's record; record kept"
       continue
     fi
-    # It ran already when all that is left is an app the Trash refused.
-    [ "${#apps[@]}" -gt 0 ] && trash_refused "${apps[0]}" && un=""
-    if [ -n "$un" ] && ! run_uninstaller "$un"; then
+    if ! vendor_uninstall "$rec"; then
       echo "    WARNING: vendor uninstaller failed — record kept; uninstall by hand and re-run"
       continue
     fi

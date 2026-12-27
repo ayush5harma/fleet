@@ -347,6 +347,18 @@ is   "a fingerprint cannot add lines to a record" "$(wc -l <"$R/common__Vendor.d
 is   "  it keeps only its first line"         "$(sed -n 's/^fingerprint=//p' "$R/common__Vendor.dmg")" "line one"
 ROOT_STATE=0
 
+echo "================ 9b. a vendor uninstaller runs once for each install"
+fn vendor_uninstall; fn trash_refused_set; eval "$(grep '^trash_refused() ' "$IA")"
+run_uninstaller() { echo "$1" >>"$T/uninstaller.calls"; return "${UN_RC:-0}"; }
+: >"$T/uninstaller.calls"; DRY_RUN=0
+V="$R/common__Vendor.dmg"
+UN_RC=1; vendor_uninstall "$V"; is "one that fails is reported" "$?" 1
+UN_RC=0; vendor_uninstall "$V"; vendor_uninstall "$V"; is "after one that worked, not again" "$(wc -l <"$T/uninstaller.calls" | tr -d ' ')" 2
+trash_refused_set Vendor.app yes; trash_refused Vendor.app && ok "an app the Trash refused is remembered" || bad "an app the Trash refused is remembered"
+record_installed common/Vendor.dmg "$ZSHA" fp Vendor.app
+trash_refused Vendor.app && bad "  until it is installed again" || ok "  until it is installed again"
+vendor_uninstall "$V"; is "  and then its uninstaller runs again" "$(wc -l <"$T/uninstaller.calls" | tr -d ' ')" 3
+
 echo "================ 10. a user-shell run never runs a recorded vendor uninstaller"
 H="$T/run10"; mkdir -p "$H/home/.local/state/nix-app-installer/installed" "$H/apps/Gone.app/Contents" "$H/cache/common"
 printf 'sha=%s\nfingerprint=x\napp=Gone.app\nuninstall=["/usr/bin/touch","%s/ran"]\n' "$ZSHA" "$T" \
