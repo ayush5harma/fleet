@@ -16,6 +16,9 @@ ok()  { PASS=$((PASS+1)); printf '  PASS  %s\n' "$1"; }
 bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$2')"; fi; }
 
+# Run from a tmux pane, the status line would ask that server for the pane's
+# size and print its short form.
+unset TMUX TMUX_PANE
 export HOME="$T/home"; mkdir -p "$HOME"
 export FLEET_CACHE_DIR="$T/cache"; FLEET_CACHE="$FLEET_CACHE_DIR"
 export SC_DELEGATION_DIR="$T/deleg"

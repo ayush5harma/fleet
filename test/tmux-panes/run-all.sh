@@ -10,7 +10,9 @@
 #   3. hosts/common/home/tmux-keys.conf and tmux-panes.conf in a throwaway
 #      server, drawn through a second one so that borders and the status line
 #      can be read off the screen: the states, the amber border, the counts,
-#      the tab title and the three keys.
+#      the tab title and the three keys;
+#   4. scripts/claude-statusline.sh: one row in a short pane, the full block
+#      in a tall or zoomed one and outside tmux.
 #
 # Sections 1 and 2 record what a stub tmux was asked. Section 3 runs real
 # servers on sockets of their own; no case here reaches the default socket,
@@ -231,6 +233,48 @@ else
   fi
   listing="$(in_ list-keys -T root)"
   case "$listing" in *" M-t "*) bad "M-t is bound: Claude Code uses it for thinking" ;; *) ok "M-t is left to Claude Code" ;; esac
+fi
+
+echo "================ 4. the status line in a small pane ======================="
+SL="$ROOT/scripts/claude-statusline.sh"
+mkdir -p "$T/sl/bin" "$T/sl/home" "$T/sl/deleg"
+cat > "$T/sl/bin/tmux" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$STUB_LOG"
+printf '%s\n' "${STUB_GEOMETRY:-}"
+STUB
+chmod +x "$T/sl/bin/tmux"
+printf '%s\n' \
+  '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"TodoWrite","input":{"todos":[{"content":"Read the code","status":"completed","activeForm":"Reading the code"},{"content":"Write the test","status":"in_progress","activeForm":"Writing the test"}]}}]}}' \
+  > "$T/sl/transcript.jsonl"
+payload="$(printf '{"session_id":"panes","transcript_path":"%s","model":{"display_name":"Opus 5.5"},"effort":{"level":"high"},"workspace":{"current_dir":"%s"},"context_window":{"used_percentage":42,"context_window_size":1000000},"rate_limits":{"five_hour":{"used_percentage":31},"seven_day":{"used_percentage":55}}}' "$T/sl/transcript.jsonl" "$T/sl")"
+# sl <geometry: height width panes zoomed active> -> the rows, colours removed
+sl() {
+  : > "$T/calls"
+  printf '%s' "$payload" | env HOME="$T/sl/home" PATH="$T/sl/bin:$PATH" STUB_GEOMETRY="$1" \
+    TMUX="${IN_TMUX-/scratch/sock,1,0}" TMUX_PANE=%3 CLAUDE_CONFIG_DIR="$T/sl/cfg" \
+    SC_DELEGATION_DIR="$T/sl/deleg" FLEET_CACHE_DIR="$T/sl/cache" FLEET_BIN=true \
+    bash "$SL" | sed $'s/\033\\[[0-9;]*m//g'
+}
+rows() { printf '%s\n' "$1" | wc -l | tr -d ' '; }
+if ! command -v jq >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+  echo "  SKIP  jq and python3 are needed to run the status line"
+else
+  full="$(IN_TMUX='' sl '20 100 4 0 1')"
+  is "outside tmux: no tmux call" "$(cat "$T/calls")" ""
+  [ "$(rows "$full")" -ge 3 ] && ok "... and the full block" || bad "outside tmux: $full"
+  out="$(sl '35 156 4 0 1')"
+  is "a 2x2 pane of 35 rows: one row" "$(rows "$out")" "1"
+  is "... model, effort, context, the step, then the windows where they fit" "$out" \
+    "Opus 5.5 high | 42% | ▓░ 1/2 Writing the test | 5h 31% 7d 55%"
+  is "... from one tmux query" "$(wc -l < "$T/calls" | tr -d ' ')" "1"
+  is "a narrow pane leaves the windows out" "$(sl '35 60 4 0 1')" "Opus 5.5 high | 42% | ▓░ 1/2 Writing the test"
+  is "under 30 rows even alone" "$(rows "$(sl '24 100 1 0 1')")" "1"
+  is "one pane of 33 rows keeps the full block" "$(sl '33 120 1 0 1')" "$full"
+  is "a tall pane of a split window keeps it" "$(sl '40 156 4 0 1')" "$full"
+  is "the zoomed pane keeps it" "$(sl '35 313 4 1 1')" "$full"
+  is "... its hidden neighbours do not" "$(rows "$(sl '35 156 4 1 0')")" "1"
+  is "no answer from tmux: the full block" "$(sl '')" "$full"
 fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

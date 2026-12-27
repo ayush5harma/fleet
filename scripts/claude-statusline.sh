@@ -8,7 +8,8 @@
 #   context bar NN% of 1000k | 5h NN%(reset) 7d NN%(reset) | $cost  m:ss  +a/-d
 # plus a red "hive offline" when this host's Drive hive — where every memory
 # dir points — is not mounted, since that is otherwise invisible until a
-# "Recalled 0 memories".
+# "Recalled 0 memories". In a small tmux pane all of it is one row instead:
+# see the end of the file.
 #
 # The session's name is NOT here (2026-09-16). From 2026-09-09 the first row
 # opened with it as a badge, bold black on the session's /color hue lightened
@@ -136,7 +137,7 @@ line2="${c}${bar}${RST} ${pct}%"
 # usually has nothing to export, while this script is handed `.model.id` on
 # every refresh -- including after a /model change mid-session. Written only
 # when it differs, so a steady session writes once.
-direct_part=""; hive_part=""
+direct_part=""; hive_part=""; fleet_part=""
 DELEG_DIR="${SC_DELEGATION_DIR:-$HOME/.local/state/system-config/delegation}"
 case "$sid" in ''|*[!A-Za-z0-9._-]*) sid="" ;; esac
 # The directory is CREATED here as well as by the accountant (PR #61 review):
@@ -307,6 +308,57 @@ fi
 # it back within seconds. A builtin test, so no fork; the measurements and
 # what it cannot cover are beside the same trap in scripts/claude-tcc.sh.
 [ -e "${CLAUDE_TCC_ROOT:-$HOME/.local/share/claude}/ClaudeCode.app/Contents/MacOS/claude" ] || :
+
+# ── one row in a small pane (2026-12-28) ─────────────────────────────────────
+# Four sessions in a 313x73 window each spent three or four rows of about 35
+# here. In a tmux pane that is short, only what differs from pane to pane stays:
+# model and effort, context, the plan step, and a missing hive; the rate-limit
+# windows and the fleet's word, which read the same in every pane, follow only
+# where the pane is wide enough for them. Short is under 30 rows, or under 40
+# where the window is split, so a 34-row Terminal window with one pane keeps the
+# full block; a zoomed pane counts as the only one. One tmux query, after
+# everything above has run, so the accounting and the quota feed happen either
+# way. Claude Code does not run the status line on a resize: a zoom shows the
+# other form from its next refresh.
+ph=""; pw=""; panes=""; zoomed=""; active=""
+if [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ]; then
+  read -r ph pw panes zoomed active <<EOT
+$(tmux display-message -p -t "$TMUX_PANE" '#{pane_height} #{pane_width} #{window_panes} #{window_zoomed_flag} #{pane_active}' 2>/dev/null)
+EOT
+fi
+small=""
+case "$ph$pw$panes$zoomed$active" in
+  ''|*[!0-9]*) ;;
+  *)
+    [ "$zoomed$active" != 11 ] || panes=1
+    if [ "$ph" -lt 30 ] || { [ "$panes" -gt 1 ] && [ "$ph" -lt 40 ]; }; then small=1; fi ;;
+esac
+
+# plain <text>: it without the colour codes, in $PLAIN (no subshell).
+plain() {
+  PLAIN="$1"
+  while [[ $PLAIN == *$'\033['*m* ]]; do PLAIN="${PLAIN%%$'\033['*}${PLAIN#*$'\033['*m}"; done
+}
+
+if [ -n "$small" ]; then
+  one="${CYAN}${model}${RST}"
+  [ -n "$effort" ] && one="$one ${DIM}${effort}${RST}"
+  one="$one ${DIM}|${RST} ${c}${pct}%${RST}"
+  [ -n "$hive_part" ] && one="$one ${DIM}|${RST} $hive_part"
+  # The reader's first row is the plan when there is one; the rest are
+  # subagents.
+  step="${extra%%$'\n'*}"
+  plain "$step"
+  case "$PLAIN" in "▓"*|"░"*) one="$one ${DIM}|${RST} $step" ;; esac
+  # Claude Code keeps four columns of the width for itself.
+  for more in "${lim# }" "$fleet_part"; do
+    [ -n "$more" ] || continue
+    plain "$one | $more"
+    [ "${#PLAIN}" -le $((pw - 4)) ] && one="$one ${DIM}|${RST} $more"
+  done
+  printf '%s\n' "$one"
+  exit 0
+fi
 
 printf '%s\n%s\n' "$line1" "$line2"
 [ -n "$extra" ] && printf '%s\n' "$extra"

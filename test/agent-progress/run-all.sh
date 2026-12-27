@@ -174,6 +174,9 @@ is "json: session model" "$(printf '%s' "$js" | jq -r .model)" "claude-fable-5-1
 
 echo
 echo "================ Claude: the status line rows ================"
+# Run from a tmux pane, the status line would ask that server for the pane's
+# size and print its short form.
+unset TMUX TMUX_PANE
 SL="$W/scripts/claude-statusline.sh"
 export SC_DELEGATION_DIR="$T/deleg"
 pl=$(jq -cn --arg tp "$PROJ/s-todo2.jsonl" --arg d "$T" '{session_id:"sl1",transcript_path:$tp,model:{id:"claude-opus-5-5",display_name:"Opus 5.5"},workspace:{current_dir:$d},context_window:{used_percentage:10,context_window_size:1000000}}')
