@@ -190,6 +190,39 @@ final: prev: {
     '';
   });
 
+  # A sudo the owner's phone may approve (helpers/pam_fleet_approve.m,
+  # sc.features.phoneApproval, docs/phone-approval.md). Built like the Watch
+  # module above all with stdenv's clang and SDK, and checked on the bytes
+  # that ship: a module that will not load fails every sudo. The load check is
+  # the Watch module's, which the activation guard already runs on every
+  # module sudo_local names.
+  pam-fleet-approve = prev.stdenv.mkDerivation {
+    pname = "pam-fleet-approve";
+    version = "1.0.0";
+    src = ../helpers/pam_fleet_approve.m;
+    dontUnpack = true;
+    buildPhase = ''
+      $CC -Wall -Wextra -Werror -O2 -bundle -fvisibility=hidden \
+        "$src" -o pam_fleet_approve.so \
+        -framework Security -framework CoreFoundation
+    '';
+    installPhase = ''
+      mkdir -p $out/lib/pam
+      cp pam_fleet_approve.so $out/lib/pam/pam_fleet_approve.so
+    '';
+    doInstallCheck = true;
+    installCheckPhase = ''
+      runHook preInstallCheck
+      so=$out/lib/pam/pam_fleet_approve.so
+      exports=$(nm -gU "$so" | awk '{print $NF}' | sort | tr '\n' ' ')
+      [ "$exports" = "_pam_sm_authenticate _pam_sm_setcred " ] || { echo "unexpected exports: $exports" >&2; exit 1; }
+      if grep -q /nix/store "$so"; then echo "store reference in the module" >&2; exit 1; fi
+      ${final.pam-watchid-local}/libexec/pam_watchid_local_load "$so"
+      runHook postInstallCheck
+    '';
+    meta.platforms = prev.lib.platforms.darwin;
+  };
+
   # The Apple Watch line of /etc/pam.d/sudo_local (hosts/common/sudo.nix): an
   # Objective-C PAM module that asks LocalAuthentication itself, with a bound
   # on the wait, behind a guard that answers PAM_IGNORE for any session that

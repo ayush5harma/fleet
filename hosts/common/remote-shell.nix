@@ -204,6 +204,14 @@ in {
       # (set above unless the host names its own) as LANG into ~/.zshenv, so a
       # client that forwards nothing still lands in UTF-8.
       AcceptEnv LANG LC_*
+    '' + lib.optionalString cfg.features.phoneApproval ''
+
+      # A phone that drops off the network leaves its `approvals watch` running
+      # and holding the lock, and a sudo then waits its whole timeout for it.
+      # sshd asks every 15 s and closes after three unanswered, which frees
+      # the lock within about a minute (sc.features.phoneApproval).
+      ClientAliveInterval 15
+      ClientAliveCountMax 3
     '';
 
     # ── Remote Login on, and the firewall out of mosh's way ───────────────────

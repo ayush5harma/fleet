@@ -1,5 +1,5 @@
-# sudo authentication: the PAM stack (Apple Watch, then Touch ID, then the
-# password) and the root job that reaps Claude's session sudo grant at its
+# sudo authentication: the PAM stack (the owner's phone, then Apple Watch, then
+# Touch ID, then the password) and the root job that reaps Claude's session sudo grant at its
 # deadline.
 #
 # The PAM stack is managed only where sc.features.sudoTouchId is on (2026-12-20;
@@ -8,11 +8,16 @@
 # install check it had no way to switch off). With it off this file adds
 # nothing to /etc/pam.d, builds no PAM module and names none; the session
 # grant's reaper at the end is independent of it.
-{ config, lib, pkgs, scriptsDir, owner, ... }:
+{ config, lib, pkgs, scriptsDir, owner, hostname, ... }:
 let
   cfg = config.security.pam.services.sudo_local;
   touch = config.sc.features.sudoTouchId;
   watch = config.sc.features.watchIdSudo;
+  phone = config.sc.features.phoneApproval;
+  # Seconds a request waits for the phone before the next line decides.
+  # helpers/pam_fleet_approve.m holds it to 10..120.
+  phoneTimeout = 60;
+  approveModule = "${pkgs.pam-fleet-approve}/lib/pam/pam_fleet_approve.so";
   # Seconds an unanswered Watch prompt may hold sudo before the line gives up
   # and Touch ID, then the password, decide (issue #197: no hang). Read by
   # helpers/pam_watchid_local.m.
@@ -27,6 +32,9 @@ let
   loadCheck = "${pkgs.pam-watchid-local}/libexec/pam_watchid_local_load";
   sudoLocal = lib.concatLines (
     [ "auth       optional       ${reattachModule} ignore_ssh" ]
+    # Before the Watch and Touch ID: an owner who is away must not sit behind
+    # their timeouts, and with no phone listening it costs nothing.
+    ++ lib.optional phone "auth       sufficient     ${approveModule} timeout=${toString phoneTimeout} host=${hostname}"
     ++ lib.optional watch "auth       sufficient     ${watchModule} timeout=${toString watchTimeout}"
     ++ [ "auth       sufficient     pam_tid.so" ]
   );
@@ -85,6 +93,15 @@ lib.mkMerge [
   #                             `timeout=` seconds and the next line decides.
   #                             It also stands aside for a PAM user who is not
   #                             the console's (targetpw, rootpw, `su` first).
+  #   pam_fleet_approve         (phoneApproval hosts only) writes a one-time
+  #                             request and waits for an enrolled phone to
+  #                             sign it, only while that phone is listening;
+  #                             every other path is PAM_IGNORE at once
+  #                             (helpers/pam_fleet_approve.m,
+  #                             docs/phone-approval.md). Unlike the Watch it
+  #                             answers a remote or tty-less sudo too: the
+  #                             approval is for the exact request, and it asks
+  #                             nobody at this Mac.
   #   pam_tid                   Touch ID: the lid's sensor or a Magic Keyboard's.
   #                             It refuses without UI in a remote session
   #                             ("UI not available" in its own strings). With
@@ -200,6 +217,23 @@ lib.mkMerge [
       off to leave sudo's PAM stack to those options.
     '';
   }];
+})
+
+# The state directory of the phone's approvals. Root owns all of it: the module
+# writes requests/ for the invoking user to read, the user drops an answer in
+# responses/ (sticky and writable, not listable) and a lock in listeners/, and
+# only root writes approvers/, the keys that may approve.
+(lib.mkIf (touch && phone) {
+  system.activationScripts.postActivation.text = lib.mkAfter ''
+    # ── Phone approval of sudo (sc.features.phoneApproval) ──
+    /bin/mkdir -p /var/db/fleet-approve/approvers /var/db/fleet-approve/requests \
+      /var/db/fleet-approve/responses /var/db/fleet-approve/listeners
+    /usr/sbin/chown root:wheel /var/db/fleet-approve /var/db/fleet-approve/approvers \
+      /var/db/fleet-approve/requests /var/db/fleet-approve/responses /var/db/fleet-approve/listeners
+    /bin/chmod 0755 /var/db/fleet-approve /var/db/fleet-approve/approvers /var/db/fleet-approve/requests
+    /bin/chmod 1733 /var/db/fleet-approve/responses
+    /bin/chmod 1777 /var/db/fleet-approve/listeners
+  '';
 })
 
 # nix-darwin manages sudo_local by default, writing an empty file when no

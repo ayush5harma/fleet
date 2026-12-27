@@ -313,6 +313,18 @@ in {
         `watchIdSudo` is the Apple Watch line of the same file and needs
         this.
       '';
+      phoneApproval = toggle false ''
+        A sudo that is waiting can be approved from the owner's phone, with
+        Face ID (docs/phone-approval.md): a PAM module built from this
+        repository joins sudo's stack, ahead of the Watch and Touch ID lines,
+        and accepts a signature over that one request from a key enrolled at
+        the Mac (`sudo phone-access approver add`). No password is stored or
+        typed. It asks nothing unless a phone is listening, and then the
+        answer can also be Deny, or nothing, and the other methods follow. It
+        needs `sudoTouchId`, which owns the file, and `remoteShell`, which
+        brings `phone-access`. Off unless a host turns it on; no shipped role
+        does.
+      '';
       watchIdSudo = toggle false ''
         Apple Watch as the FIRST sudo authenticator, before Touch ID and the
         password (hosts/common/sudo.nix; it needs `sudoTouchId`, which owns the
