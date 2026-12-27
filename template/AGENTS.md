@@ -9,9 +9,10 @@ it: it points at it and states the non-negotiables.
 
 - **`CLAUDE.md`**: the repository map, build commands, conventions, and where
   each kind of change belongs.
-- **`README.md`**: what fleet is, the layout, the toggles and the daily
-  commands; **`docs/quickstart.md`** for the fresh-Mac path and
-  **`docs/secrets.md`** for the secrets pipeline.
+- **`README.md`**: what fleet is and how to start. **`docs/reference.md`**
+  has the layout and the daily commands, **`docs/features.md`** the roles
+  and toggles, **`docs/quickstart.md`** the fresh-Mac path and
+  **`docs/secrets.md`** the secrets pipeline.
 - **`CONTRIBUTING.md`**: the checks and tests to run before a change is done.
 - The module or script you are changing, its header comment, and its tests
   under `test/<area>/`.

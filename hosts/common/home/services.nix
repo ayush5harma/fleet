@@ -155,9 +155,10 @@ in {
     # `pending`. Deployed on BOTH hosts: its checks are self-gating.
     ".local/bin/pending-setup"      = { source = "${scriptsDir}/pending-setup.sh"; executable = true; };
     # The "Usage Meter" app's data source, from the usage-meter input rather
-    # than from this repo since 2026-09-12 (README.md, "Side projects"). The
-    # app looks for exactly these paths, in this order (read 2026-09-21 in the
-    # input's Sources/main.swift `collectorCandidates`): $USAGE_METER_STATS,
+    # than from this repo since 2026-09-12 (docs/reference.md, "What comes
+    # from where"). The app looks for exactly these paths, in this order (read
+    # 2026-09-21 in the input's Sources/main.swift `collectorCandidates`):
+    # $USAGE_METER_STATS,
     # $CLAUDE_METER_STATS, then ~/.local/bin, /usr/local/bin and
     # /opt/homebrew/bin, usage-meter-stats before claude-meter-stats in each.
     # Deployed on both hosts: reading the identities is universal.
@@ -343,8 +344,7 @@ in {
     # "Claude Meter" until 2026-09-21, when the app upstream was renamed: it
     # reads codex and agy usage beside Claude's, on free and paid plans, so
     # the old name had stopped describing it. Label, bundle, executable,
-    # collector, cache and config-dirs variable all moved together -- the
-    # old -> new table is in README.md, "Side projects". Usage limits,
+    # collector, cache and config-dirs variable all moved together. Usage limits,
     # collected by ~/.local/bin/usage-meter-stats on a 30 s tick.
     #
     # The old agent (its label ended in claude-meter) and the old app are retired

@@ -195,7 +195,7 @@ in
     # store path is READ-ONLY and every file in it has mtime 1, so a consumer
     # must build from a writable copy and cannot use mtimes to decide whether
     # to rebuild: `sc_src_workdir` in scripts/lib/src.sh does both. See
-    # README.md, "Side projects".
+    # docs/reference.md, "What comes from where".
     # SC_SRC_CLAUDE_METER until 2026-09-21, when the app became "Usage
     # Meter". Renamed with NO compatibility spelling beside it, because
     # the only two readers of the old name are in this repo and move in the
