@@ -14,13 +14,20 @@
 # COMMAND, passes launchd's SIGTERM on and exits with COMMAND's status, so the
 # job looks the same to launchd.
 #
-# It can only add the app, never take the job away: no table, no installed
-# app, or a library that is not there, and this is `exec COMMAND`.
+# IT CAN ONLY ADD THE APP, NEVER TAKE THE JOB AWAY. COMMAND runs by itself,
+# exactly as before, when there is no table, no installed app or no library;
+# when the app does not yet hold what the job needs (sc_identity_granted: a
+# job that works today must not move into an app nobody has granted anything
+# to); and when the app does not run or was not built to run COMMAND
+# (sc_identity_usable: a damaged app is killed as it starts, and with only
+# `[ -x ]` in front of it this printed nothing and exited 137, reviewed
+# 2026-12-28). The last case says so on stderr, which is the job's log, and
+# `pending` shows it.
 set -u
 
 case "${1:-}" in
   -h | --help)
-    echo "Usage: identity-run KEY COMMAND [ARG...]   (runs COMMAND inside the identity app KEY when it is installed, else by itself)"
+    echo "Usage: identity-run KEY COMMAND [ARG...]   (runs COMMAND inside the identity app KEY once that app runs and holds its grants, else by itself)"
     exit 0 ;;
   -*) echo "identity-run: unknown argument: $1" >&2; exit 2 ;;
 esac
@@ -31,7 +38,7 @@ _LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_S
 if [ -r "$_LIB" ]; then
   # shellcheck source=lib/identity.sh
   . "$_LIB"
-  if exe="$(sc_identity_exe "$key")"; then
+  if sc_identity_exe "$key" >/dev/null && sc_identity_granted "$key" && exe="$(sc_identity_usable "$key" "$@")"; then
     exec "$exe" "$@"
   fi
 fi

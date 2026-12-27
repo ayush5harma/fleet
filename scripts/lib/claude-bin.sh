@@ -181,9 +181,12 @@ sc_claude_bin() {
 # with one name that stays the session's parent, so the same call returns its
 # executable in place of disclaim-exec and sets SC_CLAUDE_IDENTITY to the
 # app's name, for a caller that reports which entry a session answers to. It
-# does that only when the app is installed and already holds every grant
-# Anthropic's entry holds (sc_identity_claude_ready says why), in the same
-# cases as before: inside tmux, for the verified bundle. Anthropic's bundle
+# does that only when the move was asked for
+# (sc.identities.claude.claudeSessions), the app already holds every grant
+# the system database records for Anthropic's entry
+# (sc_identity_claude_ready says why) and the app has shown that it runs
+# (sc_identity_usable: a damaged one would end the session as it starts), in
+# the same cases as before: inside tmux, for the verified bundle. Anthropic's bundle
 # stays untouched and stays the identity of Claude Code's own `--bg` path.
 # With SC_DISCLAIM_EXEC set the app is not looked for: the caller named its
 # helper.
@@ -202,7 +205,7 @@ sc_claude_disclaim() {
   else
     # shellcheck source=identity.sh
     declare -F sc_identity_exe >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/identity.sh" 2>/dev/null || true
-    if declare -F sc_identity_exe >/dev/null && h="$(sc_identity_exe claude)" && sc_identity_claude_ready; then
+    if declare -F sc_identity_usable >/dev/null && sc_identity_exe claude >/dev/null && sc_identity_claude_ready && h="$(sc_identity_usable claude)"; then
       SC_CLAUDE_DISCLAIM="$h"
       h="${h##*/}"
       # shellcheck disable=SC2034  # read by the caller, which sources this file
