@@ -2262,16 +2262,14 @@ uninstall_app() {
   # Finder's "Put Back" does not prompt for admin.
   if trash_move "$path" "$trash"; then
     echo "    Trashed $app → ~/.Trash/$(basename "$trash")"
-  elif [ "$UNMANAGED_UNINSTALL" -eq 1 ]; then
-    # Phase 3 removes apps this flake never installed, on a rule rather than
-    # on a record: it may never delete one outright. A move that failed
-    # leaves the app exactly as it was -- no state swept, no removed-stamp,
-    # so the next switch simply tries again.
-    echo "    could not move $app to Trash; left in place"
-    return 1
   else
-    rm -rf "$path"
-    echo "    Removed $app (Trash unavailable)"
+    # Never deleted outright. A move that failed leaves the app exactly as it
+    # was -- no state swept, no removed-stamp, and Phase 2 keeps the record --
+    # so the next switch simply tries again. Until 2026-12-27 an app this flake
+    # had installed was then removed with `rm -rf` as root, which nobody can
+    # put back and which the guides do not say.
+    echo "    could not move $app to Trash; left in place (move it there yourself, or let the next switch try again)"
+    return 4
   fi
 
   switch_host_app_clear "$app"
@@ -2987,9 +2985,10 @@ if [ "$NO_UNINSTALL" -eq 0 ]; then
         echo "    keep $app — on this host's leave list"
         count_orphan_kept=$((count_orphan_kept + 1))
       else
-        uninstall_app "$app" "$(rec_appid "$rec" "$app")"
-        # 3 = the switch runs inside this app: keep the record, retry next time.
-        if [ $? -eq 3 ]; then deferred=1; else count_uninstalled=$((count_uninstalled + 1)); fi
+        urc=0; uninstall_app "$app" "$(rec_appid "$rec" "$app")" || urc=$?
+        # 3 = the switch runs inside this app, 4 = it would not go to the
+        # Trash: keep the record, retry next time.
+        case "$urc" in 3|4) deferred=1 ;; *) count_uninstalled=$((count_uninstalled + 1)) ;; esac
       fi
     done
     if [ "$DRY_RUN" -eq 0 ] && [ "$deferred" -eq 0 ]; then
