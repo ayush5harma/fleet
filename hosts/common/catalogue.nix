@@ -87,7 +87,9 @@
 
     # ── Safari ──
     safariSettings = { group = "safari"; probe = localBin "chrome-ua-update"; };
-    safariAutomation = { group = "safari"; probe = "grep -q SAFARI_APPLE_EVENTS_JS=1 /run/current-system/activate";
+    # safari.nix writes both of its settings inside the safariSettings block, so
+    # without that one this toggle changed nothing and said nothing (2026-12-27).
+    safariAutomation = { group = "safari"; requires = [ "safariSettings" ]; probe = "grep -q SAFARI_APPLE_EVENTS_JS=1 /run/current-system/activate";
       caution = "Lets other processes control Safari and run JavaScript in your open pages."; };
     safariBridge = { group = "safari"; requires = [ "safariAutomation" "toolsUpdate" ]; probe = agent "claude-safari-bridge";
       caution = "A local server lets agents read and act in your signed-in Safari tabs; its helper apps are built from source on this Mac and signed with your identity, the screen helper from the newest commit of its repository."; };
