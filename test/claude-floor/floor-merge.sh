@@ -133,6 +133,14 @@ is "the target's own SessionEnd hook is gone" \
    "$(jq -r '[.hooks.SessionEnd[].hooks[].command] | index("/stale/hook") // "none"' "$T/merged.json")" "none"
 
 echo
+echo "================ keys a deprecation note does not remove (2026-12-28) ================"
+# 2.1.358 says subagentStatusLine is deprecated and still runs it, so taking it
+# away would take the subagent rows away today.
+is "the floor still declares the subagent row command" "$(jq -r '.subagentStatusLine.command' "$BASE")" "~/.local/bin/agent-progress claude-subagent-rows"
+is "...and alwaysThinkingEnabled" "$(jq -c '.alwaysThinkingEnabled' "$BASE")" "true"
+is "the recap is the owner's to judge, so the floor does not set it" "$(jq -r 'has("awaySummaryEnabled")' "$BASE")" "false"
+
+echo
 echo "================ Stale Jira env of claude-session-title (option removed 2026-11-30) ================"
 cat > "$T/target.json" <<'JSON'
 { "env": { "CLAUDE_SESSION_JIRA": "1", "CLAUDE_SESSION_JIRA_PROJECTS": "OLD", "CLAUDE_SESSION_JIRA_DEFAULT_PROJECT": "OLD", "CLAUDE_SESSION_TITLE_CLAUDE_BIN": "/stale/claude", "KEEP_ME": "yes" } }

@@ -106,6 +106,7 @@ cat > "$W/bin/agy-profile" <<'STUB'
 printf '%s\n' "$*" >> "$FX/agy-profile.log"
 case "$1" in
   check)
+    [ -e "$FX/agy-check-slow" ] && { printf '{"name":"%s","ok":false,"reason":"timed-out"}\n' "$2"; exit 124; }
     case " $* " in *" --json "*) printf '{"name":"%s","ok":true,"reason":null,"shared_with":null}\n' "$2" ;; esac
     exit 0 ;;
   run)
@@ -372,6 +373,26 @@ is "...with fallbacks from other tools (Codex's models are under the implement f
 is "...never the agy account declared not automatic" "$(f '[.account, .fallbacks[].account] | index("primary")')" "null"
 rt --role trivial
 is "trivial: the on-device model first, no login spent" "$(f '.tool + " " + .model')" "fm system"
+
+echo "=== agent-arm --list names what the router picks ==="
+# Measured 2026-12-27: --list read model-brain.json and said review=opus while
+# `fleet route --role review --delegated` picked fable. A listing that answers
+# for itself drifts, so every cell is compared with the router's own answer.
+LIST="$(cd "$W/repo" && bash "$ARM" --list 2>"$W/list.err")"
+for tool in claude codex agy; do
+  want=""
+  for role in explore implement review trivial; do
+    routed="$(fl route --role "$role" --delegated --repo "$W/repo" --prefer-tool "$tool" --json 2>/dev/null)"; src=$?
+    case "$src" in
+      0) m="$(printf '%s' "$routed" | jq -r --arg t "$tool" '[., (.fallbacks[]?)] | map(select(.tool == $t)) | .[0].model // "none"')" ;;
+      3) m=hold ;;
+      *) m="(route failed: $src)" ;;
+    esac
+    want="$want${want:+ }$role=$m"
+  done
+  is "--list, $tool: the router's model for every role" "$(printf '%s\n' "$LIST" | grep "^$tool" | cut -f3-)" "$want"
+done
+is "...and the review model is not the declared alias" "$(printf '%s\n' "$LIST" | grep -c '^claude.*review=fable')" "1"
 
 echo "=== claude-launch: auto and each named login ==="
 launch --login auto "PROJ42X-4821: the login screen crashes with a nil session token"
@@ -760,6 +781,27 @@ reading 24 62
 REPORT="$(fl report weekly)"
 has "fleet report weekly names each login's week from quota-history.jsonl" "$REPORT" "claude / personal"
 has "...with the used share at its reset, and says a week in progress is not judged" "$REPORT" "week in progress"
+
+echo "=== a login that timed out is left alone by a delegated run too ==="
+# The back-off was read by the collector only, so a run routed to that login
+# still sat out the whole check bound before it fell through (2026-12-28).
+reading 24 62
+TASK="$BIG" arm agy explore
+is "(control) a delegated run is routed to the agy login and checks it" "$ARC:$(grep -c '^check secondary' "$FX/agy-profile.log")" "0:1"
+: > "$FX/agy-check-slow"; fl quota collect >/dev/null 2>&1; rm -f "$FX/agy-check-slow"
+TASK="$BIG" arm agy explore
+is "backed off: agent-arm makes no call for the login" "$(cat "$FX/agy-profile.log" 2>/dev/null)" ""
+is "...and exits 4" "$ARC" "4"
+has "...saying it timed out and when it is asked again" "$(cat "$W/err")" "agy secondary: agy-profile check timed out (not a refusal), next check after"
+rt --role explore --delegated --repo "$W/repo" --prefer-tool agy
+is "the route offers no agy candidate" "$(f '[.tool, .fallbacks[].tool] | map(select(. == "agy")) | length')" "0"
+has "...and its reason says why" "$(f .reason)" "agy secondary skipped: agy-profile check timed out"
+rt --role explore --delegated --account secondary
+is "asked for that login alone, the work is held for later" "$RC" "3"
+has "...as a wait, not a refusal" "$(f .reason)" "no login can take the work now: agy secondary backed off (agy-profile check timed out"
+fl quota collect --now >/dev/null 2>&1
+TASK="$BIG" arm agy explore
+is "after quota collect --now the login is routed again" "$ARC" "0"
 
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

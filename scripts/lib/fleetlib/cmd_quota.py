@@ -1,6 +1,6 @@
 """fleet quota: read every declared login, keep the readings, put accounts in order.
 
-    fleet quota collect
+    fleet quota collect [--now]
     fleet quota show [--json]
     fleet quota order --role R [--delegated] [--family F]
     fleet quota note-limit --tool T --account A [--family F]
@@ -323,8 +323,15 @@ def parse_agy_usage(text):
     return windows
 
 
+class CheckTimedOut(str):
+    """Why agy_gate gave no runner when the answer never came. A str, so every
+    caller that prints a reason still can; its own type, so a slow login is
+    never handled as a refused one."""
+
+
 def agy_signed_in(entry, home):
-    """Whether calling agy for this profile is safe. A signed-out agy in print
+    """Whether calling agy for this profile is safe. None, which is not safe
+    either, when the keychain probe did not answer in time. A signed-out agy in print
     mode opens a browser sign-in, so this is checked first and never answered
     by reading a credential: a profile's token file is tested for existence
     only, a keychain item by attributes only (no -w). A profile home that has a
@@ -339,9 +346,9 @@ def agy_signed_in(entry, home):
         if not os.path.isfile(os.path.join(home, "Library", "Keychains", "login.keychain-db")):
             return False
         status, _, _ = common.run(probe, timeout=10, env=dict(os.environ, HOME=home))
-        return status == 0
-    status, _, _ = common.run(probe, timeout=10)
-    return status == 0
+    else:
+        status, _, _ = common.run(probe, timeout=10)
+    return None if status == 124 else status == 0
 
 
 def agy_binary():
@@ -383,13 +390,17 @@ class AgyAs(object):
         return common.run(self.argv + list(args), timeout=timeout, env=self.env, input_text=input_text)
 
 
-# `agy-profile check` starts `agy models` itself (bounded at 30 s inside).
+# `agy-profile check` starts `agy models` itself (bounded at 30 s inside). Under
+# heavy load a whole check was measured at 71 s (2026-12-27). The bound is not
+# raised for that: running out is its own outcome (CheckTimedOut), which keeps
+# the last reading and waits before asking again.
 AGY_PROFILE_CHECK_SECONDS = 60
 
 
 def agy_gate(entry, binary=None):
     """(runner, why): an AgyAs for a declared automatic account when agy may be
-    started for it, else (None, why) with a short reason.
+    started for it, else (None, why) with a short reason; a CheckTimedOut when
+    nothing answered in time.
 
     The rule (the owner's, 2026-11-30: "all except the primary account, keep that
     manual"): agy is started for an account only when `agy-profile check NAME
@@ -401,7 +412,10 @@ def agy_gate(entry, binary=None):
     because they asked only whether it was signed in."""
     name = entry.get("name")
     home = common.expand(entry["home"]) if entry.get("home") else os.path.expanduser("~")
-    if not agy_signed_in(entry, home):
+    signed_in = agy_signed_in(entry, home)
+    if signed_in is None:
+        return None, CheckTimedOut("the keychain probe timed out (not a refusal)")
+    if not signed_in:
         return None, "signed out"
     binary = binary or agy_binary()
     if binary is None:
@@ -416,6 +430,9 @@ def agy_gate(entry, binary=None):
         env["AGY_PROFILE_SECURITY"] = os.environ["FLEET_SECURITY_BIN"]
     status, out, _ = common.run(argv + ["check", name, "--json"], timeout=AGY_PROFILE_CHECK_SECONDS,
                                 env=env, input_text="")
+    # 124 is this bound, or one of agy-profile's own ("timed-out").
+    if status == 124:
+        return None, CheckTimedOut("agy-profile check timed out (not a refusal)")
     try:
         answer = json.loads(out)
     except ValueError:
@@ -431,7 +448,43 @@ def agy_gate(entry, binary=None):
     return None, "agy-profile check refused (%s)" % why
 
 
-def collect_agy(entry, previous):
+def _agy_kept(record, previous, why, waiting):
+    """The record of a login that did not answer in time: the last good reading,
+    marked stale and said with its age, and when it will be asked again. The
+    reading keeps its own read_at, so the pace policy judges it by that age."""
+    record["check_timeout"] = waiting
+    if previous.get("windows") and previous.get("read_at") is not None:
+        record.update(windows=previous["windows"], read_at=previous["read_at"], source=previous.get("source"),
+                      stale=True)
+        reading = "last reading kept, %d min old" % ((common.now() - previous["read_at"]) // 60)
+    else:
+        reading = "no earlier reading"
+    record["error"] = "%s; %s; next check after %s" % (why, reading, _iso(waiting["retry_at"]))
+    return record
+
+
+# What `agy-profile run` exits when its sign-in probe never answered (agy not started).
+AGY_PROBE_TIMED_OUT = 75
+
+# Timeouts in a row after which a sign-in is suspected. A revoked login whose
+# `agy models` hangs reads as slow every time, so it would otherwise be backed
+# off and retried for ever with nothing said.
+SIGN_IN_AFTER_TIMEOUTS = 3
+
+
+def _agy_slow(record, previous, why):
+    """Note a timeout and back off: the wait is the policy's cooldown, doubled
+    for each timeout in a row, so the ten-minute job does not ask a login that
+    just timed out on its next run."""
+    before = previous.get("check_timeout") or {}
+    minutes = pace.next_cooldown_minutes(before.get("minutes"), common.policy())
+    count = (before.get("count") or 0) + 1
+    return _agy_kept(record, previous, why,
+                     {"why": str(why), "minutes": minutes, "retry_at": common.now() + minutes * 60,
+                      "count": count, "may_need_sign_in": count >= SIGN_IN_AFTER_TIMEOUTS})
+
+
+def collect_agy(entry, previous, ask_now=False):
     home = common.expand(entry["home"]) if entry.get("home") else os.path.expanduser("~")
     base = os.path.join(home, ".gemini", "antigravity-cli")
     record = {
@@ -445,11 +498,22 @@ def collect_agy(entry, previous):
     if not entry.get("automatic", True):
         record["error"] = "by hand only; agy is never started for this account automatically"
         return record
+    previous = previous or {}
+    waiting = previous.get("check_timeout") or {}
+    if not ask_now and pace.backed_off_until(waiting, common.now()):
+        # No call of any kind for this login, the keychain probe included.
+        return _agy_kept(record, previous, waiting.get("why"), waiting)
     runner, why = agy_gate(entry)
     if runner is None:
+        if isinstance(why, CheckTimedOut):
+            return _agy_slow(record, previous, why)
         record["error"] = "%s; agy was not called" % why
         return record
     status, out, _ = runner.run(["-p", "/usage", "--print-timeout", "60s"], timeout=90, input_text="")
+    if status == 124:
+        return _agy_slow(record, previous, "agy /usage timed out (not a refusal)")
+    if status == AGY_PROBE_TIMED_OUT:
+        return _agy_slow(record, previous, "the sign-in probe timed out (not a refusal)")
     windows = parse_agy_usage(out) if status == 0 else {}
     if windows:
         record.update(windows=windows, read_at=common.now())
@@ -459,7 +523,7 @@ def collect_agy(entry, previous):
     # the account passed agy-profile check a moment ago, so the old reading was
     # taken on this same account.
     record["error"] = "usage unreadable (exit %s)" % status
-    if previous and previous.get("windows"):
+    if previous.get("windows"):
         record.update(windows=previous["windows"], read_at=previous.get("read_at"), source=previous.get("source"))
     return record
 
@@ -514,14 +578,14 @@ def load_cooldowns():
 
 # ------------------------------------------------------------------ collect
 
-def collect():
+def collect(ask_now=False):
     now = common.now()
     declared = common.accounts()
     cached = common.load_json(quota_path(), {})
     previous = {(r.get("tool"), r.get("account")): r for r in (cached.get("accounts") or [])
                 if isinstance(r, dict)} if isinstance(cached, dict) else {}
     records = [collect_claude(e) for e in declared["claude"]]
-    records += [collect_agy(e, previous.get(("agy", e["name"]))) for e in declared["agy"]]
+    records += [collect_agy(e, previous.get(("agy", e["name"])), ask_now) for e in declared["agy"]]
     records += [collect_codex(e, i) for i, e in enumerate(declared["codex"])]
 
     before = load_cooldowns()
@@ -602,7 +666,9 @@ def views(now=None, records=None):
             prefix = cooldown_key(tool, name) + ":"
             record["family_cooldown_until"] = {k[len(prefix):]: v.get("until") for k, v in cooldowns.items()
                                                if k.startswith(prefix)}
-            out.append(pace.evaluate(record, policy, now))
+            view = pace.evaluate(record, policy, now)
+            view["check_timeout"] = record.get("check_timeout")
+            out.append(view)
     return out
 
 
@@ -639,6 +705,14 @@ def _pct(value):
     return "-" if value is None else "%.0f%%" % value
 
 
+def collect_command(argv):
+    """`--now` asks a login that is backed off after a timeout, without waiting."""
+    flags = _flags(argv, (), ("--now",))
+    if flags is None:
+        return _usage("collect [--now]")
+    return collect("--now" in flags)
+
+
 def show(argv):
     flags = _flags(argv, (), ("--json",))
     if flags is None:
@@ -653,6 +727,12 @@ def show(argv):
         note = ("  [%s]" % view["refusal"]) if view["refusal"] else ""
         if not view["fresh"] and view["read_at"] is not None:
             note += "  [reading stale: automatic work waits for a fresh one]"
+        if view["check_timeout"]:
+            age = "no reading" if view["read_at"] is None else "reading %d min old" % ((common.now() - view["read_at"]) // 60)
+            note += "  [last check timed out, %s]" % age
+            if view["check_timeout"].get("may_need_sign_in"):
+                note += "  [%d timeouts in a row, may need sign-in: check with `agy-profile run %s`]" % (
+                    view["check_timeout"]["count"], view["account"])
         print("%-6s %-10s %-9s used %-4s line %-4s left %-8s read %s%s" % (
             view["tool"], view["account"], view["state"], _pct(view["used"]), _pct(view["line"]),
             _hours(view["hours_left"]), "-" if view["read_at"] is None else _iso(view["read_at"]), note))
@@ -725,7 +805,7 @@ def ingest_statusline(argv):
 
 
 COMMANDS = {
-    "collect": lambda argv: collect() if not argv else _usage("collect"),
+    "collect": collect_command,
     "show": show,
     "order": order,
     "note-limit": note_limit,
@@ -735,6 +815,6 @@ COMMANDS = {
 
 def main(argv):
     if not argv or argv[0] not in COMMANDS:
-        return _usage("collect | show [--json] | order --role R [--delegated] | note-limit --tool T --account A "
+        return _usage("collect [--now] | show [--json] | order --role R [--delegated] | note-limit --tool T --account A "
                       "| ingest-statusline --account NAME")
     return COMMANDS[argv[0]](argv[1:])

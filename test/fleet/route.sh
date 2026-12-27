@@ -377,6 +377,7 @@ JSON
 export FLEET_FAKE_QUOTA_SHOW="$W/quota-show.json"
 rt --role think --interactive
 is "no Claude model in the inventory, every login blind: an internal error, so the launcher fails open" "$RC" "1"
+is "...and --json says it is no candidate, which a failure does not say" "$(f '.no_candidate')" "true"
 case "$(cat "$W/route.err")" in *"fleet inventory collect"*) ok "...and the line says how to refresh the inventory" ;; *) bad "...no way out named ($(cat "$W/route.err"))" ;; esac
 cat > "$W/quota-show.json" <<'JSON'
 {"accounts": [

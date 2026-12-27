@@ -95,6 +95,7 @@ cat > "$W/bin/agy" <<EOF
 #!/bin/bash
 printf 'HOME=%s ARGS=%s\n' "\$HOME" "\$*" >> "$W/agy.calls"
 if [ -f "$W/agy-garbage" ]; then echo "Opening browser to sign in..."; exit 0; fi
+[ -f "$W/agy-slow" ] && exit 124
 printf 'Gemini Models\tWeekly Limit Remaining\t100%%\t2026-12-06T23:12:48Z\n'
 printf 'Gemini Models\tFive Hour Limit Remaining\t100%%\t2026-11-30T16:17:40Z\n'
 printf 'Claude and GPT models\tWeekly Limit Remaining\t100%%\t1970-01-01T00:00:00Z\n'
@@ -103,6 +104,7 @@ EOF
 cat > "$W/bin/security" <<EOF
 #!/bin/bash
 printf '%s\n' "\$*" >> "$W/security.calls"
+[ -f "$W/security-slow" ] && exit 124
 [ -f "$W/signed-in" ]
 EOF
 # claude-usage records how it was called and, like the real command (measured
@@ -141,12 +143,16 @@ cat > "$W/bin/agy-profile" <<EOF
 printf '%s\n' "\$*" >> "$W/profile.calls"
 case "\$1" in
   check)
+    [ -e "$W/check-hang" ] && exec sleep 30
+    # What agy-profile says when one of its own bounds ran out.
+    if [ -e "$W/check-slow.\$2" ]; then printf '{"name":"%s","ok":false,"reason":"timed-out","shared_with":null}\n' "\$2"; exit 124; fi
     r=""; [ -s "$W/check-refuse.\$2" ] && r=\$(head -1 "$W/check-refuse.\$2")
     if [ -z "\$r" ]; then printf '{"name":"%s","ok":true,"reason":null,"shared_with":null}\n' "\$2"; exit 0; fi
     case "\$r" in *:*) o="\"\${r#*:}\""; r="\${r%%:*}" ;; *) o=null ;; esac
     printf '{"name":"%s","ok":false,"reason":"%s","shared_with":%s}\n' "\$2" "\$r" "\$o"; exit 1 ;;
   run)
     n="\$2"; shift 2; [ "\${1:-}" = "--" ] && shift
+    [ -e "$W/run-slow" ] && exit 75
     h=\$(jq -r --arg n "\$n" '[.agy[]? | select(.name == \$n)][0].home // empty' "\$FLEET_CONFIG_DIR/accounts.json")
     case "\$h" in "~/"*) h="\$HOME/\${h#\~/}" ;; esac
     [ -n "\$h" ] && HOME="\$h"; export HOME
@@ -282,6 +288,94 @@ fleet quota collect >/dev/null
 is "signed in, it is checked and read through agy-profile with the real HOME" "$(tr '\n' ';' < "$W/profile.calls")|$(cat "$W/agy.calls")" "check homey --json;run homey -- -p /usage --print-timeout 60s;|HOME=$HOME ARGS=-p /usage --print-timeout 60s"
 cp "$W/accounts.keep" "$W/config/accounts.json"
 touch "$W/signed-in"; fleet quota collect >/dev/null
+
+# --- agy: a check that does not answer in time is not a refusal ------------
+# Measured 2026-12-27: under load `agy-profile check` took 71 s against the
+# collector's 60 s, the reading was dropped as if the check had refused, and
+# `agent-arm agy` found no login with allowance. Every run of the ten-minute
+# job then waited for the same check again.
+at() { FLEET_NOW=$((NOW + $1)) python3 "$FLEET" quota collect > "$W/collect.out"; }
+agyq() { q "a = d['agy/secondary']; $1"; }
+asked() { : > "$W/agy.calls"; : > "$W/profile.calls"; : > "$W/security.calls"; at "$1"; }
+made() { cat "$W/profile.calls" "$W/agy.calls"; }
+at 0
+: > "$W/check-slow.secondary"
+asked 660
+is "a timed-out check keeps the last good reading" "$(agyq 'print(len(a["windows"]), a["read_at"] - '"$NOW"')')" "4 0.0"
+is "... marked stale" "$(agyq 'print(a["stale"])')" "True"
+is "... and says it timed out, how old the reading is and when it is tried again" "$(agyq 'print(a["error"])')" "agy-profile check timed out (not a refusal); last reading kept, 11 min old; next check after $(py "from fleetlib import cmd_quota as c; print(c._iso($NOW + 660 + 900))")"
+is "... never worded as a refusal" "$(grep '^agy/secondary' "$W/collect.out" | grep -c refused)" "0"
+is "... agy itself was not started" "$(cat "$W/agy.calls")" ""
+is "a reading under an hour old still takes delegated work" "$(FLEET_NOW=$((NOW + 660)) python3 "$FLEET" quota order --role implement --delegated | jq -r '[.accounts[] | select(.tool == "agy") | .account] | join(" ")')" "secondary"
+is "show says the last check timed out and the age" "$(FLEET_NOW=$((NOW + 660)) python3 "$FLEET" quota show | grep -c '^agy  *secondary.*check timed out, reading 11 min old')" "1"
+asked 1260
+is "the next run of the job makes no call at all for a backed-off login" "$(made)$(cat "$W/security.calls")" ""
+is "... and keeps the reading, with its age now" "$(agyq 'print(len(a["windows"]), a["error"].split("; ")[1])')" "4 last reading kept, 21 min old"
+asked 1561
+is "after the wait it is asked again" "$(cat "$W/profile.calls")" "check secondary --json"
+is "... and a second timeout waits twice as long" "$(agyq 'print(a["check_timeout"]["minutes"])')" "30"
+rm -f "$W/check-slow.secondary"
+asked 3362
+is "once the check answers, the account is read and the back-off is gone" "$(agyq 'print(a["read_at"] - '"$NOW"', a.get("check_timeout"), a.get("stale"), a.get("error"))')" "3362.0 None None None"
+: > "$W/check-slow.secondary"; at 3400; rm -f "$W/check-slow.secondary"
+echo "identity-mismatch" > "$W/check-refuse.secondary"
+at 4400
+is "a refusal after a timeout still drops the reading" "$(agyq 'print(a["read_at"], a["windows"], a.get("check_timeout"))')" "None {} None"
+rm -f "$W/check-refuse.secondary"
+at 0
+: > "$W/agy-slow"; at 660; rm -f "$W/agy-slow"
+is "a /usage that does not answer keeps the reading and backs off the same way" "$(agyq 'print(len(a["windows"]), a["error"].split("; ")[0], a["check_timeout"]["minutes"])')" "4 agy /usage timed out (not a refusal) 15"
+asked 1260
+is "... with no call on the next run" "$(made)" ""
+: > "$W/check-hang"
+is "a bound that really runs out is a timeout, not a refusal" "$(py '
+from fleetlib import cmd_quota as c
+c.AGY_PROFILE_CHECK_SECONDS = 1
+runner, why = c.agy_gate({"name": "secondary", "home": "~/.agy-profiles/secondary"}, "'"$W/bin/agy"'")
+print(runner, isinstance(why, c.CheckTimedOut), why)')" "None True agy-profile check timed out (not a refusal)"
+rm -f "$W/check-hang"
+# A keychain probe that does not answer says nothing about the sign-in either.
+jq '.agy = [{"name": "homey", "home": null, "alias": "agy-homey", "automatic": true}]' "$W/accounts.keep" > "$W/config/accounts.json"
+at 0; : > "$W/security-slow"; at 660; rm -f "$W/security-slow"
+is "a timed-out keychain probe is not \"signed out\"" "$(q 'a = d["agy/homey"]; print(len(a["windows"]), a["error"].split("; ")[0])')" "4 the keychain probe timed out (not a refusal)"
+cp "$W/accounts.keep" "$W/config/accounts.json"
+rm -f "$W/cache/quota.json"; at 0
+
+# --- agy: a back-off can be cleared, and a clock that was wrong cannot set one
+backoff() { at 0; : > "$W/check-slow.secondary"; at 660; rm -f "$W/check-slow.secondary"; }
+backoff
+python3 - "$W/cache/quota.json" <<PY
+import json, sys
+doc = json.load(open(sys.argv[1]))
+for a in doc["accounts"]:
+    if a["tool"] == "agy" and a.get("check_timeout"):
+        a["check_timeout"]["retry_at"] = $NOW + 10000000
+json.dump(doc, open(sys.argv[1], "w"))
+PY
+asked 1260
+is "a retry time further off than its own wait is not honoured" "$(cat "$W/profile.calls" | head -1)" "check secondary --json"
+backoff
+: > "$W/profile.calls"; FLEET_NOW=$((NOW + 720)) python3 "$FLEET" quota collect --now > "$W/collect.out"
+is "quota collect --now asks a login that is backed off" "$(head -1 "$W/profile.calls")" "check secondary --json"
+is "... and the back-off is gone once it answers" "$(agyq 'print(a.get("check_timeout"), a.get("error"))')" "None None"
+
+# --- agy: a login that keeps timing out may be signed out -----------------
+# A revoked login whose `agy models` hangs reads as slow every time, for ever.
+rm -f "$W/cache/quota.json"; at 0
+hint() { FLEET_NOW=$((NOW + $1)) python3 "$FLEET" quota show | grep '^agy  *secondary' | grep -c 'may need sign-in'; }
+: > "$W/check-slow.secondary"
+at 660; at 1561
+is "two timeouts in a row are not yet a question about the sign-in" "$(hint 1561)" "0"
+at 3362
+is "after three, show says it may need sign-in" "$(hint 3362)" "1"
+is "... and names the command to check it" "$(FLEET_NOW=$((NOW + 3362)) python3 "$FLEET" quota show | grep -c 'may need sign-in: check with `agy-profile run secondary`')" "1"
+rm -f "$W/check-slow.secondary"
+asked 6963
+is "one answer starts the count again" "$(hint 6963)$(agyq 'print(a.get("check_timeout"))')" "0None"
+
+# The probe inside `agy-profile run` can time out after `check` passed: 75.
+at 0; : > "$W/run-slow"; at 660; rm -f "$W/run-slow"
+is "a probe that times out inside run is a timeout too" "$(agyq 'print(len(a["windows"]), a["error"].split("; ")[0])')" "4 the sign-in probe timed out (not a refusal)"
 
 # --- the parser, on the two rows the brief names -------------------------
 is "parser: the two sample rows" "$(py '

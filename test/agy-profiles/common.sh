@@ -41,6 +41,7 @@ echo 'export FROM_REAL_ZSHENV=1' > "$HOME/.zshenv"
 cat > "$W/bin/agy" <<'STUB'
 #!/bin/sh
 echo "HOME=$HOME PROFILE=${AGY_PROFILE:-} REAL=${AGY_PROFILE_REAL_HOME:-} ARGS=$*" >> "$STUB_LOG"
+[ -e "$STUB_DIR/agy-hang" ] && exec sleep 30
 if [ "${1:-}" = models ] && { [ -n "${STUB_EMAIL:-}" ] || [ -n "${STUB_MOVE_FROM:-}" ]; }; then
   n=$(cat "$STUB_DIR/seq" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$STUB_DIR/seq"
   d="$HOME/.gemini/antigravity-cli/log"; mkdir -p "$d"
@@ -67,6 +68,8 @@ STUB
 cat > "$W/bin/security" <<'STUB'
 #!/bin/sh
 echo "security $*" >> "$STUB_LOG"
+[ -e "$STUB_DIR/keychain-slow" ] && exit 124
+[ -e "$STUB_DIR/keychain-hang" ] && exec sleep 30
 [ -e "$STUB_DIR/keychain-signed-in" ] && exit 0
 exit 44
 STUB
