@@ -357,7 +357,10 @@ if [ "$routed" -eq 1 ] && [ "$provider" != fm ]; then
       if [ "$provider" = auto ]; then
         printf 'agent-arm: the router named no tool this arm can run; choose another arm\n' >&2
       else
-        printf 'agent-arm: the router has no %s login with allowance for this work; choose another arm\n' "$provider" >&2
+        # Not "no allowance": the answer also leaves a tool out when its models
+        # score too low for the role or its reading is old (2026-12-28: codex got
+        # trivial and nothing else, on one login).
+        printf 'agent-arm: the router offers nothing on %s for this work (allowance, reading age or model score; see fleet quota show); choose another arm\n' "$provider" >&2
       fi
       exit 4
     fi

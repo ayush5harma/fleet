@@ -266,7 +266,7 @@ is "and claude did not run" "$(rec claude.1)" ""
 route '{"tool":"claude","account":"personal","model":"sonnet","fallbacks":[]}'
 arm codex explore
 is "a named tool with no candidate: exit 4" "$RC" "4"
-has "and says so" "$(cat "$W/err")" "no codex login with allowance"
+has "and says so" "$(cat "$W/err")" "the router offers nothing on codex for this work"
 printf '%s\n' '{"tool":null,"hold_until":4102444800,"reason":"both logins past 80%"}' > "$FX/route.json"; printf '3\n' > "$FX/route.rc"
 arm auto explore
 is "the router holding everything: exit 4" "$RC" "4"
