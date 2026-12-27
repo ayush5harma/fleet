@@ -16,6 +16,27 @@ inputs.fleet.url = "github:ayush5harma/fleet/<commit>";
 switching and `nvd diff /run/current-system ./result` lists the difference.
 `git log <old>..<new>` in a clone of fleet has the reason for each change.
 
+## 28 December 2026
+
+### Changed: look at these before you update
+
+- **A Mac with `remoteShell` and `tailscale` both on now refuses SSH logins from
+  your local network.** The new `sc.remoteShell.networks` defaults to
+  `[ "tailscale" ]` there, and sshd then admits logins only from a tailnet and
+  from the Mac itself. To keep logging in from the LAN, add its range to
+  `sc.remoteShell.allowFrom`, or set `sc.remoteShell.networks = [ ];` for the
+  old behaviour. A Mac without the `tailscale` toggle is unchanged.
+
+### Added
+
+- [`phone-access`](docs/phone-access.md), with `remoteShell`: what can carry a
+  session from a phone, a pairing URL and QR code, enrolment of the phone's
+  public key, and every tmux session as JSON.
+- NetBird as a choice of private network, `sc.remoteShell.networks`. fleet does
+  not install or set up its client.
+- `pending` names a chosen network that is absent, signed out, or (NetBird)
+  connected with no devices offered.
+
 ## 27 December 2026
 
 ### Changed: look at these before you update

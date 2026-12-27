@@ -72,8 +72,8 @@ presets it belongs to; `fleet-init` reads the same catalogue.
 | `sc.features.safariIosExport` | Hand the iOS build of the Safari extension over through iCloud (needs `safariBridge`). |
 | `sc.features.devenvCache` | The devenv binary cache as a substituter. |
 | `sc.features.nixTrustedUser` | Your user as a trusted user of the Nix daemon. Root-equivalent, so off unless a tool you use needs it; the shipped `work` role turns it on. |
-| `sc.features.tailscale` | nixpkgs' `tailscaled` as a root daemon, so a phone reaches the Mac on a fixed tailnet address. |
-| `sc.features.remoteShell` | Remote Login asserted on and hardened to keys only, plus the firewall allowance Mosh needs, and the tmux server started at login so a phone session finds Claude Code signed in. Both shipped roles turn it on. |
+| `sc.features.tailscale` | nixpkgs' `tailscaled` as a root daemon, so a phone reaches the Mac on a fixed tailnet address. It makes `tailscale` the default of `sc.remoteShell.networks`, the only networks sshd then admits logins from. |
+| `sc.features.remoteShell` | Remote Login asserted on and hardened to keys only, plus the firewall allowance Mosh needs, and the tmux server started at login so a phone session finds Claude Code signed in, with the [`phone-access`](phone-access.md) command and `qrencode`. `sc.remoteShell.networks` (`tailscale`, `netbird`) and `sc.remoteShell.allowFrom` limit where a login may come from. Both shipped roles turn it on. |
 | `sc.features.sudoTouchId` | Manage sudo's PAM stack: Touch ID and `pam_reattach` through `/etc/pam.d/sudo_local`, with a load check at every switch. Off by default; both shipped roles turn it on. |
 | `sc.features.watchIdSudo` | Apple Watch as the first `sudo` authenticator, before Touch ID and the password. Requires `sudoTouchId`; both shipped roles turn both on. |
 | `sc.features.terminalProfile` | A dark Terminal.app profile ("Warp Dark") set as the default, with the JetBrains Mono Nerd Font it renders in, and Option sent as Meta. In the `recommended` preset. |
@@ -193,5 +193,7 @@ TypeScript; `devToolchains` supplies the Python, Ruby and TypeScript servers.
 
 `claude-session`, `codex-session` and `agy-session` start a session over Mosh
 and tmux from a phone or tablet
-([Terminal and tmux](terminal-and-tmux.md)). `bash
+([Terminal and tmux](terminal-and-tmux.md)). `phone-access` reports what can
+carry one, pairs a phone and lists every session
+([Phone access](phone-access.md)). `bash
 test/fleet/run-all.sh` runs fleet's offline suite.
