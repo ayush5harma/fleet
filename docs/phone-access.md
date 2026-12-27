@@ -36,10 +36,26 @@ included. A range of your own, such as a home LAN:
 sc.remoteShell.allowFrom = [ "192.0.2.0/24" ];
 ```
 
-**NetBird connected but offered no devices** (`0/0` peers) means the server's
-access rules let this Mac reach nobody, so the phone cannot reach it either.
-Only whoever runs the server can change that. `phone-access status` and
-`pending` say so.
+## NetBird: what to check when two devices do not see each other
+
+- **Connected is not the same as reachable.** Two devices can each say
+  "Connected" and still not reach each other: the NetBird server links only the
+  devices that one of its access policies connects. Look at the Peers list on
+  both. If neither lists the other, only the server's administrator can change
+  it.
+- **A posture check can hide every device.** A server can require something of
+  a computer, for example that a named process is running. A Mac that fails the
+  check stays connected and is offered no devices (`0/0` peers), and
+  `phone-access status` and `pending` say it is connected with no devices
+  offered. fleet never works around such a check.
+- **NetBird's App Store app is invisible to fleet.** `phone-access` reads
+  NetBird's state from the `netbird` command, which that app does not have. So
+  fleet reports the client as not installed while the app is connected, and
+  `pair` puts no NetBird address in its URL. sshd still admits NetBird's
+  addresses when `sc.remoteShell.networks` lists `netbird`, because the range
+  is the same.
+- **One VPN at a time.** An iPhone runs one, so a phone uses Tailscale or
+  NetBird at a given moment, not both.
 
 ## Check, pair, enrol
 
@@ -89,6 +105,26 @@ by hand.
 **Other Macs that share the folder still accept the key until their own next
 sync.** Run `sync-ssh-keys` on each (or `nix-switch`), and remove the phone from
 the private network, which shuts it out at once.
+
+## The app
+
+[Fleet Remote](https://github.com/ayush5harma/fleet-remote) is the companion app
+for iPhone and iPad: it lists the tmux panes and attaches to one. It is not in
+the App Store; its README says what it needs and how to install it.
+
+To pair a phone that is new to this Mac:
+
+1. On the Mac, run `phone-access pair`, and scan the QR code with the app. The
+   app checks the Mac's host key against the fingerprints in the code.
+2. The login is refused: "This host does not know this device", with the
+   phone's public key. Copy the key there and, with Universal Clipboard, run on
+   the Mac `phone-access add-key --clipboard`, then `sync-ssh-keys`.
+3. Try again in the app. It logs in, with a key held in the phone's Secure
+   Enclave, and attaches to the pane you pick.
+
+Tested on 28 December 2026: these steps over Tailscale from a real iPhone. Not
+tested: NetBird from one device to another, which the network available did not
+allow, and a real iPad.
 
 ## What an app uses
 
