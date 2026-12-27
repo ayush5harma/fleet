@@ -74,7 +74,9 @@ case "\$1" in
         hung) exec sleep 30 ;;
         *) echo 'no server running on /private/tmp/tmux-0/default'; exit 1 ;;
       esac ;;
-  -u) [ "\$2" = list-panes ] && cat "$T/panes"; exit 0 ;;
+  -u) [ "\$2" = list-panes ] && cat "$T/panes"
+      [ "\$2" = list-sessions ] && printf '\$1\037main\n\$0\037work\n'
+      exit 0 ;;
 esac
 EOF
 chmod 755 "$T"/tailscale "$T"/netbird "$T"/nc "$T"/qrencode "$T"/pbpaste "$T"/gui "$T"/tmux
@@ -292,16 +294,32 @@ paths "tailscale netbird"
 echo "================ attach"
 echo up >"$T/tmux.state"; : >"$T/tmux.calls"
 pa attach main >/dev/null 2>&1
-is "the login-session server first, then attach" "$(tr '\n' ';' <"$T/tmux.calls")" "tmux-gui-server;tmux -u attach-session -t main;"
+calls="$(tr '\n' ';' <"$T/tmux.calls")"
+has "the login-session server first" "$calls" "tmux-gui-server;tmux ls;"
+has "then the session of exactly that name, by id, starting no server" "$calls" 'tmux -N -u attach-session -t $1;'
 : >"$T/tmux.calls"; pa attach '%3' >/dev/null 2>&1
-has "a pane target selects its window and pane" "$(tr '\n' ';' <"$T/tmux.calls")" "tmux select-window -t %3;tmux select-pane -t %3;tmux -u attach-session -t %3;"
+has "a pane target selects its window and pane" "$(tr '\n' ';' <"$T/tmux.calls")" "tmux select-window -t %3;tmux select-pane -t %3;tmux -N -u attach-session -t %3;"
+: >"$T/tmux.calls"; out="$(pa attach mai 2>&1)"; is "the start of a name is not the name" "$?" "1"
+has "and it says so" "$out" "no session is called mai"
+lacks "nothing is attached" "$(cat "$T/tmux.calls")" "attach-session"
+echo down >"$T/tmux.state"; : >"$T/tmux.calls"
+out="$(pa attach main 2>&1)"; is "no server after the login-session start: exit 1" "$?" "1"
+has "said" "$out" "no tmux server is running"
+lacks "and nothing that would start one" "$(cat "$T/tmux.calls")" "attach-session"
+echo up >"$T/tmux.state"
 
 echo "================ sessions against a real tmux, scratch socket"
 if [ -z "$REAL_TMUX" ]; then
   echo "  SKIP  no tmux here"; printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"; [ "$FAIL" -eq 0 ] && exit 77; exit 1
 fi
-printf '#!/bin/sh\nexec %s -L %s -f /dev/null "$@"\n' "$REAL_TMUX" "$SOCK" >"$T/realtmux"; chmod 755 "$T/realtmux"
+# A server this config starts stays up with no session, so one started by
+# mistake can be seen.
+echo 'set -g exit-empty off' >"$T/tmux.conf"
+printf '#!/bin/sh\nexec %s -L %s -f %s "$@"\n' "$REAL_TMUX" "$SOCK" "$T/tmux.conf" >"$T/realtmux"; chmod 755 "$T/realtmux"
 t() { "$T/realtmux" -u "$@"; }
+PA_TMUX="$T/realtmux" pa attach nosuch >/dev/null 2>&1; is "attach with no server: exit 1" "$?" "1"
+# A server started by mistake answers `ls` with 0 and no line; none, with 1.
+t ls >/dev/null 2>&1; is "and none was started" "$?" "1"
 t new-session -d -s 'odd "q" é' -x 90 -y 30 'sleep 60'
 t select-pane -T 'title "x" \ ünï 日本 $(no)'
 t set -p @fleet_state working
@@ -320,6 +338,9 @@ is "the command" "$(p .command)" "sleep"
 is "the state" "$(p .state)" "working"
 is "the size" "$(p '"\(.width)x\(.height)"')" "$(t display-message -p -t "$first" '#{pane_width}x#{pane_height}')"
 is "an activity time" "$(p '.activity > 1600000000')" "true"
+out="$(PA_TMUX="$T/realtmux" pa attach pla 2>&1)"; has "a prefix of a real name is refused" "$out" "no session is called pla"
+out="$(PA_TMUX="$T/realtmux" pa attach plain 2>&1)"; has "the whole name reaches attach" "$out" "not a terminal"
+out="$(PA_TMUX="$T/realtmux" pa attach 'odd "q" é' 2>&1)"; has "an awkward name too" "$out" "not a terminal"
 
 echo "================ hostile text in a real tmux"
 # Titles come from whatever runs in the pane: control bytes, bytes that are not

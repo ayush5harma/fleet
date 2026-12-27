@@ -78,14 +78,15 @@ Over SSH, with the pinned host key:
 ~/.local/bin/phone-access attach 'TARGET'          # exec WITH a terminal (ssh -t)
 ```
 
-`TARGET` is a session name or id, `@window` or `%pane`; quote it, since a
-session id is `$0`. `attach` starts the tmux server in the login session first
-when there is none, so that Claude Code finds its Keychain.
+`TARGET` is a session's whole name or its id, `@window` or `%pane`; quote it,
+since a session id is `$0`. `attach` starts the tmux server in the login session
+first when there is none, so that Claude Code finds its Keychain, and never
+starts one any other way.
 
 | Exit | `sessions --json` | `attach` |
 | --- | --- | --- |
 | 0 | The document is on stdout; with no server, `sessions` is `[]` | Detached, or the session ended |
-| 1 | The server did not answer, or could not be read; reason on stderr | No such target, or no terminal was requested |
+| 1 | The server did not answer, or could not be read; reason on stderr | No server, no session of exactly that name or no such id, or no terminal was requested |
 | 2 | Unknown argument | No `TARGET`, or an unknown option |
 | 127 | The command is not installed (`remoteShell` off) | The same |
 

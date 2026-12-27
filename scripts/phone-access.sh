@@ -229,22 +229,51 @@ cmd_sessions() {
     end' "$doc"
 }
 
+# is_id <target>: a tmux session, window or pane id.
+is_id() {
+  case "$1" in
+    '$'[0-9]*|@[0-9]*|%[0-9]*) case "${1#?}" in *[!0-9]*) return 1 ;; esac ;;
+    *) return 1 ;;
+  esac
+}
+
+# session_id_of <name>: the id of the session with exactly that name. tmux
+# itself matches a prefix, so a stale name would open another session.
+session_id_of() {
+  local out
+  tmpfile out
+  mesh_capture "$out" "$TMUX_BIN" -u list-sessions -F "#{session_id}"$'\x1f'"$(clean session_name)" || return 1
+  # "" forces a string comparison: awk would call 1 and 01 the same number.
+  SESSION_ID="$(WANT="$1" awk -F '\037' '($2 "") == (ENVIRON["WANT"] "") { print $1; exit }' "$out")"
+  [ -n "$SESSION_ID" ]
+}
+
 cmd_attach() {
-  local gui="${TMUX_GUI_SERVER_BIN:-}"
+  local gui="${TMUX_GUI_SERVER_BIN:-}" target="$operand"
   if [ -z "$gui" ]; then
     gui="$(command -v tmux-gui-server 2>/dev/null)" || gui="${_LIBDIR%/lib}/tmux-gui-server.sh"
   fi
   # Over ssh with no server, start it in the login session first (Keychain).
   [ -x "$gui" ] && "$gui"
+  # attach-session starts a server of its own when there is none: outside the
+  # login session, so without the Keychain, and tmux-gui-server would then
+  # leave it be. So none is attached to, and -N forbids starting one.
+  tmux_probe
+  [ "$TMUX_HUNG" = 0 ] || die "the tmux server did not answer"
+  [ "$TMUX_UP" = 1 ] || die "no tmux server is running and the login-session one did not start: log in at the Mac, or see phone-access doctor"
+  if ! is_id "$operand"; then
+    session_id_of "$operand" || die "no session is called $operand (phone-access sessions)"
+    target="$SESSION_ID"
+  fi
   # A window or pane id names a session too, but attaching by it leaves the
   # session on whatever it showed last.
-  case "$operand" in
-    @*) "$TMUX_BIN" select-window -t "$operand" 2>/dev/null ;;
-    %*) "$TMUX_BIN" select-window -t "$operand" 2>/dev/null
-        "$TMUX_BIN" select-pane -t "$operand" 2>/dev/null ;;
+  case "$target" in
+    @*|%*)
+      "$TMUX_BIN" select-window -t "$target" 2>/dev/null || die "there is no window or pane $target"
+      case "$target" in %*) "$TMUX_BIN" select-pane -t "$target" 2>/dev/null ;; esac ;;
   esac
   cleanup
-  exec "$TMUX_BIN" -u attach-session -t "$operand"
+  exec "$TMUX_BIN" -N -u attach-session -t "$target"
 }
 
 # ── Phone keys ──────────────────────────────────────────────────────────────
