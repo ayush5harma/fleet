@@ -183,8 +183,8 @@ running dev servers. You mostly meet it through the launchers:
 | `fleet up NAME -- CMD...` | Start a dev server or simulator once and let every session reuse it. |
 | `fleet help` | Every subcommand with a one-line summary. |
 
-Claude Code's settings floor keeps quota for the work: prompt suggestions and
-the recap shown when you return are off, an idle session compacts itself from 100,000 tokens, one session runs at
+Claude Code's settings floor keeps quota for the work: prompt suggestions are
+off, an idle session compacts itself from 100,000 tokens, one session runs at
 most ten subagents at once, and an unattended `claude-task` session retries a
 capacity error instead of ending half done. With `sc.features.skillPacks` it
 gets the language-server plugins for C and C++, Python, Ruby, Swift and

@@ -369,10 +369,6 @@ in {
       # generated settings; `* $b` gives the base precedence key-by-key, and the
       # SessionEnd object last so the archive hook wins over anything in the
       # base or already on disk; the resolved brain sits between the two.
-      # A key dropped from the floor stays in the live file, so the subagent row
-      # command earlier switches merged is deleted by name (2026-12-28: Claude
-      # Code removed the setting and the script no longer has the subcommand).
-      # Only that command: a row command of the person's own is left alone.
       # The footer links are the host's own (sc.claude.footerLinks; the floor
       # names no tracker) and are set last, so they replace what was on disk.
       if ${pkgs.jq}/bin/jq -S --argjson sessionEnd ${lib.escapeShellArg sessionEndHook} \
@@ -382,7 +378,7 @@ in {
            --argjson mcpAllow ${lib.escapeShellArg (builtins.toJSON mcpAllowRules)} \
            --argjson footerLinks ${lib.escapeShellArg (builtins.toJSON osConfig.sc.claude.footerLinks)} \
            --slurpfile b <(${pkgs.jq}/bin/jq 'del(._comment)' "$base") \
-           '${lib.optionalString (!sudoSessionOn) "def nosudo: .hooks |= with_entries(.value |= (map(.hooks |= map(select((.command // \"\") | contains(\"claude-sudo-session\") | not))) | map(select((.hooks | length) > 0)))); "}def nofleet: if $fleet then . else .hooks |= with_entries(.value |= (map(.hooks |= map(select((.command // "") | contains("fleet-hook") | not))) | map(select((.hooks | length) > 0)))) end; del(.env.CLAUDE_SESSION_TITLE_CLAUDE_BIN, .env.CLAUDE_SESSION_JIRA, .env.CLAUDE_SESSION_JIRA_PROJECTS, .env.CLAUDE_SESSION_JIRA_DEFAULT_PROJECT) | if ((.subagentStatusLine.command // "") | endswith("agent-progress claude-subagent-rows")) then del(.subagentStatusLine) else . end | . * ($b[0] | nofleet${lib.optionalString (!sudoSessionOn) " | nosudo"}${lib.optionalString (!autoApproveOn) " | del(.permissions.defaultMode)"}) * $brain * $titleEnv * { hooks: { SessionEnd: $sessionEnd } } | .permissions.allow = (((.permissions.allow // []) | map(select(startswith("mcp__") | not))) + $mcpAllow | unique) | .footerLinksRegexes = $footerLinks' "$target" > "$tmp" 2>/dev/null && [ -s "$tmp" ]; then
+           '${lib.optionalString (!sudoSessionOn) "def nosudo: .hooks |= with_entries(.value |= (map(.hooks |= map(select((.command // \"\") | contains(\"claude-sudo-session\") | not))) | map(select((.hooks | length) > 0)))); "}def nofleet: if $fleet then . else .hooks |= with_entries(.value |= (map(.hooks |= map(select((.command // "") | contains("fleet-hook") | not))) | map(select((.hooks | length) > 0)))) end; del(.env.CLAUDE_SESSION_TITLE_CLAUDE_BIN, .env.CLAUDE_SESSION_JIRA, .env.CLAUDE_SESSION_JIRA_PROJECTS, .env.CLAUDE_SESSION_JIRA_DEFAULT_PROJECT) | . * ($b[0] | nofleet${lib.optionalString (!sudoSessionOn) " | nosudo"}${lib.optionalString (!autoApproveOn) " | del(.permissions.defaultMode)"}) * $brain * $titleEnv * { hooks: { SessionEnd: $sessionEnd } } | .permissions.allow = (((.permissions.allow // []) | map(select(startswith("mcp__") | not))) + $mcpAllow | unique) | .footerLinksRegexes = $footerLinks' "$target" > "$tmp" 2>/dev/null && [ -s "$tmp" ]; then
         if cmp -s "$tmp" "$target"; then
           rm -f "$tmp"
         else

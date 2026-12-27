@@ -24,10 +24,6 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   keeps the last reading, says how old it is, and waits (15 minutes, doubling
   to 120) before asking that login again. `agy-profile check` exits 124 when
   one of its own time limits runs out, and `agent-arm` says "timed out".
-- The Claude Code settings floor turns the session recap off
-  (`awaySummaryEnabled`; `/recap` still writes one), and no longer sets
-  `alwaysThinkingEnabled` or `subagentStatusLine`, which Claude Code removed.
-  `agent-progress claude-subagent-rows` went with it.
 - `agent-arm --list` now shows the model the router picks for each role (or
   `none`/`hold`), not the declared tier, so the two no longer disagree.
   `model-brain show` says its brain and tiers are the unrouted defaults.

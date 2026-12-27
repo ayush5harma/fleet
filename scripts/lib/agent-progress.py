@@ -34,6 +34,7 @@ substring filter over the lines; only lines that can matter are JSON-parsed.
 Usage (the shell wrappers are claude-statusline, agy-statusline and
 agent-board):
   agent-progress.py claude-lines --transcript PATH [--plain]
+  agent-progress.py claude-subagent-rows            (stdin: subagentStatusLine)
   agent-progress.py agy-lines [--with-model] [--plain]   (stdin: agy payload)
   agent-progress.py board [--once] [--interval S] [--json] [--plain]
   agent-progress.py json claude|codex|agy PATH      (debugging and tests)
@@ -592,6 +593,61 @@ def cmd_claude_lines(transcript):
         print("\n".join(lines))
 
 
+def cmd_claude_subagent_rows():
+    """Claude Code's subagentStatusLine: one JSON override per visible row.
+
+    Claude Code already draws `name · description · token count` in the agent
+    panel under the prompt; the override adds what it lacks, the resolved
+    model and the subagent's own plan bar."""
+    try:
+        payload = json.load(sys.stdin)
+    except ValueError:
+        return
+    if not isinstance(payload, dict):
+        return
+    tp = str(payload.get("transcript_path") or "")
+    sub = tp[:-len(".jsonl")] + "/subagents" if tp.endswith(".jsonl") else ""
+    try:
+        width = int(payload.get("columns") or 100)
+    except (TypeError, ValueError):
+        width = 100
+    for t in payload.get("tasks") or []:
+        if not isinstance(t, dict) or not t.get("id"):
+            continue
+        # One odd field (the schema is known from the docs only) costs that
+        # row its override, never every row: an omitted id keeps the default.
+        try:
+            print(json.dumps({"id": str(t["id"]), "content": _subagent_row(t, sub, width)}))
+        except (TypeError, ValueError, AttributeError, OverflowError):
+            continue
+
+
+def _subagent_row(t, sub, width):
+    tid = str(t["id"])
+    plan = None
+    if sub and re.fullmatch(r"[A-Za-z0-9_-]+", tid):
+        plan = claude_plan(claude_state(os.path.join(sub, "agent-%s.jsonl" % tid)))
+    body = c(CYAN, pretty_model(t.get("model")) or "?")
+    if t.get("effort"):
+        body += c(DIM, " " + str(t["effort"]))
+    body += c(DIM, " · ") + str(t.get("type") or t.get("name") or "agent")
+    desc = t.get("description") or t.get("label") or ""
+    if desc:
+        body += ": " + short(desc, max(16, width // 3))
+    pt = plan_text(plan, 28)
+    if pt:
+        body += "  " + pt
+    extra = []
+    st = t.get("startTime")
+    if isinstance(st, (int, float)) and st > 0:
+        extra.append(dur(now() - (st / 1000.0 if st > 1e11 else st)))
+    if t.get("tokenCount"):
+        extra.append(ktok(t["tokenCount"]) + " tok")
+    if extra:
+        body += c(DIM, " · " + " · ".join(extra))
+    return body
+
+
 # ── Codex ──────────────────────────────────────────────────────────────────
 
 def codex_init():
@@ -1109,6 +1165,8 @@ def main(argv):
         tp = argv[argv.index("--transcript") + 1] if "--transcript" in argv else ""
         if tp:
             cmd_claude_lines(tp)
+    elif cmd == "claude-subagent-rows":
+        cmd_claude_subagent_rows()
     elif cmd == "agy-lines":
         cmd_agy_lines("--with-model" in argv)
     elif cmd == "board":
