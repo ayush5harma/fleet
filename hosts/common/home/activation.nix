@@ -51,6 +51,11 @@
   # belongs to the Mac whose account it is.
   filingRoots = lib.optional osConfig.sc.features.icloudFiling paths.icloudDocs ++ [ paths.myDrive ];
   filingRootArgs = lib.concatMapStringsSep " " (r: "--filing-root ${lib.escapeShellArg r}") filingRoots;
+  # The built identity apps, or null with sc.features.identities off
+  # (../identity-apps.nix; paths-env.nix names the same derivation).
+  identityApps = import ../identity-apps.nix {
+    inherit lib pkgs scriptsDir; inherit (osConfig) sc; inherit (config.launchd) agents;
+  };
 in {
   # The jobs switch-drive-jobs.sh runs after activation, detached (2026-10-07:
   # on the work Mac these steps held the switch for minutes, and nothing at a
@@ -114,6 +119,24 @@ in {
       # as the user, install-apps deletes from it as root.
       ${actRun "user-dirs"} $DRY_RUN_CMD mkdir -p "${paths.installersCache}"
     '';
+
+    # ── The identity apps (sc.features.identities) ───────────────────────────
+    # Each built app is copied to /Applications/Fleet and signed with this
+    # Mac's local identity (scripts/identity-install.sh): here, as the user,
+    # because the signing key is in the login keychain, and before
+    # setupLaunchAgents, so that the tmux-server agent and the scheduled jobs
+    # find their app the first time they are loaded. An app whose content did
+    # not change is left as it is, so most switches only compare three
+    # digests. Without the identity nothing is installed and the step is one
+    # warning; every caller then does what it did before the apps existed.
+    # Absent, not empty, with the toggle off: an empty entry is still a step
+    # a switch names (found 2026-12-28 by comparing the toggle-off system with
+    # the branch this grew from).
+    identityApps = lib.mkIf (identityApps != null) (lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "writeBoundary" ] ''
+      ${actInit}
+      ${actRun "identity-apps"} $DRY_RUN_CMD env PATH="$PATH:${sysPath}" \
+        bash ${scriptsDir}/identity-install.sh ${identityApps}
+    '');
 
     # ── The Drive-bound tail, after activation rather than inside it ─────────
     # (2026-10-07.) Hands config.sc.driveJobs to scripts/switch-drive-jobs.sh,

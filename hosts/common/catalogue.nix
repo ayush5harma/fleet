@@ -79,6 +79,8 @@
     windowShortcuts = { group = "macos"; probe = offProbe "windowShortcuts"; };
     terminalProfile = { group = "macos"; probe = pref "com.apple.Terminal" "Default Window Settings" "Warp Dark"; };
     terminalTmux = { group = "macos"; probe = offProbe "terminalTmux"; };
+    identities = { group = "macos"; probe = "grep -q \"^SC_IDENTITIES_SRC='/\" ${pathsEnv}";
+      caution = "Installs small apps into /Applications/Fleet, signed with a self-signed certificate this Mac makes in your login keychain (macOS may ask for the login password once), and the tmux server and, once their app holds its grants, the scheduled jobs then answer to those apps: each needs its privacy grants made once, by hand. Any program of your user can start the tmux app and use what you grant it, as it can with a terminal that holds the same grant; the app for the scheduled jobs runs only the commands it was built with."; };
     networkTuning = { group = "macos"; probe = daemon "sysctl-net-tuning"; };
     sudoTouchId = { group = "macos"; probe = "grep -q pam_tid /etc/pam.d/sudo_local";
       caution = "Takes over /etc/pam.d/sudo_local (Touch ID and pam_reattach for sudo) and adds a patched third-party PAM module to sudo's authentication; a module that stops loading after a macOS update locks sudo out until the file is removed through an administrator dialog."; };

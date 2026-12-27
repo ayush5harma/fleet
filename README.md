@@ -35,7 +35,8 @@ defaults for every Mac that carries it, and one Mac can override them. A Mac
 with no role gets the `minimal` preset. The features are listed in:
 
 - [docs/features.md](docs/features.md): what each part does and what it writes,
-  with [Terminal and tmux](docs/terminal-and-tmux.md) on a page of its own;
+  with [Terminal and tmux](docs/terminal-and-tmux.md) and
+  [Privacy permissions](docs/permissions.md) on pages of their own;
 - the [catalogue](https://ayush5harma.github.io/fleet/#catalogue): every toggle
   and vendor app, with its default and presets;
 - [`hosts/common/sc.nix`](hosts/common/sc.nix): the declarations, with their

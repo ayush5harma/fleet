@@ -51,6 +51,43 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   up a NetBird client.
 - `pending` names a chosen network that is absent, signed out, or (NetBird)
   connected with no devices offered.
+- `sc.features.identities`, off unless you turn it on: three small apps this
+  Mac builds and signs for itself (tmux, Claude Sessions, Fleet), so that
+  macOS privacy lists tmux, the Claude Code sessions started in a pane and the
+  scheduled jobs each under one name, icon and signature. Until now those
+  answered to files whose names change: a Claude Code version file (the rows
+  called "2.1.354" under Screen Recording), a tmux path in the Nix store that
+  is in no list, and `sh` for a launchd job. Each app needs its permissions
+  granted once, by hand. [docs/permissions.md](docs/permissions.md) has the
+  whole of it, and how to rename an app or give it your own icon
+  (`sc.identities.<key>`).
+- `privacy status`, `privacy grant` and `privacy clean`, installed with that
+  toggle: what each app holds and still needs, where to grant it, and the old
+  rows to remove by hand. `pending` lists what is missing.
+
+With the toggle on, look at these:
+
+- The apps are installed in `/Applications/Fleet` and signed with a
+  self-signed certificate in your login keychain; macOS may ask for the login
+  password once at the switch.
+- A tmux server that is already running is left alone. It moves into the tmux
+  app the next time it starts: after a restart of the Mac, or after
+  `tmux kill-server`.
+- Installing the apps moves nothing by itself. The scheduled jobs run inside
+  Fleet only once it holds Full Disk Access or `privacy grant fleet --check`
+  has read their folders inside it; until then they run as before. Claude
+  Code sessions move to Claude Sessions only if you set
+  `sc.identities.claude.claudeSessions = true;`, because macOS cannot be asked
+  which Automation, Calendar, microphone or folder permissions the "Claude
+  Code" entry holds, and those have to be granted to the new app again.
+- An app that does not run (damaged, or blocked by macOS) is passed over: the
+  job, the session or the tmux server starts the way it did before, one line
+  says why, and `pending` shows it.
+- Fleet runs only the scheduled jobs it was built with and refuses any other
+  command. The tmux and Claude Sessions apps run any command, like a
+  terminal: every program of your user can use what you grant them, as it can
+  with a terminal that holds the same permission. Prefer the folders to Full
+  Disk Access for Fleet.
 
 ### Fixed
 

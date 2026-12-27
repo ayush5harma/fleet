@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The tmux identity's icon: a dark tile with four panes, one of them lit.
+     Drawn for fleet; it is not tmux's logo. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2f3a"/>
+      <stop offset="1" stop-color="#14171d"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/>
+  <rect x="244" y="244" width="254" height="254" rx="34" fill="#00c2ff"/>
+  <rect x="290" y="404" width="96" height="30" rx="15" fill="#06303f"/>
+  <rect x="526" y="244" width="254" height="254" rx="34" fill="#3a4150"/>
+  <rect x="244" y="526" width="254" height="254" rx="34" fill="#3a4150"/>
+  <rect x="526" y="526" width="254" height="254" rx="34" fill="#3a4150"/>
+</svg>
