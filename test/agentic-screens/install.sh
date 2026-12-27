@@ -166,8 +166,14 @@ fresh() {
 # The script runs with a PATH that has no gh and nothing of the caller's
 # profile; the stubs' directory comes first (the swift stub is found there).
 SCRIPT_PATH="$BIN:/usr/bin:/bin:/usr/sbin:/sbin"
+# SC_PATHS_ENV is a scratch file (absent unless a case writes it) and the two
+# names read from it are cleared: the script otherwise reads this Mac's own
+# paths file, and on a Mac whose settings are plain files in a cloud folder
+# section 13 then looked for an owner in those settings and failed
+# (measured 2026-12-28: 73 passed, 1 failed, on such a Mac).
 run() {
   OUT="$(HOME="$T/home" TMPDIR="$T" PATH="$SCRIPT_PATH" \
+    SC_PATHS_ENV="$T/paths.env" SC_SYSTEM_REPO="" SC_AGENTIC_SCREENS_REPO="${DECLARED_REPO:-}" \
     AS_REPO="$SLUG" AS_APP_ROOT="$T/apps" AS_BIN_DIR="$T/home/.local/bin" AS_PIN_FILE="$T/pin" \
     AS_REMOTE="$REMOTE_URL" AS_GIT="$GIT_SEAM" AS_XCRUN="$BIN/xcrun" AS_PGREP="$BIN/pgrep" \
     LCS_SECURITY="$BIN/security" LCS_CODESIGN="$BIN/codesign" LCS_OPENSSL="$BIN/openssl" \
@@ -402,6 +408,32 @@ if command -v nix >/dev/null 2>&1 || [ -x /nix/var/nix/profiles/default/bin/nix 
     '[ "$RC" = 75 ] && [ "$(result_status)" = skipped ] && grep -q "set AS_REPO" <<<"$OUT" && [ ! -d "$APP" ] && [ "$(builds)" = 0 ]'
   check "and it warns on no switch of a Mac that has no such repository" '! grep -q WARNING <<<"$OUT"'
   DEFAULT_REPO=
+
+  echo "14. the declared repository (sc.agenticScreens.repo)"
+  # Settings kept as plain files have no repoUrl, so nothing can be derived;
+  # the option names the repository and Nix renders it into the paths file.
+  # The fixture remote holds only the declared slug, so a fetch of the derived
+  # one would fail and show up as a skip.
+  SLUG="declared-owner/agentic-screens"; DEFAULT_REPO=1
+  fresh; DECLARED_REPO="$SLUG"; run
+  check "declared in the environment: fetched and built from that repository" \
+    '[ "$RC" = 0 ] && [ "$(builds)" = 1 ] && calls | grep -q "^git .*ls-remote $REMOTE_URL/$SLUG HEAD$" && ! calls | grep -q "$REG_REPO_OWNER/agentic-screens"'
+  fresh; DECLARED_REPO=; printf "SC_AGENTIC_SCREENS_REPO='%s'\n" "$SLUG" > "$T/paths.env"; run
+  check "declared in the paths file only: fetched and built from that repository" \
+    '[ "$RC" = 0 ] && [ "$(builds)" = 1 ] && calls | grep -q "^git .*ls-remote $REMOTE_URL/$SLUG HEAD$"'
+  rm -f "$T/paths.env"
+  # Declared is not derived: one that cannot be fetched fails like a
+  # repository named in AS_REPO (section 10), it is not skipped in silence.
+  fresh; REMOTE_URL="file://$T/nowhere"; DECLARED_REPO="$SLUG"; run
+  check "a declared repository that cannot be fetched, nothing installed: failed, not skipped" \
+    '[ "$RC" = 1 ] && [ "$(result_status)" = failed ] && [ "$(builds)" = 0 ]'
+  DECLARED_REPO=; DEFAULT_REPO=
+  # AS_REPO still wins: it is what a person types for one run.
+  SLUG="typed-owner/agentic-screens"
+  fresh; DECLARED_REPO="declared-owner/agentic-screens"; run
+  check "AS_REPO wins over the declared repository" \
+    '[ "$RC" = 0 ] && calls | grep -q "ls-remote $REMOTE_URL/$SLUG HEAD$" && ! calls | grep -q "declared-owner/"'
+  DECLARED_REPO=
 else
   echo "  SKIP  the default repository (nix is needed to read the declared owner)"
 fi

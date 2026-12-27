@@ -15,6 +15,8 @@
 #                overrides, pass-through, exit 3 when the tool is absent.
 #   pending.sh   the `pending` items: the two grants (only while the app is
 #                installed), the first selftest, a skipped install.
+#   option.sh    sc.agenticScreens.repo is rendered into the paths file, and a
+#                value that is not owner/name is refused (needs nix).
 #
 # No Safari, no display, no keychain, no network (file:// only): the real tool is never run
 # (its `up`, `selftest` and `peek` create displays and Safari windows).
@@ -22,7 +24,7 @@ set -u
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-ASSERTING="install.sh wrapper.sh pending.sh"
+ASSERTING="install.sh wrapper.sh pending.sh option.sh"
 LOGDIR="$(mktemp -d)"
 rc=0
 

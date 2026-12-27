@@ -138,6 +138,20 @@ in {
         role module here is only a label and never warns.
       '';
     };
+    agenticScreens = {
+      repo = lib.mkOption {
+        type = lib.types.nullOr (lib.types.strMatching "[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+");
+        default = null;
+        example = "your-name/agentic-screens";
+        description = ''
+          The GitHub repository Agentic Screens is built from, as owner/name.
+          Unset, the owner is taken from the owner file's repoUrl; settings
+          kept as plain files in a cloud folder have no repoUrl, and such a
+          Mac then never builds or updates the app (measured 2026-12-28: the
+          update had been skipped on every run since the settings left git).
+        '';
+      };
+    };
     iosSetup = {
       dir = lib.mkOption {
         type = lib.types.nullOr lib.types.str;

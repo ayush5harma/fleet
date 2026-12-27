@@ -191,6 +191,19 @@ gets the language-server plugins for C and C++, Python, Ruby, Swift and
 TypeScript; `devToolchains` supplies the Python, Ruby and TypeScript servers.
 `pending` names a Claude Code login that ends within seven days.
 
+With `sc.features.safariBridge`, `agent-screen` gives an agent a Safari
+window on a display of its own, so a page that must be visible can run
+without taking over your screen. The app behind it, Agentic Screens, is built
+on the Mac from a GitHub repository. Name that repository when your settings
+are plain files in a cloud folder, or when it is not under the account your
+flake is cloned from:
+
+```nix
+sc.agenticScreens.repo = "your-name/agentic-screens";
+```
+
+Without it the build is skipped and `pending` says so.
+
 `claude-session`, `codex-session` and `agy-session` start a session over Mosh
 and tmux from a phone or tablet
 ([Terminal and tmux](terminal-and-tmux.md)). `bash

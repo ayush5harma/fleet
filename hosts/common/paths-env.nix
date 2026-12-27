@@ -318,6 +318,11 @@ in
   + lib.optionalString (config.sc.apps.skip != [ ]) ''
     SC_APPS_SKIP='${lib.concatStringsSep " " config.sc.apps.skip}'
   ''
+  # sc.agenticScreens.repo, for scripts/agentic-screens-install.sh. The
+  # option's type allows no quote or space, so the value needs no escaping.
+  + lib.optionalString (config.sc.agenticScreens.repo != null) ''
+    SC_AGENTIC_SCREENS_REPO='${config.sc.agenticScreens.repo}'
+  ''
   # The sc.features toggles that have no SC_* line of their own and are off,
   # for scripts that act on them outside a switch (tools-update.sh reads it
   # through sc_feature_off in scripts/lib/paths.sh).
