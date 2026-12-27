@@ -1190,18 +1190,20 @@ in {
     };
   };
 
-  # Each side's default on its own, so a host that adds a side or replaces one
-  # list keeps the others (an option default would be dropped whole).
-  config.sc.eraseReady.gitOwners.sides = lib.mapAttrs
-    (_: owners: lib.mkDefault (lib.subtractLists (ambiguousOwners ++ cfg.eraseReady.gitOwners.thirdParty) owners))
-    sideOwnersRaw;
+  config.sc = {
+    # Each side's default on its own, so a host that adds a side or replaces
+    # one list keeps the others (an option default would be dropped whole).
+    eraseReady.gitOwners.sides = lib.mapAttrs
+      (_: owners: lib.mkDefault (lib.subtractLists (ambiguousOwners ++ cfg.eraseReady.gitOwners.thirdParty) owners))
+      sideOwnersRaw;
 
-  # Per field, at fleet's own priority: a host that renames one identity or
-  # gives it an icon keeps every other field and the other two apps.
-  config.sc.identities = lib.mapAttrs (_: lib.mapAttrs (_: lib.mkOverride 900)) {
-    tmux = { name = "tmux"; icon = ../../assets/identities/tmux.svg; };
-    claude = { name = "Claude Sessions"; icon = ../../assets/identities/claude-sessions.svg; };
-    fleet = { name = "Fleet"; icon = ../../assets/identities/fleet.svg; };
+    # Per field, at fleet's own priority: a host that renames one identity or
+    # gives it an icon keeps every other field and the other two apps.
+    identities = lib.mapAttrs (_: lib.mapAttrs (_: lib.mkOverride 900)) {
+      tmux = { name = "tmux"; icon = ../../assets/identities/tmux.svg; };
+      claude = { name = "Claude Sessions"; icon = ../../assets/identities/claude-sessions.svg; };
+      fleet = { name = "Fleet"; icon = ../../assets/identities/fleet.svg; };
+    };
   };
 
   config.assertions = let
