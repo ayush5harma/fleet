@@ -110,6 +110,42 @@ final: prev: {
     };
   };
 
+  # The executable of every identity app (helpers/identity-host.c says why and
+  # what was measured; hosts/common/identity-apps.nix builds the apps). It
+  # stays alive as the parent of the tool it hosts, so its own signature is
+  # the identity: the copy in an installed app is signed with this Mac's local
+  # identity by scripts/identity-install.sh, never used from the store.
+  identity-host = prev.stdenv.mkDerivation {
+    pname = "identity-host";
+    version = "1.0.0";
+    src = ../helpers/identity-host.c;
+    dontUnpack = true;
+    buildPhase = ''
+      $CC -O2 -Wall -Wextra -Werror "$src" -o identity-host
+    '';
+    # What the apps rely on, on the bytes that ship: a usage error is 64 and a
+    # hosted program's status comes back.
+    doInstallCheck = true;
+    installCheckPhase = ''
+      runHook preInstallCheck
+      rc=0; $out/bin/identity-host 2>/dev/null || rc=$?
+      [ "$rc" = 64 ] || { echo "usage exit was $rc, not 64" >&2; exit 1; }
+      rc=0; $out/bin/identity-host /bin/sh -c 'exit 7' || rc=$?
+      [ "$rc" = 7 ] || { echo "a hosted exit 7 came back as $rc" >&2; exit 1; }
+      runHook postInstallCheck
+    '';
+    installPhase = ''
+      install -Dm755 identity-host "$out/bin/identity-host"
+    '';
+    meta = with prev.lib; {
+      description = "Host a program as the child of a process that is its own responsible process for macOS privacy checks";
+      license = licenses.mit;
+      platforms = platforms.darwin;
+      mainProgram = "identity-host";
+      maintainers = [ ];
+    };
+  };
+
   # Adds one generic-password Keychain item from STDIN (helpers/keychain-put.m)
   # for claude-auth --restore: `security -i` cuts a command line past about
   # 4 KB (measured 2026-10-26) and `security add-generic-password -X` would

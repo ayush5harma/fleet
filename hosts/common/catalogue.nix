@@ -79,6 +79,8 @@
     windowShortcuts = { group = "macos"; probe = offProbe "windowShortcuts"; };
     terminalProfile = { group = "macos"; probe = pref "com.apple.Terminal" "Default Window Settings" "Warp Dark"; };
     terminalTmux = { group = "macos"; probe = offProbe "terminalTmux"; };
+    identities = { group = "macos"; probe = "grep -q \"^SC_IDENTITIES_SRC='/\" ${pathsEnv}";
+      caution = "Installs small apps into /Applications/Fleet, signed with a self-signed certificate this Mac makes in your login keychain (macOS may ask for the login password once), and tmux, Claude Code sessions in a pane and the scheduled jobs then answer to those apps: each needs its privacy grants made once, by hand."; };
     networkTuning = { group = "macos"; probe = daemon "sysctl-net-tuning"; };
     sudoTouchId = { group = "macos"; probe = "grep -q pam_tid /etc/pam.d/sudo_local";
       caution = "Takes over /etc/pam.d/sudo_local (Touch ID and pam_reattach for sudo) and adds a patched third-party PAM module to sudo's authentication; a module that stops loading after a macOS update locks sudo out until the file is removed through an administrator dialog."; };

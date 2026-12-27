@@ -27,6 +27,10 @@
 # system; catalogue.nix, which evaluates this module alone, gets the default.
 { lib, config, ... }@args: let
   reposFile = args.reposFile or ../../repos.json;
+  # The owner's label prefix, for an identity's default bundle id. Read off the
+  # argument set like reposFile: catalogue.nix evaluates this module alone,
+  # with no owner, and reads no identity there.
+  labelPrefix = (args.owner or { }).labelPrefix or null;
   cfg = config.sc;
   toggle = default: description: lib.mkOption {
     type = lib.types.bool;
@@ -513,6 +517,25 @@ in {
         `touch ~/.config/system-config/no-tmux-restore` stops saving and
         restoring; old snapshots are still deleted.
       '';
+      identities = toggle false ''
+        Small apps this Mac builds and signs for itself, so that macOS
+        privacy lists tmux, Claude Code sessions and the scheduled jobs each
+        under one name, icon and signature that stay the same when the tool
+        behind it is updated. Without them macOS keys a grant to a file whose
+        name changes: Claude Code's version number after each update, tmux's
+        store path after each rebuild, `sh` or `bash` for every launchd job.
+        Each app (`sc.identities`: tmux, Claude Sessions and Fleet as shipped)
+        is installed in /Applications/Fleet, signed with the self-signed
+        certificate this Mac keeps in the login keychain for its own builds,
+        and stays alive as the parent of what it hosts. The tmux server is
+        started inside its app at the next start of a server (a running one
+        is never restarted); sessions in a pane move to "Claude Sessions"
+        only once that app holds every grant Anthropic's own entry holds; the
+        agents that read cloud or Downloads folders run inside "Fleet". The
+        first grant to each app is still a click: `privacy status` says what
+        is missing, `privacy grant` what to allow, `privacy clean` which old
+        rows to remove by hand. docs/permissions.md has the whole picture.
+      '';
       windowShortcuts = toggle false ''
         Keyboard shortcuts for macOS's own window tiling (Window > Move &
         Resize): control-option with the arrows and u/i/j/k for halves and
@@ -720,6 +743,46 @@ in {
         its file ("Gemini.dmg") or its full key ("common/Gemini.dmg"). A
         skipped app is never fetched, installed or updated, and never
         uninstalled either: a copy already on the Mac is left alone.
+      '';
+    };
+
+    # The identity apps of sc.features.identities (hosts/common/
+    # identity-apps.nix builds them, scripts/identity-install.sh installs and
+    # signs them). Declared here and not beside that code, because the home
+    # modules read it and a host of slices has `sc` and nothing else.
+    identities = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.submodule ({ name, ... }: {
+        options = {
+          name = lib.mkOption {
+            # It is the app's file name, its executable's and what System
+            # Settings shows; scripts read it from a tab-separated table.
+            type = lib.types.strMatching "[A-Za-z0-9][A-Za-z0-9 ._-]*";
+            description = "What macOS calls this identity: the app is `<name>.app` and System Settings lists it under this name.";
+          };
+          bundleId = lib.mkOption {
+            type = lib.types.strMatching "[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+";
+            default =
+              if labelPrefix == null then throw "sc.identities.${name}.bundleId: no owner label prefix to build the default from; set it"
+              else "${labelPrefix}.${name}";
+            defaultText = lib.literalExpression ''"<owner.labelPrefix>.<key>"'';
+            description = "The app's bundle identifier, which macOS keys its privacy grants to. Changing it makes a new app as far as macOS is concerned: every grant is made again.";
+          };
+          icon = lib.mkOption {
+            type = lib.types.path;
+            description = "The app's icon: an .svg (drawn on a 1024 by 1024 canvas, rendered at every size an icon file holds) or a finished .icns.";
+          };
+        };
+      }));
+      default = { };
+      description = ''
+        The apps `sc.features.identities` builds, by key. Three are shipped:
+        `tmux` (the tmux server and everything typed in a pane), `claude`
+        ("Claude Sessions": Claude Code sessions started in a pane) and
+        `fleet` ("Fleet": the scheduled jobs that read protected folders).
+        Set a field of one to rename it or give it your own icon; add a key
+        for an app of your own and start a program in it with
+        `identity-run <key> <command>`. A key is lowercase letters, digits and
+        hyphens.
       '';
     };
 
@@ -1133,6 +1196,14 @@ in {
     (_: owners: lib.mkDefault (lib.subtractLists (ambiguousOwners ++ cfg.eraseReady.gitOwners.thirdParty) owners))
     sideOwnersRaw;
 
+  # Per field, at fleet's own priority: a host that renames one identity or
+  # gives it an icon keeps every other field and the other two apps.
+  config.sc.identities = lib.mapAttrs (_: lib.mapAttrs (_: lib.mkOverride 900)) {
+    tmux = { name = "tmux"; icon = ../../assets/identities/tmux.svg; };
+    claude = { name = "Claude Sessions"; icon = ../../assets/identities/claude-sessions.svg; };
+    fleet = { name = "Fleet"; icon = ../../assets/identities/fleet.svg; };
+  };
+
   config.assertions = let
     owners = cfg.eraseReady.gitOwners;
     sideNames = lib.attrNames owners.sides;
@@ -1160,7 +1231,23 @@ in {
     credShared = lib.unique (lib.filter (s: lib.count (x: x == s) credSecrets > 1) credSecrets);
     # TablePro's own: its --force name and the secrets of its two zips.
     credTaken = lib.intersectLists credSecrets [ "TABLEPRO" "TABLEPRO_SUPPORT_ZIP" "TABLEPRO_SUPPORT_PREV_ZIP" ];
+    # Checked only where the apps are built: the defaults need the owner.
+    identityList = lib.optionals cfg.features.identities (lib.attrValues cfg.identities);
+    identityKeysBad = lib.optionals cfg.features.identities
+      (lib.filter (k: builtins.match "[a-z][a-z0-9-]*" k == null) (lib.attrNames cfg.identities));
+    twice = xs: lib.unique (lib.filter (x: lib.count (y: y == x) xs > 1) xs);
+    # macOS compares both without regard to case on the default file system.
+    identityNamesTwice = twice (map (i: lib.toLower i.name) identityList);
+    identityIdsTwice = twice (map (i: lib.toLower i.bundleId) identityList);
   in [
+    {
+      assertion = identityKeysBad == [ ];
+      message = "sc.identities: ${lib.concatStringsSep ", " identityKeysBad} cannot be a key (lowercase letters, digits and hyphens, starting with a letter)";
+    }
+    {
+      assertion = identityNamesTwice == [ ] && identityIdsTwice == [ ];
+      message = "sc.identities: two identities share a name or a bundle id (${lib.concatStringsSep ", " (identityNamesTwice ++ identityIdsTwice)}); each app needs its own of both";
+    }
     {
       assertion = credShared == [ ];
       message = "sc.credentials.files: more than one name becomes the secret CRED_${lib.concatStringsSep "_B64, CRED_" credShared}_B64 (a name's dots and hyphens both become `_`); every file needs a secret of its own";

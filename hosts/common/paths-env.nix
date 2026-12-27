@@ -27,8 +27,10 @@ let
   ownLine = [
     "icloudFiling" "safariIosExport" "devenvCache" "icloudMirror" "mdmEnrollment"
     "messagesBackup" "codexCli" "antigravityCli" "watchIdSudo" "tailscale"
-    "remoteShell" "fleet"
+    "remoteShell" "fleet" "identities"
   ];
+  # null where sc.features.identities is off (./identity-apps.nix).
+  identityApps = import ./identity-apps.nix { inherit lib pkgs; inherit (config) sc; };
   featuresOff = lib.attrNames (lib.filterAttrs (name: on: !on && !(lib.elem name ownLine)) config.sc.features);
   # Scripts source this file, and copies of them read single values out of it
   # with sed, so a value may hold anything but the quote around it and a line
@@ -317,6 +319,13 @@ in
   # option's type allows no quote or space inside a name.
   + lib.optionalString (config.sc.apps.skip != [ ]) ''
     SC_APPS_SKIP='${lib.concatStringsSep " " config.sc.apps.skip}'
+  ''
+  # sc.features.identities: the built identity apps and their table
+  # (./identity-apps.nix), for scripts/lib/identity.sh. Only where the toggle
+  # is on, so every other Mac renders the file it did; an absent line reads as
+  # off, and each script then does what it did before the apps existed.
+  + lib.optionalString (identityApps != null) ''
+    SC_IDENTITIES_SRC='${identityApps}'
   ''
   # The sc.features toggles that have no SC_* line of their own and are off,
   # for scripts that act on them outside a switch (tools-update.sh reads it
