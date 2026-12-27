@@ -387,7 +387,22 @@ EOF_CAND
           if [ -z "$c_account" ]; then
             printf 'agent-arm: the router named no agy account; trying the next candidate\n' >&2; continue
           fi
-          if ! available agy-profile || ! sc_fleet_bounded 20 /dev/null "$agy_profile_bin" check "$c_account"; then
+          # 60 s, the collector's bound. It was 20 s, below the 30 s that
+          # agy-profile itself allows `agy models` inside one check, so the arm
+          # gave up on a check still within its own bounds. Under heavy load a
+          # check was measured at 71 s (2026-12-27): that is a timeout, said as
+          # one, and agy is still not started without an answer.
+          check_rc=0
+          if available agy-profile; then
+            sc_fleet_bounded "${AGENT_ARM_CHECK_LIMIT:-60}" /dev/null "$agy_profile_bin" check "$c_account" || check_rc=$?
+          else
+            check_rc=1
+          fi
+          if [ "$check_rc" -eq 124 ]; then
+            printf 'agent-arm: agy-profile check for account %s did not answer in time (timed out, not a refusal); trying the next candidate\n' "$c_account" >&2
+            continue
+          fi
+          if [ "$check_rc" -ne 0 ]; then
             printf 'agent-arm: agy account %s did not pass agy-profile check; trying the next candidate\n' "$c_account" >&2
             continue
           fi

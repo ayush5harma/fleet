@@ -236,6 +236,12 @@ is "auto: the fallback ran" "$(field claude.1 CFG)" "$W/home/.claude-personal"
 is "auto: and agy never ran" "$(cat "$FX/agy.stdin" 2>/dev/null)" ""
 arm agy review
 is "a named agy with a failed check and no agy fallback: exit 4" "$RC" "4"
+printf '124\n' > "$FX/agy-profile.check.rc"
+arm auto review
+has "a check that does not answer is said as a timeout" "$(cat "$W/err")" "did not answer in time (timed out, not a refusal)"
+hasnt "...not as a failed check" "$(cat "$W/err")" "did not pass"
+is "...agy is still not started without an answer" "$(cat "$FX/agy.stdin" 2>/dev/null)" ""
+is "...and the next candidate runs" "$(field claude.1 CFG)" "$W/home/.claude-personal"
 mv "$W/bin/agy-profile" "$W/agy-profile.away"
 reset; route '{"tool":"agy","account":"secondary","model":"gemini-x","fallbacks":[{"tool":"claude","account":"personal","model":"sonnet"}]}'
 arm auto review

@@ -127,4 +127,25 @@ has "doctor warns when two accounts are one Google account" "$out" "same Google 
 lacks "no output carries the token" "$out" "CANARY-TOKEN"
 lacks "no output carries the full address anywhere" "$out" "second.account@example"
 
+# A bound that runs out is its own answer (2026-12-27: a check took 71 s under
+# load and read as a refusal everywhere). Status 124, never a reason that says
+# something about the account.
+rm -rf "$HOME/.agy-profiles" "$FLEET_STATE_DIR/agy-identity"
+"$AP" init secondary --quiet; signin secondary
+: > "$W/agy-hang"
+out="$(AGY_PROFILE_BOUND=1 "$AP" check secondary --json 2>/dev/null)"; rc=$?
+is "check with agy models past its bound exits 124" "$rc" "124"
+is "... reason timed-out, not identity-unknown" "$(jsonf "$out" .reason)" "timed-out"
+is "... and ok is false" "$(jsonf "$out" .ok)" "false"
+rm -f "$W/agy-hang"
+# tertiary again, with a keychain of its own and no token file.
+rm -rf "$(P tertiary)"; "$AP" init tertiary --quiet
+mkdir -p "$(P tertiary)/Library/Keychains"; : > "$(P tertiary)/Library/Keychains/login.keychain-db"
+rm -f "$W/keychain-signed-in"; : > "$W/keychain-slow"
+out="$("$AP" check tertiary --json 2>/dev/null)"; rc=$?
+is "a keychain probe past its bound exits 124" "$rc" "124"
+is "... reason timed-out, not signed-out" "$(jsonf "$out" .reason)" "timed-out"
+rm -f "$W/keychain-slow"
+is "a keychain item that is not there is still signed-out" "$("$AP" check tertiary --json 2>/dev/null | jq -r .reason)" "signed-out"
+
 done_

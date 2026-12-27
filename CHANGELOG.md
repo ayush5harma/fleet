@@ -16,6 +16,15 @@ inputs.fleet.url = "github:ayush5harma/fleet/<commit>";
 switching and `nvd diff /run/current-system ./result` lists the difference.
 `git log <old>..<new>` in a clone of fleet has the reason for each change.
 
+## 28 December 2026
+
+- A Codex delegate (`agent-arm`) now runs at the effort the router chose. It
+  used to start at whatever `~/.codex/config.toml` sets.
+- A slow agy login is no longer treated as a refused one. `fleet quota collect`
+  keeps the last reading, says how old it is, and waits (15 minutes, doubling
+  to 120) before asking that login again. `agy-profile check` exits 124 when
+  one of its own time limits runs out, and `agent-arm` says "timed out".
+
 ## 27 December 2026
 
 ### Changed: look at these before you update

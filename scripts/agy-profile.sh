@@ -4,7 +4,7 @@
 #   agy-profile init NAME [--home DIR] [--quiet]   prepare the profile folder
 #   agy-profile run NAME -- ARGS...                exec agy as that account
 #   agy-profile signed-in NAME                     status 0 when signed in
-#   agy-profile check NAME [--json]                status 0 only for automatic use
+#   agy-profile check NAME [--json]                status 0 only for automatic use, 124 timed out
 #   agy-profile pin NAME [ADDRESS]                 record which account NAME is
 #   agy-profile doctor [NAME]                      what to read after signing in
 #   agy-profile list [--json]                      the declared accounts
@@ -201,20 +201,21 @@ in_cloud() {
 # login keychain item does (attributes only: no -w, no -g, so no secret and no
 # consent prompt).
 is_signed_in() {
+  local rc=0
   if [ -z "$A_HOME" ]; then
     # run_bounded passes the command's own status through (44 for no item),
-    # and callers test for plain success.
-    if run_bounded 10 "$SECURITY_BIN" find-generic-password -s gemini -a antigravity </dev/null; then return 0; fi
-    return 1
+    # and callers test for plain success; 124 (the bound) is kept so that
+    # check can say the probe never answered.
+    run_bounded 10 "$SECURITY_BIN" find-generic-password -s gemini -a antigravity </dev/null || rc=$?
   else
     [ -s "$A_HOME/$TOKEN_REL" ] && return 0
     # With a keychain of its own (ensure_keychain) agy keeps the token there
     # and may never write the file: the same attributes-only question, asked
     # of that home's keychain.
     [ -f "$A_HOME/$KEYCHAIN_REL" ] || return 1
-    if run_bounded 10 env HOME="$A_HOME" "$SECURITY_BIN" find-generic-password -s gemini -a antigravity </dev/null; then return 0; fi
-    return 1
+    run_bounded 10 env HOME="$A_HOME" "$SECURITY_BIN" find-generic-password -s gemini -a antigravity </dev/null || rc=$?
   fi
+  case "$rc" in 0|124) return "$rc" ;; *) return 1 ;; esac
 }
 
 # ensure_keychain HOME: give a profile home a keychain of its own, make it that
@@ -329,14 +330,17 @@ ROWS
 
 # learn_identity HOME: run `agy models` under HOME (bounded; no model call;
 # callers have already established that the account is signed in), then read
-# the address from the log that run wrote. Status 0 with ID_ADDR set, or 1.
+# the address from the log that run wrote. Status 0 with ID_ADDR set; 124 when
+# agy was stopped at the bound before it wrote one; else 1.
 learn_identity() {
-  local d="$1/.gemini/antigravity-cli/log" before since
+  local d="$1/.gemini/antigravity-cli/log" before since rc=0
   before=$(log_names "$d")
   since=$(date +%s)
   ensure_keychain "$1"
-  run_bounded "${AGY_PROFILE_BOUND:-30}" env HOME="$1" "$AGY_BIN" models </dev/null
-  log_identity "$d" "$since" "$before" && [ -n "$ID_ADDR" ]
+  run_bounded "${AGY_PROFILE_BOUND:-30}" env HOME="$1" "$AGY_BIN" models </dev/null || rc=$?
+  log_identity "$d" "$since" "$before" && [ -n "$ID_ADDR" ] && return 0
+  [ "$rc" -eq 124 ] && return 124
+  return 1
 }
 
 read_pin() { [ -r "$PIN_DIR/$1" ] && head -1 "$PIN_DIR/$1" | tr -d '[:space:]'; }
@@ -522,8 +526,11 @@ cmd_signed_in() {
   is_signed_in
 }
 
+# A bound of its own that runs out is not a refusal (2026-12-27: a check took
+# 71 s under load): the reason is "timed-out" and the status 124, so a caller
+# keeps what it knows and tries later.
 cmd_check() {
-  local name="" json=0 reason="" id="" pin src="none" other=""
+  local name="" json=0 reason="" id="" pin src="none" other="" rc=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --json) json=1 ;;
@@ -535,12 +542,14 @@ cmd_check() {
   valid_name "$name" || die "check: a lowercase account name is required"
   if ! load_account "$name"; then reason="undeclared"
   elif [ "$A_AUTO" != 1 ]; then reason="not-automatic"
-  elif ! is_signed_in; then reason="signed-out"
+  elif is_signed_in; rc=$?; [ "$rc" -ne 0 ]; then
+    reason="signed-out"; [ "$rc" -eq 124 ] && reason="timed-out"
   # The profile's own last sign-in line first: an address a by-hand account (or
   # another profile) owns is refused without starting agy at all. Anything else
   # continues as before, and the fresh log from `agy models` still decides.
   elif seen_identity "$PHOME" && other=$(address_owner "$name" "$ID_ADDR"); then reason="identity-shared"
-  elif ! learn_identity "$PHOME"; then reason="identity-unknown"
+  elif learn_identity "$PHOME"; rc=$?; [ "$rc" -ne 0 ]; then
+    reason="identity-unknown"; [ "$rc" -eq 124 ] && reason="timed-out"
   else
     id="$ID_ADDR"
     if [ -n "$A_EXPECT" ]; then
@@ -569,8 +578,10 @@ cmd_check() {
         shared_with: (if $other == "" then null else $other end)}'
   elif [ -n "$reason" ]; then
     [ "$reason" = "identity-shared" ] || other=""
-    warn "check $name: refused ($reason)${other:+ with $other}"
+    if [ "$reason" = "timed-out" ]; then warn "check $name: timed out (not a refusal)"
+    else warn "check $name: refused ($reason)${other:+ with $other}"; fi
   fi
+  [ "$reason" != "timed-out" ] || return 124
   [ -z "$reason" ]
 }
 
