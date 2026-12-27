@@ -1,4 +1,5 @@
 // identity-host [--detach] PROGRAM [ARG...]
+// identity-host --probe [PROGRAM [ARG...]]
 //
 // Runs PROGRAM as a child and stays alive as its parent, as its own
 // "responsible process": the identity macOS privacy (TCC) checks grants
@@ -55,12 +56,49 @@
 // PROGRAM stops, this stops too, so the shell sees its job stopped, and on
 // SIGCONT it continues PROGRAM.
 //
+// --probe: starts /usr/bin/true as a child and exits with its status, so a
+// caller can prove the app still runs before it hands a job to it (an app
+// whose executable was damaged is killed by the kernel as it starts, and the
+// job would be gone with it: scripts/lib/identity.sh asks first and runs the
+// job by itself when this does not answer 0). With a PROGRAM, it also answers
+// whether this app would run it: 126 where the list below refuses it.
+//
+// WHAT IS NOT PASSED ON. Every DYLD_* variable is removed before anything is
+// started: the installed app is signed with the hardened runtime, which makes
+// the loader ignore them for this process, and the hosted program must not
+// load somebody else's library under the app's grants either. With --detach
+// every open file above stderr is closed: a lock the starter held would
+// otherwise last as long as the tmux server (seen with lsof, 2026-12-28).
+//
+// A SEALED LIST (built with -DIDENTITY_SEALED and a header that defines
+// sealed_list; hosts/common/identity-apps.nix does it for an identity declared
+// `restricted`, which the `fleet` one is). Any process of the same user can
+// start this executable, and what it starts is covered by the app's grants. A
+// launchd job's `sh` held none, so an app that ran any command would be a way
+// to borrow Full Disk Access. A restricted app therefore runs only the command
+// lines compiled into it: the file must be under /nix/store, which the user
+// cannot write, and is compared after realpath; every argument must be equal;
+// anything else is refused with 126 and one line, and nothing is started. The
+// list is in the executable and not in a file beside it because macOS checks
+// an executable's pages as they load and a resource file only when somebody
+// asks. The environment is not passed on either, since the listed scripts
+// find their tools by name: it is rebuilt from the account (HOME, USER,
+// LOGNAME, SHELL, TMPDIR), launchd's own PATH, a few harmless variables, and
+// the variables sealed beside the command (its agent's EnvironmentVariables).
+// The format: a command per line, words separated by tabs; each line that
+// follows and starts with a space is one NAME=value for it.
+// WHAT THIS DOES NOT STOP: the listed scripts read their settings from the
+// home folder, and whoever can use this Mac's signing key through codesign
+// can sign another program as this app. docs/permissions.md says so.
+//
 // Exit status: PROGRAM's, or 128 + the signal that ended it. 64 for a usage
-// error, 127 when PROGRAM is not found, 126 when it cannot be started.
+// error, 127 when PROGRAM is not found, 126 when it cannot be started or a
+// restricted app refuses it.
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
+#include <pwd.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -97,6 +135,129 @@ static void handle(int sig, void (*fn)(int)) {
   sigaction(sig, &sa, NULL);
 }
 
+// Removed where it stands: the hosted program must not load a library of
+// somebody else's choosing under the app's grants.
+static void drop_dyld(void) {
+  for (;;) {
+    char name[256];
+    int found = 0;
+    for (char **e = environ; e != NULL && *e != NULL; e++) {
+      const char *eq = strchr(*e, '=');
+      size_t n = eq != NULL ? (size_t)(eq - *e) : 0;
+      if (strncmp(*e, "DYLD_", 5) != 0 || n == 0 || n >= sizeof name) continue;
+      memcpy(name, *e, n);
+      name[n] = '\0';
+      found = 1;
+      break;
+    }
+    if (!found || unsetenv(name) != 0) return;
+  }
+}
+
+#ifdef IDENTITY_SEALED
+// Where a sealed command must live. Only test/identities sets another.
+#ifndef IDENTITY_STORE
+#define IDENTITY_STORE "/nix/store/"
+#endif
+#define STORE IDENTITY_STORE
+
+// words: splits a line at its tabs, in place. Returns how many.
+static int words(char *line, char **out, int max) {
+  int n = 0;
+  char *w;
+  while (n < max && (w = strsep(&line, "\t")) != NULL) out[n++] = w;
+  return line == NULL ? n : -1;
+}
+
+// sealed_find: is this command line on the list? On a match `resolved` is the
+// file to run and the answer points at the lines that follow the command (its
+// variables). NULL when it is not on the list.
+static const char *sealed_find(char **target, char *resolved) {
+  char mine[PATH_MAX];
+  int argc = 0;
+  while (target[argc] != NULL) argc++;
+  if (strchr(target[0], '/') == NULL || realpath(target[0], resolved) == NULL) return NULL;
+  if (strncmp(resolved, STORE, sizeof STORE - 1) != 0) return NULL;
+
+  const char *p = sealed_list;
+  while (*p != '\0') {
+    const char *end = strchr(p, '\n');
+    size_t len = end != NULL ? (size_t)(end - p) : strlen(p);
+    const char *next = end != NULL ? end + 1 : p + len;
+    if (*p != ' ' && len > 0 && len < 16384) {
+      char line[16384];
+      char *w[256];
+      memcpy(line, p, len);
+      line[len] = '\0';
+      int n = words(line, w, 256);
+      int same = n == argc && realpath(w[0], mine) != NULL && strcmp(mine, resolved) == 0 &&
+                 strncmp(mine, STORE, sizeof STORE - 1) == 0;
+      for (int i = 1; same && i < argc; i++) same = strcmp(w[i], target[i]) == 0;
+      if (same) return next;
+    }
+    p = next;
+  }
+  return NULL;
+}
+
+// The environment a sealed command gets: nothing of the caller's but a few
+// variables that cannot change what a script runs.
+static void sealed_environment(const char *vars) {
+  static const char *const kept[] = {"LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "COMMAND_MODE",
+                                     "XPC_SERVICE_NAME", "XPC_FLAGS", "__CF_USER_TEXT_ENCODING",
+                                     "SSH_AUTH_SOCK"};
+  char *values[sizeof kept / sizeof *kept];
+  char tmp[PATH_MAX];
+  for (size_t i = 0; i < sizeof kept / sizeof *kept; i++) {
+    const char *v = getenv(kept[i]);
+    values[i] = v != NULL ? strdup(v) : NULL;
+  }
+  static char *none[] = {NULL};
+  environ = none;
+  setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin", 1);
+  struct passwd *pw = getpwuid(getuid());
+  if (pw != NULL) {
+    setenv("HOME", pw->pw_dir, 1);
+    setenv("USER", pw->pw_name, 1);
+    setenv("LOGNAME", pw->pw_name, 1);
+    setenv("SHELL", pw->pw_shell, 1);
+  }
+  if (confstr(_CS_DARWIN_USER_TEMP_DIR, tmp, sizeof tmp) > 0) setenv("TMPDIR", tmp, 1);
+  for (size_t i = 0; i < sizeof kept / sizeof *kept; i++) {
+    if (values[i] != NULL) setenv(kept[i], values[i], 1);
+  }
+  while (vars != NULL && *vars == ' ') {
+    const char *end = strchr(vars, '\n');
+    size_t len = end != NULL ? (size_t)(end - vars) : strlen(vars);
+    char *pair = strndup(vars + 1, len - 1);
+    char *eq = pair != NULL ? strchr(pair, '=') : NULL;
+    if (eq != NULL && eq != pair) {
+      *eq = '\0';
+      setenv(pair, eq + 1, 1);
+    }
+    free(pair);
+    vars = end != NULL ? end + 1 : vars + len;
+  }
+}
+#endif
+
+// --probe: can this app start a program at all?
+static int probe(void) {
+  static char *const args[] = {"true", NULL};
+  static char *const none[] = {NULL};
+  pid_t pid;
+  int status;
+  int rc = posix_spawn(&pid, "/usr/bin/true", NULL, NULL, args, none);
+  if (rc != 0) {
+    fprintf(stderr, "identity-host: /usr/bin/true: %s\n", strerror(rc));
+    return 126;
+  }
+  while (waitpid(pid, &status, 0) < 0) {
+    if (errno != EINTR) return 126;
+  }
+  return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
 // Returns only when the re-exec could not be done.
 static void disclaim_self(char **target) {
   char path[PATH_MAX];
@@ -129,16 +290,34 @@ static void disclaim_self(char **target) {
 }
 
 int main(int argc, char **argv) {
-  int detach = 0;
+  int detach = 0, probing = 0;
   char **target = argv + 1;
   if (argc > 1 && strcmp(argv[1], "--detach") == 0) {
     detach = 1;
     target++;
+  } else if (argc > 1 && strcmp(argv[1], "--probe") == 0) {
+    probing = 1;
+    target++;
   }
-  if (*target == NULL) {
-    fprintf(stderr, "usage: identity-host [--detach] PROGRAM [ARG...]\n");
+  if (*target == NULL && !probing) {
+    fprintf(stderr, "usage: identity-host [--detach] PROGRAM [ARG...]\n       identity-host --probe [PROGRAM [ARG...]]\n");
     return 64;
   }
+  drop_dyld();
+
+#ifdef IDENTITY_SEALED
+  char sealed_file[PATH_MAX];
+  const char *sealed_vars = NULL;
+  if (*target != NULL) {
+    sealed_vars = sealed_find(target, sealed_file);
+    if (sealed_vars == NULL) {
+      fprintf(stderr, "identity-host: refused: %s is not a command this app was built to run\n", target[0]);
+      return 126;
+    }
+    target[0] = sealed_file;
+  }
+#endif
+  if (probing) return probe();
 
   const char *guard = getenv(GUARD);
   int disclaimed = guard != NULL && atol(guard) == (long)getpid();
@@ -157,8 +336,11 @@ int main(int argc, char **argv) {
       dup2(null, STDIN_FILENO);
       dup2(null, STDOUT_FILENO);
       dup2(null, STDERR_FILENO);
-      if (null > STDERR_FILENO) close(null);
     }
+    // Nothing the starter had open stays open in a server that outlives it.
+    int top = getdtablesize();
+    if (top < 0 || top > 65536) top = 65536;
+    for (int fd = STDERR_FILENO + 1; fd < top; fd++) close(fd);
   }
 
   if (!disclaimed) disclaim_self(target);
@@ -186,6 +368,9 @@ int main(int argc, char **argv) {
     signal(mine[i], SIG_IGN);
   }
   sigprocmask(SIG_BLOCK, &hold, &before);
+#ifdef IDENTITY_SEALED
+  sealed_environment(sealed_vars);
+#endif
 
   posix_spawnattr_t attrs;
   pid_t pid = 0;

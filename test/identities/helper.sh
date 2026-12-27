@@ -138,10 +138,13 @@ is "--detach returns 0 at once" "$rc" 0
 if wait_for "$T/pid"; then
   read -r child host < "$T/pid"
   is "the host left its starter (its parent is launchd)" "$(/bin/ps -o ppid= -p "$host" | tr -d ' ')" 1
-  # Its own session: launchd ends what is left of a job's process group when
-  # the job exits, and a reload of the agent must not end the tmux server.
-  is "the host leads a session of its own" "$(/bin/ps -o sess= -p "$host" 2>/dev/null | tr -d ' ' | sed 's/^0*//')" \
-     "$(/bin/ps -o sess= -p "$child" 2>/dev/null | tr -d ' ' | sed 's/^0*//')"
+  # Its own session and group: launchd ends what is left of a job's process
+  # group when the job exits, and a reload of the agent must not end the tmux
+  # server. `ps -o sess=` prints 0 on macOS, so the group is what is compared:
+  # a session leader leads a group named after itself.
+  hpg="$(/bin/ps -o pgid= -p "$host" | tr -d ' ')"
+  is "the host leads a group of its own (setsid)" "$hpg" "$host"
+  [ "$hpg" != "$(/bin/ps -o pgid= -p $$ | tr -d ' ')" ] && ok "  which is not its starter's" || bad "the detached host is still in its starter's group ($hpg)"
   is "with no terminal" "$(/bin/ps -o tty= -p "$host" | tr -d ' ')" "??"
   case "$(/bin/ps -o comm= -p "$host")" in *"/Host App") ok "and it is still the helper, the program's parent" ;; *) bad "the detached parent is $(/bin/ps -o comm= -p "$host")" ;; esac
   kill -TERM "$host"
@@ -151,6 +154,101 @@ if wait_for "$T/pid"; then
   [ ! -e "$T/done" ] && ok "  before it finished by itself" || bad "the program ran to its end"
 else
   bad "--detach: the program never started"
+fi
+
+# A file the starter held open (a lock) must not stay open in a server that
+# outlives it: seen with lsof on 2026-12-28, the descriptor lasted as long as
+# the detached program.
+rm -f "$T/fd"
+"$H" --detach /bin/sh -c '{ : >&9; } 2>/dev/null && echo open > "$1/fd" || echo closed > "$1/fd"' _ "$T" 9>"$T/lock"
+wait_for "$T/fd" || bad "--detach with an open file: the program never started"
+is "--detach closes what the starter had open above stderr" "$(cat "$T/fd" 2>/dev/null)" closed
+is "without --detach an open file is passed on, as before" \
+   "$("$H" /bin/sh -c '{ : >&9; } 2>/dev/null && echo open || echo closed' 9>"$T/lock")" open
+
+echo "================ 5. what is not passed on, and --probe"
+# A program of our own prints them: the system's are protected, and the loader
+# strips the variables for those before anything could be seen.
+cat > "$T/penv.c" <<'EOF'
+#include <stdio.h>
+#include <string.h>
+extern char **environ;
+int main(void) {
+  for (char **e = environ; *e; e++) if (strncmp(*e, "DYLD_", 5) == 0 || strncmp(*e, "MARK=", 5) == 0) puts(*e);
+  return 0;
+}
+EOF
+"$CC" -O1 "$T/penv.c" -o "$T/penv" 2>/dev/null || bad "the test's own program does not compile"
+is "no DYLD_ variable reaches the program; the rest of the environment does" \
+   "$(DYLD_LIBRARY_PATH="$T" DYLD_FRAMEWORK_PATH="$T" DYLD_FALLBACK_LIBRARY_PATH="$T" MARK=kept "$H" "$T/penv")" "MARK=kept"
+"$H" --probe; is "--probe: the app can start a program" "$?" 0
+rm -f "$T/ran"
+"$H" --probe /bin/sh -c 'echo ran > "$1/ran"' _ "$T"; is "--probe with a program answers 0 where nothing is sealed" "$?" 0
+[ ! -e "$T/ran" ] && ok "  and does not run it" || bad "--probe ran the program"
+
+echo "================ 6. a restricted app runs only its sealed list"
+# Built the way hosts/common/identity-apps.nix builds the `fleet` app, with a
+# scratch folder standing for the store (IDENTITY_STORE exists for this test).
+S="$(cd "$T" && pwd -P)/store"
+mkdir -p "$S/pkg" "$T/home"
+cat > "$S/pkg/job.sh" <<'EOF'
+#!/bin/sh
+echo "ran $0 [$*] PATH=$PATH HOME=$HOME EVIL=${EVIL:-} BASH_ENV=${BASH_ENV:-} JOB_VAR=${JOB_VAR:-} LANG=${LANG:-}"
+exit 3
+EOF
+cat > "$T/home/job.sh" <<'EOF'
+#!/bin/sh
+echo "ran from home"
+EOF
+chmod +x "$S/pkg/job.sh" "$T/home/job.sh"
+ln -s "$S/pkg/job.sh" "$T/home/link-to-job"
+ln -s "$T/home/job.sh" "$S/pkg/leads-out"
+{
+  printf 'static const char sealed_list[] =\n'
+  printf '  "%s\\t--sweep\\n"\n' "$S/pkg/job.sh"
+  printf '  " JOB_VAR=from the list\\n"\n'
+  printf '  " PATH=/sealed/bin:/usr/bin:/bin\\n"\n'
+  printf '  "%s\\tone\\t\\ttwo words\\n"\n' "$S/pkg/job.sh"
+  printf '  "%s\\n"\n' "$T/home/job.sh"
+  printf '  "%s\\n";\n' "$S/pkg/leads-out"
+} > "$T/sealed.h"
+R="$T/Sealed App"
+if "$CC" -O2 -Wall -Wextra -Werror -DIDENTITY_SEALED "-DIDENTITY_STORE=\"$S/\"" -include "$T/sealed.h" \
+     "$W/helpers/identity-host.c" -o "$R" 2>"$T/cc.err"; then
+  ok "the restricted build compiles without a warning"
+  out="$(EVIL=1 BASH_ENV="$T/home/job.sh" PATH="$T/home:$PATH" HOME="$T/home" LANG=C "$R" "$S/pkg/job.sh" --sweep 2>&1)"; rc=$?
+  is "a listed command runs, and its status comes back" "$rc" 3
+  case "$out" in "ran $S/pkg/job.sh [--sweep] "*) ok "  with the arguments it was sealed with" ;; *) bad "the listed command: $out" ;; esac
+  case "$out" in *" PATH=/sealed/bin:/usr/bin:/bin "*) ok "  PATH is the sealed one, not the caller's" ;; *) bad "PATH: $out" ;; esac
+  case "$out" in *" JOB_VAR=from the list "*) ok "  a variable sealed beside it is set" ;; *) bad "sealed variable: $out" ;; esac
+  case "$out" in *" EVIL= BASH_ENV= "*) ok "  the caller's other variables are not passed on" ;; *) bad "caller variables leaked: $out" ;; esac
+  case "$out" in *" HOME=$T/home "*) bad "HOME was taken from the caller" ;; *" HOME=/"*) ok "  HOME is the account's, whatever the caller set" ;; *) bad "HOME: $out" ;; esac
+  case "$out" in *" LANG=C") ok "  a harmless variable (LANG) is kept" ;; *) bad "LANG: $out" ;; esac
+  out="$("$R" "$S/pkg/job.sh" one '' 'two words' 2>&1)"
+  case "$out" in "ran $S/pkg/job.sh [one  two words] PATH=/usr/bin:/bin:/usr/sbin:/sbin "*) ok "a second entry, an empty argument included, with launchd's PATH where none is sealed" ;; *) bad "second entry: $out" ;; esac
+  refused() {   # refused <what> <command...>
+    local what="$1" o rc; shift
+    o="$("$R" "$@" 2>&1)"; rc=$?
+    if [ "$rc" = 126 ]; then
+      case "$o" in *"refused"*"not a command this app was built to run"*) ok "$what: refused with 126 and one line" ;; *) bad "$what: 126, but said: $o" ;; esac
+    else bad "$what: status $rc, said: $o"; fi
+    case "$o" in *"ran "*) bad "$what: it ran all the same" ;; esac
+  }
+  refused "the listed file with another argument" "$S/pkg/job.sh" --apply
+  refused "the listed file with one argument more" "$S/pkg/job.sh" --sweep extra
+  refused "the listed file with no argument" "$S/pkg/job.sh"
+  refused "any other program" /bin/sh -c 'echo ran anyway'
+  refused "a name looked up on PATH" sh -c 'echo ran anyway'
+  refused "a file outside the store, even one somebody put on the list" "$T/home/job.sh"
+  refused "a listed store name that leads outside the store" "$S/pkg/leads-out"
+  out="$("$R" "$T/home/link-to-job" --sweep 2>&1)"
+  case "$out" in "ran $S/pkg/job.sh [--sweep] "*) ok "a link to the listed file runs the store's file, under the store's name" ;; *) bad "link to a listed file: $out" ;; esac
+  "$R" --probe; is "--probe by itself: a restricted app can still start a program" "$?" 0
+  "$R" --probe "$S/pkg/job.sh" --sweep >/dev/null 2>&1; is "--probe with a listed command: 0, and nothing runs" "$?" 0
+  out="$("$R" --probe "$S/pkg/job.sh" --apply 2>&1)"; is "--probe with a command that is not listed: 126" "$?" 126
+  out="$("$R" --detach /bin/sh -c 'echo ran' 2>&1)"; is "--detach does not get around the list" "$?" 126
+else
+  bad "the restricted build compiles without a warning: $(head -3 "$T/cc.err")"
 fi
 
 echo
