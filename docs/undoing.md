@@ -15,8 +15,15 @@ for d in com.apple.dock com.apple.finder com.apple.Safari com.apple.screencaptur
 done
 ```
 
-Safari's needs Full Disk Access for the terminal. Time Machine, or any other
-backup you trust, covers the rest.
+Safari's needs Full Disk Access for the terminal. Two settings `macosDefaults`
+writes are not in those files. Note the first now, and see
+[Turn one piece off](#turn-one-piece-off) for both:
+
+```sh
+pmset -g custom > pmset.txt            # powernap and disksleep, on battery and on power
+```
+
+Time Machine, or any other backup you trust, covers the rest.
 
 ## Roll back one switch
 
@@ -41,16 +48,19 @@ Set its toggle to `false` in `hosts/<hostname>/default.nix` (or run
 module stops acting at the next switch. It does not take back what it already
 wrote. Each toggle's description in
 [`hosts/common/sc.nix`](../hosts/common/sc.nix) says what it does when off.
-Six of them, read from the modules and not run:
+These, read from the modules and not run, leave something behind:
 
 | Toggle | What stays after you turn it off |
 | --- | --- |
 | `appInstallers` | The switch installs no app and leaves `/Applications` alone, so the apps already installed stay. `sc.apps.skip` is the same for one app: a skipped app is never uninstalled. |
 | `toolsUpdate` | Nothing is installed outside Nix any more. What it installed before (Claude Code, tools in `~/.local/bin`) stays, no longer updated. |
-| `claudeCode` | Nothing of Claude Code is installed or configured any more. The `~/.claude/settings.json` the switch merged is a plain file, and the agents and rules it copied stay in `~/.claude`. |
+| `claudeCode` | Nothing of Claude Code is installed or configured any more. The `~/.claude/settings.json` the switch merged is a plain file, and with `claudeHive` on so do the agents and rules it copied into `~/.claude`. |
 | `mcpConfigs` | The switch skips its MCP step, so the config files it wrote stay in place. |
 | `migrations` | Stops the one-time clean-ups. The files they already deleted are gone. |
 | `macosDefaults`, `macosDock`, `macosTrackpad`, `macosScreenshots`, `safariSettings`, `terminalProfile` | Every preference stays as the last switch wrote it: the Dock's behaviour, Finder's views, dark mode, the black wallpaper, the display scaling, the keyboard and trackpad, Safari's settings. Change them in System Settings, or import the copy you made before the first switch. The same holds after a rollback, and after removing everything. |
+| `macosDefaults`, outside the preference files | Power Nap off and a disk sleep of 10 minutes (`sudo pmset -a powernap 1` and `sudo pmset -a disksleep <minutes>` put yours back), and no Time Machine question about a new disk (`sudo defaults delete /Library/Preferences/com.apple.TimeMachine DoNotOfferNewDisksForBackup`). |
+| `safariAutomation` | Safari still accepts remote automation, and JavaScript from Apple Events. Untick both in Safari > Settings > Developer. |
+| `sshKeySync` | The keys it copied from iCloud stay in `~/.ssh`, with `<name>.pre-fleet.<time>` beside each one it replaced, and so does the `~/.ssh/authorized_keys` it composed: whoever holds one of those keys can still log in while Remote Login is on. Delete what you do not want. |
 | `terminalTmux` | The saved pane text stays in `~/.local/state/system-config/tmux-windows`, and nothing deletes it any more. Delete the folder. |
 
 The things in
@@ -64,6 +74,8 @@ have no toggle.
    General > Sharing. The key-only sshd drop-in goes with the configuration,
    but only a switch with the toggle off turns sshd itself off, so without
    this step sshd stays on with Apple's defaults, password logins included.
+   If `sshKeySync` was on, read `~/.ssh/authorized_keys` and the private keys
+   in `~/.ssh` too: they stay.
 2. Take back what you want from the files a switch moved aside: Home
    Manager's `<name>.bak` beside each file it took over (for example
    `~/.zshrc.bak`), and the `<file>.pre-switch.<epoch>` copies that
@@ -90,12 +102,18 @@ have no toggle.
      `~/.local/state/system-config`, `~/.local/state/nix-app-installer` and
      the programs in `~/.local/bin`
      (Home Manager and `tools-update` both put files there);
+   - with `toolsUpdate` on, what it installed elsewhere: `~/google-cloud-sdk`,
+     `~/.local/share/gcloud-python`, `~/.local/share/aws-cli`,
+     `~/.local/share/codex`, and the tools `uv tool list` shows
+     (`uv tool uninstall <name>`);
    - the "Claude Code" entries in System Settings > Privacy & Security (Full
      Disk Access, Accessibility, Screen & System Audio Recording), with the
      pane's "-" button, and `~/.local/share/claude/bundles` if you turned on
      the per-version bundles experiment;
-   - the vendor apps in `/Applications` that the app installer put there;
-     neither uninstaller touches them;
+   - the vendor apps in `/Applications` that the app installer put there, and
+     the ones built on this Mac where their toggles were on: Claude for Safari,
+     Usage Meter, Stay Awake, wBlock and AgenticScreens. Neither uninstaller
+     touches them;
    - what Determinate's installer wrote, if its uninstaller leaves it: the
      "Nix Store" APFS volume, the `nix` line in `/etc/synthetic.conf` and the
      mount line in `/etc/fstab`.

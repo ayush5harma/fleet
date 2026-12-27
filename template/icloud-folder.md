@@ -22,7 +22,7 @@ describes each, with an example.
 ## The first switch
 
 ```sh
-C="$HOME/Library/Mobile Documents/com~apple~CloudDocs/System/Config"   # this folder
+C="$HOME/Library/Mobile Documents/com~apple~CloudDocs/System/Config"   # the path of THIS folder; change it if yours is elsewhere
 sudo nix run "$C#darwin-rebuild" -- switch --flake "$C#$(scutil --get LocalHostName)"
 ```
 
@@ -34,8 +34,8 @@ nix-switch --no-update    # apply this folder as it is
 nix-switch                # also move fleet and the rest to their newest versions
 ```
 
-Edit a file, then run one of the last two. `nix run "$C#init"` offers the
-features as a checklist again.
+Edit a file, then run one of the last two. `nix run "$C#init" -- --dir "$C"`
+offers the features as a checklist again.
 
 ## Another Mac, or this one erased
 

@@ -72,7 +72,7 @@ Activation applies many idempotent steps, reports failures, and can be run
 again. The full output of a switch is saved in
 `~/.cache/system-config/nix-switch.log`. Disk upkeep (Nix garbage collection,
 allowlisted cache cleanup) runs daily: the `nixGc` and `diskCleanup` rows of
-the [illustrated guide](index.html) say what each keeps and removes.
+the [illustrated guide](https://ayush5harma.github.io/fleet/) say what each keeps and removes.
 
 ### What comes from where
 

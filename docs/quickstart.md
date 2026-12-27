@@ -1,7 +1,7 @@
 # Quickstart: from a fresh Mac to a first switch
 
 Two routes. **A** keeps fleet as a flake input and holds only your own files;
-**B** is a fork of the whole repository. Both need an Apple-silicon Mac, an
+**B** is your own copy of the whole repository. Both need an Apple-silicon Mac, an
 administrator account, and a network connection.
 [Two ways to use it](own-flake.md#two-ways-to-use-it) says what each route
 gives you.
@@ -12,7 +12,8 @@ does add an APFS volume named "Nix Store" and edit `/etc/synthetic.conf` and
 one-command route does to the Mac, row by row). A toggle you skip adds nothing of its own, but a switch
 also does what [every Mac gets, whatever you
 choose](before-you-run-it.md#what-every-mac-gets-whatever-you-choose): it replaces
-`/etc/zshrc`, `~/.zshrc`, `~/.gitconfig`, `~/.ssh/config` and
+`/etc/zshrc`, your zsh files (`~/.zprofile`, where Homebrew keeps its `PATH`
+line, among them), `~/.ssh/config`, `~/.config/git/config` and
 `~/.config/nix/nix.conf`, renames the Mac to its registry key, sets the time
 zone, installs a core set of packages and, unless you turn `nixGc` off, runs
 two root launchd daemons for Nix store housekeeping. If you turn on `sc.features.appInstallers` (off unless you
@@ -59,7 +60,7 @@ after any interruption):
    needs a typed `yes`. It then writes `~/Github/my-macs`: the starter flake
    with this Mac in `registry.nix`, you in `owner.nix`, and your choices in
    `hosts/<hostname>/default.nix` between `# BEGIN fleet-init choices` and
-   `# END fleet-init choices`, every feature written as `true` or `false`.
+   `# END fleet-init choices`: what is on, and what you turned off.
    The flake is a git repository and is locked as you, before anything runs
    as root. It also prints a "Review before the first switch" list of the
    values it filled in for you and where each came from: your git address
@@ -67,7 +68,10 @@ after any interruption):
    address, in which case they hold the placeholder `you@example.com`), a
    `labelPrefix` it invented from your user name (it names every launchd job
    and is meant to be kept for good), and the placeholder `repoUrl` in
-   `owner.nix`. Check them before the switch; none is verified.
+   `owner.nix`. None is verified. Without a git address on this Mac,
+   `git.email` is invented as `<user>@example.com`. In a terminal the run then
+   waits for Return, so that you can correct them first; an unattended run
+   goes on.
 6. The first switch:
    `sudo nix run ~/Github/my-macs#darwin-rebuild -- switch --flake ~/Github/my-macs#<hostname>`,
    the `darwin-rebuild` of the fleet your lock pins. It prints its wall time.
@@ -229,14 +233,22 @@ command for a fresh or erased Mac.
 
 ### The first Mac
 
-1. Fork `ayush5harma/fleet` on GitHub and clone it where `hosts/owner.nix`
-   will say it lives (`repoDir`, relative to your home directory; the example
-   is `Github/fleet`):
+1. Make your copy. **GitHub's Fork button makes a public repository**, and a
+   fork cannot be made private: your account addresses, the names of your Macs
+   and your encrypted secrets would be there for anyone to read. For a private
+   one, create an empty private repository and push a clone to it. Put the
+   clone where `hosts/owner.nix` will say it lives (`repoDir`, relative to your
+   home directory; the example is `Github/fleet`):
 
    ```sh
-   git clone https://github.com/<you>/fleet.git ~/Github/fleet
+   git clone https://github.com/ayush5harma/fleet.git ~/Github/fleet
    cd ~/Github/fleet
+   git remote rename origin upstream      # fleet, for its later changes: git fetch upstream && git merge upstream/main
+   git remote add origin https://github.com/<you>/<your private repository>.git
+   git push -u origin main
    ```
+
+   This page says "fork" for either kind.
 
 2. Edit `hosts/owner.nix` (fields as in route A, plus `repoUrl`: your fork's
    URL, which a fresh Mac clones from) and `hosts/registry.nix` (rename the
@@ -326,7 +338,8 @@ It needs, before it starts:
   flake's bundle in `Documents/[90] System/Flake/` (`sc.features.flakeBundle`),
   a missing SSH key is only a note: the clone comes from the bundle and needs none.
 
-Every switch publishes the current bootstrapper to iCloud Drive at
+With `sc.features.bootstrapCopy` on (both shipped roles turn it on; it is off
+otherwise), every switch publishes the current bootstrapper to iCloud Drive at
 `Documents/[03] Reference Docs/bootstrap.sh`, so on the new Mac, once iCloud
 is signed in:
 
@@ -334,7 +347,7 @@ is signed in:
 bash "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Documents/[03] Reference Docs/bootstrap.sh"
 ```
 
-Or fetch it from your fork (a public fork, or any URL you can reach):
+Or fetch it from your fork (only a public one answers at this address):
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/<you>/fleet/main/scripts/bootstrap.sh

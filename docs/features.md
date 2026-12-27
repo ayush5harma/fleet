@@ -59,7 +59,7 @@ The toggles, all declared with their reasons in
 `minimal` preset; `recommended` adds the safe choices most people want, and
 `everything` every toggle one Mac can take (the one that marks a Mac as
 employer-managed excepted). The generated catalogue on the
-[illustrated guide](index.html) lists every toggle with its group, default and the
+[illustrated guide](https://ayush5harma.github.io/fleet/#catalogue) lists every toggle with its group, default and the
 presets it belongs to; `fleet-init` reads the same catalogue.
 
 | Option | Off by default unless noted; what it turns on |
@@ -68,8 +68,8 @@ presets it belongs to; `fleet-init` reads the same catalogue.
 | `sc.features.icloudMirror` | A one-way iCloud to Drive document mirror (refused on a managed Mac). |
 | `sc.features.mdmEnrollment` | The Mac is meant to be enrolled in device management; `pending` names the profile until it is. |
 | `sc.features.messagesBackup` | A dated copy of the Messages database into the Mac's own Drive on every switch. |
-| `sc.features.codexCli`, `sc.features.antigravityCli` | Install and configure Codex and agy (with their MCP blocks, session routes and settings floors). |
-| `sc.features.safariIosExport` | Hand the iOS build of the Safari extension over through iCloud. |
+| `sc.features.codexCli`, `sc.features.antigravityCli` | Install Codex and agy, with their session routes (each needs `toolsUpdate`). Their MCP blocks and settings floors are written where `mcpConfigs` is on. |
+| `sc.features.safariIosExport` | Hand the iOS build of the Safari extension over through iCloud (needs `safariBridge`). |
 | `sc.features.devenvCache` | The devenv binary cache as a substituter. |
 | `sc.features.nixTrustedUser` | Your user as a trusted user of the Nix daemon. Root-equivalent, so off unless a tool you use needs it; the shipped `work` role turns it on. |
 | `sc.features.tailscale` | nixpkgs' `tailscaled` as a root daemon, so a phone reaches the Mac on a fixed tailnet address. |
@@ -126,8 +126,8 @@ the table.
    and 15 hook commands in 7 events (counted from the file). One of them, `claude-guard`, refuses a Bash command that names a credential store (`~/.aws/credentials`, an SSH private key, `~/.netrc` and the like), even in passing; it is a string match, not a sandbox ([SECURITY.md](../SECURITY.md)). A key the floor
    names is reset by the next switch, so change it in the base file. The
    rules in `claude-rules/` and `agent-rules/` are copied into
-   `~/.claude/rules` when that folder exists, and the agents into
-   `~/.claude/agents`; otherwise the switch warns and copies nothing. A second
+   `~/.claude/rules`, and the agents into `~/.claude/agents`, only where
+   `claudeHive` is on; without it both folders stay yours. A second
    profile, `~/.claude-personal`, shares `settings.json` and the other
    shared files with `~/.claude` by link. With `claudeRouter`, `claude` starts
    the launcher `claude-launch`. With `fleet` on it picks the login

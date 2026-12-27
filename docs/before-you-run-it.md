@@ -10,10 +10,11 @@ bootstrapper's own code. To remove it again, see
 | --- | --- |
 | Which Macs | Apple silicon only: on an Intel Mac it stops with "fleet manages Apple Silicon Macs". macOS 27 is what it is built and used on; earlier releases are not tested. |
 | The disk | Determinate's installer adds an APFS volume named "Nix Store", writes `nix` into `/etc/synthetic.conf` and adds a mount line to `/etc/fstab`. The bootstrapper runs it with `--no-confirm`, so it does not ask first. Nothing in this repository erases a disk or resizes a volume, but the installer is Determinate's: read its documentation for what the volume does. |
+| Apple's Command Line Tools | Installed when they are missing (git comes with them). |
 | A restart | Only when `/nix` cannot be created on this boot. Then it asks `Restart now? [Y/n]`, and Return means yes. Yes runs `fdesetup authrestart` when FileVault is on (it asks for your password) and `shutdown -r now` otherwise. Save your work first. The run exits with status 75: run the same command after the restart. |
 | Full Disk Access | Unless you set `BOOTSTRAP_PRESET`, `BOOTSTRAP_ENABLE`, `BOOTSTRAP_DISABLE` or `BOOTSTRAP_SKIP_APPS`, it asks `Grant it now? [Y/n]`. Yes (or Return) opens the Full Disk Access pane and waits (30 minutes by default) for you to turn your terminal on; macOS then quits that terminal, window and all: reopen it and run the same command. No goes on without it: the switch still runs, and `pending` later lists the defaults macOS protects. With one of those variables set it does not ask and goes on without it. |
 | Rosetta | Asked, because installing it accepts Apple's licence for you. An unattended run skips it unless `BOOTSTRAP_ROSETTA=1`. |
-| Homebrew | Not installed, changed or removed: nothing under `scripts/` or `hosts/` installs Homebrew packages or uses nix-darwin's `homebrew` module. An app you installed with it sits in `/Applications` like any other. With `appInstallers` on, an app the manifest does not name is listed at every switch and left alone, unless you set `unmanaged` mode `uninstall` (see [Pick single pieces](features.md#pick-single-pieces)). |
+| Homebrew | Its `PATH` line is moved aside with `~/.zprofile` ([put it back](#homebrew-and-your-shell-files)). Homebrew itself is not installed, changed or removed: nothing under `scripts/` or `hosts/` installs Homebrew packages or uses nix-darwin's `homebrew` module. An app you installed with it sits in `/Applications` like any other. With `appInstallers` on, an app the manifest does not name is listed at every switch and left alone, unless you set `unmanaged` mode `uninstall` (see [Pick single pieces](features.md#pick-single-pieces)). |
 | A Nix you already have | The bootstrapper accepts any `nix` already on the Mac and skips Determinate's installer. Nothing checks which Nix it is. The flake expects Determinate's daemon and sets `nix.enable = false`; what happens over another install is not tested. |
 | Time and size | The repository records no first-switch time and no total size, and the bootstrapper prints the switch's wall time when it ends. One comment in `hosts/common/cache.nix` records a measurement of 2026-12-05 on the maintainer's Macs: a first switch built about 180 derivations locally, 8.0 GB of them, 7.9 GB of that the Android SDK (only with `androidSdk` on). With `appInstallers` on, the Xcode beta adds about 30 GB. |
 | What you get if you just press Return | The `recommended` preset: `claudeCode`, `skillPacks`, `fleet`, `claudeRouter`, `devToolchains`, `modernCli`, `nixGc`, `macosDefaults`, `macosDock`, `macosTrackpad`, `macosScreenshots`, `finderDefaults`, `windowShortcuts`, `terminalProfile`, `networkTuning` and `safariSettings`. It sets Claude Code up but does not install the program (`toolsUpdate` is marked CAUTION, so it is not in the preset). `minimal` is `modernCli` and `nixGc`. |
@@ -73,7 +74,7 @@ a switch and what a failure of each means.
 | zsh: Home Manager writes `~/.zshrc` with completion, autosuggestions and syntax highlighting. A file already there is moved to `~/.zshrc.bak`; any other file Home Manager takes over gets a `.bak` the same way, and a second collision overwrites the old `.bak`. nix-darwin's zsh module manages `/etc/zshrc`. | `hosts/common/home/shell.nix`, `flake.nix` (`backupFileExtension`) | Not optional. |
 | fzf, zoxide and direnv (with nix-direnv) hooks in the shell | `hosts/common/home/shell.nix` | Not optional. |
 | `EDITOR` and `VISUAL` set to `nvim` (neovim is installed), `PAGER=less`, `NIXPKGS_ALLOW_UNFREE=1`, `PMG_DISABLE_TELEMETRY=true`; per user also `LANG` from `sc.locale.lang` (unset unless a host names one; `en_US.UTF-8` by default where `remoteShell` is on, because mosh needs a UTF-8 locale), `KUBECONFIG`, `FZF_*` and `CLICOLOR` | `hosts/common/shell.nix`, `hosts/common/home/shell.nix` | No toggle. Set the same option in your host file with `lib.mkForce`. |
-| A git configuration (your name and email from `owner.nix`; delta as pager where `modernCli` is on) and an `~/.ssh/config` | `hosts/common/home/git.nix`, `hosts/common/home/ssh.nix` | See "Git and SSH in detail", below. |
+| A git configuration (your name and email from `owner.nix`; delta as pager where `modernCli` is on) and an `~/.ssh/config` | `hosts/common/home/git.nix`, `hosts/common/home/ssh.nix` | See [Git and SSH in detail](#git-and-ssh-in-detail). |
 | Nix settings: `nix.enable = false` (Determinate runs the daemon); in `/etc/nix/nix.custom.conf`, `trusted-users = root` (your user too only with `nixTrustedUser`), `min-free = 0`, `keep-outputs`, `keep-derivations`, `max-substitution-jobs`, a bigger download buffer and `fallback = true`; `~/.config/nix/nix.conf` is replaced by a file with no settings | `hosts/common/default.nix`, `hosts/common/home/nix-conf.nix` | Not optional, except `sc.features.nixTrustedUser`. |
 | nix-community's cache as a substituter (the project's own cache only where a host names it in `sc.cache.substituters`, which defaults to empty) | `/etc/nix/nix.custom.conf` | `sc.cache.community = [ ];` trusts none. |
 | The time zone from `owner.nix`; the hostname, which is the registry key, so the first switch renames the Mac | `hosts/common/default.nix` | Not optional: set `timeZone` in `owner.nix` and rename the registry key. |
@@ -82,15 +83,38 @@ a switch and what a failure of each means.
 | Two root launchd daemons, `<labelPrefix>.nix-housekeeping` (daily Nix garbage collection) and `<labelPrefix>.nix-lowdisk-gc` (a low-disk check every five minutes). Their log and state folders, `/Library/Logs/system-config` and `/var/db/system-config`, exist either way. | `hosts/common/nix-gc.nix` | `sc.features.nixGc = false`. Default on. |
 | The modern command-line set: ripgrep, fd, eza, bat, delta, fzf, zoxide, btop | `hosts/common/packages.nix` | `sc.features.modernCli = false`. Default on. |
 
-Git and SSH in detail. `~/.gitconfig` gets your name and email from
+### Homebrew and your shell files
+
+`~/.zshrc`, `~/.zprofile` and `~/.zshenv` become links to files the flake
+writes, and the ones you had are moved to `.bak`. Homebrew's installer keeps
+its `PATH` line in `~/.zprofile`, so after the first switch `brew` and what it
+installed are not found until you add that line to your settings, in
+`hosts/<hostname>/home.nix`:
+
+```nix
+programs.zsh.profileExtra = ''
+  eval "$(/opt/homebrew/bin/brew shellenv)"
+'';
+```
+
+Lines of your own for `~/.zshrc` go into `programs.zsh.initContent` the same
+way.
+
+### Git and SSH in detail
+
+`~/.config/git/config` gets your name and email from
 `owner.nix`, `init.defaultBranch = main`, `pull.rebase = false`, `nvim` as the
 editor and, where `modernCli` is on, `delta` as the pager, and `gh` is set to the SSH protocol.
 `~/.ssh/config` gets one default block: add keys to the agent and use the
 keychain. Neither names a key unless you do: with `sshKey = "~/.ssh/id_ed25519";`
 in `owner.nix`, SSH offers that key (`IdentityFile`) and commits are signed
 with its public half (`~/.ssh/id_ed25519.pub`); without it SSH keeps its own
-default keys and commits are not signed. None of this is a toggle; an
-existing `~/.gitconfig` or `~/.ssh/config` is moved to `.bak` like `~/.zshrc`.
+default keys and commits are not signed. None of this is a toggle. An existing
+`~/.ssh/config`, `~/.config/git/config` or `~/.config/gh/config.yml` is moved
+to `.bak` like `~/.zshrc`. **An existing `~/.gitconfig` is left where it is,
+and git reads it last, so its values win** over the ones above, your name and
+address in `owner.nix` included: move what you want to keep into
+`programs.git` in `hosts/<hostname>/home.nix`, and the file away.
 
 The Nix daemon's settings (`/etc/nix/nix.custom.conf`) are the flake's too:
 the caches above, a larger download buffer, `fallback = true`. Your user is
