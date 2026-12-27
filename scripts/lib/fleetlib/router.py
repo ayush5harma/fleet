@@ -774,11 +774,27 @@ def _cheapest(cands):
     return min(cands, key=lambda c: (not c["ranked"], _cost(c), c["score"], c["tool"], c["family"]))
 
 
+def _backed_off(account):
+    """{tool, account, why} for a login the collector is leaving alone after a timeout, else None.
+
+    The router reads it so that a delegated run does not wait out the check of a
+    login that just timed out (2026-12-28: up to 60 s per account)."""
+    from fleetlib import cmd_quota, pace
+    waiting = account.get("check_timeout")
+    until = pace.backed_off_until(waiting, common.now())
+    if not until:
+        return None
+    return {"tool": account["tool"], "account": account["name"],
+            "why": "%s, next check after %s" % (waiting.get("why") or "it timed out", cmd_quota._iso(until))}
+
+
 def _hold_until(excluded, policy):
     """When the first excluded account may take work again, or one cooldown from now when no reading says."""
     times = []
     for account in excluded:
         windows = account.get("windows") or {}
+        if _backed_off(account):
+            times.append(account["check_timeout"]["retry_at"])
         if account["state"] == "hold":
             # Holds lift when the drain starts; failing that, at the weekly reset.
             times.append(account.get("drain_starts_at") or (windows.get("week") or {}).get("resets_at"))
@@ -854,6 +870,11 @@ def route(request):
 
     if over:
         accounts += [a for a in not_listed() if a["state"] == "hold"]
+    # A backed-off login whose last reading is old is not in the order at all; a
+    # caller that names its tool is still told why it got nothing.
+    wanted = request.get("prefer_tool")
+    if wanted and not any(a["tool"] == wanted for a in accounts):
+        accounts += [a for a in not_listed() if a["tool"] == wanted and _backed_off(a)]
     unreadable = not quota_known and not interactive
     if request.get("account") and not accounts and not unreadable and not not_listed():
         raise RouteError("no declared account named %s" % request["account"])
@@ -867,8 +888,13 @@ def route(request):
 
     def build(accounts):
         """(entries, excluded) for these accounts: the routed answers best first, and who was turned away."""
-        usable, excluded = [], []
+        usable, excluded, skipped = [], [], []
         for account in accounts:
+            waiting = _backed_off(account)
+            if waiting:
+                skipped.append(waiting)
+                excluded.append(account)
+                continue
             # `blind` stops delegated work only. A person at the keyboard is not
             # automatic work: a login nobody could read is still a login, and the
             # one that must never block a Mac whose collector has not run yet.
@@ -894,7 +920,7 @@ def route(request):
                 out.append(c)
             return out
 
-        notes = []
+        notes = ["%s %s skipped: %s" % (s["tool"], s["account"], s["why"]) for s in skipped]
         per_account = [(a, eligible_for(a)) for a in usable]
         if implementer and not any(cs for _, cs in per_account):
             per_account = [(a, eligible_for(a, relax_family=True)) for a in usable]
@@ -969,6 +995,10 @@ def route(request):
             alt, alt_why = pick(account, rest, alternate=True)
             if alt:
                 entries.append(entry(account, alt, "next on this login: " + alt_why))
+        if entries and skipped:
+            # A field of its own too: a caller that named the skipped tool gets
+            # none of these entries and still has to say why.
+            entries[0]["skipped"] = skipped
         return entries, excluded
 
     entries, excluded = build(accounts)
@@ -1007,15 +1037,25 @@ def route(request):
 
             A person is stopped only by a hold or a login at its limit. Delegated
             work is also stopped by a login nobody could read and by one the policy
-            refuses (extra usage, not automatic): it needs positive evidence."""
-            if account["state"] in ("hold", "out"):
+            refuses (extra usage, not automatic): it needs positive evidence.
+            A login backed off after a timeout stops either."""
+            if account["state"] in ("hold", "out") or _backed_off(account):
                 return True
             return not interactive and (account["state"] == "blind" or bool(account.get("refusal")))
 
         if any(stops(a) for a in excluded):
-            reason = "every candidate is on hold or out: " + ", ".join(
-                "%s %s %s" % (a["tool"], a["name"] or "-", "refused (%s)" % a["refusal"] if a.get("refusal") else a["state"])
-                for a in excluded)
+            def said(account):
+                waiting = _backed_off(account)
+                if waiting:
+                    state = "backed off (%s)" % waiting["why"]
+                else:
+                    state = "refused (%s)" % account["refusal"] if account.get("refusal") else account["state"]
+                return "%s %s %s" % (account["tool"], account["name"] or "-", state)
+
+            # A timeout is a wait, so it is not worded as a hold or a limit.
+            late = any(_backed_off(a) for a in excluded)
+            reason = ("no login can take the work now: " if late else "every candidate is on hold or out: ") + ", ".join(
+                map(said, excluded))
             if any(a["state"] == "blind" for a in excluded):
                 # Blind is not a hold: nothing was read, so nothing can be judged.
                 reason += "; blind means there is no usable quota reading, run `fleet quota collect`"

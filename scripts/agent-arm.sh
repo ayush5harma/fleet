@@ -357,6 +357,8 @@ if [ "$routed" -eq 1 ] && [ "$provider" != fm ]; then
       if [ "$provider" = auto ]; then
         printf 'agent-arm: the router named no tool this arm can run; choose another arm\n' >&2
       else
+        jq -r --arg want "$provider" '.skipped[]? | select(.tool == $want) | "agent-arm: \(.tool) \(.account): \(.why)"' \
+          "$work/answer" >&2 2>/dev/null || true
         # Not "no allowance": the answer also leaves a tool out when its models
         # score too low for the role or its reading is old (2026-12-28: codex got
         # trivial and nothing else, on one login).

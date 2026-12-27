@@ -340,6 +340,24 @@ is "a timed-out keychain probe is not \"signed out\"" "$(q 'a = d["agy/homey"]; 
 cp "$W/accounts.keep" "$W/config/accounts.json"
 rm -f "$W/cache/quota.json"; at 0
 
+# --- agy: a back-off can be cleared, and a clock that was wrong cannot set one
+backoff() { at 0; : > "$W/check-slow.secondary"; at 660; rm -f "$W/check-slow.secondary"; }
+backoff
+python3 - "$W/cache/quota.json" <<PY
+import json, sys
+doc = json.load(open(sys.argv[1]))
+for a in doc["accounts"]:
+    if a["tool"] == "agy" and a.get("check_timeout"):
+        a["check_timeout"]["retry_at"] = $NOW + 10000000
+json.dump(doc, open(sys.argv[1], "w"))
+PY
+asked 1260
+is "a retry time further off than its own wait is not honoured" "$(cat "$W/profile.calls" | head -1)" "check secondary --json"
+backoff
+: > "$W/profile.calls"; FLEET_NOW=$((NOW + 720)) python3 "$FLEET" quota collect --now > "$W/collect.out"
+is "quota collect --now asks a login that is backed off" "$(head -1 "$W/profile.calls")" "check secondary --json"
+is "... and the back-off is gone once it answers" "$(agyq 'print(a.get("check_timeout"), a.get("error"))')" "None None"
+
 # --- the parser, on the two rows the brief names -------------------------
 is "parser: the two sample rows" "$(py '
 from fleetlib import cmd_quota as c

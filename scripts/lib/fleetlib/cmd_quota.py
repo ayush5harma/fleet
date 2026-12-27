@@ -1,6 +1,6 @@
 """fleet quota: read every declared login, keep the readings, put accounts in order.
 
-    fleet quota collect
+    fleet quota collect [--now]
     fleet quota show [--json]
     fleet quota order --role R [--delegated] [--family F]
     fleet quota note-limit --tool T --account A [--family F]
@@ -473,7 +473,7 @@ def _agy_slow(record, previous, why):
                      {"why": str(why), "minutes": minutes, "retry_at": common.now() + minutes * 60})
 
 
-def collect_agy(entry, previous):
+def collect_agy(entry, previous, ask_now=False):
     home = common.expand(entry["home"]) if entry.get("home") else os.path.expanduser("~")
     base = os.path.join(home, ".gemini", "antigravity-cli")
     record = {
@@ -489,7 +489,7 @@ def collect_agy(entry, previous):
         return record
     previous = previous or {}
     waiting = previous.get("check_timeout") or {}
-    if (waiting.get("retry_at") or 0) > common.now():
+    if not ask_now and pace.backed_off_until(waiting, common.now()):
         # No call of any kind for this login, the keychain probe included.
         return _agy_kept(record, previous, waiting.get("why"), waiting)
     runner, why = agy_gate(entry)
@@ -565,14 +565,14 @@ def load_cooldowns():
 
 # ------------------------------------------------------------------ collect
 
-def collect():
+def collect(ask_now=False):
     now = common.now()
     declared = common.accounts()
     cached = common.load_json(quota_path(), {})
     previous = {(r.get("tool"), r.get("account")): r for r in (cached.get("accounts") or [])
                 if isinstance(r, dict)} if isinstance(cached, dict) else {}
     records = [collect_claude(e) for e in declared["claude"]]
-    records += [collect_agy(e, previous.get(("agy", e["name"]))) for e in declared["agy"]]
+    records += [collect_agy(e, previous.get(("agy", e["name"])), ask_now) for e in declared["agy"]]
     records += [collect_codex(e, i) for i, e in enumerate(declared["codex"])]
 
     before = load_cooldowns()
@@ -692,6 +692,14 @@ def _pct(value):
     return "-" if value is None else "%.0f%%" % value
 
 
+def collect_command(argv):
+    """`--now` asks a login that is backed off after a timeout, without waiting."""
+    flags = _flags(argv, (), ("--now",))
+    if flags is None:
+        return _usage("collect [--now]")
+    return collect("--now" in flags)
+
+
 def show(argv):
     flags = _flags(argv, (), ("--json",))
     if flags is None:
@@ -781,7 +789,7 @@ def ingest_statusline(argv):
 
 
 COMMANDS = {
-    "collect": lambda argv: collect() if not argv else _usage("collect"),
+    "collect": collect_command,
     "show": show,
     "order": order,
     "note-limit": note_limit,
@@ -791,6 +799,6 @@ COMMANDS = {
 
 def main(argv):
     if not argv or argv[0] not in COMMANDS:
-        return _usage("collect | show [--json] | order --role R [--delegated] | note-limit --tool T --account A "
+        return _usage("collect [--now] | show [--json] | order --role R [--delegated] | note-limit --tool T --account A "
                       "| ingest-statusline --account NAME")
     return COMMANDS[argv[0]](argv[1:])
