@@ -326,7 +326,7 @@ in {
       tailscale = toggle false ''
         The personal Tailscale mesh (hosts/common/tailscale.nix): nixpkgs'
         tailscaled as a root daemon, so the iPhone reaches this Mac on a
-        fixed 100.x address from anywhere, and the home Pixel relay that unlocks
+        fixed 100.x address from anywhere, and a relay at home that unlocks
         FileVault after a cold boot sits on the same tailnet.
 
         Turned on by the personal role's module only: a company-managed Mac's mesh is the corporate NetBird, and a
@@ -558,9 +558,10 @@ in {
       '';
       claudeSudoSession = toggle false ''
         The Claude session sudo grant: a hook that, after an administrator
-        dialog, writes a passwordless sudo rule for the running Claude Code
-        session, removed when the session ends and by a five-minute expiry
-        daemon. Off, Claude Code's commands ask for sudo like any other.
+        dialog, writes a passwordless sudo rule for your user (so for every
+        program you run, not only the running Claude Code session), removed
+        when the session ends, by a five-minute expiry daemon, and after an
+        hour at most. Off, Claude Code's commands ask for sudo like any other.
       '';
       claudeAutoApprove = toggle false ''
         Claude Code starts in auto permission mode and every MCP server the
