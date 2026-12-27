@@ -39,6 +39,14 @@
 #                          is kickstarted first (Keychain access for Claude Code)
 #   tmux-sessions.py       codex-session / claude-session as attach-or-create,
 #                          under a pty against a scratch tmux socket
+#   sshd-networks.sh       sc.remoteShell.networks by evaluating the flake, and
+#                          the rendered AllowUsers line against a scratch sshd
+#                          on loopback: in range admitted, outside refused
+#   mesh.sh                lib/mesh.sh against stub tailscale and netbird,
+#                          including one that hangs
+#   phone-access.sh        the command the app runs: the `sessions --json`
+#                          contract, the pairing URL, the keys it enrols and
+#                          what status says (and one scratch tmux socket)
 #
 # What is NOT here, because it cannot be: a real switch (so the launchctl
 # WRITE is still unexecuted), a real login through the new sshd config, a real
@@ -58,7 +66,7 @@ export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)
 LOGDIR="$(mktemp -d)"
 rc=0 skipped=0
 
-for s in authorized-keys.sh authorized-keys-lines.sh activation-block.sh remote-launch.sh tmux-gui-server.sh; do
+for s in authorized-keys.sh authorized-keys-lines.sh activation-block.sh remote-launch.sh tmux-gui-server.sh sshd-networks.sh mesh.sh phone-access.sh; do
   printf '=== %-22s ' "$s"
   bash "$s" > "$LOGDIR/$s.out" 2>&1; st=$?
   if [ "$st" -eq 0 ]; then
