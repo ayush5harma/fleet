@@ -120,6 +120,29 @@ is "appInstallers alone brings mas and xcodes and nothing else of these" "$(for 
 is "mcpConfigs on: the three MCP launchers are deployed" "$(present "$ALL" mcp-grafana-launcher mcp-secret-launcher mcp-google-photos-launcher | tr ' ' '\n' | sort | tr '\n' ' ')" "mcp-google-photos-launcher mcp-grafana-launcher mcp-secret-launcher "
 is "mcpConfigs off: none of them is" "$(present "$NONE" mcp-grafana-launcher mcp-secret-launcher mcp-google-photos-launcher)" ""
 
+echo "================ 5. identities: the apps are in front only with the toggle on (2026-12-28)"
+# The tmux-server agent and the agents that read a protected folder run
+# through an identity app (docs/permissions.md). Off, every one of them must
+# run exactly what it ran before the apps existed, and nothing is installed.
+IDS='"remoteShell":true,"downloadsSweep":true,"filing":true,"diskCleanup":true'
+ION="$(ev "$REAL" "{\"identities\":true,$IDS}")"; IOFF="$(ev "$REAL" "{\"identities\":false,$IDS}")"
+ag() { jq -c --arg n "$2" '.agents[$n]' <<<"$1"; }
+is "on: the tmux-server agent runs the starter" "$(ag "$ION" tmux-server)" '["~/.local/bin/tmux-server-start"]'
+is "off: it runs tmux start-server, as before" "$(ag "$IOFF" tmux-server)" '["/run/current-system/sw/bin/tmux","start-server"]'
+is "on: an agent that reads Downloads runs inside the fleet app" "$(ag "$ION" downloads-sweep | jq -c '.[0:3]')" '["~/.local/bin/identity-run","fleet","~/.local/bin/downloads-sweep"]'
+is "on: so does one that reads the cloud folders" "$(ag "$ION" filing-sweep | jq -c '.[0:3]')" '["~/.local/bin/identity-run","fleet","~/.local/bin/filing-sweep"]'
+is "on: an agent that reads no protected folder is left alone" "$(ag "$ION" disk-cleanup | jq -c '.[0:1]')" '["~/.local/bin/disk-cleanup"]'
+is "off: no agent goes through identity-run" "$(jq -r '[.agents[] | select(index("~/.local/bin/identity-run"))] | length' <<<"$IOFF")" 0
+is "off: the arguments are the same as on, without the two words in front" \
+   "$(ag "$IOFF" downloads-sweep)" "$(ag "$ION" downloads-sweep | jq -c '.[2:]')"
+IDFILES="privacy identity-run identity-install tmux-server-start"
+# shellcheck disable=SC2086
+is "on: the commands are deployed" "$(present "$ION" $IDFILES | tr ' ' '\n' | sort | tr '\n' ' ')" "$(printf '%s\n' $IDFILES | sort | tr '\n' ' ')"
+# shellcheck disable=SC2086
+is "off: none of them is" "$(present "$IOFF" $IDFILES)" ""
+is "on: activation installs the apps, and paths.env names them" "$(jq -c '[.identityStep, .identityLine]' <<<"$ION")" '[true,true]'
+is "off: no step and no line" "$(jq -c '[.identityStep, .identityLine]' <<<"$IOFF")" '[false,false]'
+
 # A failed evaluation answers '{}', which every "absent when off" check above
 # takes as a pass: so one is a failure of its own (2026-12-13).
 if [ -e "$T/ev-failed" ]; then bad "$(wc -l <"$T/ev-failed" | tr -d ' ') evaluation(s) failed: the checks that read their answer proved nothing"; fi
