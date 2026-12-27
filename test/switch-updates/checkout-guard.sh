@@ -154,8 +154,8 @@ osascript() {
   [ -n "$line" ] || return 1
   cmd="${line#do shell script \"}"; cmd="${cmd% with administrator privileges}"; cmd="${cmd%\"}"
   # (the block's own path, item 2, is the one argument moved into the scratch tree)
-  for n in 1 2 3 4; do
-    x="${av[$((n-1))]}"; [ "$n" -ne 2 ] || x="$T/root-copy"
+  for n in 1 2 3 4 5; do
+    x="${av[$((n-1))]:-}"; [ "$n" -ne 2 ] || x="$T/root-copy"
     cmd="${cmd//\" & quoted form of item $n of argv & \"/$(printf '%q' "$x")}"
   done
   cmd="${cmd//\\\"/\"}"
@@ -164,25 +164,28 @@ osascript() {
   cmd="${cmd//\/usr\/bin\/install -m 0700 -o root -g wheel/\/usr\/bin\/install -m 0700}"
   cmd="${cmd//\/private\/tmp\/nix-switch-root.sh/$T/legacy-block}"
   printf '%s\n' "$cmd" >"$T/osa.cmd"
+  sleep "${DIALOG_OPEN_FOR:-0}"   # the owner is away while the dialog is up
   bash -c "$cmd" 2>>"$LOG"
 }
 reset2() { rm -rf "$SD" "$T/sudo.calls" "$T/ran" "$T/root-copy" "$T/checker.calls" "$T/checker-refuses" "$T/osa.argv" "$T/osa.cmd" "$T/legacy-block"; mkdir -p "$SD"; : >"$LOG"; }
 
 reset2; write_root_block /nix/store/fake-system
-before="$(date -u +%s)"
+DIALOG_OPEN_FOR=3; opened="$(date -u +%s)"
 GUI=1; run_root_block >/dev/null 2>&1; rc=$?; GUI=0
-after="$(date -u +%s)"
+DIALOG_OPEN_FOR=0; after="$(date -u +%s)"
 is   "the dialog run succeeds"                            "$rc" 0
-rule="$(sed -n 3p "$T/osa.argv")"
+rule="$(cat "$GRANT" 2>/dev/null)"
 want_re="^$(id -un) ALL=\\(root\\) NOTAFTER=[0-9]{14}Z NOPASSWD: /bin/bash /var/root/nix-switch-root\\.sh\$"
 if printf '%s\n' "$rule" | grep -Eq "$want_re"; then ok "the rule names this user, root, and exactly /bin/bash on the root-owned block"; else bad "the rule text is not the expected one: '$rule'"; fi
 stamp="${rule#*NOTAFTER=}"; stamp="${stamp%% *}"
 exp="$(date -u -j -f %Y%m%d%H%M%SZ "$stamp" +%s 2>/dev/null || echo 0)"
-if [ "$exp" -ge $((before + 14*60)) ] && [ "$exp" -le $((after + 15*60 + 5)) ]; then ok "it expires 15 minutes out (NOTAFTER $stamp)"; else bad "NOTAFTER is not about 15 minutes ahead (got $stamp = $exp, now $before)"; fi
+# Counted from the approval: a stamp taken before the dialog opened would be at
+# most opened + 15 min, and this dialog was up for 3 s (2026-12-27).
+if [ "$exp" -ge $((opened + 3 + 15*60)) ] && [ "$exp" -le $((after + 15*60)) ]; then ok "it expires 15 minutes after the approval, not after the dialog opened (NOTAFTER $stamp)"; else bad "NOTAFTER is not 15 minutes after the approval (got $stamp = $exp, dialog opened $opened, approved by $after)"; fi
 is   "the rule is checked in its dotted file, not the final one" "$(head -1 "$T/checker.calls" | sed "s#$SD#SD#")" "-cqf SD/.zz-nix-switch-once.new"
 saysnt "and the final grant did not yet exist when it was" "$(cat "$T/checker.calls")" "final-existed"
 if [ -s "$GRANT" ] && [ ! -e "$HIDDEN" ]; then ok "the grant is moved into place only afterwards (no dotted leftover)"; else bad "grant missing or dotted file left behind"; fi
-is   "the grant file holds the rule" "$(cat "$GRANT" 2>/dev/null)" "$rule"
+saysnt "and what is passed to the dialog carries no stamp of its own" "$(cat "$T/osa.argv")" "NOTAFTER=2"
 is   "the block is then run through sudo, as the grant allows" "$(cat "$T/ran" 2>/dev/null)" "$DEST"
 
 echo "-- a rule the check refuses never becomes the grant"

@@ -45,6 +45,13 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   bookmark to a section that moved lands at the top of the README or on the
   short section that links on.
 
+### Fixed
+
+- A switch started without a terminal asks for approval in the macOS
+  administrator window, and that approval lasts 15 minutes. The 15 minutes now
+  start when you approve. They used to start when the window opened, so
+  approving it later than that ended in `sudo: a password is required`.
+
 ## 26 December 2026
 
 ### Changed: look at these before you update
