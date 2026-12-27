@@ -58,6 +58,11 @@ helps bash generate-mcp-config Usage testhost personal /dev/null
 helps bash mcp-auth-warm Usage
 helps bash chrome-ua-update Usage
 helps bash grant-fda Usage
+helps bash privacy Usage
+helps bash privacy Usage grant
+helps bash identity-install Usage
+helps bash identity-run Usage
+helps bash tmux-server-start Usage
 helps bash nix-switch --no-update               # its header is its help
 helps /bin/bash nix-switch --no-update          # before a Mac's first switch
 helps /bin/bash bootstrap --status
@@ -70,6 +75,11 @@ refuses tools-update testhost --quick
 refuses generate-mcp-config --dry-run
 refuses mcp-auth-warm --all
 refuses chrome-ua-update --forse
+refuses privacy --opne
+refuses privacy clean now
+refuses identity-install --chekc
+refuses identity-run --detach x y
+refuses tmux-server-start --force
 refuses bootstrap --init --dry-run              # only the first was read, and --init ran
 refuses bootstrap --status extra
 
