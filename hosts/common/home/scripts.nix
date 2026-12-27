@@ -118,6 +118,15 @@ in {
     ".local/bin/codex-session"          = { source = "${scriptsDir}/codex-session.sh"; executable = true; };
     ".local/bin/claude-session"         = { source = "${scriptsDir}/claude-session.sh"; executable = true; };
     ".local/bin/tmux-gui-server"        = { source = "${scriptsDir}/tmux-gui-server.sh"; executable = true; };
+    # sc.features.identities (docs/permissions.md): what the tmux-server agent
+    # runs, the shim the scheduled jobs go through, the installer for a run by
+    # hand, the `privacy` report and its `pending` item. The apps themselves
+    # are installed by activation.nix.
+    ".local/bin/tmux-server-start"      = lib.mkIf on.identities { source = "${scriptsDir}/tmux-server-start.sh"; executable = true; };
+    ".local/bin/identity-run"           = lib.mkIf on.identities { source = "${scriptsDir}/identity-run.sh"; executable = true; };
+    ".local/bin/identity-install"       = lib.mkIf on.identities { source = "${scriptsDir}/identity-install.sh"; executable = true; };
+    ".local/bin/privacy"                = lib.mkIf on.identities { source = "${scriptsDir}/privacy.sh"; executable = true; };
+    ".config/system-config/pending.d/identities" = lib.mkIf on.identities { source = "${scriptsDir}/pending-identities.sh"; executable = true; };
     # What a Terminal window's tmux session held, saved and built again after
     # the server has gone (terminal-tmux.zsh).
     ".local/bin/tmux-snapshot"          = { source = "${scriptsDir}/tmux-snapshot.sh"; executable = true; };
