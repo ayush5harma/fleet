@@ -107,7 +107,7 @@ tier_effort() { bash "$MODEL_BRAIN" get "$1" "tier.$2.effort" </dev/null 2>/dev/
 # declared tiers are what an unrouted run takes, so they are shown only when
 # the router is not there to answer, and the line says so.
 list_providers() {
-  local provider state role cell cells rc routed_list=0 declared scratch=""
+  local provider state role cell cells rc routed_list=0 unanswered note scratch=""
   if [ -r "$ARM_LIB/fleet-ask.sh" ]; then
     # shellcheck source=lib/fleet-ask.sh
     . "$ARM_LIB/fleet-ask.sh"
@@ -116,7 +116,7 @@ list_providers() {
   for provider in claude codex agy fm; do
     if available "$provider"; then state=available; else state=missing; fi
     if [ "$provider" = fm ]; then printf '%s\t%s\tsummarise commit-msg tokens title\n' "$provider" "$state"; continue; fi
-    cells=""; declared=""
+    cells=""; unanswered=""
     for role in explore implement review trivial; do
       cell=""
       if [ "$routed_list" -eq 1 ] && [ "$state" = available ]; then
@@ -125,17 +125,23 @@ list_providers() {
           0) cell="$(jq -r --arg want "$provider" '[., (.fallbacks[]?)] | map(select(.tool == $want))
                | if length == 0 then "none" else (.[0].model // "") end' "$scratch" 2>/dev/null)" || cell="" ;;
           3) cell=hold ;;
-          # Not answering: do not wait for it eleven more times.
-          *) routed_list=0 ;;
+          # Status 1 is also what the router says when no login has a model
+          # for the role; anything else is a failure, of this call only.
+          *) if jq -e '.no_candidate == true' "$scratch" >/dev/null 2>&1; then cell=none; fi ;;
         esac
       fi
       if [ -z "$cell" ]; then
         cell="$(tier "$provider" "$role")"
-        if [ "$state" = available ]; then declared=" (declared: the router did not answer)"; fi
+        if [ "$state" = available ]; then unanswered="$unanswered${unanswered:+ }$role"; fi
       fi
       cells="$cells${cells:+ }$role=$cell"
     done
-    printf '%s\t%s\t%s%s\n' "$provider" "$state" "$cells" "$declared"
+    case "$unanswered" in
+      "") note="" ;;
+      "explore implement review trivial") note=" (declared: the router did not answer)" ;;
+      *) note=" (declared, the router did not answer for: $unanswered)" ;;
+    esac
+    printf '%s\t%s\t%s%s\n' "$provider" "$state" "$cells" "$note"
   done
   [ -z "$scratch" ] || rm -f "$scratch"
 }

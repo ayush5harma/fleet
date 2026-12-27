@@ -74,6 +74,22 @@ grep -Fq 'choose another listed arm' "$T/missing.err" && pass 'missing provider 
 
 grep -q $'^claude\t.*review=opus .*(declared: the router did not answer)$' "$T/list" && pass 'with no router the list says these are the declared tiers' || fail 'an unrouted list passes itself off as the route'
 
+# `fleet route` exits 1 both when no login has a model for a role and when it
+# failed. The list tells them apart, role by role, and goes on asking.
+cp "$T/bin/fleet" "$T/fleet.failing"
+cat > "$T/bin/fleet" <<'STUB'
+#!/bin/sh
+case "$*" in
+  *"--role review"*) printf '{"tool":null,"no_candidate":true,"reason":"no candidate for role review"}\n'; exit 1 ;;
+  *"--role implement"*) exit 1 ;;
+esac
+printf '{"tool":"claude","model":"opus","fallbacks":[{"tool":"codex","model":"gpt-x"}]}\n'
+STUB
+PATH="$T/bin:$PATH" AGENT_ARM_TEST_DIR="$T" bash "$ARM" --list >"$T/list2"
+is "$(grep '^claude' "$T/list2" | cut -f3-)" 'explore=opus implement=sonnet review=none trivial=opus (declared, the router did not answer for: implement)' 'no candidate is none, a failure is the declared tier for that role alone'
+is "$(grep '^codex' "$T/list2" | cut -f3-)" 'explore=gpt-x implement=gpt-5.6-terra review=none trivial=gpt-x (declared, the router did not answer for: implement)' '...and the next provider is still asked'
+cp "$T/fleet.failing" "$T/bin/fleet"
+
 escape_label="title${ESC:-$'\033'}]52;clipboard"
 printf 'unused' | PATH="$T/bin:$PATH" bash "$ARM" --label "$escape_label" codex explore >"$T/control.out" 2>"$T/control.err" && rc=0 || rc=$?
 is "$rc" 2 'terminal control sequences are rejected in labels'

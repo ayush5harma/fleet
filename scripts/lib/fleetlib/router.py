@@ -805,6 +805,10 @@ def _hold_until(excluded, policy):
     return int(min(times)) if times else int(common.now() + policy.get("cooldown_minutes", [15])[0] * 60)
 
 
+class NoCandidate(RouteError):
+    """No login has a model for the role: an answer about the role, not a failure to route."""
+
+
 def route(request):
     """Returns (status, answer). Status 0 routed, 3 every candidate on hold, RouteError otherwise."""
     role = request["role"]
@@ -1064,7 +1068,7 @@ def route(request):
         # inventory collected before the tool was installed, or one that lists no
         # model for it. Not a hold, so the launcher must not refuse: status 1
         # makes it fail open, and the line says what refreshes the inventory.
-        raise RouteError("no candidate for role %s: no usable login has a model for it; `fleet inventory collect` "
+        raise NoCandidate("no candidate for role %s: no usable login has a model for it; `fleet inventory collect` "
                          "refreshes what each tool offers" % role)
     primary = entries[0]
     primary["fallbacks"] = entries[1:5]
