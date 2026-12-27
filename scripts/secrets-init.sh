@@ -181,23 +181,24 @@ kc() { security find-generic-password -s "$1" -a "$2" -w 2>/dev/null || echo "";
 # (ENVIRON), not -v, because awk's -v processes C backslash escapes and would
 # mangle a value containing a literal backslash; ENVIRON is byte-exact.
 upsert() {
-  local var="$1" val="$2"
+  local var="$1" val="$2" tmp
   # Keep values single-line — the parser is line-oriented. base64 callers
   # already strip newlines; this is a belt-and-braces guard.
   val="${val//$'\n'/}"
-  local tmp; tmp=$(mktemp "$WORK_DIR/upsert.XXXXXX") || die "could not write to $WORK_DIR"
-  if [ -f "$PLAIN" ]; then
-    # `val` goes through the environment (ENVIRON) rather than -v so awk never
-    # interprets backslashes in the secret; the key is safe as -v.
-    val="$val" awk -v k="$var" '
-      $0 ~ ("^(export[ \t]+)?" k "=") { print k "=" ENVIRON["val"]; seen=1; next }
+  tmp=$(mktemp "$WORK_DIR/upsert.XXXXXX") || die "could not write to $WORK_DIR"
+  [ -f "$PLAIN" ] || : > "$PLAIN"
+  # The line reaches awk as a FILE, as in secrets-edit, so awk never reads
+  # backslashes in it and no size limit applies. It went through the
+  # environment until 2026-12-27: a kubeconfig over about 750 KB is past the
+  # 1 MiB macOS allows there, awk did not start, and its empty output was
+  # encrypted over every secret with "Done" and exit 0.
+  { printf '%s=%s\n' "$var" "$val" > "$WORK_DIR/line" && awk -v k="$var" '
+      FNR == NR { line = $0; next }
+      $0 ~ ("^(export[ \t]+)?" k "=") { print line; seen=1; next }
       { print }
-      END { if (!seen) print k "=" ENVIRON["val"] }
-    ' "$PLAIN" > "$tmp"
-  else
-    printf '%s=%s\n' "$var" "$val" > "$tmp"
-  fi
-  mv "$tmp" "$PLAIN"
+      END { if (!seen) print line }
+    ' "$WORK_DIR/line" "$PLAIN" > "$tmp" && mv -f "$tmp" "$PLAIN"
+  } || die "could not add $var; nothing was changed"
 }
 
 # One-time migration: files written before the loader dropped eval stored values
@@ -220,10 +221,10 @@ decode_q() {
     \$\'*\')
       v="${v#\$\'}"; v="${v%\'}"
       v="${v//\\\'/\'}"
-      v="$(printf '%b' "$v")"
+      v="$(printf '%b' "$v")" || return 1
       ;;
     *\\*)
-      v="$(printf '%s' "$v" | sed -E 's/\\(.)/\1/g')"
+      v="$(printf '%s' "$v" | sed -E 's/\\(.)/\1/g')" || return 1
       ;;
   esac
   printf '%s' "$v"
@@ -232,30 +233,34 @@ normalize_plain() {
   [ -f "$PLAIN" ] || return 0
   head -n 1 "$PLAIN" 2>/dev/null | grep -qF 'secrets-format: literal-v2' && return 0
   local tmp; tmp=$(mktemp "$WORK_DIR/normalize.XXXXXX") || die "could not write to $WORK_DIR"
-  printf '%s\n' "$FORMAT_MARKER" > "$tmp"
   local line key val decoded
+  # One redirection for the whole loop, checked once: a full disk must not
+  # leave half a file to encrypt (2026-12-27).
+  {
+  printf '%s\n' "$FORMAT_MARKER" &&
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
-      ''|'#'*) printf '%s\n' "$line" >> "$tmp"; continue ;;
+      ''|'#'*) printf '%s\n' "$line" || return 1; continue ;;
     esac
     case "$line" in
       [A-Za-z_]*=*) ;;
-      *) printf '%s\n' "$line" >> "$tmp"; continue ;;
+      *) printf '%s\n' "$line" || return 1; continue ;;
     esac
     key="${line%%=*}"; val="${line#*=}"
-    case "$key" in *[!A-Za-z0-9_]*) printf '%s\n' "$line" >> "$tmp"; continue ;; esac
-    decoded="$(decode_q "$val")"
+    case "$key" in *[!A-Za-z0-9_]*) printf '%s\n' "$line" || return 1; continue ;; esac
+    decoded="$(decode_q "$val")" || return 1
     decoded="${decoded//$'\n'/}"
-    printf '%s=%s\n' "$key" "$decoded" >> "$tmp"
+    printf '%s=%s\n' "$key" "$decoded" || return 1
   done < "$PLAIN"
-  mv "$tmp" "$PLAIN"
+  } > "$tmp" || return 1
+  mv -f "$tmp" "$PLAIN"
 }
 
 # Normalize legacy %q-quoted content to literal BEFORE any raw upsert runs (a
 # raw value with spaces/$ must not be fed back through the decoder). Marker-
 # gated no-op for files already migrated.
 if [ "$MIGRATE_LEGACY" -eq 1 ]; then
-  normalize_plain
+  normalize_plain || die "could not rewrite the values to the current format; nothing was changed"
 fi
 
 # ── Fill blank keys from the Keychain entries fleet once wrote ───────────────

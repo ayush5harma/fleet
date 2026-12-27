@@ -62,7 +62,8 @@ in lib.getAttrFromPath part {
       time.timeZone = "Asia/Tokyo";
       environment.variables.EDITOR = "hx";
       documentation.doc.enable = true;
-      determinateNix.customSettings.http-connections = 8;
+      documentation.man.enable = true;
+      determinateNix.customSettings = { http-connections = 8; connect-timeout = 9; };
       system.defaults = {
         WindowManager.GloballyEnabled = false;
         SoftwareUpdate.AutomaticallyInstallMacOSUpdates = false;
@@ -73,7 +74,8 @@ in lib.getAttrFromPath part {
       };
       home-manager.users.tester = {
         home.stateVersion = "25.05";
-        programs.git.settings.pull.rebase = true;
+        home.sessionVariables.FZF_DEFAULT_OPTS = "--reverse";
+        programs.git.settings = { pull.rebase = true; user.email = "other@example.com"; core.pager = "less"; delta.side-by-side = false; };
         programs.zsh.shellAliases.plans = "ls";
       };
     }).config;
@@ -81,11 +83,22 @@ in lib.getAttrFromPath part {
     h = home c;
   in [
     c.system.stateVersion c.time.timeZone c.environment.variables.EDITOR c.documentation.doc.enable
-    c.determinateNix.customSettings.http-connections
+    c.documentation.man.enable
+    c.determinateNix.customSettings.http-connections c.determinateNix.customSettings.connect-timeout
     d.WindowManager.GloballyEnabled d.SoftwareUpdate.AutomaticallyInstallMacOSUpdates d.NSGlobalDomain.KeyRepeat
     d.dock.autohide d.universalaccess.reduceMotion d.loginwindow.GuestEnabled
-    h.home.stateVersion h.programs.git.settings.pull.rebase h.programs.zsh.shellAliases.plans
+    h.home.stateVersion h.home.sessionVariables.FZF_DEFAULT_OPTS
+    h.programs.git.settings.pull.rebase h.programs.git.settings.user.email h.programs.git.settings.core.pager
+    h.programs.git.settings.delta.side-by-side h.programs.zsh.shellAliases.plans
   ];
+
+  # A default of the consumer's loses to fleet's value, as it did when that was
+  # a plain one; it must not be a conflict.
+  theirDefaults = let c = (host { } {
+    sc.features.macosDefaults = true; sc.features.macosDock = true;
+    system.defaults.dock.autohide = lib.mkDefault false;
+    home-manager.users.tester.programs.git.settings.pull.rebase = lib.mkDefault true;
+  }).config; in [ c.system.defaults.dock.autohide (home c).programs.git.settings.pull.rebase ];
 
   aliases = lib.attrNames (home (host { } { }).config).programs.zsh.shellAliases;
   shipped = lib.genAttrs [ "personal" "work" ] (role: let
@@ -99,5 +112,7 @@ in lib.getAttrFromPath part {
   specialArgsTaken = (host { specialArgs.inputs = { }; } { }).config.networking.hostName;
   nixpkgsConfig = (host { nixpkgsConfig.permittedInsecurePackages = [ "example-1.0" ]; } { }).pkgs.config.permittedInsecurePackages;
   badEntry = (fleetWith { registry.testhost = "mac"; }).darwinConfigurations.testhost.config.networking.hostName;
-  stray = (host { hostsDir = scratch + "/stray"; } { }).config.warnings;
+  # hosts/my-mac/ and Macs with (sliced) and without a folder of their own.
+  stray = let of = dir: lib.filter (lib.hasInfix "has no folder in hosts/") (host { hostsDir = scratch + dir; specialArgs.slices = { system = [ ]; homes = [ ]; }; } { }).config.warnings;
+  in { renamed = of "/stray"; shared = of "/shared"; };
 }

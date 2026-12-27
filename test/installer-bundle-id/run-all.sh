@@ -129,6 +129,8 @@ echo "== 3. the receipts uninstall_app forgets"
 # stubbed and INSTALLER_PREFIX pointing at a recorder: what root would be asked
 # to forget is exactly what the recorder sees.
 eval "$(fn "$ROOT/scripts/install-apps.sh" uninstall_app)"
+eval "$(fn "$ROOT/scripts/install-apps.sh" trash_refused_set)"
+eval "$(grep '^trash_refused() ' "$ROOT/scripts/install-apps.sh")"
 TRASH_OK=1; trash_move() { [ "$TRASH_OK" -eq 1 ] && mkdir -p "$(dirname "$2")" && mv "$1" "$2"; }
 safe_app_rel() { return 0; }; app_path_unlinked() { return 0; }; switch_host_app_clear() { :; }
 switch_descends_from() { return 1; }; app_processes() { :; }; cleanup_bundle_state() { :; }; ensure_sudo() { return 0; }
@@ -147,6 +149,20 @@ uninstall_app Pkg.app > "$T/u.out" 2>&1; is "uninstall_app says so (4: try again
 [ -d "$APPS_ROOT/Pkg.app/Contents" ] && ok "the app is still there" || bad "the app is gone"
 is "no receipt is forgotten for it" "$(cat "$T/forgot")" ""
 says "the message names the app" "$(cat "$T/u.out")" "could not move Pkg.app to Trash; left in place"
+# Running, it is quit for the first try only: every switch would otherwise
+# kill an app that never moves, under whoever had opened it again.
+STATE_DIR="$T/state4"; mkdir -p "$STATE_DIR"
+sleep 60 & app_pid=$!
+app_processes() { kill -0 "$app_pid" 2>/dev/null && echo "$app_pid"; }
+uninstall_app Pkg.app > "$T/u.out" 2>&1; is "a running one is refused as well" "$?" "4"
+kill -0 "$app_pid" 2>/dev/null && bad "it was not quit for the try" || ok "it was quit for the try"
+says "and the message says it was quit" "$(cat "$T/u.out")" "but it was quit"
+wait "$app_pid" 2>/dev/null; sleep 60 & app_pid=$!
+uninstall_app Pkg.app > "$T/u.out" 2>&1; is "opened again, the next switch still says 4" "$?" "4"
+kill -0 "$app_pid" 2>/dev/null && ok "and leaves it running" || bad "and killed it again"
+kill "$app_pid" 2>/dev/null; wait "$app_pid" 2>/dev/null
+TRASH_OK=1; uninstall_app Pkg.app > "$T/u.out" 2>&1; is "once the Trash takes it, it goes" "$?" "0"
+is "and nothing is remembered" "$(cat "$STATE_DIR/trash-refused" 2>/dev/null)" ""
 
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

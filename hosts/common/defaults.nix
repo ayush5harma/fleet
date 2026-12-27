@@ -27,12 +27,13 @@
       "QLPanelAnimationDuration"    # Quick Look open/close
     ];
   };
-  # Every value below is a default, so a host sets the same option and wins;
-  # as plain values the two stopped the evaluation (2026-12-27). Per key, and
+  # Priority 900 for every value below: a host's plain value wins, where two
+  # plain ones stopped the evaluation, and its mkDefault loses as it always
+  # did, where a second mkDefault here would be a conflict (2026-12-27). Per key, and
   # not for the Custom* sections: their options are whole attribute sets, where
   # a host's one key would then replace all of these.
   soft = lib.mapAttrs (section: keys:
-    if lib.hasPrefix "Custom" section then keys else lib.mapAttrs (_: lib.mkDefault) keys);
+    if lib.hasPrefix "Custom" section then keys else lib.mapAttrs (_: lib.mkOverride 900) keys);
   zeroedDomain = domain:
     lib.optionalAttrs zeroAnim (lib.genAttrs durationKeys.${domain} (_: 0.0));
   deleteCmds = lib.concatStringsSep "\n      " (lib.flatten (lib.mapAttrsToList

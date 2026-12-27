@@ -6,7 +6,10 @@
 #     run went on and encrypted what it had left over the only copy;
 #   - secrets-init run again: an old Keychain token replaced a newer one;
 #   - secrets-edit with a key that does not open the file: the editor opened
-#     empty, and what was saved went over the original, encrypted to that key.
+#     empty, and what was saved went over the original, encrypted to that key;
+#   - secrets-init with a value over 1 MiB: awk did not start, and its empty
+#     output was encrypted over everything;
+#   - an editor that failed after emptying the file: saved, with "Done".
 # Scratch HOME, keys, ciphertext and flake; security(1) is a stub, so no real
 # keychain is read. Every value here is an invented marker.
 set -u
@@ -33,14 +36,14 @@ same() { cmp -s "$ENC" "$T/before"; }
 cat > "$T/bin/security" <<'STUB'
 #!/bin/sh
 [ -z "${STUB_WAIT:-}" ] || { : > "$STUB_WAIT"; sleep 2; }
-case "$*" in *mcp-github*) echo older ;; *mcp-elasticsearch*url*) echo from-keychain ;; esac
+case "$*" in *kubeconfig*) [ -z "${STUB_BIG:-}" ] || cat "$STUB_BIG" ;; *mcp-github*) echo older ;; *mcp-elasticsearch*url*) echo from-keychain ;; esac
 STUB
 printf '#!/bin/sh\necho ADDED=1 >> "$1"\n' > "$T/bin/editor"
 chmod +x "$T/bin/security" "$T/bin/editor"
 sc() {   # sc <command> [args]: out, rc
   local c="$1"; shift
   out="$(env -i HOME="$T/home" USER=testuser TMPDIR="$T/tmp" PATH="$T/bin:$PATH" SC_PATHS_ENV="$T/none.env" SC_SYSTEM_REPO="$F" \
-    SC_AGE_KEY="$KEY" AGE_KEY_FILE="$KEY" SECRETS_ENC="$ENC" EDITOR="$T/bin/editor" bash "$F/scripts/$c.sh" "$@" 2>&1)"; rc=$?
+    SC_AGE_KEY="$KEY" AGE_KEY_FILE="$KEY" SECRETS_ENC="$ENC" EDITOR="${ED:-$T/bin/editor}" STUB_BIG="${BIG:-}" bash "$F/scripts/$c.sh" "$@" 2>&1)"; rc=$?
 }
 
 echo "================ 1. secrets-init on a file that exists"
@@ -50,6 +53,14 @@ is "a value already there is not replaced by the Keychain's" "$(value GH_TOKEN)"
 is "a blank one is filled from it" "$(value ES_URL)" from-keychain
 is "what it does not know stays" "$(value PROM_URL)" kept
 case "$out" in *"Imported: ES_URL"*) ok "it names what it took, and only that" ;; *) bad "it does not name what it took: $out" ;; esac
+
+head -c 1500000 /dev/zero | tr '\0' 'k' > "$T/big"
+seed; BIG="$T/big"; sc secrets-init; BIG=""
+is "a value of 1.5 MB goes in" "$rc:$(value KUBECONFIG_B64 | tr -d '\n' | wc -c | tr -d ' ')" "0:1500000"
+is "and the others are still there" "$(value GH_TOKEN):$(value PROM_URL)" "newer:kept"
+printf '#!/bin/sh\nexit 1\n' > "$T/bin/awk"; chmod +x "$T/bin/awk"
+seed; sc secrets-init; rm -f "$T/bin/awk"
+[ "$rc" -ne 0 ] && same && ok "a tool that fails on the way stops it, with the file untouched" || bad "a failed tool was passed over (rc=$rc)"
 
 echo "================ 2. secrets-init interrupted"
 seed
@@ -81,6 +92,15 @@ is "--set without a value is refused" "$rc" 2
 same && ok "and changes nothing" || bad "and changed the file"
 sc secrets-edit
 is "with the right key the edit is saved" "$rc:$(value ADDED):$(value GH_TOKEN)" "0:1:newer"
+printf '#!/bin/sh\n: > "$1"\n' > "$T/bin/empties"
+printf '#!/bin/sh\necho HALF=1 >> "$1"\nexit 1\n' > "$T/bin/fails"; chmod +x "$T/bin/empties" "$T/bin/fails"
+seed; ED="$T/bin/fails"; sc secrets-edit
+[ "$rc" -ne 0 ] && same && ok "an editor that fails, or is left with :cq, saves nothing" || bad "a failed editor's file was saved (rc=$rc)"
+ED="$T/bin/empties"; sc secrets-edit
+[ "$rc" -ne 0 ] && same && ok "nor does an emptied file" || bad "an empty file went over the secrets (rc=$rc)"
+printf '#!/bin/sh\n[ "$1" = --wait ] && echo WAITED=1 >> "$2"\n' > "$T/bin/code"; chmod +x "$T/bin/code"
+ED="code --wait"; sc secrets-edit; ED=""
+is "an EDITOR with a flag of its own works" "$rc:$(value WAITED)" "0:1"
 is "no plaintext is left" "$(find "$T/tmp" -mindepth 1 | wc -l | tr -d ' ')" 0
 
 echo "================ 4. secrets-doctor for someone who uses one secret"

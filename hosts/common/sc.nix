@@ -134,7 +134,7 @@ in {
         false a host with such a label does not build, and the error says so.
         It changes nothing else. The ways to settle it are to read the file
         and set this, or to copy the file under a label of your own (and
-        delete its `warnings`), which is the better start. A label with no
+        delete its `assertions`), which is the better start. A label with no
         role module here is only a label and never warns.
       '';
     };

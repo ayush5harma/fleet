@@ -147,13 +147,16 @@ H="$T/i1"; mkhome "$H" "Test Mac"
 # prompt, then fleet-init's (an empty preset start of `recommended`, toggle
 # tailscale on, "yes" to its caution, Return to write).
 cat >"$T/pty.py" <<'PY'
-import os, pty, sys, time, select
+import os, pty, signal, sys, time, select
 home, bs, last = sys.argv[1], sys.argv[2], sys.argv[3]
 env = {"HOME": home, "USER": os.environ.get("USER", ""), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
        "GIT_CONFIG_GLOBAL": home + "/.gitconfig", "GIT_CONFIG_NOSYSTEM": "1",
        "__ETC_PROFILE_NIX_SOURCED": "1", "BOOTSTRAP_HANDOVER_WAIT": "1", "BOOTSTRAP_UNATTENDED": "1"}
 pid, fd = pty.fork()
 if pid == 0:
+    # A suite run in the background inherits SIGINT ignored, and a program born
+    # ignoring it never sees the Ctrl-C below (hung a run, 2026-12-27).
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
     os.execve("/bin/bash", ["/bin/bash", bs], env)
 out = b""
 def read_some():
@@ -180,7 +183,14 @@ if wait_count(b"Return to make the first switch", 1):
 end = time.time() + 60
 while time.time() < end and read_some():
     pass
-_, status = os.waitpid(pid, 0)
+# Never wait for a bootstrap that did not stop: say so instead.
+end = time.time() + 5
+done, status = os.waitpid(pid, os.WNOHANG)
+while not done and time.time() < end:
+    time.sleep(0.1); done, status = os.waitpid(pid, os.WNOHANG)
+if not done:
+    os.kill(pid, signal.SIGKILL); os.waitpid(pid, 0)
+    print("bootstrap was still running and had to be killed"); sys.exit(0 if last == "stop" else 1)
 sys.stdout.write(out.decode("utf-8", "replace"))
 sys.exit(os.waitstatus_to_exitcode(status))
 PY

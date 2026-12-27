@@ -872,7 +872,8 @@
       # A folder under hosts/ that no Mac in the registry is named for (2026-12-27).
       # Nothing reads it, and nothing said so: a starter whose registry key was
       # renamed and hosts/my-mac/ was not got fleet's shared modules and silently
-      # none of its own choices.
+      # none of its own choices. Said only to a Mac with no folder of its own: a
+      # folder that others import is nobody's name either, and in order.
       strayHostDirs = lib.subtractLists (hosts ++ [ "common" "roles" "example" ])
         (lib.attrNames (lib.filterAttrs (_: t: t == "directory")
           (if builtins.pathExists hostsDir then builtins.readDir hostsDir else { })));
@@ -891,7 +892,8 @@
 
           # The role is registry data, so a host directory never restates it.
           { sc.role = host.role; }
-          { warnings = map (n: "hosts/${n}/ is read by no Mac: ${registryName} has no entry named ${n}. Rename the folder to a Mac's name (${lib.concatStringsSep ", " hosts}), or delete it") strayHostDirs; }
+          { warnings = lib.optional (strayHostDirs != [ ] && !(builtins.pathExists (hostsDir + "/${name}")))
+              "${name} has no folder in hosts/, and no Mac in ${registryName} is named for ${lib.concatMapStringsSep ", " (n: "hosts/${n}/") strayHostDirs}. If that folder is this Mac's, rename it to hosts/${name}/; until then its settings are not read. If your own files import it, all is well"; }
 
           # Provenance — the rev in the system, so a generation can be
           # cross-referenced with git...

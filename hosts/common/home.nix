@@ -26,7 +26,7 @@
   ];
 
   home = {
-    stateVersion = lib.mkDefault "24.05";   # as system.stateVersion (default.nix)
+    stateVersion = lib.mkOverride 900 "24.05";   # as system.stateVersion (default.nix)
 
     packages = with pkgs; let apps = osConfig.sc.features.appInstallers; in [
       neovim     # $EDITOR/$VISUAL (hosts/common/shell.nix)

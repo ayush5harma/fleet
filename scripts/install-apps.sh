@@ -2164,6 +2164,18 @@ trash_move() {
 # ancillary state goes to the Trash beside it instead of being deleted. Every
 # path is an EXACT match on the bundle ID or the app name — never broad user
 # folders like "Documents" or "Group Containers/group.*".
+# trash_refused <app>: it would not go to the Trash at an earlier switch.
+trash_refused() { /usr/bin/grep -qxF -- "$1" "${STATE_DIR:-/nonexistent}/trash-refused" 2>/dev/null; }
+# trash_refused_set <app> yes|no
+trash_refused_set() {
+  local f="${STATE_DIR:-/nonexistent}/trash-refused"
+  if [ "$2" = yes ]; then trash_refused "$1" || printf '%s\n' "$1" >> "$f" 2>/dev/null || true
+  elif trash_refused "$1"; then
+    /usr/bin/grep -vxF -- "$1" "$f" > "$f.tmp" 2>/dev/null
+    if [ -s "$f.tmp" ]; then mv -f "$f.tmp" "$f"; else rm -f "$f.tmp" "$f"; fi
+  fi
+}
+
 # uninstall_app <app> [<bundle id the install record holds for it>]
 # (the opening line stays bare: test/installer-bundle-id lifts it by that text)
 uninstall_app() {
@@ -2178,7 +2190,7 @@ uninstall_app() {
   fi
   if [ ! -d "$path" ]; then
     echo "    (already gone) $app"
-    [ "$DRY_RUN" -eq 1 ] || switch_host_app_clear "$app"
+    [ "$DRY_RUN" -eq 1 ] || { switch_host_app_clear "$app"; trash_refused_set "$app" no; }
     return 0
   fi
 
@@ -2244,11 +2256,19 @@ uninstall_app() {
   # app. TERM, two seconds, then KILL whatever is left; best effort, and
   # nothing here may fail an uninstall. Phase 3 never reaches this -- it skips
   # a running app instead of killing it.
-  local pids
+  local pids pids_quit=""
   pids="$(app_processes "$path")"
+  # Quit for a removal once, not at every switch: some bundles never move
+  # (trash_move refuses one with a hard link in it), and each switch would
+  # have killed the app under somebody who had opened it again (2026-12-27).
+  if [ -n "$pids" ] && trash_refused "$app"; then
+    echo "    $app is running, and it would not go to the Trash before: left alone. Quit it and move it there yourself"
+    return 4
+  fi
   if [ -n "$pids" ]; then
     # shellcheck disable=SC2086  # deliberate word splitting: a pid list
     kill $pids 2>/dev/null || true
+    pids_quit=1
     sleep 2
     pids="$(app_processes "$path")"
     # shellcheck disable=SC2086
@@ -2268,11 +2288,12 @@ uninstall_app() {
     # so the next switch simply tries again. Until 2026-12-27 an app this flake
     # had installed was then removed with `rm -rf` as root, which nobody can
     # put back and which the guides do not say.
-    echo "    could not move $app to Trash; left in place (move it there yourself, or let the next switch try again)"
+    echo "    could not move $app to Trash; left in place${pids_quit:+, but it was quit} (move it there yourself, or let the next switch try again)"
+    trash_refused_set "$app" yes
     return 4
   fi
 
-  switch_host_app_clear "$app"
+  switch_host_app_clear "$app"; trash_refused_set "$app" no
   if [ -n "$bundle_id" ]; then
     cleanup_bundle_state "$bundle_id" "$base" "$path" "$sys_ok"
   fi
@@ -2962,6 +2983,8 @@ if [ "$NO_UNINSTALL" -eq 0 ]; then
       echo "    its vendor uninstaller runs as root at the next switch, from root's record; record kept"
       continue
     fi
+    # It ran already when all that is left is an app the Trash refused.
+    [ "${#apps[@]}" -gt 0 ] && trash_refused "${apps[0]}" && un=""
     if [ -n "$un" ] && ! run_uninstaller "$un"; then
       echo "    WARNING: vendor uninstaller failed — record kept; uninstall by hand and re-run"
       continue

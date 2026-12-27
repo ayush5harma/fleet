@@ -42,6 +42,7 @@ cat >"$T/sliced/testhost/home.nix" <<'NIX'
 }
 NIX
 echo '{ }' >"$T/stray/my-mac/default.nix"
+mkdir -p "$T/shared/my-mac"; cp -R "$T/sliced/testhost" "$T/shared/"
 
 # part NAME: cases.nix's JSON for one part; on an error, its last line.
 part() {
@@ -49,7 +50,7 @@ part() {
     || grep -E '^ *error:' "$T/$1.err" | tail -1
 }
 # Independent evaluations; two at a time, because each holds a nixpkgs.
-P="overrides aliases shipped android specialArgs specialArgsTaken nixpkgsConfig badEntry stray"
+P="overrides theirDefaults aliases shipped android specialArgs specialArgsTaken nixpkgsConfig badEntry stray"
 part slices >"$T/slices.out" & slices=$!
 for p in $P; do part "$p" >"$T/$p.out"; done
 wait "$slices"
@@ -76,7 +77,8 @@ else
 fi
 
 echo "== a host's own value wins =="
-is "fourteen settings fleet makes too" "$(got overrides)" '[6,"Asia/Tokyo","hx",true,8,false,false,5,false,false,true,"25.05",true,"ls"]'
+is "twenty settings fleet makes too" "$(got overrides)" '[6,"Asia/Tokyo","hx",true,true,8,9,false,false,5,false,false,true,"25.05","--reverse",true,"other@example.com","less",false,"ls"]'
+is "and its mkDefault is no conflict: fleet's value stands" "$(got theirDefaults)" '[true,false]'
 
 echo "== the shipped roles =="
 for r in personal work; do
@@ -97,7 +99,8 @@ is "specialArgs reach a host's module" "$(got specialArgs)" '"yours"'
 has "a name fleet passes itself is refused" "$(got specialArgsTaken)" "specialArgs cannot carry inputs"
 is "nixpkgsConfig reaches nixpkgs" "$(got nixpkgsConfig)" '["example-1.0"]'
 has "a registry entry that is no set is named" "$(got badEntry)" "testhost is a string"
-has "a hosts/ folder no Mac is named for is named" "$(got stray)" "hosts/my-mac/ is read by no Mac"
+has "a Mac renamed without its folder is told" "$(jq -r '.renamed[]' "$T/stray.out" 2>&1)" "rename it to hosts/testhost/"
+is "a folder that others import is not remarked on" "$(jq -c .shared "$T/stray.out" 2>&1)" "[]"
 
 echo
 echo "public-interface: $PASS passed, $FAIL failed"

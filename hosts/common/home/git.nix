@@ -28,29 +28,30 @@ in {
 
       settings = {
         user = {
-          inherit (owner.git) name email;
+          name = lib.mkOverride 900 owner.git.name;
+          email = lib.mkOverride 900 owner.git.email;
         };
 
-        init.defaultBranch = lib.mkDefault "main";
+        init.defaultBranch = lib.mkOverride 900 "main";
         core = {
-          editor = lib.mkDefault "nvim";
-          pager  = lib.mkIf usesDelta "delta";
+          editor = lib.mkOverride 900 "nvim";
+          pager  = lib.mkIf usesDelta (lib.mkOverride 900 "delta");
         };
         delta = lib.mkIf usesDelta {
-          navigate = true;
-          side-by-side = true;
+          navigate = lib.mkOverride 900 true;
+          side-by-side = lib.mkOverride 900 true;
         };
-        pull.rebase = lib.mkDefault false;
-        commit.gpgsign = lib.mkIf signs true;
+        pull.rebase = lib.mkOverride 900 false;
+        commit.gpgsign = lib.mkIf signs (lib.mkOverride 900 true);
       };
     };
 
     gh = {
       enable = true;
       settings = {
-        git_protocol = lib.mkDefault "ssh";
+        git_protocol = lib.mkOverride 900 "ssh";
         aliases = {
-          co = "pr checkout";
+          co = lib.mkOverride 900 "pr checkout";
         };
       };
     };

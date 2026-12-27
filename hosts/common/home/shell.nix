@@ -27,8 +27,8 @@
   tmuxConf = osConfig.sc.features.terminalTmux || osConfig.sc.features.remoteShell;
 
   # ── Shell aliases ───────────────────────────────────────────────────────────
-  # mkDefault: a host's own alias of the same name wins (2026-12-27).
-  shellAliases = lib.mapAttrs (_: lib.mkDefault) (lib.filterAttrs (name: _:
+  # 900: a host's own alias of the same name wins (2026-12-27).
+  shellAliases = lib.mapAttrs (_: lib.mkOverride 900) (lib.filterAttrs (name: _:
     (routerOn || !(lib.elem name routerAliases))
     && (osConfig.sc.features.appInstallers || !(lib.elem name installerAliases))) ({
     # Nix lifecycle. `nix-switch` is a deployed script (scripts/nix-switch.sh,
@@ -229,14 +229,14 @@ in {
 
   home = {
     sessionVariables = {
-      CLICOLOR = "1";
-      FZF_DEFAULT_COMMAND = "fd --type f --hidden --follow";
-      FZF_DEFAULT_OPTS = "--height 40% --layout=reverse --border";
+      CLICOLOR = lib.mkOverride 900 "1";
+      FZF_DEFAULT_COMMAND = lib.mkOverride 900 "fd --type f --hidden --follow";
+      FZF_DEFAULT_OPTS = lib.mkOverride 900 "--height 40% --layout=reverse --border";
 
       # OpenSSL Setup for Rust
-      PKG_CONFIG_PATH = "${pkgs.openssl.dev}/lib/pkgconfig";
+      PKG_CONFIG_PATH = lib.mkOverride 900 "${pkgs.openssl.dev}/lib/pkgconfig";
 
-      KUBECONFIG = "${userHome}/.kube/config";
+      KUBECONFIG = lib.mkOverride 900 "${userHome}/.kube/config";
 
       # The one variable the phone's mosh route cannot do without (2026-09-20).
       # Measured on the personal Mac with LANG and LC_ALL cleared: "mosh-server needs a
@@ -253,7 +253,7 @@ in {
       # every Mac (2026-12-13 review). Null sets nothing and the system's
       # default stands; remote-shell.nix defaults it to en_US.UTF-8 where
       # remoteShell is on, for exactly the reason above.
-      LANG = lib.mkIf (osConfig.sc.locale.lang != null) osConfig.sc.locale.lang;
+      LANG = lib.mkIf (osConfig.sc.locale.lang != null) (lib.mkOverride 900 osConfig.sc.locale.lang);
 
       # gcloud is installed outside Nix (tools-update.sh) because the nixpkgs
       # build is broken on macOS 27 (Apple libffi; NixOS/nixpkgs#541367). It
@@ -261,7 +261,7 @@ in {
       # 3.9 and the nixpkgs one carries the broken libffi — so tools-update.sh
       # provisions a uv-managed standalone CPython and points this stable
       # symlink at it.
-      CLOUDSDK_PYTHON = "${userHome}/.local/share/gcloud-python";
+      CLOUDSDK_PYTHON = lib.mkOverride 900 "${userHome}/.local/share/gcloud-python";
     } // lib.optionalAttrs osConfig.sc.features.antigravityCli {
       # The Antigravity CLI self-updates in the background on every run, from
       # a Google Cloud Storage bucket, and its own installer says so as the

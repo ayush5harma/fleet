@@ -180,11 +180,13 @@ fleet imports nixpkgs once for all of them):
 }
 ```
 
-**What you set wins.** fleet's own values are defaults, so the plain nix-darwin
-or Home Manager option in your files replaces them:
+**What you set wins.** For fleet's preferences, write the plain nix-darwin or
+Home Manager option in your files and it replaces fleet's value:
 `system.stateVersion`, `system.defaults.dock.autohide`, `programs.git.settings`,
-a shell alias. The exceptions are the `Custom...Preferences` groups and what a
-feature is made of; there, add `lib.mkForce`.
+a shell alias. Write it plainly: a value in `lib.mkDefault` loses to fleet's.
+Some values are part of how a feature works, and the `Custom...Preferences`
+groups are set whole. There the build stops with "conflicting definition
+values" and names the option; put `lib.mkForce` before your value.
 
 ### `flake.lock` (written by Nix)
 

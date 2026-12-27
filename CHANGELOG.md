@@ -45,9 +45,13 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 - `androidSdk` installs the newest SDK, build-tools and NDK only. For projects
   that pin older ones, list them in `mobile.android.extraPlatforms`,
   `extraBuildTools` and `extraNdks`.
-- The alias `nix-build` is `darwin-build` now: it hid Nix's own command.
+- The alias `nix-build` is `darwin-build` now: it hid Nix's own command. The
+  aliases `install-apps`, `update-apps` and `xcode-signin` come with
+  `appInstallers` only.
 - `secrets-init` run again fills blank keys only. It used to put old Keychain
   values over newer ones.
+- `secrets-doctor` succeeds when a variable you do not use is blank. It still
+  lists it.
 - An app that will not go to the Trash stays, and the next switch tries again.
   It used to be deleted.
 - Commands refuse a flag they do not know, and each answers `--help`. Several
@@ -57,10 +61,11 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 
 - `lib.mkFleet` takes `specialArgs`, for your own flake's inputs, and
   `nixpkgsConfig`. [How](docs/own-flake.md#flakenix-required).
-- What a Mac's own files set wins over fleet's values. Setting
+- What a Mac's own files set wins over fleet's preferences. Setting
   `system.stateVersion`, a git option or a Dock preference used to stop with
   "conflicting definition values".
-- A build warning for a folder in `hosts/` that no Mac is named for.
+- A build warning when a Mac was renamed in the registry and its folder in
+  `hosts/` was not.
 - The bootstrapper waits before a new Mac's first switch, so that you can
   correct what it filled in.
 - `claudeFolder` in `owner.nix` puts Claude's conversations, artifacts and hive
@@ -78,8 +83,9 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 - The first switch of a Mac your registry already declares, such as an erased
   one, stopped with `line 1131: syntax error` before it changed anything:
   `nix-switch` did not run under macOS's own bash.
-- Ctrl-C in `secrets-init`, or the wrong key in `secrets-edit`, could replace
-  your secrets with an empty file. Both now leave the file alone.
+- Your secrets could be replaced with an empty file: by Ctrl-C or a value over
+  1 MB in `secrets-init`, and by the wrong key or an editor that failed in
+  `secrets-edit`. All of these now leave the file alone.
 - Each slice in `darwinModules` and `homeModules` works without the others.
 - The guides said a switch replaces `~/.gitconfig`. It does not, and that file
   wins over fleet's git settings. It does replace `~/.zprofile`, where Homebrew

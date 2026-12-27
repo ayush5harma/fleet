@@ -219,8 +219,16 @@ elif [ "${1:-}" = "--set-stdin-lines" ]; then
   grep -q '[^[:space:]]' "$UPDATES" || { echo "ERROR: no KEY=VALUE lines on stdin" >&2; exit 2; }
   apply_updates
 else
-  "${EDITOR:-nvim}" "$PLAIN"
+  # Through sh, as git does it, so that EDITOR="code --wait" works. An editor
+  # that failed, or was left with :cq, means "do not keep this"; its status was
+  # ignored until 2026-12-27, and a truncated file went over the only copy.
+  sh -c "${EDITOR:-nvim} \"\$1\"" secrets-edit "$PLAIN" || {
+    echo "ERROR: the editor (${EDITOR:-nvim}) did not finish normally; nothing was changed" >&2; exit 1; }
 fi
+
+# However it came about, an empty file is never what somebody meant to keep.
+grep -q '[^[:space:]]' "$PLAIN" || {
+  echo "ERROR: the edited file is empty; nothing was changed" >&2; exit 1; }
 
 POST_HASH=$(shasum -a 256 "$PLAIN" | awk '{print $1}')
 if [ "$PRE_HASH" = "$POST_HASH" ] && [ -f "$SECRETS_ENC" ]; then
