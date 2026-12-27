@@ -71,6 +71,7 @@ case "\$1" in
   ls) case "\$(cat "$T/tmux.state")" in
         up) printf 'work: 2 windows\nmain: 1 windows\n'; exit 0 ;;
         empty) echo 'no sessions'; exit 1 ;;
+        hung) exec sleep 30 ;;
         *) echo 'no server running on /private/tmp/tmux-0/default'; exit 1 ;;
       esac ;;
   -u) [ "\$2" = list-panes ] && cat "$T/panes"; exit 0 ;;
@@ -84,7 +85,7 @@ echo up >"$T/tmux.state"
 
 # pa [args...]: the command, in the scratch world. PA_TMUX and PA_QR swap tools.
 pa() {
-  env -i HOME="$H" USER="$(id -un)" TMPDIR="$T/tmp" PATH="$PATH" LANG=C \
+  env -i HOME="$H" USER="$(id -un)" TMPDIR="$T/tmp" PATH="$PATH" LANG=C MESH_TIMEOUT="${PA_WAIT:-5}" \
     SC_PATHS_ENV="$T/paths.env" TMUX_BIN="${PA_TMUX:-$T/tmux}" TAILSCALE_BIN="$T/tailscale" \
     NETBIRD_BIN="$T/netbird" NC_BIN="$T/nc" QRENCODE_BIN="${PA_QR-$T/qrencode}" PBPASTE_BIN="$T/pbpaste" \
     TMUX_GUI_SERVER_BIN="$T/gui" PHONE_ACCESS_HOSTKEY_DIR="$KEYS" \
@@ -136,6 +137,9 @@ for s in down empty; do
   echo "$s" >"$T/tmux.state"
   is "server $s: an empty list, still valid" "$(pa sessions --json | jq -c .sessions)" "[]"
 done
+echo hung >"$T/tmux.state"
+PA_WAIT=1 pa sessions --json >"$T/s.json" 2>"$T/err"; is "a server that hangs is an error" "$?" "1"
+is "with no document" "$(cat "$T/s.json")" ""
 echo up >"$T/tmux.state"
 printf 'no separators here\n' >"$T/panes"
 pa sessions --json >/dev/null 2>&1; is "output it cannot read is an error, not an empty list" "$?" "1"

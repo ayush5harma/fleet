@@ -133,18 +133,18 @@ networks_json() {
 }
 
 # ── tmux ────────────────────────────────────────────────────────────────────
-# tmux_probe: TMUX_UP and TMUX_COUNT. `ls` never starts a server; with one up
-# and no sessions it says so (scripts/tmux-gui-server.sh).
+# tmux_probe: TMUX_UP, TMUX_COUNT and TMUX_HUNG. `ls` never starts a server;
+# with one up and no sessions it says so (scripts/tmux-gui-server.sh).
 tmux_probe() {
   local out
   tmpfile out
-  TMUX_UP=0 TMUX_COUNT=0
-  if bounded_capture 5 0.1 "$out" "$TMUX_BIN" ls; then
-    TMUX_UP=1
-    TMUX_COUNT="$(grep -c . "$out")"
-  elif grep -q 'no sessions' "$out"; then
-    TMUX_UP=1
-  fi
+  TMUX_UP=0 TMUX_COUNT=0 TMUX_HUNG=0
+  bounded_capture "${MESH_TIMEOUT:-5}" 0.1 "$out" "$TMUX_BIN" ls
+  case $? in
+    0) TMUX_UP=1; TMUX_COUNT="$(grep -c . "$out")" ;;
+    124) TMUX_HUNG=1 ;;
+    *) grep -q 'no sessions' "$out" && TMUX_UP=1 ;;
+  esac
 }
 
 # One record per pane, fields split by US and records ended by RS: titles hold
@@ -170,6 +170,8 @@ sessions_json() {
   local raw host
   tmpfile raw
   tmux_probe
+  # A server that does not answer is not one with no sessions.
+  [ "$TMUX_HUNG" = 0 ] || die "the tmux server did not answer"
   if [ "$TMUX_UP" = 1 ] && [ "$TMUX_COUNT" -gt 0 ]; then
     mesh_capture "$raw" "$TMUX_BIN" -u list-panes -a -F "$(pane_format)" \
       || die "tmux did not list its panes"
@@ -480,6 +482,9 @@ cmd_status() {
   if [ "$TMUX_UP" = 1 ]; then
     names=sessions; [ "$TMUX_COUNT" = 1 ] && names=session
     line tmux "server up, $TMUX_COUNT $names"
+  elif [ "$TMUX_HUNG" = 1 ]; then
+    line tmux "server not answering"
+    fix "close what hangs it, or at the Mac: tmux kill-server (ends every session)"
   else
     line tmux "server not running"
     fix "phone-access attach starts it; at the Mac, open a terminal and run: tm"
