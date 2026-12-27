@@ -67,10 +67,10 @@ done
 
 _SCRIPTDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")"
 _LIBDIR="$_SCRIPTDIR/lib"
-[ -f "$_LIBDIR/identity.sh" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
   [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
   _LIBDIR="$_sc_r/scripts/lib"; }
-[ -f "$_LIBDIR/identity.sh" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$_LIBDIR/proc.sh"
 # shellcheck disable=SC1091
@@ -127,7 +127,7 @@ aside() {
   ls_register -u "$to"
 }
 
-rc=0; stale=0; n=0; names=""
+rc=0; stale=0; n=0; same=0; names=""
 rows="$(cat "$SRC/identities.tsv")"
 while IFS="$TAB" read -r key id name; do
   [ -n "$key" ] && [ -n "$id" ] && [ -n "$name" ] || continue
@@ -135,7 +135,9 @@ while IFS="$TAB" read -r key id name; do
   built="$SRC/Applications/$name.app"
   app="$ROOT/$name.app"
   if current "$built" "$app" "$id"; then
-    if [ "$check" = 1 ]; then say "$name: installed and current"; else say "Identity app $name already current"; fi
+    # A switch that changes nothing says so in one line, below.
+    same=$((same + 1))
+    [ "$check" = 0 ] || say "$name: installed and current"
     continue
   fi
   if [ "$check" = 1 ]; then
@@ -162,17 +164,21 @@ while IFS="$TAB" read -r key id name; do
   fi
 
   mkdir -p "$ROOT" || { say "WARNING: Identity app $name: cannot create $ROOT"; exit 1; }
-  stage="$ROOT/.$name.app.new.$$"
-  rm -rf "$stage"
+  # Staged under its own name: codesign and its heads-up line name the bundle
+  # they are given, and the folder beside it is on the same volume for the
+  # rename below.
+  staging="$ROOT/.staging.$$"
+  stage="$staging/$name.app"
+  rm -rf "$staging"
   # The store's files are read-only, and a signature is written into the bundle.
-  if ! { /usr/bin/ditto "$built" "$stage" && chmod -R u+w "$stage"; }; then
-    rm -rf "$stage"; say "WARNING: Identity app $name: could not copy it into $ROOT"; rc=1; continue
+  if ! { mkdir -p "$staging" && /usr/bin/ditto "$built" "$stage" && chmod -R u+w "$stage"; }; then
+    rm -rf "$staging"; say "WARNING: Identity app $name: could not copy it into $ROOT"; rc=1; continue
   fi
   lcs_sign "$stage" "$id" "$sha1"
   sign_rc=$?
   if [ "$sign_rc" -eq 0 ] && ! lcs_signed_with "$stage" "$id" "$sha1"; then sign_rc=1; fi
   if [ "$sign_rc" -ne 0 ]; then
-    rm -rf "$stage"
+    rm -rf "$staging"
     case "$sign_rc" in
       75) say "Identity apps: signing is deferred to bootstrap's second switch -- skipped"; exit 0 ;;
       # One unanswered dialog is enough: the other apps would wait as long each.
@@ -183,14 +189,15 @@ while IFS="$TAB" read -r key id name; do
   was=0
   if [ -d "$app" ]; then
     was=1
-    aside "$app" || { rm -rf "$stage"; say "WARNING: Identity app $name: could not move the old copy aside"; rc=1; continue; }
+    aside "$app" || { rm -rf "$staging"; say "WARNING: Identity app $name: could not move the old copy aside"; rc=1; continue; }
   fi
   if ! mv "$stage" "$app"; then
-    rm -rf "$stage"; say "WARNING: Identity app $name: could not move the new copy into place"; rc=1; continue
+    rm -rf "$staging"; say "WARNING: Identity app $name: could not move the new copy into place"; rc=1; continue
   fi
+  rmdir "$staging" 2>/dev/null || true
   ls_register -f "$app"
   if [ "$was" = 1 ]; then
-    say "Identity app $name updated in $ROOT (same bundle id and signature, so its grants hold; a tmux server or job running inside the old copy keeps it until it ends)"
+    say "Identity app $name updated in $ROOT (same bundle id and signing requirement, which is what a grant is kept under; a tmux server or job running inside the old copy keeps it until it ends)"
   else
     say "Identity app $name installed in $ROOT -- it holds no privacy grant yet: run \`privacy grant\`"
   fi
@@ -202,6 +209,7 @@ if [ "$check" = 1 ]; then
   [ "$n" -gt 0 ] || say "no identity is declared"
   exit "$stale"
 fi
+[ "$same" -eq 0 ] || say "Identity apps: $same of $n already current in $ROOT"
 
 # An app of ours that sc.identities no longer names (a rename, a key taken
 # out): moved aside like a replaced one, so two apps never share a bundle id

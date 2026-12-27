@@ -124,15 +124,16 @@ is "a name with a space is signed the same way" "$(sig "$ROOT/Claude Sessions.ap
 [ -w "$ROOT/tmux.app/Contents/Info.plist" ] && ok "the copy is writable (the store's files are not, and a signature is written in)" || bad "the copy is read-only"
 calls | grep -q "^lsregister -f $ROOT/tmux.app" && ok "LaunchServices is told where the app is" || bad "no lsregister -f: $(calls | grep lsregister)"
 has "the owner is told the new app holds no grant yet" "$OUT" "privacy grant"
+calls | grep -q -- "--force .*/tmux.app$" && ok "the bundle is signed under its own name, which is what the keychain heads-up shows" || bad "signed under another name: $(calls | grep -- --force | head -1)"
 never_adhoc "first install"
-[ -z "$(find "$ROOT" -name '.*.new.*' 2>/dev/null)" ] && ok "no staging folder is left" || bad "a staging folder is left"
+[ -z "$(find "$ROOT" -name '.staging.*' 2>/dev/null)" ] && ok "no staging folder is left" || bad "a staging folder is left"
 
 echo "================ 3. unchanged content is not touched"
 ino="$(/usr/bin/stat -f %i "$ROOT/tmux.app")"
 reset
 run
 is "exit 0" "$RC" 0
-has "it says so" "$OUT" "tmux already current"
+is "it says so, in one line" "$OUT" "  Identity apps: 2 of 2 already current in $ROOT"
 calls | grep -q -- "--force" && bad "something was signed again: $(calls | grep -- --force)" || ok "nothing is signed again"
 is "the app is the same folder as before" "$(/usr/bin/stat -f %i "$ROOT/tmux.app")" "$ino"
 [ ! -e "$ROOT/.replaced" ] && ok "nothing is moved aside" || bad ".replaced appeared"
@@ -184,7 +185,7 @@ reset; touch "$S/sign-fails"
 run
 is "codesign fails: exit 75" "$RC" 75
 is "the old app stays" "$(cat "$ROOT/tmux.app/Contents/Resources/build-digest")" "digest-1"
-[ -z "$(find "$ROOT" -name '.*.new.*' 2>/dev/null)" ] && ok "the half-made copy is removed" || bad "a staging folder is left"
+[ -z "$(find "$ROOT" -name '.staging.*' 2>/dev/null)" ] && ok "the half-made copy is removed" || bad "a staging folder is left"
 has "a WARNING names the app" "$OUT" "WARNING: Identity app tmux: signing"
 never_adhoc "failed signature"
 reset; touch "$S/sign-hangs"

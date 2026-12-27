@@ -66,14 +66,10 @@ while [ $# -gt 0 ]; do
 done
 
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
-[ -f "$_LIBDIR/identity.sh" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
+[ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
   [ -n "$_sc_r" ] || _sc_r="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
   _LIBDIR="$_sc_r/scripts/lib"; }
-if [ ! -f "$_LIBDIR/identity.sh" ]; then
-  # `pending` runs this from a drop-in and must stay silent when it cannot.
-  [ "$cmd" = pending ] && exit 0
-  echo "privacy: cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1
-fi
+[ -d "$_LIBDIR" ] || { echo "$(basename "$0"): cannot find scripts/lib (set SC_SYSTEM_REPO or run it from the checkout)" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$_LIBDIR/paths.sh"
 # shellcheck disable=SC1091
@@ -550,9 +546,12 @@ cmd_pending() {
   done <<EOF
 $IDS
 EOF
+  # Rows named after a Claude Code version or a store path are an item of
+  # `pending` already (pending-setup.sh, through claude-tcc): only what that
+  # item leaves out is counted here, so the same rows are not listed twice.
   if [ "$DB_OK" = 1 ]; then
-    n="$(stale_rows | grep -c . || true)"
-    [ "$n" -eq 0 ] || printf '%s stale privacy rows (old versions, apps that are gone) to remove by hand\tprivacy clean\n' "$n"
+    n="$(stale_rows | grep -v -e 'one version of Claude Code' -e 'one build in the Nix store' | grep -c . || true)"
+    [ "$n" -eq 0 ] || printf '%s privacy rows for files or apps that are gone, to remove by hand\tprivacy clean\n' "$n"
   fi
   return 0
 }
