@@ -23,7 +23,12 @@ in {
   agents = builtins.mapAttrs
     (_: a: map (builtins.replaceStrings [ hm.home.homeDirectory ] [ "~" ]) (a.config.ProgramArguments or [ ]))
     hm.launchd.agents;
-  identityStep = hm.home.activation.identityApps.data != "";
+  identityStep = hm.home.activation ? identityApps;
+  # For the comparison with another commit: the steps a switch runs, and
+  # paths.env with the one thing every commit changes (where its own source is
+  # in the store) written the same.
+  activation = builtins.attrNames hm.home.activation;
+  pathsEnv = builtins.replaceStrings [ (toString flake) ] [ "SOURCE" ] cfg.config.environment.etc."system-config/paths.env".text;
   identityLine = builtins.match ".*SC_IDENTITIES_SRC='/nix/store/[^']*'.*" cfg.config.environment.etc."system-config/paths.env".text != null;
   # A derivation (an out-of-store symlink is one) or a plain store path.
   theme = if theme == null then null else {

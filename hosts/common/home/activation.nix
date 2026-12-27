@@ -129,12 +129,14 @@ in {
     # not change is left as it is, so most switches only compare three
     # digests. Without the identity nothing is installed and the step is one
     # warning; every caller then does what it did before the apps existed.
-    identityApps = lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "writeBoundary" ]
-      (lib.optionalString (identityApps != null) ''
-        ${actInit}
-        ${actRun "identity-apps"} $DRY_RUN_CMD env PATH="$PATH:${sysPath}" \
-          bash ${scriptsDir}/identity-install.sh ${identityApps}
-      '');
+    # Absent, not empty, with the toggle off: an empty entry is still a step
+    # a switch names (found 2026-12-28 by comparing the toggle-off system with
+    # the branch this grew from).
+    identityApps = lib.mkIf (identityApps != null) (lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "writeBoundary" ] ''
+      ${actInit}
+      ${actRun "identity-apps"} $DRY_RUN_CMD env PATH="$PATH:${sysPath}" \
+        bash ${scriptsDir}/identity-install.sh ${identityApps}
+    '');
 
     # ── The Drive-bound tail, after activation rather than inside it ─────────
     # (2026-10-07.) Hands config.sc.driveJobs to scripts/switch-drive-jobs.sh,

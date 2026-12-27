@@ -129,12 +129,17 @@ ION="$(ev "$REAL" "{\"identities\":true,$IDS}")"; IOFF="$(ev "$REAL" "{\"identit
 ag() { jq -c --arg n "$2" '.agents[$n]' <<<"$1"; }
 is "on: the tmux-server agent runs the starter" "$(ag "$ION" tmux-server)" '["~/.local/bin/tmux-server-start"]'
 is "off: it runs tmux start-server, as before" "$(ag "$IOFF" tmux-server)" '["/run/current-system/sw/bin/tmux","start-server"]'
-is "on: an agent that reads Downloads runs inside the fleet app" "$(ag "$ION" downloads-sweep | jq -c '.[0:3]')" '["~/.local/bin/identity-run","fleet","~/.local/bin/downloads-sweep"]'
-is "on: so does one that reads the cloud folders" "$(ag "$ION" filing-sweep | jq -c '.[0:3]')" '["~/.local/bin/identity-run","fleet","~/.local/bin/filing-sweep"]'
+is "on: an agent that reads Downloads runs inside the fleet app" "$(ag "$ION" downloads-sweep | jq -c '.[0:2]')" '["~/.local/bin/identity-run","fleet"]'
+is "on: so does one that reads the cloud folders" "$(ag "$ION" filing-sweep | jq -c '.[0:2]')" '["~/.local/bin/identity-run","fleet"]'
+# The fleet app is restricted: it runs only files in the store, so a hosted
+# agent names its script there and never by ~/.local/bin, which anybody could
+# put another file behind (hosts/common/identity-apps.nix stops the build on one).
+is "on: its script is named by its file in the store" "$(ag "$ION" downloads-sweep | jq -r '.[2]' | sed -E 's#^/nix/store/[a-z0-9]+-[^/]+/#STORE/#')" "STORE/scripts/downloads-to-drive.sh"
+is "on: every agent that goes through identity-run does" "$(jq -r '[.agents[] | select(.[0] == "~/.local/bin/identity-run") | .[2] | test("^/nix/store/")] | all' <<<"$ION")" true
 is "on: an agent that reads no protected folder is left alone" "$(ag "$ION" disk-cleanup | jq -c '.[0:1]')" '["~/.local/bin/disk-cleanup"]'
 is "off: no agent goes through identity-run" "$(jq -r '[.agents[] | select(index("~/.local/bin/identity-run"))] | length' <<<"$IOFF")" 0
-is "off: the arguments are the same as on, without the two words in front" \
-   "$(ag "$IOFF" downloads-sweep)" "$(ag "$ION" downloads-sweep | jq -c '.[2:]')"
+is "off: it is the command in ~/.local/bin, as before" "$(ag "$IOFF" downloads-sweep | jq -c '.[0:1]')" '["~/.local/bin/downloads-sweep"]'
+is "off: with the same arguments as on" "$(ag "$IOFF" downloads-sweep | jq -c '.[1:]')" "$(ag "$ION" downloads-sweep | jq -c '.[3:]')"
 IDFILES="privacy identity-run identity-install tmux-server-start"
 # shellcheck disable=SC2086
 is "on: the commands are deployed" "$(present "$ION" $IDFILES | tr ' ' '\n' | sort | tr '\n' ' ')" "$(printf '%s\n' $IDFILES | sort | tr '\n' ' ')"
@@ -142,6 +147,25 @@ is "on: the commands are deployed" "$(present "$ION" $IDFILES | tr ' ' '\n' | so
 is "off: none of them is" "$(present "$IOFF" $IDFILES)" ""
 is "on: activation installs the apps, and paths.env names them" "$(jq -c '[.identityStep, .identityLine]' <<<"$ION")" '[true,true]'
 is "off: no step and no line" "$(jq -c '[.identityStep, .identityLine]' <<<"$IOFF")" '[false,false]'
+
+# "Off changes nothing" against another commit, for a change that claims it:
+#   TOGGLES_BASE_REV=<commit> bash test/toggles/run-all.sh
+# system.drvPath itself cannot be the same across two commits (its name holds
+# the commit, and the scripts' store path is in it; measured 2026-12-28), so
+# what a Mac would see is compared: what every agent runs, which files are
+# deployed, the steps of a switch, and paths.env. Not run without the
+# variable: any later change to an agent would fail it, rightly, against an
+# older commit.
+if [ -n "${TOGGLES_BASE_REV:-}" ]; then
+  if base="$(git -C "$W" rev-parse --verify -q "$TOGGLES_BASE_REV^{commit}")"; then
+    IBASE="$(ev "git+file://$W?rev=$base" "{$IDS}")"; IHEAD="$(ev "$REAL" "{$IDS}")"
+    for k in agents files activation pathsEnv; do
+      is "the toggle at its default: $k as at $TOGGLES_BASE_REV" "$(jq -cS ".$k" <<<"$IHEAD" | shasum | cut -c1-16)" "$(jq -cS ".$k" <<<"$IBASE" | shasum | cut -c1-16)"
+    done
+  else
+    bad "TOGGLES_BASE_REV=$TOGGLES_BASE_REV is not a commit here"
+  fi
+fi
 
 # A failed evaluation answers '{}', which every "absent when off" check above
 # takes as a pass: so one is a failure of its own (2026-12-13).
