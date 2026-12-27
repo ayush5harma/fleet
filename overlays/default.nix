@@ -120,8 +120,12 @@ final: prev: {
     version = "1.0.0";
     src = ../helpers/identity-host.c;
     dontUnpack = true;
+    # A header that defines sealed_list, for the app of a restricted identity
+    # (hosts/common/identity-apps.nix overrides it): that build runs only the
+    # commands in it. Without one this runs whatever it is given.
+    sealedHeader = null;
     buildPhase = ''
-      $CC -O2 -Wall -Wextra -Werror "$src" -o identity-host
+      $CC -O2 -Wall -Wextra -Werror ''${sealedHeader:+-DIDENTITY_SEALED -include "$sealedHeader"} "$src" -o identity-host
     '';
     # What the apps rely on, on the bytes that ship: a usage error is 64 and a
     # hosted program's status comes back.
@@ -130,8 +134,12 @@ final: prev: {
       runHook preInstallCheck
       rc=0; $out/bin/identity-host 2>/dev/null || rc=$?
       [ "$rc" = 64 ] || { echo "usage exit was $rc, not 64" >&2; exit 1; }
-      rc=0; $out/bin/identity-host /bin/sh -c 'exit 7' || rc=$?
-      [ "$rc" = 7 ] || { echo "a hosted exit 7 came back as $rc" >&2; exit 1; }
+      rc=0; $out/bin/identity-host /bin/sh -c 'exit 7' 2>/dev/null || rc=$?
+      if [ -n "''${sealedHeader:-}" ]; then
+        [ "$rc" = 126 ] || { echo "a sealed build answered $rc to a command that is not on its list, not 126" >&2; exit 1; }
+      else
+        [ "$rc" = 7 ] || { echo "a hosted exit 7 came back as $rc" >&2; exit 1; }
+      fi
       runHook postInstallCheck
     '';
     installPhase = ''

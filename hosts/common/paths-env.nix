@@ -30,7 +30,13 @@ let
     "remoteShell" "fleet" "identities"
   ];
   # null where sc.features.identities is off (./identity-apps.nix).
-  identityApps = import ./identity-apps.nix { inherit lib pkgs; inherit (config) sc; };
+  # The agents are the user's, read through home-manager where it is part of
+  # this system: a restricted app is built with the commands of the agents it
+  # hosts, and home/activation.nix passes the same ones.
+  identityApps = import ./identity-apps.nix {
+    inherit lib pkgs scriptsDir; inherit (config) sc;
+    agents = ((config.home-manager.users or { }).${username} or { }).launchd.agents or { };
+  };
   featuresOff = lib.attrNames (lib.filterAttrs (name: on: !on && !(lib.elem name ownLine)) config.sc.features);
   # Scripts source this file, and copies of them read single values out of it
   # with sed, so a value may hold anything but the quote around it and a line

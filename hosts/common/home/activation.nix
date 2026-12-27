@@ -53,7 +53,9 @@
   filingRootArgs = lib.concatMapStringsSep " " (r: "--filing-root ${lib.escapeShellArg r}") filingRoots;
   # The built identity apps, or null with sc.features.identities off
   # (../identity-apps.nix; paths-env.nix names the same derivation).
-  identityApps = import ../identity-apps.nix { inherit lib pkgs; inherit (osConfig) sc; };
+  identityApps = import ../identity-apps.nix {
+    inherit lib pkgs scriptsDir; inherit (osConfig) sc; inherit (config.launchd) agents;
+  };
 in {
   # The jobs switch-drive-jobs.sh runs after activation, detached (2026-10-07:
   # on the work Mac these steps held the switch for minutes, and nothing at a

@@ -88,13 +88,18 @@
     "downloads-sweep" "filing-sweep" "resilience-backup" "git-wip-backup"
     "claude-hive" "archive-backfill" "icloud-drive-mirror"
   ];
-  hosted = name: lib.optionals (on.identities && lib.elem name hostedAgents)
-    [ "${userHome}/.local/bin/identity-run" "fleet" ];
+  # The script is named by its place in the store, not by ~/.local/bin: the
+  # `fleet` app is restricted, and runs only store files it was built to run
+  # (../identity-apps.nix reads these very arguments to make that list; a
+  # name in the home folder is one anybody could put another file behind).
+  hosted = name: on.identities && lib.elem name hostedAgents;
   mkAgent = name: args: schedule: {
     enable = true;
     config = {
       Label = "${owner.labelPrefix}.${name}";
-      ProgramArguments = hosted name ++ [ "${userHome}/.local/bin/${name}" ] ++ args;
+      ProgramArguments = (if hosted name
+        then [ "${userHome}/.local/bin/identity-run" "fleet" (toString config.home.file.".local/bin/${name}".source) ]
+        else [ "${userHome}/.local/bin/${name}" ]) ++ args;
       StandardErrorPath = scLog name;
     } // backgroundBand // schedule;
   };

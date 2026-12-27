@@ -771,6 +771,16 @@ in {
             type = lib.types.path;
             description = "The app's icon: an .svg (drawn on a 1024 by 1024 canvas, rendered at every size an icon file holds) or a finished .icns.";
           };
+          restricted = lib.mkOption {
+            type = lib.types.bool;
+            default = false;
+            description = "Whether the app runs only the commands sealed into it when it is built: those of the launchd agents that go through `identity-run <key>`, each by its file in the Nix store with its exact arguments, and the folder check of `privacy grant`. Anything else is refused. Any process of your user can start an identity app, so an app that holds a grant and runs any command lends that grant out; `fleet` is restricted as shipped. An app a terminal runs in (`tmux`, `claude`) cannot be.";
+          };
+          claudeSessions = lib.mkOption {
+            type = lib.types.bool;
+            default = false;
+            description = "Read for the `claude` identity: whether Claude Code sessions started in a tmux pane move into this app once it holds every grant the system keeps for Anthropic's own \"Claude Code\" entry. Off as shipped, because macOS cannot be asked about the grants it keeps per user (Automation, Calendar, the microphone, single folders): whatever of those Anthropic's entry holds has to be granted to this app again by hand, and sessions lose it until then.";
+          };
         };
       }));
       default = { };
@@ -1202,7 +1212,7 @@ in {
     identities = lib.mapAttrs (_: lib.mapAttrs (_: lib.mkOverride 900)) {
       tmux = { name = "tmux"; icon = ../../assets/identities/tmux.svg; };
       claude = { name = "Claude Sessions"; icon = ../../assets/identities/claude-sessions.svg; };
-      fleet = { name = "Fleet"; icon = ../../assets/identities/fleet.svg; };
+      fleet = { name = "Fleet"; icon = ../../assets/identities/fleet.svg; restricted = true; };
     };
   };
 

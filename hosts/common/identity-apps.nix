@@ -3,7 +3,9 @@
 #
 #   $out/Applications/<name>.app   Info.plist, the icon, and
 #                                  helpers/identity-host.c as its executable
-#   $out/identities.tsv            key <TAB> bundle id <TAB> name, a line each
+#   $out/identities.tsv            key <TAB> bundle id <TAB> flags <TAB> name, a
+#                                  line each (flags: `restricted`, `sessions`,
+#                                  comma separated, or `-`)
 #
 # Not a module: a function, so that the system side (paths-env.nix, which
 # tells the scripts where this is) and the home side (activation.nix, which
@@ -22,13 +24,58 @@
 # holds and packed by helpers/icns-pack.py; /usr/bin/iconutil does not exist
 # inside a build. An .icns is taken as it is.
 #
+# A RESTRICTED IDENTITY (sc.identities.<key>.restricted; `fleet` as shipped)
+# gets an executable of its own, compiled with the list of what it may run
+# (helpers/identity-host.c says why the list is in the executable). The list
+# is read off the launchd agents themselves, so it cannot drift from them:
+# every enabled agent whose arguments begin `identity-run <key>` gives the rest
+# of its arguments and its EnvironmentVariables. Each command must be a file in
+# the store, which is why hosts/common/home/services.nix names those agents'
+# scripts by store path; an agent that names one anywhere else stops the
+# build here. One more line is the folder check of `privacy grant <key>
+# --check`, which has to read inside the app. Contents/Resources/
+# allowed-commands is the same list for a person to read; the app does not
+# read it. Both sides pass the same agents (the system side through
+# home-manager's users), so both get the same derivation. Because the scripts'
+# store path changes with every change to this repository, so does this app:
+# it is signed again at that switch, with the same requirement.
+#
 # build-digest: a digest of the bundle's own files, inside the bundle. The
 # installer compares the store's with the installed copy's, which is how an
 # installed app whose content did not change is left untouched (signing
 # rewrites the executable, so the files themselves cannot be compared).
-{ lib, pkgs, sc }:
+{ lib, pkgs, sc, agents ? { }, scriptsDir ? null }:
 if !(sc.features.identities && pkgs ? identity-host) then null else
 let
+  orElse = d: v: if v == null then d else v;
+  wrapped = key: lib.concatMap (a:
+    let
+      c = a.config or { };
+      pa = orElse [ ] (c.ProgramArguments or null);
+    in lib.optional ((a.enable or false) && lib.length pa > 2
+        && lib.hasSuffix "/identity-run" (lib.head pa) && lib.elemAt pa 1 == key)
+      { argv = lib.drop 2 pa; env = orElse { } (c.EnvironmentVariables or null); })
+    (lib.attrValues agents);
+  commandsOf = key: wrapped key
+    ++ lib.optional (scriptsDir != null) { argv = [ "${scriptsDir}/privacy.sh" "probe-folders" key ]; env = { }; };
+  plain = w: builtins.match "[^[:cntrl:]]*" w != null;
+  sealedText = key: lib.concatMapStrings (c:
+    assert lib.assertMsg (lib.hasPrefix "${builtins.storeDir}/" (lib.head c.argv))
+      "sc.identities.${key} is restricted, and an agent that goes through `identity-run ${key}` runs ${lib.head c.argv}: a restricted app runs only files in the Nix store (name the script by its store path)";
+    assert lib.assertMsg (lib.all plain (c.argv ++ lib.attrValues (lib.mapAttrs (_: toString) c.env)))
+      "sc.identities.${key}: a command sealed into the app holds a tab, a newline or another control character (${lib.head c.argv})";
+    lib.concatStringsSep "\t" c.argv + "\n"
+      + lib.concatStrings (lib.mapAttrsToList (n: v: " ${n}=${toString v}\n") c.env))
+    (commandsOf key);
+  # JSON's string escapes are C's for everything the check above lets through.
+  sealedHeader = key: pkgs.writeText "identity-${key}-sealed.h" ''
+    static const char sealed_list[] = ${builtins.toJSON (sealedText key)};
+  '';
+  hostFor = key: id:
+    if id.restricted then pkgs.identity-host.overrideAttrs (_: { sealedHeader = sealedHeader key; })
+    else pkgs.identity-host;
+  flagsOf = id: let f = lib.optional id.restricted "restricted" ++ lib.optional id.claudeSessions "sessions";
+    in if f == [ ] then "-" else lib.concatStringsSep "," f;
   usage = name: what: "A program running in ${name} wants ${what}.";
   plist = id: pkgs.writeText "Info.plist" (lib.generators.toPlist { escape = true; } {
     CFBundleExecutable = id.name;
@@ -79,14 +126,15 @@ let
   app = key: id: ''
     app="$out/Applications/"${lib.escapeShellArg "${id.name}.app"}
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-    install -m755 ${pkgs.identity-host}/bin/identity-host "$app/Contents/MacOS/"${lib.escapeShellArg id.name}
+    install -m755 ${hostFor key id}/bin/identity-host "$app/Contents/MacOS/"${lib.escapeShellArg id.name}
     install -m644 ${plist id} "$app/Contents/Info.plist"
+    ${lib.optionalString id.restricted ''install -m644 ${pkgs.writeText "allowed-commands" (sealedText key)} "$app/Contents/Resources/allowed-commands"''}
     ${icon id}
     ( cd "$app" && find . -type f | LC_ALL=C sort | while IFS= read -r f; do
         printf '%s  %s\n' "$(sha256sum < "$f" | cut -d' ' -f1)" "$f"
       done | sha256sum | cut -d' ' -f1 ) > build-digest
     install -m644 build-digest "$app/Contents/Resources/build-digest"
-    printf '%s\t%s\t%s\n' ${lib.escapeShellArgs [ key id.bundleId id.name ]} >> "$out/identities.tsv"
+    printf '%s\t%s\t%s\t%s\n' ${lib.escapeShellArgs [ key id.bundleId (flagsOf id) id.name ]} >> "$out/identities.tsv"
   '';
 in pkgs.runCommand "fleet-identities" { meta.platforms = lib.platforms.darwin; } ''
   mkdir -p "$out/Applications"
