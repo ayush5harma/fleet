@@ -272,11 +272,14 @@ run_claude() {   # sees c_account c_model c_effort c_mcp_file mode claude_bin
     --permission-mode "$mode" --permission-prompts none --strict-mcp-config --mcp-config "$c_mcp_file"
 }
 
-run_codex() {   # sees c_model sandbox role c_overrides codex_bin
+# The effort goes through --effort, the flag `codex exec --help` lists for it in
+# codex-cli 0.180.0 (2026-12-28; -c is listed there as deprecated). No routed
+# effort means no flag: the router names none for a model that lists none.
+run_codex() {   # sees c_model c_effort sandbox role c_overrides codex_bin
   if [ "$role" = implement ]; then
-    "$codex_bin" exec ${c_overrides[@]+"${c_overrides[@]}"} --model "$c_model" --sandbox "$sandbox" --approve-for-me -
+    "$codex_bin" exec ${c_overrides[@]+"${c_overrides[@]}"} --model "$c_model" ${c_effort:+--effort "$c_effort"} --sandbox "$sandbox" --approve-for-me -
   else
-    "$codex_bin" exec ${c_overrides[@]+"${c_overrides[@]}"} --model "$c_model" --sandbox "$sandbox" --skip-git-repo-check -
+    "$codex_bin" exec ${c_overrides[@]+"${c_overrides[@]}"} --model "$c_model" ${c_effort:+--effort "$c_effort"} --sandbox "$sandbox" --skip-git-repo-check -
   fi
 }
 
@@ -365,7 +368,6 @@ EOF_CAND
         codex)
           available codex || { printf 'agent-arm: codex is not on PATH; trying the next candidate\n' >&2; continue; }
           [ -n "$c_model" ] || c_model="$(tier codex "$role")"
-          c_effort=""
           codex_file="$(mcp_file_for codex "$c_mcp" "$c_mcp_present")"
           if [ -n "$codex_file" ]; then
             # One -c override per entry. An entry may already carry its own -c.

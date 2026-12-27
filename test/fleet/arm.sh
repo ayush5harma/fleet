@@ -196,11 +196,17 @@ reset
 route '{"tool":"codex","account":"default","model":"gpt-x","effort":"high","mcp":["safari","atlassian"],"fallbacks":[]}'
 printf 'mcp_servers.safari.enabled=true\nmcp_servers.atlassian.enabled=true\nmcp_servers.groww.enabled=false\n' > "$FX/codex.overrides"
 arm codex implement
-is "codex implement: exec, one -c per server, the answer's model, the sandbox, as today" "$(field codex.1 ARGV)" \
-  "exec -c mcp_servers.safari.enabled=true -c mcp_servers.atlassian.enabled=true -c mcp_servers.groww.enabled=false --model gpt-x --sandbox workspace-write --approve-for-me -"
+is "codex implement: exec, one -c per server, the answer's model and effort, the sandbox" "$(field codex.1 ARGV)" \
+  "exec -c mcp_servers.safari.enabled=true -c mcp_servers.atlassian.enabled=true -c mcp_servers.groww.enabled=false --model gpt-x --effort high --sandbox workspace-write --approve-for-me -"
 has "built through fleet mcp-config for codex" "$(flog)" "mcp-config --client codex --servers safari,atlassian --out"
 is "codex takes the preamble and the task on stdin" "$(tail -1 "$FX/codex.1.stdin")" "the task text"
 has "the codex run is recorded" "$(flog)" "run record --role implement --tool codex --account default --model gpt-x"
+has "...with the effort it ran at" "$(flog)" "--model gpt-x --effort high --servers"
+# Measured 2026-12-27: a task routed at low ran at the config's medium, because
+# the arm blanked the effort before starting Codex.
+route '{"tool":"codex","account":"default","model":"gpt-x","effort":"low","fallbacks":[]}'
+arm codex explore
+is "the routed effort reaches codex in a read-only role too" "$(field codex.1 ARGV)" "exec --model gpt-x --effort low --sandbox read-only --skip-git-repo-check -"
 printf -- '-c mcp_servers.a.enabled=false\n' > "$FX/codex.overrides"
 route '{"tool":"codex","account":"default","model":"gpt-x","mcp":[],"fallbacks":[]}'
 arm codex explore
