@@ -2155,6 +2155,12 @@ print_status() {
   print_permissions
 }
 
+# One flag a run. Only the first was ever read, so `--init --dry-run`, or
+# `--init` with a second flag meant for another program, started the real
+# thing (2026-12-27).
+if [ "$#" -gt 1 ]; then
+  say "one flag at a time, and nothing was done: got $* (try --help)"; exit 2
+fi
 case "${1:-}" in
   --status) print_status; exit 0 ;;
   --auths)  rm -f "$SIGN_DEFER"; find_fleet || true; name_hints; run_auths; run_after_switch; exit 0 ;;

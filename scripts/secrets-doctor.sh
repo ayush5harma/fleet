@@ -2,12 +2,23 @@
 # Health check for the secrets pipeline. Reports:
 #   - whether the age key is present and readable
 #   - whether secrets.env.age is present and decryptable
-#   - which expected variables are populated vs blank
-#   - whether downstream artifacts (~/.kube/config, ~/.aws/config) are wired
+#   - which variables fleet reads are populated vs blank
+#   - whether the files made from them are there
+#
+# A blank variable is reported and does not fail the check (2026-12-27): the
+# guide says to leave out what you do not use, and a reader who did exactly
+# that got a failed health check. For the same reason a file is checked only
+# where its variable has a value and this Mac's toggles write it.
 #
 # Run:  secrets-doctor
 
 set -uo pipefail
+
+case "${1:-}" in
+  "") ;;
+  -h|--help) echo "Usage: secrets-doctor    check the age key, the encrypted file, its variables and what is made from them; changes nothing"; exit 0 ;;
+  *) echo "secrets-doctor: unknown argument: $1 (it takes none)" >&2; exit 2 ;;
+esac
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _LIBDIR="$SCRIPT_DIR/lib"
@@ -41,6 +52,7 @@ fi
 ok=1
 warn() { ok=0; printf '  ✗ %s\n' "$*"; }
 pass() { printf '  ✓ %s\n' "$*"; }
+note() { printf '  - %s\n' "$*"; }
 
 # Report on one downstream artifact: check_artifact <path> <fix-hint> [test-op]
 #
@@ -99,21 +111,36 @@ expected=(
   AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
   KUBECONFIG_B64
 )
+blank=0
 for var in "${expected[@]}"; do
   val="${!var:-}"
   if [ -n "$val" ]; then
     pass "$var (${#val} chars)"
   else
-    warn "$var (blank — fix with: secrets-edit)"
+    blank=$((blank + 1)); note "$var (blank)"
   fi
 done
+[ "$blank" -eq 0 ] || echo "  Blank is right for what you do not use; secrets-edit sets the rest."
 
 echo ""
 echo "[4/4] Downstream artifacts"
-check_artifact "$HOME/.kube/config"                     "run nix-switch to restore"
-check_artifact "$HOME/.aws/config"                      "managed by home-manager"
-check_artifact "$HOME/.local/bin/aws-credential-process" "run nix-switch" -x
-check_artifact "$HOME/.claude/.mcp.json"                "run mcp-refresh"
+if [ -n "${KUBECONFIG_B64:-}" ]; then
+  check_artifact "$HOME/.kube/config"                   "run nix-switch to restore"
+else
+  note "the kubeconfig: no KUBECONFIG_B64 to restore it from"
+fi
+SC_FEATURES_OFF="${SC_FEATURES_OFF:-$(sc_load_paths; printf '%s' "${SC_FEATURES_OFF:-}")}"
+if sc_feature_off cloudClis; then
+  note "the AWS configuration: sc.features.cloudClis is off on this Mac"
+else
+  check_artifact "$HOME/.aws/config"                      "managed by home-manager"
+  check_artifact "$HOME/.local/bin/aws-credential-process" "run nix-switch" -x
+fi
+if sc_feature_off mcpConfigs; then
+  note "the MCP configuration: sc.features.mcpConfigs is off on this Mac"
+else
+  check_artifact "$HOME/.claude/.mcp.json"              "run mcp-refresh"
+fi
 
 echo ""
 if [ "$ok" -eq 1 ]; then

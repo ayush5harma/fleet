@@ -86,6 +86,12 @@
 # shellcheck disable=SC2034
 set -uo pipefail
 
+# Before anything is looked up: the installed copy on a Mac with no paths.env
+# answered --help with "no checkout is declared" (2026-12-27).
+for _a in "$@"; do
+  case "$_a" in -h|--help) awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit 0 ;; esac
+done
+
 # SC_PATHS_ENV names another rendering of paths.env, the same seam as
 # lib/paths.sh's sc_load_paths: tests point it at a scratch file so a managed
 # Mac's own SC_SYSTEM_REPO and SC_HOST cannot override theirs. Unset in
@@ -199,7 +205,6 @@ for a in "$@"; do
     --no-commit-lock) COMMIT_LOCK=0 ;;
     --dry-run)   DRYRUN=1 ;;
     --this-checkout) ;;   # read before the re-exec above
-    -h|--help)   awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
     *) echo "nix-switch: unknown flag $a" >&2; exit 2 ;;
   esac
 done
@@ -713,18 +718,35 @@ write_root_block() {   # $1 = the system closure built as the user
   # The text is built in memory and its SHA-256 taken from there, never by
   # reading the file back: the file is the user's to write until root has its
   # own copy, and run_root_block compares that copy with this digest.
-  local text
+  #
+  # NO COMMENTS INSIDE THE $( ) BELOW (2026-12-27). macOS's own bash 3.2 reads
+  # an apostrophe in a comment there as an opening quote, and this file then
+  # stopped at "line 1131: syntax error near unexpected token" -- on the one
+  # run that has no other bash yet, the first switch of a declared Mac
+  # (bootstrap.sh, do_switch). test/arg-parsing/macos-bash.sh parses every
+  # script with /bin/bash. What each line is for, in order:
+  #   - zz-nix-switch-once: the one-shot grant the dialog path installs (see
+  #     run_root_block) is revoked before anything else runs; a no-op on the
+  #     terminal path.
+  #   - PATH: /usr/local/bin comes LAST (2026-12-20, security review): on a Mac
+  #     with an Intel Homebrew it is writable by the admin group, and ahead of
+  #     /usr/bin a file dropped there would be what root runs for any system
+  #     tool's name. Last, it still resolves what lives only there
+  #     (determinate-nixd).
+  #   - SC_SWITCH_ANCESTRY: read by install-apps.sh (uninstall_app) through
+  #     activation's environment.
+  #   - Preflight: the STORE copy the closure's own activate script runs
+  #     (review r3, M3, 2026-12-05), never $REPO's: the checkout is the user's
+  #     to write, and a grant the dialog path leaves behind (run_root_block)
+  #     would otherwise let any process of the user put its own text in a
+  #     script root runs. A closure that names none still gets its preflight:
+  #     preActivation runs it inside the activate script.
+  local text pf
+  pf="$(store_preflight "$1")"
   text="$({
     echo 'set -u'
-    # The one-shot grant the dialog path installs (see run_root_block) is
-    # revoked before anything else runs; a no-op on the terminal path.
     echo 'rm -f /etc/sudoers.d/zz-nix-switch-once'
-    # /usr/local/bin comes LAST (2026-12-20, security review): on a Mac with an
-    # Intel Homebrew it is writable by the admin group, and ahead of /usr/bin a
-    # file dropped there would be what root runs for any system tool's name.
-    # Last, it still resolves what lives only there (determinate-nixd).
     echo 'export HOME=/var/root PATH=/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin'
-    # Read by install-apps.sh (uninstall_app) through activation's environment.
     [ -z "$SWITCH_ANCESTRY" ] || printf 'export SC_SWITCH_ANCESTRY=%q\n' "$SWITCH_ANCESTRY"
     if [ "$UPDATE" -eq 1 ]; then
       echo 'echo "@@ Determinate Nix"'
@@ -732,14 +754,6 @@ write_root_block() {   # $1 = the system closure built as the user
       echo 'echo "@@ done"'
     fi
     echo 'echo "@@ Preflight"'
-    # The STORE copy the closure's own activate script runs (review r3, M3,
-    # 2026-12-05), never $REPO's: the checkout is the user's to write, and a
-    # grant the dialog path leaves behind (run_root_block) would otherwise
-    # let any process of the user put its own text in a script root runs.
-    # A closure that names none still gets its preflight: preActivation runs
-    # it inside the activate script below.
-    local pf
-    pf="$(store_preflight "$1")"
     if [ -n "$pf" ]; then
       printf 'bash %q\n' "$pf"
     else

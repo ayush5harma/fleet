@@ -9,6 +9,12 @@
 
 set -uo pipefail
 
+case "${1:-}" in
+  "") ;;
+  -h|--help) echo "Usage: grant-fda    open the Full Disk Access list in System Settings and say what to add"; exit 0 ;;
+  *) echo "grant-fda: unknown argument: $1 (it takes none)" >&2; exit 2 ;;
+esac
+
 # $TERM_PROGRAM (exported by the terminal) tells us which app to enable.
 app="${TERM_PROGRAM:-}"
 case "$app" in

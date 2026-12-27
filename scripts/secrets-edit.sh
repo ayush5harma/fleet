@@ -42,6 +42,23 @@
 
 set -uo pipefail
 
+usage() {
+  cat <<'EOF'
+Usage: secrets-edit                      open the secrets in $EDITOR, then encrypt them again
+       secrets-edit --set KEY=VALUE ...  set the given keys
+       secrets-edit --set-stdin KEY      set one key to the first line of stdin
+       secrets-edit --set-stdin-lines    set every KEY=VALUE line of stdin
+
+A value given to --set is visible to every user of this Mac through ps while it
+runs; --set-stdin keeps it off the command line.
+EOF
+}
+case "${1:-}" in
+  ""|--set|--set-stdin|--set-stdin-lines) ;;
+  -h|--help) usage; exit 0 ;;
+  *) echo "secrets-edit: unknown argument: $1" >&2; usage >&2; exit 2 ;;
+esac
+
 # Resolve scripts/lib/*.sh — same probe order as scripts/lib/secrets.sh itself.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _LIBDIR="$SCRIPT_DIR/lib"
@@ -107,7 +124,12 @@ umask 077
 
 if [ -f "$SECRETS_ENC" ]; then
   echo "Decrypting $SECRETS_ENC..."
-  age --decrypt --identity "$KEY_FILE" -o "$PLAIN" "$SECRETS_ENC"
+  # Checked since 2026-12-27: with a key that does not open it, the editor used
+  # to start on an empty file, and what was saved there was encrypted to that
+  # other key over the only copy, with "Done" and exit 0.
+  age --decrypt --identity "$KEY_FILE" -o "$PLAIN" "$SECRETS_ENC" || {
+    echo "ERROR: the key at $KEY_FILE does not open $SECRETS_ENC; nothing was changed (secrets-doctor checks both)" >&2
+    exit 1; }
 elif [ -f "$SECRETS_EXAMPLE" ]; then
   echo "secrets.env.age missing — starting from secrets.env.example"
   cat "$SECRETS_EXAMPLE" >"$PLAIN"   # not cp: a store copy is read-only, and cp keeps that
@@ -167,6 +189,7 @@ if [ "${1:-}" = "--set" ]; then
   shift
   [ "$#" -gt 0 ] || { echo "usage: secrets-edit --set KEY=VALUE [KEY=VALUE ...]" >&2; exit 2; }
   for kv in "$@"; do
+    case "$kv" in *=*) ;; *) echo "ERROR: --set takes KEY=VALUE; nothing was changed" >&2; exit 2 ;; esac
     queue_key "${kv%%=*}" "${kv#*=}"
   done
   apply_updates

@@ -33,6 +33,24 @@
 
 set -uo pipefail
 
+# --help first (2026-12-27): it used to be taken for a hostname and
+# the command simply ran. Every argument is read, because the shell alias
+# passes this Mac's name first.
+for _a in "$@"; do
+  case "$_a" in
+    -h|--help) cat <<'EOF'
+Usage: generate-mcp-config [<hostname> [<role> [<registry.json>]]]      (alias: mcp-refresh)
+
+Writes the MCP server lists for Claude Code and, where they are on, Codex and
+agy, with those two tools' declared settings. Without arguments it takes this
+Mac's name and the registry the last switch installed.
+EOF
+      exit 0 ;;
+    -*) echo "generate-mcp-config: unknown flag: $_a (try --help)" >&2; exit 2 ;;
+  esac
+done
+unset _a
+
 # ── Resolve scripts/lib/*.sh from any deploy location ─────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")")" && pwd)"
 _LIBDIR="$SCRIPT_DIR/lib"

@@ -56,6 +56,23 @@
 # Manual run: mcp-auth-warm
 set -uo pipefail
 
+# --help first (2026-12-27): it used to be taken for a hostname and
+# the command simply ran. Every argument is read, because the shell alias
+# passes this Mac's name first.
+for _a in "$@"; do
+  case "$_a" in
+    -h|--help) cat <<'EOF'
+Usage: mcp-auth-warm [<hostname>]
+
+Reports whether the MCP servers that need a sign-in have one, for `pending` to
+list. It never opens a browser.
+EOF
+      exit 0 ;;
+    -*) echo "mcp-auth-warm: unknown flag: $_a (try --help)" >&2; exit 2 ;;
+  esac
+done
+unset _a
+
 # Resolve scripts/lib/*.sh — same probe order as scripts/lib/secrets.sh.
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
 [ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
