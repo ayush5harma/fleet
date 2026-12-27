@@ -16,8 +16,8 @@
 # starts only the tmux server a terminal at the Mac would start.
 #
 # The variables TMUX_BIN, TAILSCALE_BIN, NETBIRD_BIN, NC_BIN, PBPASTE_BIN,
-# QRENCODE_BIN, TMUX_GUI_SERVER_BIN and PHONE_ACCESS_HOSTKEY_DIR name other
-# tools and files, for the tests.
+# QRENCODE_BIN, TMUX_GUI_SERVER_BIN, SYNC_SSH_KEYS_BIN and
+# PHONE_ACCESS_HOSTKEY_DIR name other tools and files, for the tests.
 set -uo pipefail
 
 usage() {
@@ -32,13 +32,14 @@ Usage: phone-access <command>
   add-key [NAME] [--clipboard]  enrol one ssh PUBLIC key, read from stdin or the
                                 clipboard
   keys                          the enrolled phone keys
-  remove-key NAME               withdraw one
+  remove-key NAME|SHA256:...    withdraw one, and check that it is gone
   attach TARGET                 attach to a tmux session, window or pane
 USAGE
 }
 usage_error() { printf 'phone-access: %s\n' "$1" >&2; usage >&2; exit 2; }
 die() { printf 'phone-access: %s\n' "$1" >&2; exit 1; }
-# A key's name becomes a file name in a synced folder.
+# A new key's name becomes a file name in a synced folder. remove-key takes any
+# name `keys` lists, a conflict copy such as "phone 2" included.
 valid_name() {
   case "$1" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) return 1 ;; esac
   [ "${#1}" -le 64 ]
@@ -54,9 +55,11 @@ case "$cmd" in
   '') usage_error "a command is needed" ;;
   *) usage_error "unknown command: $cmd" ;;
 esac
-json=0 clipboard=0 operand=""
+json=0 clipboard=0 operand="" noopts=0
 for a in "$@"; do
+  [ "$noopts" = 0 ] || { [ -z "$operand" ] || usage_error "unexpected argument: $a"; operand="$a"; continue; }
   case "$a" in
+    --) [ "$cmd" = remove-key ] || usage_error "unknown option for $cmd: $a"; noopts=1 ;;
     -h|--help) usage; exit 0 ;;
     --json) [ "$cmd" = sessions ] || usage_error "unknown option for $cmd: $a"; json=1 ;;
     --clipboard) [ "$cmd" = add-key ] || usage_error "unknown option for $cmd: $a"; clipboard=1 ;;
@@ -72,10 +75,15 @@ case "$cmd" in
   remove-key) [ -n "$operand" ] || usage_error "remove-key needs a NAME" ;;
 esac
 case "$cmd" in
-  add-key|remove-key)
+  add-key)
     if [ -n "$operand" ] && ! valid_name "$operand"; then
       usage_error "not a key name (letters, digits, '.', '_' and '-', up to 64): $operand"
     fi ;;
+  remove-key)
+    case "$operand" in
+      SHA256:*) ;;
+      */*|.*) usage_error "not a key name or a SHA256: fingerprint: $operand" ;;
+    esac ;;
 esac
 
 # Resolve scripts/lib/*.sh -- same probe order as scripts/lib/secrets.sh.
@@ -106,10 +114,16 @@ done
 NETWORKS="${NETWORKS# }"
 AUTHORIZED="$HOME/.ssh/authorized_keys"
 SSH_PORT=22
+RSA_MIN=2048
 
-TMPFILES=""
-cleanup() { local f; for f in $TMPFILES; do rm -f "$f"; done; }
+TMPFILES="" TTY_SAVED=""
+cleanup() {
+  local f
+  [ -z "$TTY_SAVED" ] || { stty "$TTY_SAVED" 2>/dev/null; TTY_SAVED=""; }
+  for f in $TMPFILES; do rm -f "$f"; done
+}
 trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
 # tmpfile <var>: a scratch file, its path in <var>. The local's own name is
 # one no caller uses: printf -v would otherwise write here and not to theirs.
 tmpfile() {
@@ -277,23 +291,48 @@ cmd_attach() {
 }
 
 # ── Phone keys ──────────────────────────────────────────────────────────────
-# read_pub <file>: its first key line, fetched from iCloud first when this Mac
-# holds only the placeholder (reading one blocks with no bound).
-read_pub() {
-  if ! has_local_bytes "$1"; then
-    cloud_fetch_bytes "$1" "${PHONE_ACCESS_FETCH_WAIT:-10}" >&2 || return 1
-  fi
-  grep -v '^[[:space:]]*\(#\|$\)' "$1" | head -n 1 | tr -d '\r'
+# have_bytes <file>: it can be read without blocking. An iCloud placeholder is
+# asked for first and waited on, bounded (reading one blocks with no bound).
+have_bytes() {
+  has_local_bytes "$1" || cloud_fetch_bytes "$1" "${PHONE_ACCESS_FETCH_WAIT:-10}" >&2 || return 1
+  [ -r "$1" ]
+}
+# file_lines <file>: every line that is neither blank nor a comment.
+file_lines() { tr -d '\r' <"$1" | grep -v '^[[:space:]]*\(#\|$\)'; }
+
+# key_info <line>: KEY_BITS, KEY_FP and KEY_KIND, or 1 when ssh-keygen rejects it.
+key_info() {
+  local out
+  out="$(printf '%s\n' "$1" | /usr/bin/ssh-keygen -l -E sha256 -f - 2>/dev/null)" || return 1
+  read -r KEY_BITS KEY_FP _ <<<"$out"
+  KEY_KIND="${out##*\(}"
+  KEY_KIND="${KEY_KIND%\)}"
 }
 
-# key_info <line>: KEY_FP and KEY_KIND, or 1 when ssh-keygen rejects the line.
-key_info() {
-  local f out
-  tmpfile f
-  printf '%s\n' "$1" >"$f"
-  out="$(/usr/bin/ssh-keygen -l -E sha256 -f "$f" 2>/dev/null)" || return 1
-  KEY_FP="$(printf '%s\n' "$out" | awk '{ print $2 }')"
-  KEY_KIND="$(printf '%s\n' "$out" | sed -n 's/.*(\([A-Za-z0-9-]*\))$/\1/p')"
+# key_type <word>: a type sync-ssh-keys installs.
+key_type() {
+  case "$1" in
+    ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|sk-ssh-ed25519@openssh.com|sk-ecdsa-sha2-nistp256@openssh.com) return 0 ;;
+  esac
+  return 1
+}
+
+# keys_in <file>: "<base64> <fingerprint> <kind> <bits>" for each line the sync
+# installs (it takes EVERY line of a file), "- - - -" for one it refuses.
+keys_in() {
+  local line kind b64 rest
+  while IFS= read -r line; do
+    read -r kind b64 rest <<<"$line"
+    if key_type "$kind" && case "$b64" in ''|*[!A-Za-z0-9+/=]*) false ;; esac && key_info "$kind $b64"; then
+      printf '%s %s %s %s\n' "$b64" "$KEY_FP" "$KEY_KIND" "$KEY_BITS"
+    else
+      printf -- '- - - -\n'
+    fi
+  done < <(file_lines "$1")
+}
+
+private_pasted() {
+  die "a PRIVATE key was pasted. Nothing was saved, kept or shown. Treat it as exposed only if it was also typed or pasted somewhere else (a shell prompt, a chat). Clear the clipboard, then copy the PUBLIC half (the .pub line)"
 }
 
 # parse_key <text>: exactly one public key on one line, rebuilt from its fields
@@ -303,21 +342,42 @@ key_info() {
 # never echoed: it may be a private key.
 parse_key() {
   local lines kind rest
-  case "$1" in
-    *"PRIVATE KEY"*) die "that is a PRIVATE key. It never leaves the device that made it: give the PUBLIC half (the .pub line)" ;;
-  esac
+  case "$1" in *"PRIVATE KEY"*) private_pasted ;; esac
   lines="$(printf '%s\n' "$1" | tr -d '\r' | sed '/^[[:space:]]*$/d')"
   [ -n "$lines" ] || die "nothing was read: give one ssh public key"
   [ "$(printf '%s\n' "$lines" | grep -c .)" -eq 1 ] || die "more than one line was read: one public key at a time"
   read -r kind KEY_B64 rest <<<"$lines"
-  case "$kind" in
-    ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|sk-ssh-ed25519@openssh.com|sk-ecdsa-sha2-nistp256@openssh.com) ;;
-    *) die "not a public key line: it must be '<type> <base64> [comment]' (options and certificates are refused)" ;;
-  esac
+  key_type "$kind" || die "not a public key line: it must be '<type> <base64> [comment]' (options and certificates are refused)"
   case "$KEY_B64" in ''|*[!A-Za-z0-9+/=]*) die "not a public key line: the key is not base64" ;; esac
   KEY_COMMENT="$(printf '%s' "$rest" | LC_ALL=C tr -d '[:cntrl:]')"
   KEY_LINE="$kind $KEY_B64${KEY_COMMENT:+ $KEY_COMMENT}"
   key_info "$KEY_LINE" || die "ssh-keygen does not accept that key (cut off while copying?)"
+  if [ "$kind" = ssh-rsa ] && [ "$KEY_BITS" -lt "$RSA_MIN" ]; then
+    die "an RSA key of $KEY_BITS bits: under $RSA_MIN is refused. Make an ed25519 key on the phone"
+  fi
+}
+
+# read_paste: one line from the terminal into PASTED, and whatever else came
+# with it consumed and thrown away (PASTE_EXTRA). A private key pasted here by
+# mistake is many lines: left unread they run at the owner's shell prompt and
+# are written to its history (reproduced in a pty, 2026-12-28). Echo off before
+# the prompt, and not canonical mode, where a line ends at 1024 bytes.
+read_paste() {
+  local junk
+  PASTE_EXTRA=0 PASTED=""
+  TTY_SAVED="$(stty -g)" || die "cannot set up the terminal"
+  stty -echo -icanon min 1 time 0
+  printf 'Paste the public key and press Return (it is not shown): ' >&2
+  IFS= read -r PASTED
+  # A blank line ahead of the text is part of the same paste.
+  while [ -z "${PASTED//[[:space:]]/}" ] && IFS= read -r -t 1 PASTED; do :; done
+  # Until a second passes with nothing: the rest of a paste arrives at once.
+  while IFS= read -r -n 1 -t 1 junk; do
+    case "$junk" in ''|[[:space:]]) ;; *) PASTE_EXTRA=1 ;; esac
+  done
+  stty "$TTY_SAVED"
+  TTY_SAVED=""
+  printf '\n' >&2
 }
 
 # key_names: the names enrolled in the synced folder, one a line.
@@ -334,25 +394,30 @@ key_names() {
 authorised() { [ -r "$AUTHORIZED" ] && grep -qF -- " $1" "$AUTHORIZED"; }
 
 cmd_add_key() {
-  local input="" dir f name other b64 tmp n
+  local input="" dir f name other b64 tmp n line fp kind
   [ -n "$SSH_DIR" ] || die "paths.env names no SSH folder (SC_SSH_DIR): run nix-switch once"
   [ -d "$SSH_DIR" ] || die "the SSH folder is not there: $SSH_DIR (sign in to iCloud Drive, or make it with mkdir -p)"
   if [ "$clipboard" = 1 ]; then
     input="$("${PBPASTE_BIN:-/usr/bin/pbpaste}")" || die "could not read the clipboard"
   elif [ -t 0 ]; then
-    printf 'Paste the public key and press Return: ' >&2
-    IFS= read -r input
+    read_paste
+    input="$PASTED"
+    case "$input" in *"PRIVATE KEY"*) private_pasted ;; esac
+    [ "$PASTE_EXTRA" = 0 ] || die "more than one line was read: one public key at a time"
   else
     input="$(head -c 65536)"
   fi
   parse_key "$input"
+  line="$KEY_LINE" fp="$KEY_FP" kind="$KEY_KIND"
   dir="$SSH_DIR/authorized_keys.d"
   while IFS= read -r other; do
-    read -r _ b64 _ <<<"$(read_pub "$dir/$other.pub")"
-    if [ "$b64" = "$KEY_B64" ]; then
-      printf 'Already enrolled as %s  %s  (%s)\n' "$other" "$KEY_FP" "$KEY_KIND"
-      return 0
-    fi
+    have_bytes "$dir/$other.pub" || continue
+    while read -r b64 _; do
+      if [ "$b64" = "$KEY_B64" ]; then
+        printf 'Already enrolled as %s  %s  (%s)\n' "$other" "$fp" "$kind"
+        return 0
+      fi
+    done < <(keys_in "$dir/$other.pub")
   done < <(key_names)
   name="$operand"
   if [ -n "$name" ]; then
@@ -368,9 +433,9 @@ cmd_add_key() {
   # Written whole, then renamed: a sync running now never reads half a key.
   tmp="$(mktemp "$dir/.add-key.XXXXXX")" || die "cannot write in $dir"
   TMPFILES="$TMPFILES $tmp"
-  printf '%s\n' "$KEY_LINE" >"$tmp" && chmod 644 "$tmp" && mv -n "$tmp" "$dir/$name.pub" \
+  printf '%s\n' "$line" >"$tmp" && chmod 644 "$tmp" && mv -n "$tmp" "$dir/$name.pub" \
     || die "could not save the key in $dir"
-  printf 'Enrolled %s  %s  (%s)\n' "$name" "$KEY_FP" "$KEY_KIND"
+  printf 'Enrolled %s  %s  (%s)\n' "$name" "$fp" "$kind"
   printf '  saved as %s\n' "$dir/$name.pub"
   if sc_feature_off sshKeySync; then
     printf '  NOT ACCEPTED YET: sc.features.sshKeySync is off here, so no switch builds ~/.ssh/authorized_keys\n'
@@ -382,50 +447,162 @@ cmd_add_key() {
 }
 
 cmd_keys() {
-  local name line b64 found=0
+  local name file lines total b64 fp kind bits note found=0
   while IFS= read -r name; do
     found=1
-    line="$(read_pub "$SSH_DIR/authorized_keys.d/$name.pub")"
-    if [ -z "$line" ] || ! key_info "$line"; then
-      printf '%s  (cannot be read as a public key)\n' "$name"
+    file="$SSH_DIR/authorized_keys.d/$name.pub"
+    if ! have_bytes "$file"; then
+      printf '%s  (cannot be read: still in the cloud?)\n' "$name"
       continue
     fi
-    read -r _ b64 _ <<<"$line"
-    if authorised "$b64"; then
-      printf '%s  %s  (%s)\n' "$name" "$KEY_FP" "$KEY_KIND"
-    else
-      printf '%s  %s  (%s)  not in ~/.ssh/authorized_keys yet: sync-ssh-keys\n' "$name" "$KEY_FP" "$KEY_KIND"
-    fi
+    lines="$(keys_in "$file")"
+    [ -n "$lines" ] || { printf '%s  (holds no key)\n' "$name"; continue; }
+    total="$(printf '%s\n' "$lines" | grep -vc '^-')"
+    while read -r b64 fp kind bits; do
+      if [ "$b64" = - ]; then
+        printf '%s  (a line that is not a plain key line: the sync will not install it)\n' "$name"
+        continue
+      fi
+      note=""
+      authorised "$b64" || note="  not in ~/.ssh/authorized_keys yet: sync-ssh-keys"
+      [ "$kind" = RSA ] && [ "$bits" -lt "$RSA_MIN" ] && note="$note  RSA under $RSA_MIN bits: replace it"
+      [ "$total" -gt 1 ] && note="$note  (this file holds $total keys)"
+      printf '%s  %s  (%s)%s\n' "$name" "$fp" "$kind" "$note"
+    done <<<"$lines"
   done < <(key_names)
   [ "$found" = 1 ] || printf 'No phone key is enrolled. Copy the public key on the phone, then: phone-access add-key --clipboard\n'
 }
 
-# others_left: does any *.pub remain for sync-ssh-keys to compose from.
-others_left() {
+# live_has <base64> <fingerprint>: is that key in what sshd reads here: 0 yes,
+# 1 no, 2 it cannot be told.
+live_has() {
   local f
-  for f in "$SSH_DIR"/*.pub "$SSH_DIR"/authorized_keys.d/*.pub "$HOME"/.ssh/authorized_keys.d/*.pub; do
-    [ -f "$f" ] && return 0
+  for f in "$AUTHORIZED" "${AUTHORIZED}2"; do
+    [ -e "$f" ] || continue
+    [ -r "$f" ] || return 2
+    grep -qF -- "$1" < <(grep -v '^[[:space:]]*#' "$f") && return 0
+    grep -qF -- " $2 " < <(/usr/bin/ssh-keygen -l -E sha256 -f "$f" 2>/dev/null) && return 0
   done
   return 1
 }
 
+# other_holder <base64>: the files outside the phone folder that would put the
+# key back: the fleet's own keys, and this Mac's local ones.
+other_holder() {
+  local f
+  for f in "$SSH_DIR"/*.pub "$HOME"/.ssh/authorized_keys.d/*.pub; do
+    [ -f "$f" ] && have_bytes "$f" && grep -qF -- "$1" "$f" && printf '%s\n' "$f"
+  done
+}
+
+# Every file in the folder that holds the key goes, not only the one named: a
+# conflict copy ("phone 2.pub") would keep a lost phone's key accepted. And it
+# is called removed only once it is seen to be gone from authorized_keys.
 cmd_remove_key() {
-  local file line b64=""
-  file="$SSH_DIR/authorized_keys.d/$operand.pub"
-  [ -n "$SSH_DIR" ] && [ -f "$file" ] || die "no enrolled key is called $operand (phone-access keys)"
-  line="$(read_pub "$file")"
-  read -r _ b64 _ <<<"$line"
-  rm -f "$file" || die "could not remove $file"
-  printf 'Removed %s\n' "$operand"
-  [ -n "$b64" ] && authorised "$b64" || return 0
-  if others_left; then
-    printf '  STILL ACCEPTED until ~/.ssh/authorized_keys is rebuilt: run sync-ssh-keys\n'
-  else
-    # sync-ssh-keys never replaces authorized_keys with an empty one, so the
-    # last key is not withdrawn by rebuilding.
-    printf '  STILL ACCEPTED: it is the last key, and sync-ssh-keys never writes an empty\n'
-    printf '  authorized_keys. Delete its line from ~/.ssh/authorized_keys yourself.\n'
+  local dir file="" want="" targets="" unread="" name f b64 fp rest pat tmp holder sync failed=0 changed=0 state
+  [ -n "$SSH_DIR" ] && [ -d "$SSH_DIR" ] || die "the SSH folder is not there (SC_SSH_DIR): nothing was removed"
+  dir="$SSH_DIR/authorized_keys.d"
+  case "$operand" in
+    SHA256:*) want="$operand" ;;
+    *) file="$dir/$operand.pub"
+       [ -f "$file" ] || die "no enrolled key is called $operand (phone-access keys)"
+       have_bytes "$file" || die "cannot read $operand.pub (still in the cloud?), so its key cannot be checked: nothing was removed and it may still be accepted. Try again once it has downloaded"
+       while read -r b64 fp _; do
+         [ "$b64" = - ] || targets="$targets$b64 $fp"$'\n'
+       done < <(keys_in "$file") ;;
+  esac
+  # A fingerprint may be found in the folder, elsewhere, or only still in
+  # authorized_keys, from an earlier removal that no sync followed.
+  if [ -n "$want" ]; then
+    for f in "$dir"/*.pub "$SSH_DIR"/*.pub "$HOME"/.ssh/authorized_keys.d/*.pub "$AUTHORIZED"; do
+      [ -f "$f" ] && have_bytes "$f" || continue
+      while read -r b64 fp _; do
+        [ "$fp" = "$want" ] && [ -z "$targets" ] && targets="$b64 $fp"$'\n'
+      done < <(keys_in "$f")
+    done
   fi
+  for f in "$dir"/*.pub "$SSH_DIR"/*.pub "$HOME"/.ssh/authorized_keys.d/*.pub; do
+    [ -f "$f" ] || continue
+    have_bytes "$f" || unread="$unread ${f##*/}"
+  done
+  if [ -z "$targets" ]; then
+    [ -z "$unread" ] || die "cannot read$unread (still in the cloud?): nothing was removed, and that key may still be accepted"
+    if [ -n "$want" ]; then
+      # A line added by hand with options is still a key sshd accepts.
+      grep -qF -- " $want " < <(/usr/bin/ssh-keygen -l -E sha256 -f "$AUTHORIZED" 2>/dev/null) \
+        && die "STILL ACCEPTED on this Mac: $want is in ~/.ssh/authorized_keys on a line that is not a plain key line. Delete that line"
+      # A whole fingerprint that is nowhere is the check passing: what a
+      # second run after a sync has to be able to say.
+      if [[ "$want" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]]; then
+        printf 'Not accepted on this Mac: no file here holds %s, and ~/.ssh/authorized_keys does not list it.\n' "$want"
+        return 0
+      fi
+      die "not a fingerprint as phone-access keys prints it: $want"
+    fi
+    die "$operand.pub holds no plain key line, so there is nothing to check: delete the file yourself"
+  fi
+
+  tmpfile pat
+  printf '%s' "$targets" | awk '{ print $1 }' >"$pat"
+  if [ -n "$file" ]; then
+    rm -f "$file" || die "could not remove $file"
+    printf 'deleted %s\n' "${file##*/}"
+    changed=1
+  fi
+  while IFS= read -r name; do
+    f="$dir/$name.pub"
+    have_bytes "$f" && grep -qFf "$pat" "$f" || continue
+    if rest="$(grep -vFf "$pat" "$f")" && printf '%s\n' "$rest" | grep -qv '^[[:space:]]*\(#\|$\)'; then
+      tmp="$(mktemp "$dir/.remove-key.XXXXXX")" || die "cannot write in $dir"
+      TMPFILES="$TMPFILES $tmp"
+      printf '%s\n' "$rest" >"$tmp" && chmod 644 "$tmp" && mv "$tmp" "$f" || die "could not rewrite $f"
+      printf 'rewrote %s, keeping its other keys\n' "$name.pub"
+    else
+      rm -f "$f" || die "could not remove $f"
+      printf 'deleted %s\n' "$name.pub"
+    fi
+    changed=1
+  done < <(key_names)
+
+  if ! sc_feature_off sshKeySync; then
+    sync="${SYNC_SSH_KEYS_BIN:-${_LIBDIR%/lib}/sync-ssh-keys.sh}"
+    /bin/bash "$sync" "$SSH_DIR" || printf 'sync-ssh-keys failed\n' >&2
+  fi
+
+  if [ -n "$unread" ]; then
+    printf 'CANNOT TELL: could not read%s (still in the cloud?). It may hold the same key, which\n' "$unread"
+    printf '  would then be accepted again. Run this again once it has downloaded.\n'
+    failed=1
+  fi
+  while read -r b64 fp; do
+    [ -n "$b64" ] || continue
+    holder="$(other_holder "$b64")"
+    live_has "$b64" "$fp"
+    state=$?
+    if [ "$state" = 0 ]; then
+      printf 'STILL ACCEPTED on this Mac: %s is in ~/.ssh/authorized_keys.\n' "$fp"
+      if [ -n "$holder" ]; then
+        printf '  Still in %s: delete it there, then run sync-ssh-keys.\n' "${holder//$'\n'/ and }"
+      elif sc_feature_off sshKeySync; then
+        printf '  sc.features.sshKeySync is off here: run sync-ssh-keys, or delete its line.\n'
+      else
+        printf '  The sync did not rewrite the file (it never writes an empty one, nor through a\n'
+        printf '  symlink): delete its line from ~/.ssh/authorized_keys.\n'
+      fi
+      printf '  Then check: phone-access remove-key %s\n' "$fp"
+      failed=1
+    elif [ "$state" = 2 ]; then
+      printf 'CANNOT TELL whether %s is still accepted: ~/.ssh/authorized_keys cannot be read.\n' "$fp"
+      failed=1
+    elif [ -n "$holder" ]; then
+      printf 'NOT WITHDRAWN: %s still holds %s, so a sync would accept it again.\n' "${holder//$'\n'/ and }" "$fp"
+      failed=1
+    elif [ -z "$unread" ]; then
+      printf 'Removed %s: not accepted on this Mac.\n' "$fp"
+    fi
+  done <<<"$targets"
+  [ "$changed" = 0 ] || printf 'Other Macs that use this folder accept it until their next key sync: run sync-ssh-keys there (or nix-switch).\n'
+  return "$failed"
 }
 
 # ── Pairing ─────────────────────────────────────────────────────────────────
@@ -513,8 +690,13 @@ cmd_status() {
   while IFS= read -r k; do
     enrolled=$((enrolled + 1))
     joined="$joined${joined:+, }$k"
-    read -r _ b64 _ <<<"$(read_pub "$SSH_DIR/authorized_keys.d/$k.pub")"
-    [ -n "$b64" ] && authorised "$b64" || waiting=$((waiting + 1))
+    if ! have_bytes "$SSH_DIR/authorized_keys.d/$k.pub"; then
+      waiting=$((waiting + 1))
+      continue
+    fi
+    while read -r b64 _; do
+      [ "$b64" = - ] || authorised "$b64" || waiting=$((waiting + 1))
+    done < <(keys_in "$SSH_DIR/authorized_keys.d/$k.pub")
   done < <(key_names)
   if [ "$enrolled" = 0 ]; then
     line "phone key" "none enrolled"

@@ -258,10 +258,10 @@ has "with sshKeySync off it says nothing composes the file" "$(pa add-key <"$T/l
 paths "tailscale netbird"
 pa remove-key late >/dev/null; is "remove-key" "$?" "0"
 [ ! -e "$D/late.pub" ] && ok "the file is gone" || bad "the file is gone"
-has "a removed key still accepted is said" "$(pa remove-key blink)" "STILL ACCEPTED until"
+has "remove-key syncs, checks and says so" "$(pa remove-key blink)" "Removed $(fp "$T/ecsk.pub")"
 pa remove-key blink >/dev/null 2>&1; is "removing it twice fails" "$?" "1"
 pa remove-key phone >/dev/null
-has "the last one cannot be withdrawn by the sync" "$(pa remove-key My-iPhone)" "it is the last key"
+has "the last one cannot be withdrawn by the sync" "$(pa remove-key My-iPhone 2>&1)" "STILL ACCEPTED"
 
 echo "================ status and doctor"
 pa add-key <"$T/phone.pub" >/dev/null

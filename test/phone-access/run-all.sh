@@ -47,6 +47,9 @@
 #   phone-access.sh        the command the app runs: the `sessions --json`
 #                          contract, the pairing URL, the keys it enrols and
 #                          what status says (and one scratch tmux socket)
+#   keys.sh                the faults a key command must not have: a private key
+#                          left for the shell, "removed" for a key still
+#                          accepted, a key in a second file or line, weak RSA
 #   pending.sh             `pending`'s items for a chosen network that is
 #                          absent, signed out or offered no devices
 #
@@ -68,7 +71,7 @@ export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)
 LOGDIR="$(mktemp -d)"
 rc=0 skipped=0
 
-for s in authorized-keys.sh authorized-keys-lines.sh activation-block.sh remote-launch.sh tmux-gui-server.sh sshd-networks.sh mesh.sh phone-access.sh pending.sh; do
+for s in authorized-keys.sh authorized-keys-lines.sh activation-block.sh remote-launch.sh tmux-gui-server.sh sshd-networks.sh mesh.sh phone-access.sh keys.sh pending.sh; do
   printf '=== %-22s ' "$s"
   bash "$s" > "$LOGDIR/$s.out" 2>&1; st=$?
   if [ "$st" -eq 0 ]; then

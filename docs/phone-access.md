@@ -59,15 +59,36 @@ key on the phone and, with Universal Clipboard, run on the Mac:
 ```sh
 phone-access add-key --clipboard     # or: pbpaste | phone-access add-key NAME
 sync-ssh-keys                        # puts it in ~/.ssh/authorized_keys
-phone-access keys                    # what is enrolled, by name and fingerprint
-phone-access remove-key NAME
+phone-access keys                    # every key in the folder, with its fingerprint
+phone-access remove-key NAME         # or SHA256:...
 ```
 
+Accepted: `ssh-ed25519`, ECDSA (nistp256, 384, 521), the security-key forms
+`sk-ssh-ed25519@openssh.com` and `sk-ecdsa-sha2-nistp256@openssh.com`, and
+`ssh-rsa` of 2048 bits or more. Options and certificates are refused.
+
 The key is kept as `authorized_keys.d/NAME.pub` in your SSH folder
-(`SC_SSH_DIR`), which is what `sync-ssh-keys` builds `authorized_keys` from. A
-switch runs that sync only with `sc.features.sshKeySync`; `add-key` says so when
-it is off. The sync never writes an empty file, so withdrawing your only key
-also means deleting its line from `~/.ssh/authorized_keys`.
+(`SC_SSH_DIR`), which is what `sync-ssh-keys` builds `authorized_keys` from,
+taking every line of every file. A switch runs that sync only with
+`sc.features.sshKeySync`; `add-key` says so when it is off.
+
+### A lost phone
+
+```sh
+phone-access keys                    # find its fingerprint
+phone-access remove-key SHA256:...
+```
+
+`remove-key` deletes every file in the folder that holds that key (a conflict
+copy such as `phone 2.pub` included), rebuilds `authorized_keys` when
+`sshKeySync` is on, and says `Removed` only after it has seen the key gone from
+that file. Otherwise it exits non-zero and says what is left to do: the sync
+never writes an empty file, so withdrawing your only key means deleting its line
+by hand.
+
+**Other Macs that share the folder still accept the key until their own next
+sync.** Run `sync-ssh-keys` on each (or `nix-switch`), and remove the phone from
+the private network, which shuts it out at once.
 
 ## What an app uses
 
