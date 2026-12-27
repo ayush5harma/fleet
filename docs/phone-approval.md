@@ -1,0 +1,224 @@
+# Approve sudo from the phone
+
+A `sudo` waiting on the Mac, in a tmux pane or inside a Claude Code session
+with no terminal, appears on your phone. Face ID approves that one request.
+Off unless you turn it on.
+
+No password is stored on the phone or typed into a pane. Any program in a pane
+can print a `Password:` prompt and keep what is typed into it, and your login
+password also opens the keychain and the disk. Here the phone signs the exact
+request with a key that never leaves its Secure Enclave, and a PAM module in
+sudo's stack checks the signature against a public key only root can write.
+
+## Turn it on
+
+It needs [phone access](phone-access.md) and fleet's sudo stack:
+
+```nix
+# hosts/<hostname>/default.nix
+sc.features.remoteShell = true;
+sc.features.sudoTouchId = true;
+sc.features.phoneApproval = true;
+```
+
+After the switch, `sudo` asks in this order: the phone, Apple Watch (where
+`watchIdSudo` is on), Touch ID, the password. The phone is asked only while it
+is listening and a key is enrolled; otherwise that step passes at once. sshd
+also gains a keepalive (`ClientAliveInterval 15`, three tries) for every
+session, so that a phone that drops off the network stops counting as
+listening.
+
+## Enrol a phone
+
+Copy the phone's approval public key from the app (an `ecdsa-sha2-nistp256`
+line; it is not the key the app logs in with). Then, at the Mac:
+
+```sh
+sudo ~/.local/bin/phone-access approver add my-phone --clipboard
+phone-access approver list        # compare the fingerprint with the app
+```
+
+The name is `a-z`, `0-9` and `-`. `phone-access status` and `pending` say when
+the feature is on and no phone is enrolled.
+
+`sudo` there runs a script from your home folder, which another program of
+yours could have replaced, as with anything you run with `sudo` from your home.
+To enrol without it, save the line to a file, compare `ssh-keygen -lf key.pub`
+with the app, and:
+
+```sh
+sudo install -o root -g wheel -m 0644 key.pub /var/db/fleet-approve/approvers/my-phone.pub
+```
+
+## Remove a phone
+
+```sh
+sudo ~/.local/bin/phone-access approver remove my-phone
+```
+
+A removed key approves nothing from that moment. For a lost phone also remove
+its login key and take it off the private network
+([A lost phone](phone-access.md#a-lost-phone)). Turning the feature off takes
+the module out of sudo at the next switch; the enrolled keys stay in
+`/var/db/fleet-approve` until you remove them.
+
+## What happens at a sudo
+
+1. No phone enrolled or listening: nothing, and the usual methods follow.
+2. Otherwise the request is written and the module waits up to 60 seconds.
+   Nothing is printed in the terminal while it waits.
+3. Approve: `sudo` runs the command. Deny, a bad answer, no answer or a phone
+   that goes away: the usual methods follow. A Deny does not stop `sudo`; it
+   only withholds the phone's approval.
+4. Ctrl+C ends the wait within a second, and `sudo` goes on to its next
+   method. Press it again at the password prompt to end `sudo`.
+
+What was found about Ctrl+C: `sudo` blocks SIGINT and SIGQUIT while it
+authenticates and unblocks them only while it reads a password (read in the
+source of sudo 1.9.17p2, `plugins/sudoers/auth/sudo_auth.c`; Apple's build was
+not measured). So a Ctrl+C there does not interrupt anything by itself. The
+module looks for the pending signal every 200 ms, and for HUP and TERM, then
+removes its request and steps aside. It changes no handler or mask, so the
+signal is still `sudo`'s to act on when it unblocks it.
+
+A Claude Code session with `claudeSudoSession` raises its administrator dialog
+only when no phone is listening. While a grant from an earlier dialog lasts,
+`sudo` needs no authentication, so neither the phone nor anything else is asked.
+
+## Read the request before you approve it
+
+- **It is the command as typed, not the file that will run.** A bare name such
+  as `brew` is looked up in the `PATH` of whoever ran `sudo`, which a hostile
+  program can set for its own `sudo`. A script is approved by its path, and can
+  change before it runs. What is piped into a command (`curl ... | sudo sh`) is
+  not shown.
+- `sudo -s`, `sudo -i` or a `sudo` of an interpreter hands over a root shell;
+  `sudo -v` only refreshes sudo's memory, for whatever follows.
+- The directory is real. The pane, the parent's name and the first argument
+  are chosen by the program that ran `sudo`.
+- `sudo` then remembers the approval for that terminal (or, with none, for the
+  same parent process) for its usual five minutes, and further `sudo` there
+  asks nobody.
+
+## Who can do what
+
+| Who | Can | Cannot |
+| --- | --- | --- |
+| Someone holding the phone | Log in as you, if the app lets them ([Security](phone-access.md#security)); deny requests | Approve without passing the app's Face ID check for each signature |
+| A program running as you, in a pane or anywhere | Run its own `sudo` and hope you approve it unread; read your pending requests; deny them; hold the listener lock so that a `sudo` waits out its timeout | Approve anything, or make your approval of one request count for another: the module hashes the bytes it wrote, not the file |
+| A replaced `phone-access` or a rewritten request file | Show the phone something else | Turn that signature into an approval: it matches no request |
+| Someone replaying an answer | Nothing: each `sudo` has a new id and nonce, and an answer is deleted once read | |
+| Another account on the Mac | Stop approvals from working, by creating your lock file or an answer's name before you do | Read your requests, approve them, or make your `sudo` wait for a phone that is not there |
+| Root, or anything already running as root | Everything, as before | |
+
+The phone holds no password, and the Mac stores only public keys.
+
+## What it does not cover
+
+- macOS's own administrator dialogs (System Settings, installers, the Claude
+  Code sudo dialog): they do not go through sudo's PAM stack.
+- `su`, `login`, ssh key passphrases and keychain prompts.
+- `sudo -n`, a `NOPASSWD` rule and a remembered approval: none of them
+  authenticates, so nothing is asked.
+
+## The audit log
+
+```sh
+phone-access approvals log     # the last 50, from the last 24 hours
+```
+
+One line per request: its id, the user id, the result (`approved`, `denied`,
+`expired`, `listener-gone`, `interrupted`, `bad-signature`, `unknown-key`,
+`bad-response`, `too-many-pending`, `error`), the approver's name and the first
+200 bytes of the command. The signature is never logged. Reading it needs an
+administrator account. It comes from the unified log, which macOS keeps for a
+limited time.
+
+## Protocol, version 1
+
+What the module, `phone-access` and the app agree on. A change to any of it
+raises `v`.
+
+### The state directory
+
+`/var/db/fleet-approve`, root:wheel 0755, made at the switch.
+
+| Path | Mode | Holds |
+| --- | --- | --- |
+| `approvers/NAME.pub` | root:wheel 0644 in a 0755 directory | One line, `ecdsa-sha2-nistp256 <base64> [comment]`, at most 1024 bytes. `NAME` is `[a-z0-9][a-z0-9-]{0,40}` |
+| `requests/ID.req` | the invoking user, 0400, in a root 0755 directory | One request, written by the module |
+| `responses/ID.rsp` | the invoking user, in a root 1733 directory | One answer |
+| `listeners/UID.lock` | the user, 0600, in a root 1777 directory | Held with an exclusive `flock` for as long as a phone listens |
+
+### The request
+
+One line of UTF-8 JSON ending in a newline, its keys in this order:
+
+| Key | Value |
+| --- | --- |
+| `v` | `1` |
+| `id` | 32 lowercase hex digits, the file's name |
+| `nonce` | 64 lowercase hex digits, random |
+| `created`, `expires` | Seconds since 1970 |
+| `host` | This Mac's fleet host name, as in the pairing URL |
+| `user`, `uid` | Who ran `sudo` |
+| `service` | `"sudo"` |
+| `tty` | `/dev/ttys003`, or `""` with no terminal |
+| `cwd` | The working directory, or `""` |
+| `argv` | `sudo`'s own command line, `argv[0]` included: at most 64 items and 4096 bytes in all |
+| `truncated` | `true`, present only when `argv` was cut |
+| `pane` | `TMUX_PANE` when it is `%` and digits, else `""` |
+| `parent` | The name of the parent process, or `""` |
+
+Control characters, bidirectional and zero-width characters are written as
+`\u` escapes, and a byte that is not UTF-8 becomes U+FFFD, so nothing raw and
+invisible stands in the file. A JSON parser turns the escapes back into the
+characters, so an app shows them as visible marks, and shows the items of
+`argv` apart from each other.
+
+### The answer
+
+One line of JSON, at most 4096 bytes, with no key but these and each once:
+
+```json
+{"v":1,"id":"<id>","decision":"approve","key":"SHA256:<43 characters>","sig":"<base64>"}
+{"v":1,"id":"<id>","decision":"deny"}
+```
+
+Strings are printable ASCII; the only escapes read are `\/`, `\\` and `\"`.
+`key` is the fingerprint as `ssh-keygen -l` prints it. `sig` is an ECDSA P-256
+SHA-256 signature, X9.62 DER, in base64. The file must appear whole (write it
+under another name, then rename).
+
+The signed message is these bytes, where the hash is the SHA-256 of the request
+file exactly as it is, its newline included, in lowercase hex:
+
+```
+fleet-approve-v1\n<id>\n<hash>\napprove\n
+```
+
+The module accepts it only from the invoking user's own regular file, with a
+key in `approvers/`, up to `expires`. It deletes the request and the answer
+before it returns. A user has at most four requests waiting.
+
+### For the app
+
+```sh
+~/.local/bin/phone-access approvals watch --json   # exec, stdin kept open
+~/.local/bin/phone-access approvals respond        # exec, one answer on stdin
+```
+
+`watch` prints `{"heartbeat":<seconds since 1970>}` at once and every 15 s, and
+`{"id":"...","request":"<base64 of the file's bytes>"}` once for each request,
+those already waiting included. It ends when its stdin does, which frees the
+lock, and exits 1 if this user already has a watcher or the feature is off.
+`respond` exits 0 once the answer is in place and 1, with the reason on stderr,
+when it is not. It does not check the signature: the module does.
+
+An app must:
+
+- hash the bytes it decodes and shows, and never sign a hash sent by the Mac;
+- check that `id` matches, `host` is the Mac it paired with, `service` is
+  `sudo` and `expires` is ahead;
+- ask for Face ID for every signature;
+- say plainly when a request is `truncated`.

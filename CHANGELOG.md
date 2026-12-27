@@ -37,6 +37,9 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 
 ### Added
 
+- `sc.features.phoneApproval`, off unless you turn it on: approve a waiting
+  `sudo` from your phone with Face ID, with no password stored or typed
+  ([Approve sudo from the phone](docs/phone-approval.md)).
 - Claude Code sessions in tmux panes show `working`, `needs you` or `done`,
   set by hooks through the new `tmux-pane-state` command
   ([Terminal and tmux](docs/terminal-and-tmux.md)).

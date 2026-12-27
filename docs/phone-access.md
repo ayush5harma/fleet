@@ -126,6 +126,12 @@ Tested on 28 December 2026: these steps over Tailscale from a real iPhone. Not
 tested: NetBird from one device to another, which the network available did not
 allow, and a real iPad.
 
+## Approve sudo from the phone
+
+With `sc.features.phoneApproval`, off unless you turn it on, a `sudo` waiting
+on the Mac appears in the app and Face ID approves that one request, with no
+password stored or typed: [Approve sudo from the phone](phone-approval.md).
+
 ## What an app uses
 
 Over SSH, with the pinned host key:

@@ -61,6 +61,8 @@ helps bash grant-fda Usage
 helps bash phone-access Usage
 helps bash phone-access Usage add-key
 helps /bin/bash phone-access Usage sessions
+helps /bin/bash phone-access Usage approvals watch
+helps bash phone-access Usage approver add
 helps bash privacy Usage
 helps bash privacy Usage grant
 helps bash identity-install Usage
@@ -87,6 +89,9 @@ refuses bootstrap --init --dry-run              # only the first was read, and -
 refuses bootstrap --status extra
 refuses phone-access sessions --jsn
 refuses phone-access pears
+refuses phone-access approvals wtach
+refuses phone-access approver add          # needs a NAME
+refuses phone-access approver add my.phone
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -109,6 +109,10 @@ change pass. A new failure of this kind gets a test first and a line here.
   does not run or does not yet hold its grants, every caller does what it did
   before; an app that scheduled jobs run in runs only the store commands
   sealed into it. [`identities`]
+- **No password is stored or typed for sudo.** A phone approves by signing the
+  exact request; any program in a pane can fake a password prompt. The paths
+  `helpers/pam_fleet_approve.m` reads are constants: sudo is setuid, so nothing
+  from the environment moves them. [`phone-approval`]
 - **A test does not read the Mac it runs on.** Point `SC_PATHS_ENV` at a
   scratch file and unset the `SC_*` variables it is about. A new suite goes in
   the list in `.github/workflows/ci.yml`, or its comment there says why not.
