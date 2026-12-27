@@ -24,13 +24,16 @@ line() { printf '%s\n' "$1" | grep -F -- "$2" | head -n 1; }
 
 SRC="$T/src"; ROOT="$T/Applications/Fleet"; STATE="$T/state"; DB="$T/TCC.db"; H="$T/home"
 mkdir -p "$SRC" "$T/bin" "$H/Downloads" "$H/Desktop" "$T/drive" "$T/icloud" "$T/gone"
-printf 'tmux\torg.example.fleet.tmux\ttmux\nclaude\torg.example.fleet.claude\tClaude Sessions\nfleet\torg.example.fleet.fleet\tFleet\n' > "$SRC/identities.tsv"
+# table [claude flags]: sessions move to the claude app only where asked for.
+table() { printf 'tmux\torg.example.fleet.tmux\t-\ttmux\nclaude\torg.example.fleet.claude\t%s\tClaude Sessions\nfleet\torg.example.fleet.fleet\trestricted\tFleet\n' "${1:-sessions}" > "$SRC/identities.tsv"; }
+table
 # A Mac whose enabled features read the cloud Drive (filing), iCloud Drive
 # (the SSH key copy) and, for the sweep, Downloads and the Desktop.
 cat > "$T/paths.env" <<EOF
 SC_IDENTITIES_SRC='$SRC'
 SC_MY_DRIVE='$T/drive'
 SC_ICLOUD='$T/icloud'
+SC_LABEL_PREFIX='org.example.fleet'
 SC_FEATURES_OFF='safariSettings macosDefaults finderDefaults claudeCode claudeHive backups bootstrapCopy safariBridge wblock'
 EOF
 
@@ -43,9 +46,17 @@ install tmux; install "Claude Sessions"; install Fleet
 
 mkdb() {
   rm -f "$DB"
-  /usr/bin/sqlite3 "$DB" "CREATE TABLE access (service TEXT NOT NULL, client TEXT NOT NULL, client_type INTEGER NOT NULL, auth_value INTEGER NOT NULL, auth_reason INTEGER NOT NULL DEFAULT 4);"
+  /usr/bin/sqlite3 "$DB" "CREATE TABLE access (service TEXT NOT NULL, client TEXT NOT NULL, client_type INTEGER NOT NULL, auth_value INTEGER NOT NULL, auth_reason INTEGER NOT NULL DEFAULT 4, csreq BLOB);"
 }
-row() { /usr/bin/sqlite3 "$DB" "INSERT INTO access (service, client, client_type, auth_value) VALUES ('$1', '$2', ${4:-0}, $3);"; }
+# row <service> <client> <auth_value> [client_type] [certificate]: the stored
+# requirement holds the certificate's bytes, as macOS keeps it.
+LEAF=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; OLDLEAF=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+row() { /usr/bin/sqlite3 "$DB" "INSERT INTO access (service, client, client_type, auth_value, csreq) VALUES ('$1', '$2', ${4:-0}, $3, X'fade0c00${5:-$LEAF}00');"; }
+cat > "$T/bin/codesign" <<EOF
+#!/bin/sh
+echo "designated => identifier \"org.example\" and certificate leaf = H\"\$(cat "$T/leaf")\""
+EOF
+printf '%s' "$LEAF" > "$T/leaf"
 FDA=kTCCServiceSystemPolicyAllFiles; AX=kTCCServiceAccessibility; SCREEN=kTCCServiceScreenCapture
 
 # tmux: `display-message -p #{pid}` answers $T/tmux-pid, or fails with none.
@@ -82,6 +93,7 @@ chmod +x "$T/bin/"*
 P() {
   OUT="$(env -i HOME="$H" PATH="/usr/bin:/bin:/usr/sbin:/sbin" SC_PATHS_ENV="${PE:-$T/paths.env}" \
     SC_IDENTITY_APP_ROOT="$ROOT" SC_IDENTITY_TCC_DB="$DB" SC_IDENTITY_STATE_DIR="$STATE" \
+    SC_IDENTITY_CODESIGN="$T/bin/codesign" PRIVACY_APP_ROOTS="${APP_ROOTS-$T/apps-root}" \
     SC_DA_ROOT="$T/root" DA_ATTENDED="${ATTENDED:-0}" DA_TIMEOUT=5 SC_MACOS_VERSION=27.4 \
     TMUX_BIN="$T/bin/tmux" PRIVACY_PS="$T/bin/ps" PRIVACY_OPEN="$T/bin/open" PRIVACY_APP_OF="$T/bin/app-of" \
     /bin/bash "$W/scripts/privacy.sh" "$@" 2>&1 </dev/null)"; RC=$?
@@ -151,6 +163,17 @@ row "$AX" org.example.present 2; echo org.example.present > "$T/apps"
 row "$AX" com.apple.something 2
 row "$FDA" org.example.fleet.tmux 2
 row "$FDA" com.anthropic.claude-code 2
+# An identity that was declared once: fleet made that app and it is gone.
+row "$AX" org.example.fleet.retired 2
+# A helper that lives inside an installed app, which Spotlight does not list.
+mkdir -p "$T/apps-root/Big.app/Contents/Frameworks/Big Helper.app/Contents"
+cat > "$T/apps-root/Big.app/Contents/Frameworks/Big Helper.app/Contents/Info.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>org.example.big.helper</string></dict></plist>
+EOF
+row "$AX" org.example.big.helper 2
+row "$AX" org.example.big.helper.other 2
 P clean
 is "exit 0" "$RC" 0
 has "a Claude Code version file is listed by the name the pane shows" "$OUT" '"2.1.354"   one version of Claude Code'
@@ -159,15 +182,25 @@ has "  with the link that opens it" "$OUT" "com.apple.preference.security?Privac
 has "a store path is listed" "$OUT" '"tmux"   one build in the Nix store'
 has "a path whose file is gone is listed" "$OUT" '"helper"   the file is gone'
 hasnt "a path whose file is there is not" "$OUT" "still-here"
-has "a bundle id no app has is listed" "$OUT" "org.example.goneapp   no app on this Mac has this bundle id"
-has "  with the command that may remove it, said not to be measured" "$OUT" "tccutil reset Accessibility org.example.goneapp   (not measured"
+has "an app fleet made and no longer declares is a row to remove" "$OUT" "org.example.fleet.retired   an app fleet made"
+has "  with the command that may remove it, said not to be measured" "$OUT" "tccutil reset Accessibility org.example.fleet.retired   (not measured"
+# Not found is not gone: Spotlight lists almost no app that lives inside another.
+hasnt "an app that lives inside an installed app is found there, and not listed at all" "$OUT" "org.example.big.helper "
+notfound="$(printf '%s\n' "$OUT" | sed -n '/^NOT FOUND/,$p')"
+has "an id no app was found for is under NOT FOUND, to check" "$notfound" "org.example.goneapp"
+has "  an id that only begins like a found one is not taken for it" "$notfound" "org.example.big.helper.other"
+has "  with the list it is in" "$(line "$notfound" org.example.goneapp)" "System & App Protection Override"
+hasnt "  and no command is offered for an app that was only not found" "$OUT" "tccutil reset Accessibility org.example.goneapp"
+is "  the only reset line is for the app known to be gone" "$(printf '%s\n' "$OUT" | grep -c 'tccutil reset')" 1
+has "  and it says not found is not gone" "$OUT" "NOT FOUND, WHICH IS NOT THE SAME AS GONE"
 hasnt "a bundle id with an app is not listed" "$OUT" "org.example.present"
 hasnt "Apple's own ids are not looked at" "$OUT" "com.apple.something"
 hasnt "an identity app's row is never stale" "$OUT" "org.example.fleet.tmux"
 hasnt "nor is Anthropic's" "$OUT" "com.anthropic.claude-code"
 has "it says a path row cannot be removed by a command" "$OUT" "tccutil answers -10814"
 P status
-has "status counts them" "$OUT" "Stale rows: 4 (privacy clean"
+has "status counts the rows known to be stale" "$OUT" "Stale rows: 4 (privacy clean"
+has "  and, apart, the ones it did not look inside apps for" "$OUT" "Rows of apps Spotlight does not list: 3 (privacy clean looks inside"
 touch "$T/no-spotlight"
 P clean
 hasnt "the bundle-id lookup does not answer: no app is called gone" "$OUT" "org.example.goneapp"
@@ -192,7 +225,9 @@ has "  each with the feature that needs it" "$OUT" "(needed by filing)"
 has "  iCloud Drive too" "$OUT" "iCloud Drive"
 has "Fleet: Downloads, for the sweep" "$OUT" "(needed by downloadsSweep)"
 has "Claude Sessions: Accessibility, in the section macOS 27.3 moved it to" "$OUT" "Accessibility                      missing      Privacy & Security > System & App Protection Override"
-has "  and why its list is what it is" "$OUT" "what Anthropic's \"Claude Code\" entry holds"
+has "  and why its list is what it is" "$OUT" "what the system database shows for Anthropic's \"Claude Code\" entry"
+has "  and what that list cannot show" "$OUT" "NOT IN THE LIST, because macOS cannot be asked"
+hasnt "  without the claim that nothing stops" "$OUT" "nothing that works today stops"
 has "the app to choose is named by its path" "$OUT" "$ROOT/tmux.app"
 [ ! -e "$T/inside" ] && ok "nothing is read inside an app without --check" || bad "an app was run"
 P grant fleet
@@ -231,7 +266,7 @@ chmod 755 "$T/drive"
 rm -rf "$STATE"; rm -f "$T/inside"
 ATTENDED=0 P grant fleet --check
 has "nobody there to answer macOS: the folders it asks about are not read" "$OUT" "not checked  Google Drive"
-[ ! -e "$T/inside" ] && ok "  nothing ran inside the app" || bad "a folder was read with nobody there"
+is "  none of the four" "$(printf '%s\n' "$OUT" | grep -c 'not checked ')" 4
 [ ! -e "$STATE/fleet.folders" ] && ok "  and nothing is remembered" || bad "an answer was remembered without a read"
 rm -rf "$ROOT/Fleet.app"
 ATTENDED=1 P grant fleet --check
@@ -259,9 +294,32 @@ rm -rf "$ROOT/tmux.app"
 P pending
 has "an app that is not installed is an item" "$OUT" "The identity app tmux is not installed yet	identity-install"
 install tmux
-printf 'not a database\n' > "$DB"
+# Silence here read as "all granted". What was last written down is used, and
+# an app nothing is known about is named.
+printf 'not a database\n' > "$DB"; rm -rf "$STATE"
 P pending
-is "the database unreadable: no item that doing what it says could not clear" "$OUT" ""
+has "the database unreadable and nothing remembered: it says it cannot tell, and of which apps" "$OUT" "Cannot tell from this terminal whether tmux, Claude Sessions, Fleet hold their grants"
+has "  with the command that can" "$OUT" "	privacy status"
+mkdir -p "$STATE"; printf '1\n' > "$STATE/tmux.granted"; printf 'ok\t1700000000\t\n' > "$STATE/fleet.folders"; printf '1\n' > "$STATE/claude-ready"
+P pending
+is "the database unreadable, every app last seen with its grants: no item" "$OUT" ""
+printf '0\n' > "$STATE/tmux.granted"
+P pending
+has "  one last seen without: named" "$OUT" "whether tmux hold"
+table -
+rm -f "$STATE/claude-ready"; printf '1\n' > "$STATE/tmux.granted"
+P pending
+is "sessions not asked to move: Claude Sessions needs nothing, so nothing is untold" "$OUT" ""
+table
+# An app that did not run when a job last tried it.
+mkdb; row "$FDA" org.example.fleet.tmux 2; row "$FDA" org.example.fleet.fleet 2
+printf '1700000000\t137\tit did not start (exit 137): damaged, or blocked by macOS\n' > "$STATE/fleet.unusable"
+P pending
+has "an app that did not run when last tried is an item" "$OUT" "The identity app Fleet did not run when last tried (it did not start (exit 137)"
+has "  with the command that puts it back" "$OUT" "	identity-install"
+P status
+has "  and status says so in its block" "$(block Fleet)" "DID NOT RUN when last tried ($(/bin/date -r 1700000000 +%Y-%m-%d))"
+rm -f "$STATE/fleet.unusable"
 PE="$T/none.env" P pending
 is "the toggle off: silent, exit 0" "$RC/$OUT" "0/"
 PE="$T/none.env" P status
@@ -275,7 +333,53 @@ out="$(env -i HOME="$H" PATH="/usr/bin:/bin:/usr/sbin:/sbin" SC_PATHS_ENV="$T/pa
 is "the pending drop-in exits 0" "$rc" 0
 has "  and prints the items" "$out" "privacy grant claude --open"
 
-echo "================ 8. how it is called"
+echo "================ 8. a grant made for another signature, the opt-in, and a restricted app"
+mkdb; rm -rf "$STATE"
+row "$FDA" org.example.fleet.fleet 2 0 "$OLDLEAF"
+row "$FDA" org.example.fleet.tmux 2
+row "$AX" com.anthropic.claude-code 2
+P status
+has "a row made for the certificate the app had before: not called granted" "$(line "$(block Fleet)" "Full Disk Access")" "granted to an older signature of the app"
+has "  while a row for the present one is" "$(line "$(block tmux)" "Full Disk Access")" "granted"
+hasnt "  " "$(line "$(block tmux)" "Full Disk Access")" "older signature"
+has "  and what goes through the app runs by itself until it is granted again" "$(block Fleet)" "runs by itself, as before"
+P pending
+has "  pending asks for it again" "$OUT" "Grant the app Fleet: Full Disk Access"
+/usr/bin/sqlite3 "$DB" "DELETE FROM access WHERE client = 'org.example.fleet.fleet';"; row "$FDA" org.example.fleet.fleet 2
+P status
+has "granted under the present signature: what goes through it runs inside" "$(block Fleet)" "runs inside the app"
+has "status says the app runs only what it was built with" "$(block Fleet)" "runs only the"
+has "  and that the other two run anything" "$(block tmux)" "runs any command it is given, like a terminal"
+table -
+P status
+has "sessions not asked to move: status says they stay, and why" "$OUT" "is off (sc.identities.claude.claudeSessions)"
+has "  and Claude Sessions is asked for nothing" "$(line "$(block "Claude Sessions")" "Accessibility")" "not needed"
+P grant claude
+has "  grant says the same" "$OUT" "Sessions do not move to this app"
+P pending
+hasnt "  and pending has no item for it" "$OUT" "Claude Sessions"
+table
+# The list a restricted app was built with is shown, and its check goes
+# through the one command on it.
+mkdir -p "$ROOT/Fleet.app/Contents/Resources"
+printf '/nix/store/abc123-source/scripts/filing-sweep.sh\n/nix/store/abc123-source/scripts/git-wip-backup.sh\t--weekly\n PATH=/usr/bin\n' > "$ROOT/Fleet.app/Contents/Resources/allowed-commands"
+P grant fleet
+has "grant lists what a restricted app runs" "$OUT" "source/scripts/git-wip-backup.sh --weekly"
+hasnt "  without the variables sealed beside a command" "$OUT" "PATH=/usr/bin"
+rm -f "$T/inside-args"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/inside-args"\nexec "$@"\n' "$T" > "$ROOT/Fleet.app/Contents/MacOS/Fleet"
+ATTENDED=1 P grant fleet --check
+has "the folder check runs inside the app as one fixed command" "$(cat "$T/inside-args")" "$W/scripts/privacy.sh probe-folders fleet attended"
+is "  and nothing else is asked of the app" "$(grep -c . "$T/inside-args")" 1
+printf '#!/bin/sh\necho "identity-host: refused" >&2\nexit 126\n' > "$ROOT/Fleet.app/Contents/MacOS/Fleet"
+rm -rf "$STATE"
+ATTENDED=1 P grant fleet --check
+has "an app that refuses the check (built for another copy of the scripts): said" "$OUT" "the app refused the check"
+[ ! -e "$STATE/fleet.folders" ] && ok "  and nothing is remembered" || bad "a refused check was remembered"
+install Fleet
+P probe-folders fleet extra junk; is "probe-folders with words it does not know is refused" "$RC" 2
+
+echo "================ 9. how it is called"
 P --help; is "--help: exit 0" "$RC" 0
 has "  and its use" "$OUT" "Usage: privacy"
 P status --nope; is "an unknown flag is refused" "$RC" 2

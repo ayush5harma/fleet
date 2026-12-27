@@ -56,8 +56,12 @@ let
         && lib.hasSuffix "/identity-run" (lib.head pa) && lib.elemAt pa 1 == key)
       { argv = lib.drop 2 pa; env = orElse { } (c.EnvironmentVariables or null); })
     (lib.attrValues agents);
-  commandsOf = key: wrapped key
-    ++ lib.optional (scriptsDir != null) { argv = [ "${scriptsDir}/privacy.sh" "probe-folders" key ]; env = { }; };
+  # The folder check, with and without somebody there to answer macOS
+  # (scripts/privacy.sh decides which outside the app, where the terminal is).
+  commandsOf = key: wrapped key ++ lib.optionals (scriptsDir != null) [
+    { argv = [ "${scriptsDir}/privacy.sh" "probe-folders" key ]; env = { }; }
+    { argv = [ "${scriptsDir}/privacy.sh" "probe-folders" key "attended" ]; env = { }; }
+  ];
   plain = w: builtins.match "[^[:cntrl:]]*" w != null;
   sealedText = key: lib.concatMapStrings (c:
     assert lib.assertMsg (lib.hasPrefix "${builtins.storeDir}/" (lib.head c.argv))
