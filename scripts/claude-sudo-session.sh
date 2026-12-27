@@ -126,6 +126,14 @@
 # `&&` on its status would have written the "declined" stamp and logged "no
 # grant" over a grant that is sitting there working. The file is the fact.
 #
+# A LISTENING PHONE COMES BEFORE THE DIALOG (2026-12-28). With
+# sc.features.phoneApproval a sudo can be approved from the owner's phone by a
+# module in sudo's PAM stack (docs/phone-approval.md), which a Bash tool call
+# reaches although it has no tty; only `sudo -n` skips PAM. The dialog is for
+# someone at the Mac and would hold the command for two minutes first, so when
+# `phone-access approvals listening` answers yes the hook does nothing: sudo
+# runs, asks the phone, and one approval covers that one command.
+#
 # IT NEVER DECIDES THE TOOL CALL. The hook prints nothing on stdout and always
 # exits 0, so the command proceeds exactly as it would have and the permission
 # system decides it (PreToolUse exit 0 is explicitly NOT an approval). If the
@@ -163,6 +171,7 @@ DIALOG_BOUND="${CLAUDE_SUDO_DIALOG_BOUND:-120}"
 # need a real dialog and real root; both default to the system binaries.
 SUDO="${CLAUDE_SUDO_SUDO:-/usr/bin/sudo}"
 OSASCRIPT="${CLAUDE_SUDO_OSASCRIPT:-/usr/bin/osascript}"
+PHONE="${CLAUDE_SUDO_PHONE:-$HOME/.local/bin/phone-access}"
 
 # The path root writes is a constant. CLAUDE_SUDO_GRANT moves only the paths
 # THIS (unprivileged) half looks at, and only for the offline suite: it takes
@@ -372,6 +381,13 @@ needs_sudo "$command_text" || exit 0
 # Already password-free (this grant, another sudoers rule, or a live
 # timestamp): nothing to raise.
 "$SUDO" -n true 2>/dev/null && exit 0
+
+# See A LISTENING PHONE above. Bounded: a command that hangs must not hold the
+# tool call, and anything but a clear yes leaves the dialog as it was.
+if [ -x "$PHONE" ] && run_bounded 5 "$PHONE" approvals listening; then
+  log_quiet "a phone is listening: no dialog, sudo asks it"
+  exit 0
+fi
 
 session=$(printf '%s' "$input" | jq -r '.session_id // "unknown"' 2>/dev/null)
 case "$session" in *[!A-Za-z0-9._-]*|'') session=unknown ;; esac
