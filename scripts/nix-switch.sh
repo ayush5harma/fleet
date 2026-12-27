@@ -851,11 +851,16 @@ run_root_block() {
     # final name with a leading dot (sudo skips such files in sudoers.d),
     # checks it with visudo and only then moves it into place, so a malformed
     # line can never break sudo for the whole Mac.
-    local notafter
-    notafter="$(date -u -v+15M +%Y%m%d%H%M%S)Z"
+    #
+    # THE 15 MINUTES START AT THE APPROVAL (2026-12-27). They were counted from
+    # here, before the dialog was up. A dialog approved 11 hours after it opened
+    # installed a rule that had expired 10 hours 42 minutes earlier, so the
+    # `sudo -n` below failed with "a password is required" right after the
+    # password had been given. Root now reads the clock itself when it writes
+    # the rule; what this passes is the text on either side of the stamp.
     if ! osascript -e 'on run argv' \
-        -e 'do shell script "/bin/rm -f /etc/sudoers.d/zz-nix-switch-once /etc/sudoers.d/.zz-nix-switch-once.new /private/tmp/nix-switch-root.sh && /usr/bin/install -m 0700 -o root -g wheel " & quoted form of item 1 of argv & " " & quoted form of item 2 of argv & " && { [ \"$(/usr/bin/shasum -a 256 " & quoted form of item 2 of argv & " | /usr/bin/cut -c1-64)\" = " & quoted form of item 4 of argv & " ] || { /bin/rm -f " & quoted form of item 2 of argv & "; exit 65; }; } && /bin/echo " & quoted form of item 3 of argv & " > /etc/sudoers.d/.zz-nix-switch-once.new && /bin/chmod 0440 /etc/sudoers.d/.zz-nix-switch-once.new && /usr/sbin/visudo -cqf /etc/sudoers.d/.zz-nix-switch-once.new && /bin/mv -f /etc/sudoers.d/.zz-nix-switch-once.new /etc/sudoers.d/zz-nix-switch-once" with administrator privileges' \
-        -e 'end run' "$ROOT_BLOCK" "$block" "$(id -un) ALL=(root) NOTAFTER=$notafter NOPASSWD: /bin/bash $block" "$ROOT_BLOCK_SHA" >/dev/null 2>>"$LOG"; then
+        -e 'do shell script "/bin/rm -f /etc/sudoers.d/zz-nix-switch-once /etc/sudoers.d/.zz-nix-switch-once.new /private/tmp/nix-switch-root.sh && /usr/bin/install -m 0700 -o root -g wheel " & quoted form of item 1 of argv & " " & quoted form of item 2 of argv & " && { [ \"$(/usr/bin/shasum -a 256 " & quoted form of item 2 of argv & " | /usr/bin/cut -c1-64)\" = " & quoted form of item 4 of argv & " ] || { /bin/rm -f " & quoted form of item 2 of argv & "; exit 65; }; } && /bin/echo " & quoted form of item 3 of argv & "$(/bin/date -u -v+15M +%Y%m%d%H%M%S)Z" & quoted form of item 5 of argv & " > /etc/sudoers.d/.zz-nix-switch-once.new && /bin/chmod 0440 /etc/sudoers.d/.zz-nix-switch-once.new && /usr/sbin/visudo -cqf /etc/sudoers.d/.zz-nix-switch-once.new && /bin/mv -f /etc/sudoers.d/.zz-nix-switch-once.new /etc/sudoers.d/zz-nix-switch-once" with administrator privileges' \
+        -e 'end run' "$ROOT_BLOCK" "$block" "$(id -un) ALL=(root) NOTAFTER=" "$ROOT_BLOCK_SHA" " NOPASSWD: /bin/bash $block" >/dev/null 2>>"$LOG"; then
       echo "  ${RD}the administrator dialog was cancelled or refused, or the root script changed after this run wrote it (nothing was run) — see $LOG${R}"
       return 1
     fi
