@@ -16,6 +16,19 @@ inputs.fleet.url = "github:ayush5harma/fleet/<commit>";
 switching and `nvd diff /run/current-system ./result` lists the difference.
 `git log <old>..<new>` in a clone of fleet has the reason for each change.
 
+## 28 December 2026
+
+### Added
+
+- `sc.agenticScreens.repo` names the GitHub repository Agentic Screens is
+  built from. [How](docs/features.md#agent-tooling).
+
+### Fixed
+
+- Agentic Screens was never built or updated on a Mac whose settings are plain
+  files in a cloud folder: the repository's owner was read from the git
+  address of your flake, and such settings have none. Set the option above.
+
 ## 27 December 2026
 
 ### Changed: look at these before you update

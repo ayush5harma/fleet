@@ -45,7 +45,7 @@
 #
 # Seams for test/agentic-screens/install.sh (HOME is the other; the LCS_* ones of
 # scripts/lib/local-codesign.sh apply): AS_APP_ROOT, AS_BIN_DIR, AS_SHARE_DIR,
-# AS_STATE_DIR, AS_PIN_FILE, AS_REPO, AS_REMOTE (the URL base the repository is
+# AS_STATE_DIR, AS_PIN_FILE, AS_REPO, SC_AGENTIC_SCREENS_REPO, SC_PATHS_ENV, AS_REMOTE (the URL base the repository is
 # fetched from, https://github.com; a test points it at a local bare repository
 # with file://), AS_GIT, AS_XCRUN, AS_PGREP, AS_BUILD_TIMEOUT (900 s),
 # AS_LATEST_TIMEOUT (15 s, the newest-commit question).
@@ -98,6 +98,13 @@ die()  { say "Agentic Screens: $1"; result failed "$1"; exit 1; }
 # (hosts/owner.nix, beside this script's tree, else SC_SYSTEM_REPO's) declares:
 # the tool lives with the repository that declares it. No account is written
 # here; with no owner file to read, the build is skipped (75), not guessed.
+# Declared wins over derived (2026-12-28): sc.agenticScreens.repo, which Nix
+# renders into paths.env. Settings kept as plain files have no repoUrl to
+# derive an owner from, so without this such a Mac skipped the build for good.
+if [ -z "$REPO" ]; then
+  REPO="${SC_AGENTIC_SCREENS_REPO:-}"
+  [ -n "$REPO" ] || REPO="$(sed -n "s/^SC_AGENTIC_SCREENS_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
+fi
 if [ -z "$REPO" ]; then
   _as_root="${SC_SYSTEM_REPO:-}"
   [ -n "$_as_root" ] || _as_root="$(sed -n "s/^SC_SYSTEM_REPO='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true)"
@@ -115,7 +122,7 @@ if [ -z "$REPO" ]; then
     [ -z "$_as_url" ] || break
   done
   _as_owner="$(printf '%s' "$_as_url" | sed -E 's#/+$##; s#\.git$##' | awk -F'[:/]+' 'NF >= 3 { print $(NF - 1) }')"
-  [ -n "$_as_owner" ] || skip_by_design "no repository to build from (set AS_REPO, or declare repoUrl in $_as_where)"
+  [ -n "$_as_owner" ] || skip_by_design "no repository to build from (set sc.agenticScreens.repo in your settings, or set AS_REPO, or declare repoUrl in $_as_where)"
   REPO="$_as_owner/agentic-screens"
   # Derived, not declared: whoever adopts this configuration has a repoUrl of
   # their own and usually no repository of that name under it (2026-12-20).
