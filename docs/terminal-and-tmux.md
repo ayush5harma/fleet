@@ -49,7 +49,9 @@ after the conversation) and, for a Claude Code session, what it is doing:
 | none | No session, a new or cleared one, or one you interrupted | |
 
 The bottom line shows `session@host` on the left, and on the right how many
-panes of all sessions need you, are working or are done, then the time. A
+panes of all sessions need you, are working or are done, then the date and
+time; a client under 80 columns gets the time alone, so that the window list
+stays. A
 Terminal tab is titled `session · pane title`, with the number of tmux windows
 when there is more than one. The titles come from the flake's Terminal profile;
 a profile of your own may still show the running command.
@@ -66,11 +68,14 @@ What they do not cover:
   without a chance to end (`kill -9`) leaves its last word on the pane.
 
 In a small pane the Claude Code status line is one row: model and effort,
-context used, the current plan step, then the rate-limit windows and the
-fleet's word if the pane is wide enough. Small means under 30 rows, or under 40
-in a window with more than one pane; a zoomed pane counts as the only one.
-Claude Code redraws it at its next update, not at the moment you zoom or
-resize.
+context used and the current plan step. A rate-limit window that has turned
+yellow or red (from 60%), and the `direct` bytes figure likewise, are always
+shown, ahead of the step, on a second row where the first has no room; the calm
+windows and the fleet's word follow if the pane is wide enough. Small means
+under 30 rows, or under 40 in a window with more than one pane; a zoomed pane
+counts as the only one. Claude Code redraws it at its next update, not at the
+moment you zoom or resize. `SC_STATUSLINE_FULL=1` in the environment Claude
+Code is started from keeps the full block at every size.
 
 ## What closing Terminal does to running work
 

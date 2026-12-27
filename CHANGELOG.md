@@ -31,8 +31,9 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   that needs you, Option + `=` tiles. Inside tmux, zsh no longer gets
   Option + `s` or Option + `a`.
 - Claude Code's status line is one row in a small tmux pane (under 30 rows, or
-  under 40 in a split window). Outside tmux and in a large pane it is as
-  before.
+  under 40 in a split window); a limit at its warning colour stays in it.
+  `SC_STATUSLINE_FULL=1` keeps the full block. Outside tmux and in a large pane
+  it is as before.
 
 ### Added
 

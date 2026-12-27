@@ -204,6 +204,18 @@ else
     && ok "the tab title is the session and the active pane's title" \
     || bad "the tab title: $(out_ display-message -p -t o '#{pane_title}')"
 
+  # A phone-sized client: the time alone, so that the window list stays.
+  out_ resize-window -t o -x 48
+  n=0; while [ "$n" -lt 30 ] && [ "$(in_ list-clients -F '#{client_width}')" != 48 ]; do sleep 0.1; n=$((n + 1)); done
+  sleep 0.5
+  narrow="$(screen | tail -1)"
+  case "$narrow" in *"needs you"*|*working*) bad "a narrow client still gets the counts: $narrow" ;; *) ok "a narrow client gets no counts" ;; esac
+  printf '%s' "$narrow" | grep -q -E '  [0-9]{2}:[0-9]{2} *$' && ! printf '%s' "$narrow" | grep -q -E '(Mon|Tue|Wed|Thu|Fri|Sat|Sun) ' \
+    && ok "... and the time without the date" || bad "narrow status: $narrow"
+  says "... with the window list in view" "$narrow" " 1:"
+  out_ resize-window -t o -x 150
+  wait_for screen "needs you, " && ok "the counts come back when it widens" || bad "after widening: $(screen | tail -1)"
+
   hook "$P3" resume
   is "resume leaves a finished pane alone" "$(in_ show-options -pqv -t "$P3" @fleet_state)" "done"
   hook "$P2" resume
