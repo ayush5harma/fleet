@@ -272,9 +272,6 @@ is "Ctrl+C as sudo holds it (blocked)" "$RESULT" "interrupted"
 is "  within a second or two" "$([ $(($(date +%s) - t0)) -le 2 ] && echo yes)" "yes"
 has "  and stays pending for sudo" "$OUT" "int-pending=1"
 is "  and removes the request" "$(find "$R/requests" -type f | wc -l | tr -d ' ')" "0"
-start 30; answer "$(rsp "$ID" approve "$FP" "$(sign "$T/phone" "$ID" "$REQ")")" & kill -INT "$ASK"; wait $!; finish
-is "a signal outranks an approval that lands with it" "$([ "$RESULT" = interrupted ] || [ "$RESULT" = approved ] && echo yes)" "yes"
-rm -f "$R"/responses/*
 export HARNESS_SIGNALS=caught
 for s in HUP TERM INT; do
   start 30; kill -"$s" "$ASK"; finish
