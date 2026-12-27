@@ -2201,6 +2201,15 @@ if [ "${SC_FLEET:-0}" = 1 ]; then
     fi
     rm -f "$fl_agy"
     unset fl_agy fl_name fl_alias
+    # A login whose check only ever times out may be signed out: the collector
+    # marks it after three in a row, and only its file is read here.
+    while IFS="$(printf '\t')" read -r fl_name fl_n; do
+      [ -n "$fl_name" ] || continue
+      item "agy account '$fl_name' has not answered $fl_n checks in a row: it may need sign-in" \
+           "agy-profile run $fl_name    # sign in if agy asks, then: fleet quota collect --now"
+    done < <(jq -r '.accounts[]? | select(.tool == "agy" and .check_timeout.may_need_sign_in == true) | [.account, .check_timeout.count] | @tsv' \
+      "${FLEET_CACHE_DIR:-$HOME/.cache/system-config/fleet}/quota.json" 2>/dev/null)
+    unset fl_name fl_n
   fi
 
   # The standing list of skills this Mac uses. ECC is deployed whole on a host

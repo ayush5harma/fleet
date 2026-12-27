@@ -463,14 +463,22 @@ def _agy_kept(record, previous, why, waiting):
     return record
 
 
+# Timeouts in a row after which a sign-in is suspected. A revoked login whose
+# `agy models` hangs reads as slow every time, so it would otherwise be backed
+# off and retried for ever with nothing said.
+SIGN_IN_AFTER_TIMEOUTS = 3
+
+
 def _agy_slow(record, previous, why):
     """Note a timeout and back off: the wait is the policy's cooldown, doubled
     for each timeout in a row, so the ten-minute job does not ask a login that
     just timed out on its next run."""
     before = previous.get("check_timeout") or {}
     minutes = pace.next_cooldown_minutes(before.get("minutes"), common.policy())
+    count = (before.get("count") or 0) + 1
     return _agy_kept(record, previous, why,
-                     {"why": str(why), "minutes": minutes, "retry_at": common.now() + minutes * 60})
+                     {"why": str(why), "minutes": minutes, "retry_at": common.now() + minutes * 60,
+                      "count": count, "may_need_sign_in": count >= SIGN_IN_AFTER_TIMEOUTS})
 
 
 def collect_agy(entry, previous, ask_now=False):
@@ -717,6 +725,9 @@ def show(argv):
         if view["check_timeout"]:
             age = "no reading" if view["read_at"] is None else "reading %d min old" % ((common.now() - view["read_at"]) // 60)
             note += "  [last check timed out, %s]" % age
+            if view["check_timeout"].get("may_need_sign_in"):
+                note += "  [%d timeouts in a row, may need sign-in: check with `agy-profile run %s`]" % (
+                    view["check_timeout"]["count"], view["account"])
         print("%-6s %-10s %-9s used %-4s line %-4s left %-8s read %s%s" % (
             view["tool"], view["account"], view["state"], _pct(view["used"]), _pct(view["line"]),
             _hours(view["hours_left"]), "-" if view["read_at"] is None else _iso(view["read_at"]), note))

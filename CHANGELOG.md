@@ -25,7 +25,8 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   to 120) before asking that login again. `agy-profile check` exits 124 when
   one of its own time limits runs out, and `agent-arm` says "timed out". A
   delegated run skips a login that is backed off and says so;
-  `fleet quota collect --now` asks it again at once.
+  `fleet quota collect --now` asks it again at once. After three timeouts in a
+  row `fleet quota show` and `pending` say it may need sign-in.
 - `agent-arm --list` now shows the model the router picks for each role (or
   `none`/`hold`), not the declared tier, so the two no longer disagree.
   `model-brain show` says its brain and tiers are the unrouted defaults.

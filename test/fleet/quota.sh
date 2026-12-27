@@ -358,6 +358,20 @@ backoff
 is "quota collect --now asks a login that is backed off" "$(head -1 "$W/profile.calls")" "check secondary --json"
 is "... and the back-off is gone once it answers" "$(agyq 'print(a.get("check_timeout"), a.get("error"))')" "None None"
 
+# --- agy: a login that keeps timing out may be signed out -----------------
+# A revoked login whose `agy models` hangs reads as slow every time, for ever.
+rm -f "$W/cache/quota.json"; at 0
+hint() { FLEET_NOW=$((NOW + $1)) python3 "$FLEET" quota show | grep '^agy  *secondary' | grep -c 'may need sign-in'; }
+: > "$W/check-slow.secondary"
+at 660; at 1561
+is "two timeouts in a row are not yet a question about the sign-in" "$(hint 1561)" "0"
+at 3362
+is "after three, show says it may need sign-in" "$(hint 3362)" "1"
+is "... and names the command to check it" "$(FLEET_NOW=$((NOW + 3362)) python3 "$FLEET" quota show | grep -c 'may need sign-in: check with `agy-profile run secondary`')" "1"
+rm -f "$W/check-slow.secondary"
+asked 6963
+is "one answer starts the count again" "$(hint 6963)$(agyq 'print(a.get("check_timeout"))')" "0None"
+
 # --- the parser, on the two rows the brief names -------------------------
 is "parser: the two sample rows" "$(py '
 from fleetlib import cmd_quota as c
