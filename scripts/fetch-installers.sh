@@ -68,7 +68,6 @@
 # Custom sources: app-sources.custom.json beside the manifest, merged in
 # below (scripts/lib/installers.sh, merge_manifest_layers): new entries, or
 # a curated key with just a 'url' to fetch that app from somewhere else.
-# README.md "Custom sources" has the steps.
 #
 # Modes: default is auto (manual entries are skipped when there is no TTY —
 # the weekly installer-refresh agent runs exactly that; --no-manual skips them

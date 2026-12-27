@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Writable working copies of the read-only side-project sources (the public
-# repos this flake pins as `flake = false` inputs; README.md, "Side projects").
+# repos this flake pins as `flake = false` inputs; docs/reference.md,
+# "What comes from where").
 # Source via the same _LIBDIR probe as the other helpers here:
 #   _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib"
 #   . "$_LIBDIR/src.sh"

@@ -113,13 +113,12 @@
     # than of these repos (scripts/lib/src.sh, `sc_src_workdir`): a store path
     # is READ-ONLY, so a build.sh that writes beside its own sources fails; and
     # every store file has mtime 1, so an mtime-based "already current" guard
-    # never rebuilds after a bump. See README.md, "Side projects".
+    # never rebuilds after a bump. See docs/reference.md, "What comes from where".
     # Renamed from `claude-meter` on 2026-09-21, when the app upstream became
     # "Usage Meter": it reads codex and agy usage as well as Claude's, so the
     # old name had stopped describing it. The GitHub repo was renamed the same
     # night and the old URL still redirects, so this is a rename for
-    # readability, not a repair. Every fleet-side name moved with it -- the
-    # old -> new table is in README.md, "Side projects".
+    # readability, not a repair. Every fleet-side name moved with it.
     usage-meter        = { url = "github:ayush5harma/usage-meter"; flake = false; };
     stay-awake         = { url = "github:ayush5harma/stay-awake"; flake = false; };
     # The Safari extension, its wrapper-app build and the loopback hub. The

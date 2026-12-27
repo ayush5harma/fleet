@@ -1403,8 +1403,9 @@ fi
 # The other steps this route needs cannot be checked from here at all and are
 # documented instead of nagged about: the PHONE has to be enrolled as a NetBird
 # peer (nothing on the Mac can see whether it is), and a phone client's mosh
-# support may be behind a paid tier. Both are in README, "From the phone". A
-# stamped once-per-host notice was considered and dropped: `pending` has no
+# support may be behind a paid tier. docs/features.md, "Agent tooling", has
+# the Mac's side of the route. A stamped once-per-host notice was considered
+# and dropped: `pending` has no
 # acknowledge mechanism, and a reminder that cannot be dismissed would print on
 # every switch forever, which is rule 2.
 if [ "${SC_REMOTE_SHELL:-0}" = 1 ]; then
