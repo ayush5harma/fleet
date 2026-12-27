@@ -21,6 +21,9 @@ one Mac without a switch.
 | Option + `c` | New tmux window in the pane's directory |
 | Option + Shift + `]` or `[` | Next or previous tmux window |
 | Option + `1` to `9` | Jump to a tmux window by number |
+| Option + `s` | Pick a pane: every pane of every session with its state and title, type to filter, Enter goes there (tmux's own tree where `fzf` is not installed). zsh loses its own Option + `s` (spell-word) inside tmux |
+| Option + `a` | Go to the next pane that needs you, in any session; says so when there is none. zsh loses its own Option + `a` (accept-and-hold) inside tmux |
+| Option + `=` | Make the window's panes the same size (tiled). Not Option + `t`: Claude Code uses it for thinking |
 | Ctrl-b `d` | Detach: back to a plain shell, everything keeps running |
 | Ctrl-b `[` | Scroll and copy mode (`q` leaves); a mouse drag copies to the clipboard |
 | Ctrl-b `&` | Close the tmux window and all its panes (asks y/n) |
@@ -32,6 +35,42 @@ one Mac without a switch.
 
 The stock tmux keys still work behind the prefix (Ctrl-b `%` and `"` split,
 `x` closes a pane, `z` zooms, Ctrl-b Option + arrows resize).
+
+## Telling panes and tabs apart
+
+Each pane has a line above it with its number, its title (Claude Code names it
+after the conversation) and, for a Claude Code session, what it is doing:
+
+| Word | Meaning | Set when |
+| --- | --- | --- |
+| `working` (blue) | A turn is running | You send a prompt; also when a tool finishes after you allowed it |
+| `needs you` (amber, and an amber border) | Claude Code raised a notification | A permission prompt or a question, and also Claude Code's idle notice about a minute after it finished: the same events that ring the bell |
+| `done` (green) | The turn ended | Claude Code stops |
+| none | No session, a new or cleared one, or one you interrupted | |
+
+The bottom line shows `session@host` on the left, and on the right how many
+panes of all sessions need you, are working or are done, then the time. A
+Terminal tab is titled `session · pane title`, with the number of tmux windows
+when there is more than one. The titles come from the flake's Terminal profile;
+a profile of your own may still show the running command.
+
+The states come from Claude Code's hooks (`tmux-pane-state`), so nothing polls.
+What they do not cover:
+
+- A permission prompt you allow keeps `needs you` until that tool finishes:
+  Claude Code has no event for the answer itself.
+- Background sessions (`claude --bg`, `claude agents`) get no pane in their
+  hooks and mark nothing, also while you are attached to one. `claude -p` run
+  by a session in a pane leaves that pane's word alone.
+- Codex, agy and other programs set no state. A Claude Code session killed
+  without a chance to end (`kill -9`) leaves its last word on the pane.
+
+In a small pane the Claude Code status line is one row: model and effort,
+context used, the current plan step, then the rate-limit windows and the
+fleet's word if the pane is wide enough. Small means under 30 rows, or under 40
+in a window with more than one pane; a zoomed pane counts as the only one.
+Claude Code redraws it at its next update, not at the moment you zoom or
+resize.
 
 ## What closing Terminal does to running work
 

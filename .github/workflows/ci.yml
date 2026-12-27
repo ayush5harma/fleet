@@ -163,10 +163,11 @@ jobs:
       # (issue #301) evaluates this tree on its stand-ins and the starter
       # template against it, nix and jq only.
       # terminal (added 2026-12-22): its only host contact is osascript running JavaScript on a scratch profile file and `defaults` on a scratch path; no launchd, sudo, keychain or GUI.
+      # tmux-panes (added 2026-12-28): a stub tmux, and real tmux servers on sockets of their own.
       - name: host-independent suites
         run: |
           rc=0
-          for s in host-registry resilience nix-gc one-scheme git-wip erase-readiness session-title fleet agy-profiles fleet-wiring public-tree public-template catalogue apps-skip cache public-page terminal; do
+          for s in host-registry resilience nix-gc one-scheme git-wip erase-readiness session-title fleet agy-profiles fleet-wiring public-tree public-template catalogue apps-skip cache public-page terminal tmux-panes; do
             echo "::group::test/$s"
             # 77 = the suite (or a file in it) skipped itself because a tool is
             # missing. On a Mac that is a "skipped" report; here the tools are

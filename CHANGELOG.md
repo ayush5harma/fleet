@@ -16,6 +16,30 @@ inputs.fleet.url = "github:ayush5harma/fleet/<commit>";
 switching and `nvd diff /run/current-system ./result` lists the difference.
 `git log <old>..<new>` in a clone of fleet has the reason for each change.
 
+## 28 December 2026
+
+### Changed: look at these before you update
+
+- tmux (`terminalTmux` or `remoteShell`): each pane has a title line above it,
+  so a pane is one row shorter. The bottom line counts the Claude Code panes
+  that need you, are working or are done, and Terminal tabs are titled from
+  the session and its active pane.
+- The flake's Terminal profile no longer puts the running command, its
+  arguments or the Command key in window and tab titles. A title you liked
+  from that is gone; a copy of the profile keeps your own settings.
+- Three new keys: Option + `s` picks a pane, Option + `a` goes to the next one
+  that needs you, Option + `=` tiles. Inside tmux, zsh no longer gets
+  Option + `s` or Option + `a`.
+- Claude Code's status line is one row in a small tmux pane (under 30 rows, or
+  under 40 in a split window). Outside tmux and in a large pane it is as
+  before.
+
+### Added
+
+- Claude Code sessions in tmux panes show `working`, `needs you` or `done`,
+  set by hooks through the new `tmux-pane-state` command
+  ([Terminal and tmux](docs/terminal-and-tmux.md)).
+
 ## 27 December 2026
 
 ### Changed: look at these before you update

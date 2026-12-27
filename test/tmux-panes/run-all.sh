@@ -162,7 +162,9 @@ else
   in_ select-pane -t "$P3" -T "✳ docs #[fg=red]x"
   in_ select-pane -t "$P4" -T "plain shell"
   in_ select-pane -t "$P1"
-  out_ -f /dev/null new-session -d -s o -x 150 -y 31 "env -u TMUX tmux -u -L $IN attach-session -t main"
+  # A terminal with 256 colours for the inner client, whatever tmux defaults to.
+  printf 'set -g default-terminal screen-256color\n' > "$T/outer.conf"
+  out_ -f "$T/outer.conf" new-session -d -s o -x 150 -y 31 "env -u TMUX tmux -u -L $IN attach-session -t main"
   out_ set-option -g status off
 
   screen()  { out_ capture-pane -p -t o; }
