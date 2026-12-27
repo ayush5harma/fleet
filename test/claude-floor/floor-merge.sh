@@ -136,6 +136,7 @@ echo
 echo "================ keys a deprecation note does not remove (2026-12-28) ================"
 # 2.1.358 says subagentStatusLine is deprecated and still runs it, so taking it
 # away would take the subagent rows away today.
+# shellcheck disable=SC2088  # the settings file holds the literal tilde; Claude Code expands it
 is "the floor still declares the subagent row command" "$(jq -r '.subagentStatusLine.command' "$BASE")" "~/.local/bin/agent-progress claude-subagent-rows"
 is "...and alwaysThinkingEnabled" "$(jq -c '.alwaysThinkingEnabled' "$BASE")" "true"
 is "the recap is the owner's to judge, so the floor does not set it" "$(jq -r 'has("awaySummaryEnabled")' "$BASE")" "false"
