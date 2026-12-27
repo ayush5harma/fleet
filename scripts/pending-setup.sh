@@ -66,6 +66,9 @@ _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BAS
 # answers for them, from the same table the switch and grant-fda read.
 # shellcheck disable=SC1091
 . "$_LIBDIR/disk-access.sh"
+# mesh_load / mesh_state: what the private-network clients say, bounded.
+# shellcheck disable=SC1091
+. "$_LIBDIR/mesh.sh"
 unset _LIBDIR
 
 sc_seed_path
@@ -1403,9 +1406,9 @@ fi
 # otherwise decide a pipeline grep had already answered.
 #
 # The other steps this route needs cannot be checked from here at all and are
-# documented instead of nagged about: the PHONE has to be enrolled as a NetBird
-# peer (nothing on the Mac can see whether it is), and a phone client's mosh
-# support may be behind a paid tier. docs/features.md, "Agent tooling", has
+# documented instead of nagged about: the PHONE has to be on the same private
+# network (nothing on the Mac can see whether it is), and a phone client's mosh
+# support may be behind a paid tier. docs/phone-access.md has
 # the Mac's side of the route. A stamped once-per-host notice was considered
 # and dropped: `pending` has no
 # acknowledge mechanism, and a reminder that cannot be dismissed would print on
@@ -1435,11 +1438,11 @@ if [ "${SC_REMOTE_SHELL:-0}" = 1 ]; then
         # Only while that folder holds nothing: the phone's key is the last
         # step of the route and the only one a Mac can see is still undone.
         item "No phone key yet: $SC_SSH_DIR/authorized_keys.d holds no *.pub, so only this fleet's own keys can log in" \
-             "export the public key from the SSH client on the iPhone and drop it in that folder (Files app), then: sync-ssh-keys"
+             "copy the public key from the SSH client on the iPhone, then: phone-access add-key --clipboard && sync-ssh-keys"
       fi
       ;;
     *)
-      item "Remote Login is not answering on port 22 — the phone's SSH route (mosh + tmux over NetBird) cannot reach this Mac" \
+      item "Remote Login is not answering on port 22 — the phone's SSH route (mosh + tmux over the private network) cannot reach this Mac" \
            "grant-fda && nix-switch    # or System Settings > General > Sharing > Remote Login"
       ;;
   esac
@@ -1713,7 +1716,9 @@ unset as_app as_result as_tcc as_kind as_why as_id as_pair as_auth as_missing as
 # PENDING_TAILSCALE exist for test/bootstrap/agent-screens-tailscale.sh.
 ts_plist="${PENDING_TAILSCALED_PLIST:-/Library/LaunchDaemons/com.tailscale.tailscaled.plist}"
 ts_bin="${PENDING_TAILSCALE:-$(command -v tailscale 2>/dev/null || echo /run/current-system/sw/bin/tailscale)}"
+ts_covered=0
 if [ -f "$ts_plist" ] && [ -x "$ts_bin" ]; then
+  ts_covered=1
   ts_out="$(mktemp "${TMPDIR:-/tmp}/pending-ts.XXXXXX")"
   bounded_capture 10 1 "$ts_out" "$ts_bin" status --json || :
   ts_state="$(jq -r '.BackendState // empty' "$ts_out" 2>/dev/null)"
@@ -1723,6 +1728,38 @@ if [ -f "$ts_plist" ] && [ -x "$ts_bin" ]; then
          "sudo tailscale up --accept-dns=false"
 fi
 unset ts_plist ts_bin ts_out ts_state
+
+# ── The private networks phone access comes in over ──────────────────────────
+# sc.remoteShell.networks, where sshd admits logins from those only
+# (hosts/common/remote-shell.nix): a network that cannot carry the phone leaves
+# a Mac that looks reachable and is not. Named here are the states a person has
+# to clear; a client merely disconnected is the owner's own choice of moment.
+# A tailscaled this flake installed already has its item above. fleet never
+# installs, sets up or signs in NetBird: each NetBird line is for the owner.
+pa_nets=""
+[ "${SC_REMOTE_SHELL:-0}" = 1 ] && pa_nets="${SC_REMOTE_NETWORKS:-}"
+for pa_net in $pa_nets; do
+  [ "$pa_net" = tailscale ] && [ "$ts_covered" = 1 ] && continue
+  mesh_load "$pa_net" || continue
+  case "$pa_net:$(mesh_state "$pa_net")" in
+    tailscale:absent)
+      item "Tailscale is a chosen network for phone access but is not installed here" \
+           "sc.features.tailscale = true; in this host's default.nix, then nix-switch" ;;
+    tailscale:signed-out)
+      item "Tailscale is not signed in -- the phone cannot reach this Mac over it" \
+           "tailscale up    # then: phone-access doctor" ;;
+    netbird:absent)
+      item "NetBird is a chosen network for phone access but its client is not installed here" \
+           "install your organisation's NetBird client (fleet does not set it up), then: phone-access doctor" ;;
+    netbird:signed-out)
+      item "NetBird is not signed in -- the phone cannot reach this Mac over it" \
+           "netbird up    # sign in with your organisation's login" ;;
+    netbird:no-peers)
+      item "NetBird is connected, but the server offers this Mac no devices: its access rules decide that, so the phone cannot reach it" \
+           "ask whoever runs the NetBird server to let your phone reach this Mac, then: phone-access status" ;;
+  esac
+done
+unset pa_nets pa_net ts_covered
 
 # ── The two other agentic CLIs, and the logins only a human can do ──────────
 # Both sign in through a browser, once per Mac, into the owner's own account:

@@ -1384,7 +1384,7 @@ nix-switch                <span class="c"># also move fleet and the rest to thei
     <div class="use"><code>claude-rules/model-routing.md</code> is the card.</div>
     <div class="what"><span class="k">Seeing the agents.</span> <code>agent-board</code> shows every running session across the three tools; <code>agent-progress</code> draws each one's plan as a bar in the status lines.</div>
     <div class="use"><code>claude-statusline</code>, <code>agy-statusline</code>.</div>
-    <div class="what"><span class="k">From a phone.</span> <code>claude-session</code>, <code>codex-session</code> and <code>agy-session</code> attach to a durable tmux session over Mosh, kept in the login session by <code>tmux-gui-server</code>; <code>sc.features.remoteShell</code> opens the way in.</div>
+    <div class="what"><span class="k">From a phone.</span> <code>claude-session</code>, <code>codex-session</code> and <code>agy-session</code> attach to a durable tmux session over Mosh, kept in the login session by <code>tmux-gui-server</code>; <code>sc.features.remoteShell</code> opens the way in, and <code>sc.remoteShell.networks</code> limits it to a Tailscale or NetBird network; <code>phone-access</code> reports and pairs.</div>
     <div class="use"><code>tm</code> opens the main tmux session.</div>
   </div>
 </section>
@@ -1569,6 +1569,7 @@ git revert &lt;commit&gt; &amp;&amp; nix-switch --no-update   <span class="c"># 
 
   <h3>Secrets and keys</h3>
   <div class="tablewrap"><table class="cards"><tbody>
+    <tr><td class="nw"><code>phone-access</code></td><td>With <code>remoteShell</code>: what can carry a session from a phone, a pairing URL and QR code, the phone's public key, and every tmux session as JSON. <a href="https://github.com/ayush5harma/fleet/blob/main/docs/phone-access.md">Phone access</a>.</td></tr>
     <tr><td class="nw"><code>secrets-init</code></td><td>Create the age key and the secrets file.</td></tr>
     <tr><td class="nw"><code>secrets-edit</code></td><td>Edit the secrets file; plaintext never outlives the command.</td></tr>
     <tr><td class="nw"><code>secrets-doctor</code></td><td>Check the key, the decryption, the expected variables and the derived files.</td></tr>

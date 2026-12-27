@@ -58,6 +58,9 @@ helps bash generate-mcp-config Usage testhost personal /dev/null
 helps bash mcp-auth-warm Usage
 helps bash chrome-ua-update Usage
 helps bash grant-fda Usage
+helps bash phone-access Usage
+helps bash phone-access Usage add-key
+helps /bin/bash phone-access Usage sessions
 helps bash nix-switch --no-update               # its header is its help
 helps /bin/bash nix-switch --no-update          # before a Mac's first switch
 helps /bin/bash bootstrap --status
@@ -72,6 +75,8 @@ refuses mcp-auth-warm --all
 refuses chrome-ua-update --forse
 refuses bootstrap --init --dry-run              # only the first was read, and --init ran
 refuses bootstrap --status extra
+refuses phone-access sessions --jsn
+refuses phone-access pears
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

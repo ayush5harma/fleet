@@ -1128,6 +1128,39 @@ in {
       it on.
     '';
 
+    # Which private networks the phone's terminal route comes in over
+    # (hosts/common/remote-shell.nix). Empty unless a host names one, whatever
+    # the tailscale toggle says: a limit is opted into, so that an update never
+    # takes LAN logins away from a Mac that had them.
+    remoteShell = {
+      networks = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        example = [ "tailscale" ];
+        description = ''
+          The private networks an SSH login may come from: `tailscale`,
+          `netbird`, both, or none. With any named, and `remoteShell` on, sshd
+          admits this Mac's account only from those networks' addresses, from
+          `sc.remoteShell.allowFrom` and from loopback; with none, from any
+          address. Naming a network installs and signs in nothing: Tailscale
+          comes with `sc.features.tailscale`, and fleet never configures a
+          NetBird client.
+        '';
+      };
+      allowFrom = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        example = [ "192.0.2.0/24" ];
+        description = ''
+          Further address ranges, in CIDR form, that sshd admits logins from
+          besides the chosen networks: a home LAN, or a mesh that uses
+          addresses of its own. Read only while `sc.remoteShell.networks` names
+          a network. No host bits may be set, since sshd then refuses its whole
+          configuration.
+        '';
+      };
+    };
+
     locale.lang = lib.mkOption {
       type = lib.types.nullOr (lib.types.strMatching "[A-Za-z_]+([.][A-Za-z0-9-]+)?(@[A-Za-z0-9]+)?");
       default = null;

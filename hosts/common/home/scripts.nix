@@ -39,6 +39,9 @@
     ".local/bin/tmux-snapshot" = on.terminalTmux;
     ".local/bin/filing-system" = on.filing;
     ".local/bin/downloads-to-drive" = on.filing;
+    # What the phone's app and its owner run (status, pair, keys, sessions):
+    # there is nothing to report where the route is off.
+    ".local/bin/phone-access" = on.remoteShell;
     ".local/bin/claude-tab" = on.safariBridge;
     ".local/bin/safari-open" = on.safariBridge;
     ".local/bin/agent-screen" = on.safariBridge;
@@ -118,6 +121,7 @@ in {
     ".local/bin/codex-session"          = { source = "${scriptsDir}/codex-session.sh"; executable = true; };
     ".local/bin/claude-session"         = { source = "${scriptsDir}/claude-session.sh"; executable = true; };
     ".local/bin/tmux-gui-server"        = { source = "${scriptsDir}/tmux-gui-server.sh"; executable = true; };
+    ".local/bin/phone-access"           = { source = "${scriptsDir}/phone-access.sh"; executable = true; };
     # What a Terminal window's tmux session held, saved and built again after
     # the server has gone (terminal-tmux.zsh).
     ".local/bin/tmux-snapshot"          = { source = "${scriptsDir}/tmux-snapshot.sh"; executable = true; };
