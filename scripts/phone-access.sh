@@ -569,7 +569,13 @@ cmd_remove_key() {
   done < <(key_names)
 
   if ! sc_feature_off sshKeySync; then
-    sync="${SYNC_SSH_KEYS_BIN:-${_LIBDIR%/lib}/sync-ssh-keys.sh}"
+    # Installed, the sync is `sync-ssh-keys` beside this command and there is
+    # no `.sh` (2026-12-28: a removed key stayed in authorized_keys, because
+    # only the checkout's file name was tried).
+    sync="${SYNC_SSH_KEYS_BIN:-}"
+    [ -n "$sync" ] || for sync in "${_LIBDIR%/lib}/sync-ssh-keys.sh" "${_LIBDIR%/lib}/sync-ssh-keys" "$HOME/.local/bin/sync-ssh-keys"; do
+      [ -f "$sync" ] && break
+    done
     /bin/bash "$sync" "$SSH_DIR" || printf 'sync-ssh-keys failed\n' >&2
   fi
 

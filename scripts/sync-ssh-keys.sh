@@ -89,6 +89,13 @@ MODE=sync
 # first run. A source given on the command line is still honoured first.
 ICLOUD_ROOT="$HOME/Library/Mobile Documents/com~apple~CloudDocs"
 SRC="${1:-}"
+# A run by hand has no SC_SSH_DIR in its environment (2026-12-28: it then
+# looked in the retired folder and reported the keys missing), so read the
+# declared one. Before the first switch there is no paths.env and this is a
+# no-op.
+if [ -z "$SRC" ] && [ -z "${SC_SSH_DIR:-}" ] && [ -r "${SC_PATHS_ENV:-/etc/system-config/paths.env}" ]; then
+  SC_SSH_DIR="$(sed -n "s/^SC_SSH_DIR='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" | head -n 1)"
+fi
 if [ -z "$SRC" ] || [ ! -d "$SRC" ]; then
   for c in "$SRC" "${SC_SSH_DIR:-}" "$ICLOUD_ROOT/Documents/[90] System/SSH" "$ICLOUD_ROOT/SSH"; do
     [ -n "$c" ] && [ -d "$c" ] && { SRC="$c"; break; }
