@@ -147,18 +147,30 @@ tmux_probe() {
   esac
 }
 
+# tmux strips control characters from every free-text field before printing it,
+# so no name, title or command can hold a separator. A regex of literal bytes:
+# [[:cntrl:]] empties the whole field, its colons ending the modifier (measured
+# 2026-12-28, tmux 3.8).
+CTRL_RE=$'[\x01-\x1f\x7f]'
+# clean <variable>: the tmux format for that variable without them.
+clean() { printf '#{s/%s//:%s}' "$CTRL_RE" "$1"; }
+
 # One record per pane, fields split by US and records ended by RS: titles hold
 # quotes, backslashes and spaces. `-u`, or tmux writes `_` for the separators
 # and for every non-ASCII character when the caller's locale is not UTF-8, as
-# over ssh (measured 2026-12-28, tmux 3.8). @fleet_state is LAST because a
-# pane option may hold any byte, the separator included. tmux keeps no activity
-# time per pane, so `activity` is the pane's window's.
+# over ssh (same measurement). @fleet_state is compared inside tmux and only one
+# of its three words comes out, whatever else a pane was given. tmux keeps no
+# activity time per pane, so `activity` is the pane's window's.
 pane_format() {
-  local f="" k
-  for k in session_id session_name session_attached window_index window_id window_name \
-           pane_index pane_id pane_current_command window_activity pane_width pane_height \
-           pane_title @fleet_state; do
-    f="$f${f:+$'\x1f'}#{$k}"
+  local f="" k state=""
+  for k in 'done' needs-you working; do
+    state="#{?#{==:#{@fleet_state},$k},$k,$state}"
+  done
+  for k in '#{session_id}' "$(clean session_name)" '#{session_attached}' '#{window_index}' \
+           '#{window_id}' "$(clean window_name)" '#{pane_index}' '#{pane_id}' \
+           "$(clean pane_current_command)" '#{window_activity}' '#{pane_width}' '#{pane_height}' \
+           "$(clean pane_title)" "$state"; do
+    f="$f${f:+$'\x1f'}$k"
   done
   printf '%s\x1e' "$f"
 }
@@ -179,14 +191,17 @@ sessions_json() {
   load_networks
   host="$(sc_host)"
   jq -n --rawfile raw "$raw" --arg host "$host" --argjson networks "$(networks_json)" '
-    def n: if . == "" then null else . end;
     def int: (tonumber? // null);
+    # A record that is not one costs its own pane, never the listing; none
+    # understood at all is an error, not an empty Mac.
     ($raw | split("\u001e\n") | map(select(length > 0) | split("\u001f")
-      | if length < 14 then error("tmux output not understood") else . end
+      | select(length == 14)
       | {sid: .[0], sname: .[1], attached: (.[2] | int), windex: (.[3] | int), wid: .[4],
          wname: .[5], pindex: (.[6] | int), id: .[7], command: .[8], activity: (.[9] | int),
          width: (.[10] | int), height: (.[11] | int), title: .[12],
-         state: (.[13:] | join("\u001f") | n)})) as $panes
+         state: (.[13] | if . == "working" or . == "needs-you" or . == "done" then . else null end)}
+      | select(.windex != null and .pindex != null))) as $panes
+    | if $raw != "" and $panes == [] then error("tmux output not understood") else . end
     | {version: 1, host: $host, networks: $networks,
        sessions: ($panes | group_by(.sid) | map(
          {id: .[0].sid, name: .[0].sname, attached: ((.[0].attached // 0) > 0),

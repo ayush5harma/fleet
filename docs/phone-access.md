@@ -130,7 +130,9 @@ gives this Mac an address or a name, and exits 1 otherwise.
   session. `address` and `dnsName` can be `null`.
 - Sessions are ordered by name, windows by index and panes by their position.
   With no tmux server, `sessions` is `[]`.
-- `state` of a pane is its tmux option `@fleet_state`, or `null` when unset.
+- `state` of a pane is its tmux option `@fleet_state` when that is `working`,
+  `needs-you` or `done`, else `null`. Control characters are left out of every
+  name, title and command.
 - `activity` is in seconds since 1970 and is the pane's **window's** last
   activity: tmux keeps none per pane.
 

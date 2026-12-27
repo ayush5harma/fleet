@@ -108,6 +108,7 @@ title='say "hi" \n $(x) ünï 日本'
   rec '$0' 'work "q" \ é' 2 1 '@1' 'b\s' 0 '%1' claude 1700000002 90 15 "$title" needs-you
   rec '$0' 'work "q" \ é' 2 0 '@0' 'a' 0 '%0' node 1700000001 80 24 'first' $'working\nsecond line'
   rec '$1' main 0 0 '@2' zsh 0 '%3' zsh 1700000003 80 24 '' 'done'
+  rec '$9' 'half a record'
 } >"$T/panes"
 pa sessions --json >"$T/s.json" 2>"$T/err"; is "exits 0" "$?" "0"
 j() { jq -r "$1" "$T/s.json"; }
@@ -127,7 +128,8 @@ is "numbers are numbers" "$(j '.sessions[0].windows[0].panes[0] | [.width, .heig
 is "an awkward session name survives" "$(j '.sessions[1].name')" 'work "q" \ é'
 is "an awkward title survives" "$(j '.sessions[1].windows[1].panes[0].title')" "$title"
 is "a state is passed on" "$(j '.sessions[1].windows[1].panes[0].state')" "needs-you"
-is "a state holding a newline is escaped, not a new pane" "$(j '.sessions[1].windows[0].panes[0].state')" $'working\nsecond line'
+is "a state that is not one of the three words is null" "$(j '.sessions[1].windows[0].panes[0].state | type')" "null"
+is "a record that is not a pane costs only itself" "$(j '[.sessions[].windows[].panes[]] | length')" "4"
 is "no state is null" "$(j '.sessions[1].windows[1].panes[1].state | type')" "null"
 is "tmux was asked for UTF-8" "$(grep -c '^tmux -u list-panes -a' "$T/tmux.calls")" "1"
 has "the plain form names each session" "$(pa sessions)" 'main  $1'
@@ -318,6 +320,21 @@ is "the command" "$(p .command)" "sleep"
 is "the state" "$(p .state)" "working"
 is "the size" "$(p '"\(.width)x\(.height)"')" "$(t display-message -p -t "$first" '#{pane_width}x#{pane_height}')"
 is "an activity time" "$(p '.activity > 1600000000')" "true"
+
+echo "================ hostile text in a real tmux"
+# Titles come from whatever runs in the pane: control bytes, bytes that are not
+# UTF-8, the Unicode line separator, set by the escape sequence programs use.
+t new-session -d -s hostile -x 80 -y 24 "printf '\033]2;a\377\376b\342\200\250c\001d\036\037e\007'; sleep 60"
+t new-window -t hostile -n second 'sleep 60'
+t rename-window -t hostile:second $'w\001\036\037\nx'
+t set -p -t hostile:second @fleet_state $'done\x1e\nmore'
+t set -p -t plain @fleet_state $'\x1f\x1e\n'
+sleep 1
+PA_TMUX="$T/realtmux" pa sessions --json >"$T/s.json" 2>"$T/err"; is "the listing still comes" "$?" "0"
+is "as UTF-8 JSON, read strictly" "$(python3 -I -c 'import json,sys; d=json.loads(open(sys.argv[1],"rb").read().decode("utf-8")); print(len(d["sessions"]), sum(len(w["panes"]) for s in d["sessions"] for w in s["windows"]))' "$T/s.json" 2>&1)" "3 5"
+is "no state but the three words" "$(j '[.sessions[].windows[].panes[].state | select(. != null)] | join(",")')" "working"
+is "no control character in any string" "$(j '[.. | strings | select(test("[\u0001-\u001f\u007f]"))] | length')" "0"
+is "the good panes keep their titles" "$(p .title)" "$(t display-message -p -t "$first" '#{pane_title}')"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
