@@ -12,12 +12,21 @@
 # never rename or retype one without raising `version`.
 #
 # It changes nothing but the phone's own public key files (add-key,
-# remove-key): no network is brought up, sshd is not touched, and `attach`
-# starts only the tmux server a terminal at the Mac would start.
+# remove-key), its own answers to sudo requests (approvals respond) and, run
+# as root, the keys that may approve them (approver add and remove): no network
+# is brought up, sshd is not touched, and `attach` starts only the tmux server
+# a terminal at the Mac would start.
+#
+# `approvals` and `approver` are the user's side of sc.features.phoneApproval
+# (docs/phone-approval.md): a sudo waits in helpers/pam_fleet_approve.m, the
+# phone reads the request here and signs it, and the module checks the
+# signature. Nothing here can approve anything by itself.
 #
 # The variables TMUX_BIN, TAILSCALE_BIN, NETBIRD_BIN, NC_BIN, PBPASTE_BIN,
-# QRENCODE_BIN, TMUX_GUI_SERVER_BIN, SYNC_SSH_KEYS_BIN and
-# PHONE_ACCESS_HOSTKEY_DIR name other tools and files, for the tests.
+# QRENCODE_BIN, TMUX_GUI_SERVER_BIN, SYNC_SSH_KEYS_BIN,
+# PHONE_ACCESS_HOSTKEY_DIR, PHONE_APPROVE_ROOT, PHONE_APPROVE_SUDO_LOCAL,
+# LOG_BIN and ID_BIN name other tools and files, for the tests. None of them
+# reaches the module, whose paths are built in.
 set -uo pipefail
 
 usage() {
@@ -34,6 +43,17 @@ Usage: phone-access <command>
   keys                          the enrolled phone keys
   remove-key NAME|SHA256:...    withdraw one, and check that it is gone
   attach TARGET                 attach to a tmux session, window or pane
+
+  approvals watch [--json]      (the app) every sudo waiting for an approval, as
+                                it arrives
+  approvals respond             (the app) one signed answer, read from stdin
+  approvals list                the requests waiting now
+  approvals log                 the last approvals and refusals
+  approvals listening           exit 0 when a phone is listening for this user
+  approver add NAME [--clipboard]
+                                enrol the phone's approval key (sudo, at the Mac)
+  approver list                 the enrolled approval keys
+  approver remove NAME          withdraw one (sudo, at the Mac)
 USAGE
 }
 usage_error() { printf 'phone-access: %s\n' "$1" >&2; usage >&2; exit 2; }
@@ -44,14 +64,32 @@ valid_name() {
   case "$1" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) return 1 ;; esac
   [ "${#1}" -le 64 ]
 }
+# An approver's name, as the module reads it: [a-z0-9][a-z0-9-]{0,40}. In the C
+# locale, or a range takes capitals too.
+approver_name() {
+  local LC_ALL=C
+  case "$1" in ''|-*|*[!a-z0-9-]*) return 1 ;; esac
+  [ "${#1}" -le 41 ]
+}
 
 # Arguments first, before anything is read: --help only prints help, and an
 # unknown word exits 2.
 cmd="${1:-}"
 [ $# -gt 0 ] && shift
+shown="$cmd"
 case "$cmd" in
   -h|--help) usage; exit 0 ;;
   status|doctor|sessions|pair|add-key|keys|remove-key|attach) ;;
+  approvals|approver)
+    verb="${1:-}"
+    [ $# -gt 0 ] && shift
+    case "$cmd $verb" in
+      'approvals watch'|'approvals respond'|'approvals list'|'approvals log'|'approvals listening'|\
+      'approver add'|'approver list'|'approver remove') shown="$cmd $verb" cmd="$cmd-$verb" ;;
+      *' -h'|*' --help') usage; exit 0 ;;
+      *' ') usage_error "$cmd needs a subcommand" ;;
+      *) usage_error "unknown command: $cmd $verb" ;;
+    esac ;;
   '') usage_error "a command is needed" ;;
   *) usage_error "unknown command: $cmd" ;;
 esac
@@ -59,13 +97,13 @@ json=0 clipboard=0 operand="" noopts=0
 for a in "$@"; do
   [ "$noopts" = 0 ] || { [ -z "$operand" ] || usage_error "unexpected argument: $a"; operand="$a"; continue; }
   case "$a" in
-    --) [ "$cmd" = remove-key ] || usage_error "unknown option for $cmd: $a"; noopts=1 ;;
+    --) [ "$cmd" = remove-key ] || usage_error "unknown option for $shown: $a"; noopts=1 ;;
     -h|--help) usage; exit 0 ;;
-    --json) [ "$cmd" = sessions ] || usage_error "unknown option for $cmd: $a"; json=1 ;;
-    --clipboard) [ "$cmd" = add-key ] || usage_error "unknown option for $cmd: $a"; clipboard=1 ;;
-    -*) usage_error "unknown option for $cmd: $a" ;;
+    --json) case "$cmd" in sessions|approvals-watch) json=1 ;; *) usage_error "unknown option for $shown: $a" ;; esac ;;
+    --clipboard) case "$cmd" in add-key|approver-add) clipboard=1 ;; *) usage_error "unknown option for $shown: $a" ;; esac ;;
+    -*) usage_error "unknown option for $shown: $a" ;;
     *) case "$cmd" in
-         add-key|remove-key|attach) [ -z "$operand" ] || usage_error "unexpected argument: $a"; operand="$a" ;;
+         add-key|remove-key|attach|approver-add|approver-remove) [ -z "$operand" ] || usage_error "unexpected argument: $a"; operand="$a" ;;
          *) usage_error "unexpected argument: $a" ;;
        esac ;;
   esac
@@ -73,6 +111,9 @@ done
 case "$cmd" in
   attach) [ -n "$operand" ] || usage_error "attach needs a TARGET" ;;
   remove-key) [ -n "$operand" ] || usage_error "remove-key needs a NAME" ;;
+  approver-add|approver-remove)
+    [ -n "$operand" ] || usage_error "$shown needs a NAME"
+    approver_name "$operand" || usage_error "not an approver name (a-z, 0-9 and '-', up to 41, not starting with '-'): $operand" ;;
 esac
 case "$cmd" in
   add-key)
@@ -115,6 +156,8 @@ NETWORKS="${NETWORKS# }"
 AUTHORIZED="$HOME/.ssh/authorized_keys"
 SSH_PORT=22
 RSA_MIN=2048
+APPROVE_ROOT="${PHONE_APPROVE_ROOT:-/var/db/fleet-approve}"
+APPROVE_SUDO_LOCAL="${PHONE_APPROVE_SUDO_LOCAL:-/etc/pam.d/sudo_local}"
 
 TMPFILES="" TTY_SAVED=""
 cleanup() {
@@ -649,6 +692,173 @@ cmd_pair() {
   printf 'It holds no secret. The phone'\''s own public key is enrolled separately: phone-access add-key\n'
 }
 
+# ── Sudo approvals ──────────────────────────────────────────────────────────
+approve_on() {
+  [ "${SC_PHONE_APPROVAL:-0}" = 1 ] \
+    || die "phone approval is not on for this Mac: sc.features.phoneApproval = true; then nix-switch"
+  [ -d "$APPROVE_ROOT/requests" ] || die "$APPROVE_ROOT is not there: run nix-switch"
+}
+# approvers: the enrolled names, one a line.
+approvers() {
+  local f
+  for f in "$APPROVE_ROOT"/approvers/*.pub; do
+    [ -f "$f" ] || continue
+    f="${f##*/}"
+    printf '%s\n' "${f%.pub}"
+  done
+}
+# own_requests: the files of this user's requests.
+own_requests() {
+  local f
+  for f in "$APPROVE_ROOT"/requests/*.req; do
+    [ -f "$f" ] && [ ! -L "$f" ] && [ -O "$f" ] && printf '%s\n' "$f"
+  done
+}
+
+# Exit 0 only when a sudo started now would reach the phone: the module is in
+# sudo's stack, a key is enrolled and a watcher holds the lock. The Claude
+# hook asks this before it skips its own dialog (scripts/claude-sudo-session.sh).
+cmd_approvals_listening() {
+  grep -q '^[[:space:]]*auth[[:space:]].*pam_fleet_approve\.so' "$APPROVE_SUDO_LOCAL" 2>/dev/null || return 1
+  [ -n "$(approvers)" ] || return 1
+  /usr/bin/perl "$_LIBDIR/phone-approve.pl" listening "$APPROVE_ROOT" >/dev/null 2>&1 || return 1
+}
+
+cmd_approvals_watch() {
+  approve_on
+  cleanup
+  exec /usr/bin/perl "$_LIBDIR/phone-approve.pl" watch "$APPROVE_ROOT"
+}
+
+# One response line: its shape and the request it answers are checked here,
+# the signature only by the module. Written whole, then renamed into place.
+cmd_approvals_respond() {
+  local line="" doc id decision req expires dir tmp
+  command -v jq >/dev/null 2>&1 || die "jq is not on PATH"
+  approve_on
+  # One line, not to end of file: the app may leave the channel open.
+  IFS= read -r -n 4097 -t 30 line || [ -n "$line" ] || die "nothing was read: give one response line"
+  [ "${#line}" -le 4095 ] || die "longer than a response can be"
+  doc="$(printf '%s' "$line" | jq -c -s '
+    if length == 1 and (.[0] | type) == "object" then .[0] else empty end
+    | select((keys_unsorted - ["v", "id", "decision", "key", "sig"]) == [] and .v == 1
+        and (.id | type == "string" and test("^[0-9a-f]{32}$"))
+        and (.decision == "deny" or (.decision == "approve"
+             and (.key | type == "string" and test("^SHA256:[A-Za-z0-9+/]{43}$"))
+             and (.sig | type == "string" and test("^[A-Za-z0-9+/]{16,200}={0,2}$")))))
+    | {v: 1, id, decision} + (if .decision == "approve" then {key, sig} else {} end)' 2>/dev/null)"
+  [ -n "$doc" ] || die "not a response: see docs/phone-approval.md"
+  id="$(printf '%s' "$doc" | jq -r .id)"
+  decision="$(printf '%s' "$doc" | jq -r .decision)"
+  req="$APPROVE_ROOT/requests/$id.req"
+  [ -f "$req" ] && [ ! -L "$req" ] && [ -O "$req" ] || die "no request with that id is waiting for you"
+  expires="$(jq -r '.expires' "$req" 2>/dev/null)"
+  case "$expires" in ''|*[!0-9]*) die "that request cannot be read" ;; esac
+  [ "$(date +%s)" -le "$expires" ] || die "that request has expired"
+  dir="$APPROVE_ROOT/responses"
+  tmp="$(mktemp "$dir/.rsp.XXXXXX")" || die "cannot write in $dir"
+  TMPFILES="$TMPFILES $tmp"
+  printf '%s\n' "$doc" >"$tmp" && mv -f "$tmp" "$dir/$id.rsp" || die "could not save the response in $dir"
+  printf 'Answered %s: %s\n' "$id" "$decision"
+}
+
+cmd_approvals_list() {
+  local f now out found=0
+  command -v jq >/dev/null 2>&1 || die "jq is not on PATH"
+  approve_on
+  now="$(date +%s)"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    # Whatever a request holds, nothing of it moves or hides text here.
+    out="$(jq -r --argjson now "$now" '
+      def safe: tostring | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; "?");
+      select(.expires >= $now)
+      | "\(.id | safe)  \(.expires - $now)s left  pane \(.pane | safe)  in \(.cwd | safe)\n  \(.argv | map(safe) | join(" "))\(if .truncated then " [cut]" else "" end)"' "$f" 2>/dev/null)"
+    [ -z "$out" ] || { printf '%s\n' "$out"; found=1; }
+  done < <(own_requests)
+  [ "$found" = 1 ] || printf 'No request is waiting.\n'
+}
+
+# The module logs to syslog; macOS keeps that in the unified log, which an
+# administrator may read.
+cmd_approvals_log() {
+  local raw lines
+  tmpfile raw
+  "${LOG_BIN:-/usr/bin/log}" show --last 24h --style compact \
+    --predicate 'processImagePath == "/usr/bin/sudo" AND eventMessage BEGINSWITH "fleet-approve:"' >"$raw" 2>/dev/null \
+    || die "the system log cannot be read by this account (log show needs an administrator)"
+  lines="$(grep 'fleet-approve: id=' "$raw" | tail -n 50)"
+  if [ -n "$lines" ]; then
+    printf '%s\n' "$lines"
+  else
+    printf 'No approval or refusal in the last 24 hours.\n'
+  fi
+}
+
+# Enrolling decides who may approve root's commands, so it is root's act. The
+# tools it runs then come from the system only, not from the caller's PATH.
+need_root() {
+  [ "$("${ID_BIN:-/usr/bin/id}" -u)" = 0 ] \
+    || die "$shown must run as root. At the Mac: sudo $0 $shown $operand${1:-}"
+  [ "$EUID" != 0 ] || { PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; }
+  [ -d "$APPROVE_ROOT/approvers" ] \
+    || die "$APPROVE_ROOT is not there: sc.features.phoneApproval = true; then nix-switch"
+}
+
+cmd_approver_add() {
+  local input="" dir tmp
+  need_root " --clipboard"
+  dir="$APPROVE_ROOT/approvers"
+  [ ! -e "$dir/$operand.pub" ] || die "there is already an approver called $operand: approver remove $operand first"
+  if [ "$clipboard" = 1 ]; then
+    input="$("${PBPASTE_BIN:-/usr/bin/pbpaste}")" || die "could not read the clipboard"
+  elif [ -t 0 ]; then
+    read_paste
+    input="$PASTED"
+    case "$input" in *"PRIVATE KEY"*) private_pasted ;; esac
+    [ "$PASTE_EXTRA" = 0 ] || die "more than one line was read: one public key at a time"
+  else
+    input="$(head -c 65536)"
+  fi
+  parse_key "$input"
+  # ssh-keygen has checked that the point is on the curve.
+  case "$KEY_LINE" in
+    'ecdsa-sha2-nistp256 '*) ;;
+    *) die "not an approval key: it must be an ecdsa-sha2-nistp256 line, the one the app shows for approvals" ;;
+  esac
+  tmp="$(mktemp "$dir/.add.XXXXXX")" || die "cannot write in $dir"
+  TMPFILES="$TMPFILES $tmp"
+  # The module reads at most 1024 bytes, so a long comment is cut.
+  printf '%s\n' "ecdsa-sha2-nistp256 $KEY_B64${KEY_COMMENT:+ ${KEY_COMMENT:0:200}}" >"$tmp" \
+    && chmod 644 "$tmp" && { [ "$EUID" != 0 ] || chown 0:0 "$tmp"; } && mv -n "$tmp" "$dir/$operand.pub" \
+    || die "could not save the key in $dir"
+  printf 'Enrolled %s  %s\n' "$operand" "$KEY_FP"
+  printf 'Check that the app shows the same fingerprint. This phone can now approve sudo on this Mac.\n'
+}
+
+cmd_approver_list() {
+  local name found=0
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    found=1
+    if key_info "$(head -n 1 "$APPROVE_ROOT/approvers/$name.pub" 2>/dev/null)"; then
+      printf '%s  %s\n' "$name" "$KEY_FP"
+    else
+      printf '%s  (not a key: remove it)\n' "$name"
+    fi
+  done < <(approvers)
+  [ "$found" = 1 ] || printf 'No approver is enrolled. At the Mac: sudo %s approver add NAME --clipboard\n' "$0"
+}
+
+cmd_approver_remove() {
+  local file
+  need_root
+  file="$APPROVE_ROOT/approvers/$operand.pub"
+  [ -e "$file" ] || die "no approver is called $operand (phone-access approver list)"
+  rm -f "$file" && [ ! -e "$file" ] || die "could not remove $file: it can still approve"
+  printf 'Removed %s: it can no longer approve sudo on this Mac.\n' "$operand"
+}
+
 # ── status and doctor ───────────────────────────────────────────────────────
 line() { printf '%-10s %s\n' "$1" "$2"; }
 fix()  { [ "$cmd" = doctor ] && printf '%-10s fix: %s\n' "" "$1"; return 0; }
@@ -730,6 +940,16 @@ cmd_status() {
     fix "phone-access attach starts it; at the Mac, open a terminal and run: tm"
   fi
 
+  if [ "${SC_PHONE_APPROVAL:-0}" = 1 ]; then
+    k="$(approvers)"
+    if [ -n "$k" ]; then
+      line approval "sudo can be approved by: ${k//$'\n'/, }"
+    else
+      line approval "on, but no approver is enrolled, so no phone can approve sudo"
+      fix "at the Mac: sudo $0 approver add NAME --clipboard"
+    fi
+  fi
+
   [ "$up" = 1 ] && [ "$sshd" = 1 ]
 }
 
@@ -741,4 +961,12 @@ case "$cmd" in
   keys) cmd_keys ;;
   remove-key) cmd_remove_key ;;
   attach) cmd_attach ;;
+  approvals-watch) cmd_approvals_watch ;;
+  approvals-respond) cmd_approvals_respond ;;
+  approvals-list) cmd_approvals_list ;;
+  approvals-log) cmd_approvals_log ;;
+  approvals-listening) cmd_approvals_listening ;;
+  approver-add) cmd_approver_add ;;
+  approver-list) cmd_approver_list ;;
+  approver-remove) cmd_approver_remove ;;
 esac

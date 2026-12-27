@@ -1,0 +1,296 @@
+#!/usr/bin/env bash
+# The user's side of a sudo approval: `phone-access approvals` and `approver`
+# (scripts/phone-access.sh, scripts/lib/phone-approve.pl), and `pending`'s line
+# for it. Ends with the whole round: the real watcher, a request from the
+# module's own source (harness.m), a signature, `approvals respond`, approved.
+#
+#   bash test/phone-approval/scripts.sh
+#
+# Scratch HOME, paths.env, state directory and sudo_local; "root" is a stub
+# `id`, the system log a stub. Nothing under /etc or /var/db is read or
+# written. The heartbeat check takes 16 s.
+set -uo pipefail
+W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+PA="$W/scripts/phone-access.sh"
+T="$(mktemp -d)"
+cleanup() { exec 7>&- 2>/dev/null; rm -rf "$T"; }
+trap cleanup EXIT
+PASS=0; FAIL=0
+ok()  { PASS=$((PASS+1)); printf '  PASS  %s\n' "$1"; }
+bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
+is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$2')"; fi; }
+has() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 (no '$3' in: $(printf '%s' "$2" | tail -c 400))" ;; esac; }
+lacks() { case "$2" in *"$3"*) bad "$1 (found '$3')" ;; *) ok "$1" ;; esac; }
+CC="${CC:-cc}"
+for t in jq ssh-keygen /usr/bin/openssl /usr/bin/perl "$CC"; do
+  command -v "$t" >/dev/null 2>&1 || { printf 'SKIP  %s is not available here\n0 passed, 0 failed\n' "$t"; exit 77; }
+done
+
+H="$T/home"; R="$T/state"; ME="$(id -u)"
+mkdir -p "$H" "$T/tmp" "$R/approvers" "$R/requests" "$R/responses" "$R/listeners"
+chmod 755 "$R" "$R/approvers" "$R/requests"; chmod 1733 "$R/responses"; chmod 1777 "$R/listeners"
+paths() {  # paths [on]: the paths.env the switch would render
+  { printf "SC_HOST='testhost'\nSC_REMOTE_SHELL='1'\n"
+    [ -z "${1:-}" ] || printf "SC_PHONE_APPROVAL='1'\n"
+  } >"$T/paths.env"
+}
+paths on
+cat >"$T/id" <<EOF
+#!/bin/sh
+cat "$T/uid"
+EOF
+cat >"$T/log" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >"$T/log.args"
+[ ! -e "$T/log.fails" ] || exit 1
+cat "$T/log.out"
+EOF
+cat >"$T/pbpaste" <<EOF
+#!/bin/sh
+cat "$T/clipboard"
+EOF
+cat >"$T/nc" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+cat >"$T/tmux" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+chmod +x "$T/id" "$T/log" "$T/pbpaste" "$T/nc" "$T/tmux"
+echo 501 >"$T/uid"
+root()   { echo 0 >"$T/uid"; }
+noroot() { echo 501 >"$T/uid"; }
+
+pa() {
+  env -i HOME="$H" PATH="$PATH" TMPDIR="$T/tmp" SC_PATHS_ENV="$T/paths.env" \
+    PHONE_APPROVE_ROOT="$R" PHONE_APPROVE_SUDO_LOCAL="$T/sudo_local" ID_BIN="$T/id" LOG_BIN="$T/log" \
+    PBPASTE_BIN="$T/pbpaste" NC_BIN="$T/nc" TMUX_BIN="$T/tmux" /bin/bash "$PA" "$@"
+}
+run() { OUT="$(pa "$@" 2>&1 </dev/null)"; RC=$?; }
+
+genkey() { /usr/bin/openssl ecparam -name prime256v1 -genkey -noout -out "$1" 2>/dev/null && chmod 600 "$1" && ssh-keygen -y -f "$1" >"$1.pub"; }
+genkey "$T/phone" || { bad "openssl made a P-256 key"; exit 1; }
+PUB="$(cat "$T/phone.pub")"
+FP="$(ssh-keygen -l -E sha256 -f "$T/phone.pub" | awk '{print $2}')"
+
+echo "================ arguments"
+run approvals; is "approvals alone" "$RC" "2"
+run approvals wtach; is "a typo" "$RC" "2"
+run approver add; is "add without a name" "$RC" "2"
+for bad_name in Phone -x 'a_b' 'a.b' "$(printf '%42s' '' | tr ' ' a)"; do
+  run approver add "$bad_name"; is "not a name: ${bad_name:0:12}" "$RC" "2"
+done
+run approvals list --json; is "--json only where it means something" "$RC" "2"
+run approvals watch --help; is "--help only helps" "$RC" "0"; has "  and lists them" "$OUT" "approvals respond"
+
+echo "================ approver add, list, remove"
+noroot
+printf '%s\n' "$PUB" >"$T/clipboard"
+run approver add phone --clipboard
+is "not root: refused" "$RC" "1"
+has "  saying how" "$OUT" "sudo $PA approver add phone --clipboard"
+is "  nothing written" "$(ls -A "$R/approvers" | wc -l | tr -d ' ')" "0"
+run approver list; is "list with none" "$RC" "0"; has "  says so" "$OUT" "No approver is enrolled"
+root
+run approver add phone --clipboard
+is "as root: enrolled" "$RC" "0"
+has "  with its fingerprint" "$OUT" "$FP"
+is "  mode 0644" "$(/usr/bin/stat -f '%Lp' "$R/approvers/phone.pub")" "644"
+is "  one line, the type, key and comment" "$(cat "$R/approvers/phone.pub")" "$(printf '%s\n' "$PUB" | awk '{$1=$1; print}')"
+is "  no temporary file is left" "$(ls -A "$R/approvers")" "phone.pub"
+run approver add phone --clipboard; is "the same name again is refused" "$RC" "1"
+OUT="$(printf '%s a comment\n' "$PUB" | pa approver add stdin-2 2>&1)"; is "from stdin" "$?" "0"
+refused() {  # refused <name> <text>
+  local before after
+  before="$(ls -A "$R/approvers")"
+  OUT="$(printf '%s\n' "$2" | pa approver add bad 2>&1)"; RC=$?
+  after="$(ls -A "$R/approvers")"
+  is "refused: $1" "$RC $after" "1 $before"
+}
+ssh-keygen -q -t ed25519 -N '' -f "$T/ed"; ssh-keygen -q -t ecdsa -b 384 -N '' -f "$T/p384"
+refused "ed25519" "$(cat "$T/ed.pub")"
+refused "P-384" "$(cat "$T/p384.pub")"
+b64="$(awk '{print $2}' "$T/phone.pub")"
+last="$(printf '%s' "$b64" | /usr/bin/base64 -d | tail -c 1 | xxd -p)"
+refused "a point off the curve" "ecdsa-sha2-nistp256 $( { printf '%s' "$b64" | /usr/bin/base64 -d | head -c 103; printf '%02x' $(( 0x$last ^ 1 )) | xxd -r -p; } | /usr/bin/base64)"
+refused "two keys" "$PUB
+$PUB"
+refused "options" "no-pty $PUB"
+refused "a private key" "$(cat "$T/phone")"
+lacks "  which is not echoed" "$OUT" "$(sed -n 2p "$T/phone")"
+noroot
+run approver list
+has "list works for anyone" "$OUT" "phone  $FP"
+has "  every one" "$OUT" "stdin-2  $FP"
+run approver remove stdin-2; is "remove needs root" "$RC" "1"
+is "  and left it" "$([ -f "$R/approvers/stdin-2.pub" ] && echo yes)" "yes"
+root
+run approver remove stdin-2; is "removed as root" "$RC $([ -e "$R/approvers/stdin-2.pub" ] && echo there)" "0 "
+run approver remove stdin-2; is "removing what is not there fails" "$RC" "1"
+noroot
+
+echo "================ listening"
+line="auth       sufficient     /nix/store/x-pam-fleet-approve/lib/pam/pam_fleet_approve.so timeout=60"
+run approvals listening; is "no sudo_local" "$RC [$OUT]" "1 []"
+printf '# %s\nauth       sufficient     pam_tid.so\n' "$line" >"$T/sudo_local"
+run approvals listening; is "the module only in a comment" "$RC" "1"
+printf '%s\n' "$line" >"$T/sudo_local"
+run approvals listening; is "nobody listening" "$RC [$OUT]" "1 []"
+
+echo "================ watch"
+paths
+run approvals watch; is "refused while the feature is off" "$RC" "1"
+paths on
+req() {  # req <hex digit> <expires> <argv json>
+  local id
+  id="$(printf "%32s" '' | tr ' ' "$1")"
+  printf '{"v":1,"id":"%s","nonce":"00","created":1,"expires":%s,"host":"testhost","user":"tester","uid":%s,"service":"sudo","tty":"","cwd":"/tmp","argv":%s,"pane":"%%3","parent":"zsh"}\n' \
+    "$id" "$2" "$ME" "$3" >"$R/requests/$id.req"
+  chmod 400 "$R/requests/$id.req"
+}
+later=$(($(date +%s) + 600))
+req a "$later" '["sudo","true"]'
+req b 1000 '["sudo","old"]'
+mkfifo "$T/in"
+pa approvals watch --json <"$T/in" >"$T/watch.out" 2>"$T/watch.err" &
+# shellcheck disable=SC2034  # read inside waitfor's eval below
+WATCH=$!
+exec 7>"$T/in"
+waitfor() { local i; for i in $(seq 1 100); do eval "$1" && return 0; sleep 0.1; done; return 1; }
+waitfor '[ "$(grep -c request "$T/watch.out")" -ge 1 ]'
+is "the first line is a heartbeat" "$(head -n 1 "$T/watch.out" | jq -r 'keys | join(",")')" "heartbeat"
+first="$(grep '"request"' "$T/watch.out")"
+is "then the waiting request, and not the expired one" "$(printf '%s\n' "$first" | jq -r .id)" "$(printf '%32s' '' | tr ' ' a)"
+printf '%s' "$first" | jq -r .request | /usr/bin/base64 -d >"$T/got.req"
+is "  its exact bytes" "$(cmp "$T/got.req" "$R"/requests/aaaa*.req && echo same)" "same"
+run approvals listening; is "now a phone is listening" "$RC [$OUT]" "0 []"
+printf '' >"$T/sudo_local"; run approvals listening; is "  but not for a sudo without the module" "$RC" "1"
+printf '%s\n' "$line" >"$T/sudo_local"
+mv "$R/approvers/phone.pub" "$T/held.pub"; run approvals listening; is "  nor with no approver" "$RC" "1"
+mv "$T/held.pub" "$R/approvers/phone.pub"
+is "the lock is closed to others" "$(/usr/bin/stat -f '%Lp' "$R/listeners/$ME.lock")" "600"
+run approvals watch; is "a second watcher is refused" "$RC" "1"; has "  saying why" "$OUT" "already listening"
+req c "$later" '["sudo","later"]'
+waitfor 'grep -q "cccccccc" "$T/watch.out"'
+is "a new one arrives" "$?" "0"
+sleep 16
+is "a heartbeat every 15 s" "$(grep -c heartbeat "$T/watch.out")" "2"
+is "each request once" "$(grep -c '"request"' "$T/watch.out")" "2"
+exec 7>&-
+waitfor '! kill -0 $WATCH 2>/dev/null'
+is "stdin closes: the watcher ends" "$?" "0"
+run approvals listening; is "  and the lock is free" "$RC" "1"
+run approvals watch; is "with no stdin it ends at once" "$RC" "0"
+
+echo "================ respond"
+rm -f "$R"/requests/*
+req a "$later" '["sudo","true"]'
+req b 1000 '["sudo","old"]'
+A="$(printf '%32s' '' | tr ' ' a)"; B="$(printf '%32s' '' | tr ' ' b)"
+key="SHA256:$(printf '%43s' '' | tr ' ' k)"; sig="$(printf '%96s' '' | tr ' ' s)"
+good="{\"v\":1,\"id\":\"$A\",\"decision\":\"approve\",\"key\":\"$key\",\"sig\":\"$sig\"}"
+say() { OUT="$(printf '%s\n' "$1" | pa approvals respond 2>&1)"; RC=$?; }
+say "$good"
+is "accepted" "$RC" "0"
+is "  written as one canonical line" "$(cat "$R/responses/$A.rsp")" "$good"
+is "  nothing else left" "$(ls -A "$R/responses")" "$A.rsp"
+rm "$R/responses/$A.rsp"
+say "{ \"sig\": \"$(printf '%48s' '' | tr ' ' s)\\/$(printf '%47s' '' | tr ' ' s)\", \"decision\":\"approve\", \"v\":1, \"key\":\"$key\", \"id\":\"$A\" }"
+is "any order, and Swift's \\/" "$RC $(jq -r '.sig | contains("/")' "$R/responses/$A.rsp")" "0 true"
+rm "$R/responses/$A.rsp"
+say "{\"v\":1,\"id\":\"$A\",\"decision\":\"deny\",\"key\":\"$key\"}"
+is "a deny carries no key or signature on" "$RC $(cat "$R/responses/$A.rsp")" "0 {\"v\":1,\"id\":\"$A\",\"decision\":\"deny\"}"
+rm "$R/responses/$A.rsp"
+no() {  # no <name> <line>
+  say "$2"
+  is "refused: $1" "$RC $(ls -A "$R/responses" | wc -l | tr -d ' ')" "1 0"
+}
+no "not JSON" "approve"
+no "two objects" "$good$good"
+no "an array" "[$good]"
+no "an extra field" "${good%\}},\"x\":1}"
+no "another version" "${good/\"v\":1/\"v\":2}"
+no "no signature" "{\"v\":1,\"id\":\"$A\",\"decision\":\"approve\",\"key\":\"$key\"}"
+no "a signature that is not base64" "${good/$sig/not base64!}"
+no "a path for an id" "${good/$A/..\/..\/x}"
+no "no such request" "${good/$A/$(printf '%32s' '' | tr ' ' d)}"
+no "an expired request" "${good/$A/$B}"
+no "too long" "$good$(printf '%5000s' '')"
+no "nothing" ""
+mv "$R/requests/$A.req" "$T/real.req"; ln -s "$T/real.req" "$R/requests/$A.req"
+no "a request that is a link" "$good"
+rm "$R/requests/$A.req"; mv "$T/real.req" "$R/requests/$A.req"
+
+echo "================ list"
+rm -f "$R"/requests/*
+run approvals list; is "nothing waiting" "$RC $OUT" "0 No request is waiting."
+req c "$later" '["sudo","echo","\u001b[2Jhidden\u202etxt"]'
+req b 1000 '["sudo","old"]'
+run approvals list
+has "the command and its pane" "$OUT" "sudo echo ?[2Jhidden?txt"
+has "  id and pane" "$OUT" "pane %3"
+lacks "  no expired one" "$OUT" "sudo old"
+lacks "  no escape reaches the terminal" "$OUT" $'\x1b'
+
+echo "================ log"
+for i in $(seq 1 60); do printf 'x sudo[1]: fleet-approve: id=%s result=approved\n' "$i"; done >"$T/log.out"
+printf 'Filtering the log data using "eventMessage BEGINSWITH fleet-approve:"\n' >>"$T/log.out"
+run approvals log
+is "the last 50" "$RC $(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" "0 50"
+has "  the newest" "$OUT" "id=60 "
+has "  asked of sudo alone" "$(cat "$T/log.args")" 'processImagePath == "/usr/bin/sudo"'
+: >"$T/log.out"; run approvals log; has "none" "$OUT" "No approval or refusal"
+touch "$T/log.fails"; run approvals log
+is "a log that cannot be read is an error" "$RC" "1"; has "  said plainly" "$OUT" "cannot be read"
+
+echo "================ status and pending"
+run status; lacks "an approver enrolled: named" "$OUT" "no approver"; has "  in its line" "$OUT" "approved by: phone"
+mv "$R/approvers/phone.pub" "$T/held.pub"
+run status; has "none enrolled: said" "$OUT" "no approver is enrolled"
+run doctor; has "  with the command" "$OUT" "approver add NAME --clipboard"
+paths; run status; lacks "the feature off: no line" "$OUT" "approv"; paths on
+pend() {
+  env -i HOME="$H" PATH="$PATH" TMPDIR="$T/tmp" SC_PATHS_ENV="$T/paths.env" PENDING_APPROVE_ROOT="$R" \
+    /bin/bash -c '. "$0"; item() { printf "%s | %s\n" "$1" "$2"; }; . "$SC_PATHS_ENV"; phone_approval_pending' \
+    <(sed -n '/^phone_approval_pending()/,/^}/p' "$W/scripts/pending-setup.sh")
+}
+has "pending: none enrolled" "$(pend 2>&1)" "approver add"
+mv "$T/held.pub" "$R/approvers/phone.pub"
+is "pending: enrolled, nothing" "$(pend 2>&1)" ""
+mv "$R/approvers/phone.pub" "$T/held.pub"; paths
+is "pending: feature off, nothing" "$(pend 2>&1)" ""
+paths on; mv "$T/held.pub" "$R/approvers/phone.pub"
+
+echo "================ the whole round"
+if "$CC" -O1 "$W/test/phone-approval/harness.m" -o "$T/h" -framework Security -framework CoreFoundation -lpam 2>"$T/cc.err"; then
+  rm -f "$R"/requests/* "$T/in" "$T/watch.out"
+  mkfifo "$T/in"
+  pa approvals watch <"$T/in" >"$T/watch.out" 2>"$T/watch.err" &
+  exec 7>"$T/in"
+  waitfor '[ -s "$T/watch.out" ]'
+  "$T/h" ask "$R" 15 >"$T/ask.out" 2>"$T/ask.log" 7>&- &
+  ASK=$!
+  waitfor 'grep -q "\"request\"" "$T/watch.out"'
+  got="$(grep '"request"' "$T/watch.out")"
+  id="$(printf '%s' "$got" | jq -r .id)"
+  # As the app: hash the bytes it was shown, never a hash the Mac sends.
+  printf '%s' "$got" | jq -r .request | /usr/bin/base64 -d >"$T/app.req"
+  hash="$(/usr/bin/openssl dgst -sha256 <"$T/app.req" | awk '{print $NF}')"
+  printf 'fleet-approve-v1\n%s\n%s\napprove\n' "$id" "$hash" >"$T/msg"
+  s="$(/usr/bin/openssl dgst -sha256 -sign "$T/phone" "$T/msg" | /usr/bin/base64)"
+  say "{\"v\":1,\"id\":\"$id\",\"decision\":\"approve\",\"key\":\"$FP\",\"sig\":\"$s\"}"
+  is "respond takes it" "$RC" "0"
+  wait "$ASK"; is "the module approves it" "$? $(sed 's/ ms=.*//' "$T/ask.out")" "0 result=approved"
+  is "  and nothing is left" "$(find "$R/requests" "$R/responses" -type f | wc -l | tr -d ' ')" "0"
+  "$T/h" ask "$R" 15 >"$T/ask.out" 2>"$T/ask.log" 7>&- &
+  ASK=$!
+  waitfor '[ -n "$(ls "$R/requests")" ]'
+  exec 7>&-
+  wait "$ASK"; is "the phone goes while sudo waits" "$(sed 's/ ms=.*//' "$T/ask.out")" "result=listener-gone"
+else
+  bad "the test binary builds: $(head -c 2000 "$T/cc.err")"
+fi
+
+printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
+[ "$FAIL" -eq 0 ]
