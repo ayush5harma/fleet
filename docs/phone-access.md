@@ -9,14 +9,23 @@ started at login). Without it the command is not installed.
 
 ## Choose a network
 
+Until you do, sshd admits logins from any address, and `phone-access` has no
+network to report or pair over. Set it, with one of these lines:
+
 ```nix
 # hosts/<hostname>/default.nix
-sc.remoteShell.networks = [ "tailscale" ];   # or [ "netbird" ], or both
+sc.remoteShell.networks = [ "tailscale" ];
+sc.remoteShell.networks = [ "netbird" ];
+sc.remoteShell.networks = [ "tailscale" "netbird" ];   # both
 ```
+
+sshd then admits logins only from the networks named (and from the Mac itself),
+so SSH from your local network stops working unless you add it to `allowFrom`,
+below.
 
 | Network | What it takes |
 | --- | --- |
-| `tailscale` | `sc.features.tailscale = true;`, a switch, then `sudo tailscale up --accept-dns=false`. The default when that toggle is on. |
+| `tailscale` | `sc.features.tailscale = true;`, a switch, then `sudo tailscale up --accept-dns=false`. |
 | `netbird` | Your organisation's NetBird client, installed and signed in by you. fleet never installs, configures or signs it in; it only asks the client what it says. |
 
 Both give devices addresses in `100.64.0.0/10`, so that one range is what sshd
@@ -26,9 +35,6 @@ included. A range of your own, such as a home LAN:
 ```nix
 sc.remoteShell.allowFrom = [ "192.0.2.0/24" ];
 ```
-
-With `networks` empty, sshd accepts logins from any address, as before this
-option existed.
 
 **NetBird connected but offered no devices** (`0/0` peers) means the server's
 access rules let this Mac reach nobody, so the phone cannot reach it either.
@@ -68,23 +74,37 @@ also means deleting its line from `~/.ssh/authorized_keys`.
 Over SSH, with the pinned host key:
 
 ```sh
-phone-access sessions --json
-ssh -t ... phone-access attach TARGET     # a session name or id, @window or %pane
+~/.local/bin/phone-access sessions --json          # exec, no terminal needed
+~/.local/bin/phone-access attach 'TARGET'          # exec WITH a terminal (ssh -t)
 ```
 
-`attach` starts the tmux server in the login session first when there is none,
-so that Claude Code finds its Keychain. Ids such as `$0` need quoting in the
-remote shell.
+`TARGET` is a session name or id, `@window` or `%pane`; quote it, since a
+session id is `$0`. `attach` starts the tmux server in the login session first
+when there is none, so that Claude Code finds its Keychain.
+
+| Exit | `sessions --json` | `attach` |
+| --- | --- | --- |
+| 0 | The document is on stdout; with no server, `sessions` is `[]` | Detached, or the session ended |
+| 1 | The server did not answer, or could not be read; reason on stderr | No such target, or no terminal was requested |
+| 2 | Unknown argument | No `TARGET`, or an unknown option |
+| 127 | The command is not installed (`remoteShell` off) | The same |
+
+The full path works whatever the account's login shell is. With zsh, the macOS
+default, a non-login SSH command also finds `phone-access` by name, because
+`/etc/zshenv` puts `~/.local/bin` first on its `PATH`.
 
 ### The pairing URL
 
-`fleet-remote://pair?v=1&host=...&user=...&port=22&...`, values percent-encoded:
+`fleet-remote://pair?v=1&host=...&user=...&port=22&...`. Every value is
+percent-encoded, all but letters, digits and `-_.~`, so a fingerprint's `:`,
+`+` and `/` arrive as `%3A`, `%2B` and `%2F`. `pair` needs a chosen network that
+gives this Mac an address or a name, and exits 1 otherwise.
 
 | Parameter | Value |
 | --- | --- |
 | `v` | `1` |
 | `host`, `user`, `port` | This Mac's fleet host name, the account and the SSH port |
-| `tailscale.address`, `tailscale.dnsName`, `netbird.address`, `netbird.dnsName` | Each chosen network's address and name, left out when the client gives none |
+| `tailscale.address`, `tailscale.dnsName`, `netbird.address`, `netbird.dnsName` | Each chosen network's IPv4 address and name, in the order of `networks`, left out when the client gives none |
 | `hostkey` | `SHA256:...`, repeated once for each host key, ed25519 first |
 
 ### `sessions --json`
@@ -121,8 +141,8 @@ type raises it.
 
 - **Keys only.** Password and keyboard-interactive logins are off, and only the
   primary user may log in.
-- **Only from the private network.** sshd's `AllowUsers` admits the chosen
-  networks' ranges, `allowFrom` and this Mac itself. It decides who may log in,
+- **Only from the private network, once you choose one.** sshd's `AllowUsers`
+  admits the chosen networks' ranges, `allowFrom` and this Mac itself. It decides who may log in,
   not who may connect: sshd still answers on every address, and this is not a
   firewall.
 - **The range is shared.** `100.64.0.0/10` is also the carrier-grade NAT range,

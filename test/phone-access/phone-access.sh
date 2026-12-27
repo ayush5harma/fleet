@@ -283,7 +283,8 @@ has "and says so" "$out" "not answering on port 22"
 has "tmux not running" "$out" "server not running"
 paths ""; echo 'SSH-2.0-x' >"$T/banner"
 out="$(pa status)"; is "no network chosen: exit 1" "$?" "1"
-has "and says sshd is open to any address" "$out" "accepts logins from any address"
+has "and says so plainly" "$out" "sshd admits logins from any address; set sc.remoteShell.networks to limit it"
+has "doctor shows the line to write" "$(pa doctor)" 'sc.remoteShell.networks = [ "tailscale" ];'
 paths "tailscale netbird"
 
 echo "================ attach"

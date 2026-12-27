@@ -23,6 +23,7 @@ let
   };
 in {
   withTailscale = variant { };
+  tailscale = variant { remoteShell.networks = [ "tailscale" ]; };
   withoutTailscale = variant { features.tailscale = false; };
   emptied = variant { remoteShell.networks = [ ]; };
   both = variant { remoteShell = { networks = [ "tailscale" "netbird" ]; allowFrom = [ "192.0.2.0/24" "2001:db8::/32" ]; }; };

@@ -440,7 +440,7 @@ cmd_status() {
     fix "sc.features.remoteShell = true; in this host's default.nix, then nix-switch"
   }
   if [ -z "$NETWORKS" ]; then
-    line network "none chosen (sc.remoteShell.networks): sshd accepts logins from any address"
+    line network "none chosen: sshd admits logins from any address; set sc.remoteShell.networks to limit it"
     fix "sc.remoteShell.networks = [ \"tailscale\" ]; or [ \"netbird\" ]; in this host's default.nix, then nix-switch"
   fi
   load_networks

@@ -1115,14 +1115,14 @@ in {
     '';
 
     # Which private networks the phone's terminal route comes in over
-    # (hosts/common/remote-shell.nix). The default follows the tailscale toggle
-    # because that is the one private network this flake installs.
+    # (hosts/common/remote-shell.nix). Empty unless a host names one, whatever
+    # the tailscale toggle says: a limit is opted into, so that an update never
+    # takes LAN logins away from a Mac that had them.
     remoteShell = {
       networks = lib.mkOption {
         type = lib.types.listOf lib.types.str;
-        default = lib.optional config.sc.features.tailscale "tailscale";
-        defaultText = lib.literalExpression ''[ "tailscale" ] with sc.features.tailscale on, else [ ]'';
-        example = [ "netbird" ];
+        default = [ ];
+        example = [ "tailscale" ];
         description = ''
           The private networks an SSH login may come from: `tailscale`,
           `netbird`, both, or none. With any named, and `remoteShell` on, sshd

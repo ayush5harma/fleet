@@ -36,14 +36,16 @@ allow() { v ".$1.sshd" | grep '^AllowUsers '; }
 u="$REG_USER"
 
 echo "================ 1. what the switch would write"
-is "with tailscale on, the default network is tailscale" "$(v '.withTailscale.networks|join(" ")')" "tailscale"
-is "and sshd admits its ranges and loopback only" "$(allow withTailscale)" \
-  "AllowUsers $u@100.64.0.0/10 $u@fd7a:115c:a1e0::/48 $u@127.0.0.0/8 $u@::1/128"
+# The limit is opt-in: the tailscale toggle alone must not narrow who logs in.
+is "with tailscale on and nothing chosen, there is no network" "$(v '.withTailscale.networks|length')" "0"
+is "and AllowUsers is the account alone" "$(allow withTailscale)" "AllowUsers $u"
 is "with tailscale off, the default is no network" "$(v '.withoutTailscale.networks|length')" "0"
-is "and AllowUsers is the account alone, as before" "$(allow withoutTailscale)" "AllowUsers $u"
-is "networks set empty gives the same text as no default at all" "$(v '.emptied.sshd == .withoutTailscale.sshd')" "true"
+is "the toggle changes nothing sshd reads" "$(v '.withTailscale.sshd == .withoutTailscale.sshd')" "true"
+is "networks set empty gives the same text as not setting it" "$(v '.emptied.sshd == .withTailscale.sshd')" "true"
 lacks "which carries no address pattern anywhere" "$(v .emptied.sshd)" "@"
-lacks "and paths.env gains no line" "$(v .emptied.paths)" "SC_REMOTE_NETWORKS"
+lacks "and paths.env gains no line" "$(v .withTailscale.paths)" "SC_REMOTE_NETWORKS"
+is "tailscale chosen: its ranges and loopback only" "$(allow tailscale)" \
+  "AllowUsers $u@100.64.0.0/10 $u@fd7a:115c:a1e0::/48 $u@127.0.0.0/8 $u@::1/128"
 is "both networks share one range, named once, then the extra ones" "$(allow both)" \
   "AllowUsers $u@100.64.0.0/10 $u@fd7a:115c:a1e0::/48 $u@192.0.2.0/24 $u@2001:db8::/32 $u@127.0.0.0/8 $u@::1/128"
 is "netbird alone brings no Tailscale IPv6 range" "$(allow netbird)" \
