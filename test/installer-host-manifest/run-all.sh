@@ -16,6 +16,9 @@
 #   - a tree with no host files is left exactly as it was (every fixture in
 #     the other installer suites is such a tree).
 set -u
+# Not this Mac's own sc.apps.skip: with one set, the manifest is rewritten and
+# "left alone" was never true here, while CI was green (2026-12-27).
+export SC_PATHS_ENV=/nonexistent; unset SC_APPS_SKIP
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 PASS=0; FAIL=0

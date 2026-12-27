@@ -7,8 +7,10 @@ it: it points at it and states the non-negotiables.
 
 ## Read these first
 
-- **`CLAUDE.md`**: the repository map, build commands, conventions, and where
-  each kind of change belongs.
+- **`CLAUDE.md`**: the repository map, build commands, conventions, where
+  each kind of change belongs, and **"What must not come back"**: the failures
+  this repository has had, each with the suite that catches it. Read that list
+  before you change a script, a shared module or a guide.
 - **`README.md`**: what fleet is and how to start. **`docs/reference.md`**
   has the layout and the daily commands, **`docs/features.md`** the roles
   and toggles, **`docs/quickstart.md`** the fresh-Mac path and
@@ -65,8 +67,9 @@ bash test/<area>/run-all.sh                # every area the change touches
 
 Without a switched Mac, `nix flake check --no-build` and
 `nix build --no-link .#checks.aarch64-darwin.lint` stand in for `nix-check`.
-A change meant for one role must leave the `system.drvPath` of every host of
-another role unchanged.
+A change meant for one role must leave every host of another role as it was:
+build one before and after and compare them with `nvd diff`. `system.drvPath`
+cannot tell, because it changes with every commit.
 
 ## Delegating between tools
 

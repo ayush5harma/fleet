@@ -42,10 +42,68 @@ Use `nix-switch` for an updating rebuild, `nix-switch --no-update` for the
 pinned checkout, and `nix-check` before finishing Nix changes. Run `bash -n`
 and `shellcheck -S warning -x` on changed shell scripts, and `statix check`
 and `deadnix -f` on changed Nix files, then the `test/<area>/run-all.sh` of
-each area touched. A change meant for one role should leave the
-`system.drvPath` of every other role's hosts unchanged. `pending` reports the
-steps a person must take on this Mac; `bash scripts/bootstrap.sh --status`
+each area touched. A change meant for one role should leave every other
+role's hosts as they were: build one before and after and compare them with
+`nvd diff` (`system.drvPath` cannot tell, it changes with every commit because
+the scripts folder is part of it). `pending` reports the steps a person must
+take on this Mac; `bash scripts/bootstrap.sh --status`
 reports fresh-Mac readiness. Never erase a Mac as part of an agent task.
+
+## What must not come back
+
+Each line is a failure this repository has had. The suite in brackets fails if
+it returns: run it when you touch the area, and never loosen it to make a
+change pass. A new failure of this kind gets a test first and a line here.
+
+- **A fresh Mac has only `/bin/bash` 3.2.** Every script parses under it, and
+  `bootstrap.sh`, `nix-switch.sh`, `fleet-init.sh` and `secrets-*.sh` run under
+  it. No comment or heredoc inside `$( )` (an apostrophe there opens a quote),
+  and no `"${a[@]}"` of an array that may be empty.
+  [`arg-parsing/macos-bash.sh`]
+- **`--help` only prints help, and an unknown flag exits 2**, before anything
+  is read or changed. [`arg-parsing/help.sh`]
+- **A secret is never lost or shown.** Check every step that writes the
+  plaintext, refuse an empty result, and replace the encrypted file by a rename
+  as the last step. A signal trap only exits. A value travels in a file or on
+  stdin, never in argv or the environment. [`credentials`]
+- **An app goes to the Trash or stays; nothing deletes one.** One the Trash
+  refuses is not quit again at every switch, and a vendor uninstaller runs once
+  for each install. [`installer-bundle-id`, `installer-trust`]
+- **An approval counts from when it is given**, not from when its window
+  opened. [`switch-updates/checkout-guard.sh`]
+- **Settings may be a plain folder in iCloud Drive**, with no git and no
+  checkout. A script finds fleet's own files with `sc_fleet_scripts` and
+  `sc_fleet_file`, and never expects `.git` beside the settings.
+  [`own-flake`, `lib-resolution`, `bootstrap/own-flake.sh`]
+- **A file in iCloud or Drive may be a placeholder** with no content on this
+  Mac. Fetch it with the `cloud_fetch` functions in `scripts/lib/fs.sh` before
+  reading it. [`cloud-fetch`]
+- **What a person sets wins.** fleet's preferences are
+  `lib.mkOverride 900 <value>`, per key: a plain value conflicts with theirs,
+  and `lib.mkDefault` conflicts with their `mkDefault`. A module imports the
+  modules whose options it reads, so that a slice works alone.
+  [`public-interface`]
+- **The maintainer's choices stay the maintainer's.** What `personal` and
+  `work` turn on goes in `hosts/roles/`, and a host must accept those roles. A
+  shared module pins no app, account, SDK version or Dock tile.
+  [`public-interface`, `host-registry`, `public-template`]
+- **A toggle that needs another names it** (`requires` in
+  `hosts/common/catalogue.nix`), and one with a side effect a person would not
+  expect has a `caution`, which keeps it out of `recommended`. Then run
+  `bash scripts/public-page-build.sh`. [`catalogue`, `public-page`]
+- **`ios-setup --dry-run` writes nothing to the phone.** A real run asks the
+  phone what is there afterwards instead of trusting an exit status, and
+  `notifications undo` puts back what it changed. The shipped notification
+  profiles only turn things off. [`ios-setup`]
+- **The guides say what the code does.** Check a sentence against the code, not
+  against another guide, and keep `docs/`, `template/` and the page together.
+  Links and the paths named in this file are checked. [`docs-links`]
+- **Someone who updates is told.** What they would notice goes in
+  `CHANGELOG.md`, under "Changed: look at these before you update" if their Mac
+  could behave differently.
+- **A test does not read the Mac it runs on.** Point `SC_PATHS_ENV` at a
+  scratch file and unset the `SC_*` variables it is about. A new suite goes in
+  the list in `.github/workflows/ci.yml`, or its comment there says why not.
 
 ## Find the owner of a change
 

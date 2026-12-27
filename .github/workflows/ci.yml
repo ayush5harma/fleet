@@ -263,7 +263,7 @@ jobs:
       - name: more offline suites
         run: |
           rc=0
-          for s in activation-hardening arg-parsing artifact-publish audio-route chrome-web-apps code-signing credentials custom-manifest disk-cleanup flake-publish fleet-init installer-bundle-id installer-copy-apps installer-file-version installer-host-manifest installer-root-home installer-root-interpreters installer-run-ipa installer-trust ios-setup lib-resolution own-flake parallel-steps public-interface skip-handling ssh-config ssh-sync-stamp stamp switch-drive-jobs switch-warm toggles xcode-archive; do
+          for s in activation-hardening arg-parsing artifact-publish audio-route chrome-web-apps code-signing credentials custom-manifest disk-cleanup docs-links flake-publish fleet-init installer-bundle-id installer-copy-apps installer-file-version installer-host-manifest installer-root-home installer-root-interpreters installer-run-ipa installer-trust ios-setup lib-resolution own-flake parallel-steps public-interface skip-handling ssh-config ssh-sync-stamp stamp switch-drive-jobs switch-warm toggles xcode-archive; do
             echo "::group::test/$s"
             # 77 = skipped for a missing tool: here the tools are installed above, so a skip proved nothing.
             # `|| st=$?`: the step runs under `bash -e`.
