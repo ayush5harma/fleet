@@ -30,6 +30,9 @@ usage: agent-arm --list
        agent-arm [--label <short-label>] [--implementer-family <F>] <claude|codex|agy|auto> <explore|implement|review|trivial>
        agent-arm [--label <short-label>] fm <summarise|commit-msg|tokens|title>
 
+--list names, per provider and role, the model the fleet router picks now
+(`none` or `hold` when it picks none), or the declared tier with a note when the
+router does not answer.
 The complete task is read from stdin. The optional label is UI metadata only.
 `auto` lets the fleet router choose the tool; a named tool is kept.
 --implementer-family names the vendor, tool or model that did the work being
@@ -64,9 +67,10 @@ claude_exec() {
   else printf 'claude\n'; fi
 }
 
-# Which model each role runs on is model-brain.json's tiers (2026-09-26), read
-# through the resolver so the ids are declared once; a tier lookup reads the
-# ranking and never probes. The posture (plan mode, sandbox) stays here, where
+# A routed run takes its model from the router. model-brain.json's tiers
+# (2026-09-26) are what an unrouted run takes, and what fills a model the router
+# left empty; they are read through the resolver so the ids are declared once,
+# and a tier lookup reads the ranking and never probes. The posture (plan mode, sandbox) stays here, where
 # the invocation is.
 # In the repo the resolver is model-brain.sh beside this file; deployed, both
 # live in ~/.local/bin without the extension (hosts/common/home/scripts.nix),
@@ -94,18 +98,46 @@ unset _arm_dir
 tier() { bash "$MODEL_BRAIN" get "$1" "tier.$2" </dev/null 2>/dev/null || true; }
 tier_effort() { bash "$MODEL_BRAIN" get "$1" "tier.$2.effort" </dev/null 2>/dev/null || true; }
 
+# The router is the one source of the model a routed run takes, so the list
+# asks it as a run does (2026-12-27: the list read model-brain.json and said
+# review=opus while `fleet route --role review --delegated` picked fable). A
+# cell is that tool's first candidate, `none` when the router has none for it,
+# `hold` when it holds every login. The answer is live: quota moves it, and a
+# run also passes its task, whose size can rule agy out. The
+# declared tiers are what an unrouted run takes, so they are shown only when
+# the router is not there to answer, and the line says so.
 list_providers() {
-  local provider state
+  local provider state role cell cells rc routed_list=0 declared scratch=""
+  if [ -r "$ARM_LIB/fleet-ask.sh" ]; then
+    # shellcheck source=lib/fleet-ask.sh
+    . "$ARM_LIB/fleet-ask.sh"
+    if sc_fleet_ready; then routed_list=1; scratch="$(mktemp "${TMPDIR:-/tmp}/agent-arm.XXXXXX")"; fi
+  fi
   for provider in claude codex agy fm; do
     if available "$provider"; then state=available; else state=missing; fi
-    case "$provider" in
-      claude|codex|agy)
-        printf '%s\t%s\texplore=%s implement=%s review=%s trivial=%s\n' "$provider" "$state" \
-          "$(tier "$provider" explore)" "$(tier "$provider" implement)" \
-          "$(tier "$provider" review)" "$(tier "$provider" trivial)" ;;
-      fm) printf '%s\t%s\tsummarise commit-msg tokens title\n' "$provider" "$state" ;;
-    esac
+    if [ "$provider" = fm ]; then printf '%s\t%s\tsummarise commit-msg tokens title\n' "$provider" "$state"; continue; fi
+    cells=""; declared=""
+    for role in explore implement review trivial; do
+      cell=""
+      if [ "$routed_list" -eq 1 ] && [ "$state" = available ]; then
+        rc=0; sc_fleet_json "$scratch" route --role "$role" --delegated --repo "$PWD" --prefer-tool "$provider" || rc=$?
+        case "$rc" in
+          0) cell="$(jq -r --arg want "$provider" '[., (.fallbacks[]?)] | map(select(.tool == $want))
+               | if length == 0 then "none" else (.[0].model // "") end' "$scratch" 2>/dev/null)" || cell="" ;;
+          3) cell=hold ;;
+          # Not answering: do not wait for it eleven more times.
+          *) routed_list=0 ;;
+        esac
+      fi
+      if [ -z "$cell" ]; then
+        cell="$(tier "$provider" "$role")"
+        if [ "$state" = available ]; then declared=" (declared: the router did not answer)"; fi
+      fi
+      cells="$cells${cells:+ }$role=$cell"
+    done
+    printf '%s\t%s\t%s%s\n' "$provider" "$state" "$cells" "$declared"
   done
+  [ -z "$scratch" ] || rm -f "$scratch"
 }
 
 label="stdin-task"

@@ -72,6 +72,8 @@ PATH="/usr/bin:/bin" bash "$ARM" --label unavailable codex explore >"$T/missing.
 is "$rc" 4 'missing personal-only provider has a stable fallback exit code'
 grep -Fq 'choose another listed arm' "$T/missing.err" && pass 'missing provider explains the fallback' || fail 'missing provider does not explain fallback'
 
+grep -q $'^claude\t.*review=opus .*(declared: the router did not answer)$' "$T/list" && pass 'with no router the list says these are the declared tiers' || fail 'an unrouted list passes itself off as the route'
+
 escape_label="title${ESC:-$'\033'}]52;clipboard"
 printf 'unused' | PATH="$T/bin:$PATH" bash "$ARM" --label "$escape_label" codex explore >"$T/control.out" 2>"$T/control.err" && rc=0 || rc=$?
 is "$rc" 2 'terminal control sequences are rejected in labels'

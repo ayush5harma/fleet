@@ -28,6 +28,9 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   (`awaySummaryEnabled`; `/recap` still writes one), and no longer sets
   `alwaysThinkingEnabled` or `subagentStatusLine`, which Claude Code removed.
   `agent-progress claude-subagent-rows` went with it.
+- `agent-arm --list` now shows the model the router picks for each role (or
+  `none`/`hold`), not the declared tier, so the two no longer disagree.
+  `model-brain show` says its brain and tiers are the unrouted defaults.
 
 ## 27 December 2026
 

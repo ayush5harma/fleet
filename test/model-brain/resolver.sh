@@ -450,5 +450,12 @@ FLEET_CMD=/no/such/fleet
 is "$(runf codex-agent "$T/agent.toml" explore | grep '^model = ')" 'model = "literal-model"' "codex-agent: with no tier the file's own model is the fallback"
 FLEET_CMD=""
 
+# `show` names a session default and the unrouted tiers. It is not the model a
+# routed run takes (measured 2026-12-27: it named opus while the router picked
+# fable), so it has to say where that answer comes from.
+out=$(runf show)
+printf '%s\n' "$out" | grep -q 'fleet route' && ok "show: says a routed run's model comes from fleet route" || bad "show: does not say the router decides routed work"
+printf '%s\n' "$out" | grep -qE '^[[:space:]]+tiers when unrouted: ' && ok "show: its tiers are named as the unrouted ones" || bad "show: its tiers read as the live ones"
+
 printf '%s checks, %s failures\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

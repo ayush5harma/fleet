@@ -373,6 +373,26 @@ is "...never the agy account declared not automatic" "$(f '[.account, .fallbacks
 rt --role trivial
 is "trivial: the on-device model first, no login spent" "$(f '.tool + " " + .model')" "fm system"
 
+echo "=== agent-arm --list names what the router picks ==="
+# Measured 2026-12-27: --list read model-brain.json and said review=opus while
+# `fleet route --role review --delegated` picked fable. A listing that answers
+# for itself drifts, so every cell is compared with the router's own answer.
+LIST="$(cd "$W/repo" && bash "$ARM" --list 2>"$W/list.err")"
+for tool in claude codex agy; do
+  want=""
+  for role in explore implement review trivial; do
+    routed="$(fl route --role "$role" --delegated --repo "$W/repo" --prefer-tool "$tool" --json 2>/dev/null)"; src=$?
+    case "$src" in
+      0) m="$(printf '%s' "$routed" | jq -r --arg t "$tool" '[., (.fallbacks[]?)] | map(select(.tool == $t)) | .[0].model // "none"')" ;;
+      3) m=hold ;;
+      *) m="(route failed: $src)" ;;
+    esac
+    want="$want${want:+ }$role=$m"
+  done
+  is "--list, $tool: the router's model for every role" "$(printf '%s\n' "$LIST" | grep "^$tool" | cut -f3-)" "$want"
+done
+is "...and the review model is not the declared alias" "$(printf '%s\n' "$LIST" | grep -c '^claude.*review=fable')" "1"
+
 echo "=== claude-launch: auto and each named login ==="
 launch --login auto "PROJ42X-4821: the login screen crashes with a nil session token"
 is "auto: starts Claude" "$LRC" "0"
