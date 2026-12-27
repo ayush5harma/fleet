@@ -332,6 +332,27 @@ JS
   done
 fi
 
+echo "---------------- the keys table names every Option key tmux binds ----------------"
+# The owner reads the keys from the page (2026-12-28: "or I will forget
+# them"). Each row of the table carries the tmux key names it documents in
+# data-keys; the set must equal what the two key files bind with `bind -n`,
+# so a key added or removed without its row fails here, in both directions.
+bound="$(sed -nE 's/^bind -n (M-[^ ]+) .*/\1/p' "$W/hosts/common/home/tmux-keys.conf" "$W/hosts/common/home/tmux-panes.conf" 2>/dev/null \
+  | sed 's/^M-\\\(.\)$/M-\1/' | LC_ALL=C sort -u)"
+documented="$(python3 - "$PAGE" <<'PY' | LC_ALL=C sort -u
+import html, re, sys
+page = open(sys.argv[1], encoding="utf-8").read()
+for row in re.findall(r'<tr data-keys="([^"]*)"', page):
+    for key in html.unescape(row).split():
+        print(key)
+PY
+)"
+[ -n "$bound" ] && ok "the key files bind Option keys ($(printf '%s\n' "$bound" | wc -l | tr -d ' '))" || bad "no bind -n M- line found in the key files"
+missing="$(LC_ALL=C comm -23 <(printf '%s\n' "$bound") <(printf '%s\n' "$documented") | tr '\n' ' ')"
+extra="$(LC_ALL=C comm -13 <(printf '%s\n' "$bound") <(printf '%s\n' "$documented") | tr '\n' ' ')"
+[ -z "$missing" ] && ok "every bound key has a row on the page" || bad "bound but not on the page: $missing"
+[ -z "$extra" ] && ok "the page documents no key that is not bound" || bad "on the page but not bound: $extra"
+
 echo
 echo "public-page: $PASS passed, $FAIL failed, $SKIP skipped"
 [ "$FAIL" -eq 0 ]
