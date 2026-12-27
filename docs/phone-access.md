@@ -155,6 +155,8 @@ gives this Mac an address or a name, and exits 1 otherwise.
 - `state` of a pane is its tmux option `@fleet_state` when that is `working`,
   `needs-you` or `done`, else `null`. Control characters are left out of every
   name, title and command.
+- Titles, names and commands are the real strings: tmux prints a backslash
+  doubled, and the doubling is undone here.
 - `activity` is in seconds since 1970 and is the pane's **window's** last
   activity: tmux keeps none per pane.
 

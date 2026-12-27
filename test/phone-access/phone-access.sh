@@ -106,10 +106,12 @@ echo "================ sessions --json"
 # 14 fields split by US, records ended by RS, in an order that must not show.
 rec() { local IFS=$'\x1f'; printf '%s\x1e\n' "$*"; }
 title='say "hi" \n $(x) ünï 日本'
-{ rec '$0' 'work "q" \ é' 2 1 '@1' 'b\s' 1 '%2' zsh 1700000002 90 14 'second pane' ''
-  rec '$0' 'work "q" \ é' 2 1 '@1' 'b\s' 0 '%1' claude 1700000002 90 15 "$title" needs-you
-  rec '$0' 'work "q" \ é' 2 0 '@0' 'a' 0 '%0' node 1700000001 80 24 'first' $'working\nsecond line'
-  rec '$1' main 0 0 '@2' zsh 0 '%3' zsh 1700000003 80 24 '' 'done'
+# What tmux prints for it: each backslash doubled.
+printed='say "hi" \\n $(x) ünï 日本'
+{ rec '$0' 'work "q" \\ é' 2 1 '@1' 'b\\s' 1 '%2' zsh 1700000002 90 14 'second pane' ''
+  rec '$0' 'work "q" \\ é' 2 1 '@1' 'b\\s' 0 '%1' claude 1700000002 90 15 "$printed" needs-you
+  rec '$0' 'work "q" \\ é' 2 0 '@0' 'a' 0 '%0' node 1700000001 80 24 'first' $'working\nsecond line'
+  rec '$1' main 0 0 '@2' zsh 0 '%3' 'a\\b' 1700000003 80 24 '' 'done'
   rec '$9' 'half a record'
 } >"$T/panes"
 pa sessions --json >"$T/s.json" 2>"$T/err"; is "exits 0" "$?" "0"
@@ -128,6 +130,8 @@ is "windows by index, panes by their place" "$(j '[.sessions[1].windows[].panes[
 is "attached is a boolean" "$(j '[.sessions[].attached | tostring] | join(" ")')" "false true"
 is "numbers are numbers" "$(j '.sessions[0].windows[0].panes[0] | [.width, .height, .activity, .] | .[:3] | map(type) | join(" ")')" "number number number"
 is "an awkward session name survives" "$(j '.sessions[1].name')" 'work "q" \ é'
+is "a window name is undoubled too" "$(j '.sessions[1].windows[1].name')" 'b\s'
+is "and a command name" "$(j '.sessions[0].windows[0].panes[0].command')" 'a\b'
 is "an awkward title survives" "$(j '.sessions[1].windows[1].panes[0].title')" "$title"
 is "a state is passed on" "$(j '.sessions[1].windows[1].panes[0].state')" "needs-you"
 is "a state that is not one of the three words is null" "$(j '.sessions[1].windows[0].panes[0].state | type')" "null"
@@ -321,7 +325,8 @@ PA_TMUX="$T/realtmux" pa attach nosuch >/dev/null 2>&1; is "attach with no serve
 # A server started by mistake answers `ls` with 0 and no line; none, with 1.
 t ls >/dev/null 2>&1; is "and none was started" "$?" "1"
 t new-session -d -s 'odd "q" é' -x 90 -y 30 'sleep 60'
-t select-pane -T 'title "x" \ ünï 日本 $(no)'
+odd_title='title "x" \ ünï 日本 $(no)'
+t select-pane -T "$odd_title"
 t set -p @fleet_state working
 t rename-window 'w "n" é'
 t split-window 'sleep 60'
@@ -330,7 +335,7 @@ PA_TMUX="$T/realtmux" pa sessions --json >"$T/s.json" 2>"$T/err"; is "exits 0 un
 first="$(t list-panes -t 'odd "q" é' -F '#{pane_id}' | head -n 1)"
 p() { jq -r --arg id "$first" ".sessions[].windows[].panes[] | select(.id == \$id) | $1" "$T/s.json"; }
 is "both sessions" "$(j '.sessions | length')" "2"
-is "the title is what tmux holds" "$(p .title)" "$(t display-message -p -t "$first" '#{pane_title}')"
+is "the title is the one that was set" "$(p .title)" "$odd_title"
 has "non-ASCII intact" "$(p .title)" "ünï 日本"
 is "the session name" "$(j '[.sessions[].name] | first')" "$(t display-message -p -t "$first" '#{session_name}')"
 is "the window name" "$(j '.sessions[0].windows[0].name')" "$(t display-message -p -t "$first" '#{window_name}')"
@@ -355,7 +360,32 @@ PA_TMUX="$T/realtmux" pa sessions --json >"$T/s.json" 2>"$T/err"; is "the listin
 is "as UTF-8 JSON, read strictly" "$(python3 -I -c 'import json,sys; d=json.loads(open(sys.argv[1],"rb").read().decode("utf-8")); print(len(d["sessions"]), sum(len(w["panes"]) for s in d["sessions"] for w in s["windows"]))' "$T/s.json" 2>&1)" "3 5"
 is "no state but the three words" "$(j '[.sessions[].windows[].panes[].state | select(. != null)] | join(",")')" "working"
 is "no control character in any string" "$(j '[.. | strings | select(test("[\u0001-\u001f\u007f]"))] | length')" "0"
-is "the good panes keep their titles" "$(p .title)" "$(t display-message -p -t "$first" '#{pane_title}')"
+is "the good panes keep their titles" "$(p .title)" "$odd_title"
+
+echo "================ backslashes are the pane's, not tmux's"
+# One backslash, two, a literal backslash-n and one at the end, set by the escape
+# sequence programs use and by tmux's own command.
+bs='one \ two \\ lit \n end\'
+printf '\033]2;%s\007' "$bs" >"$T/osc"
+sid="$(t new-session -d -P -F '#{session_id}' -s 'back\slash' -x 80 -y 24 "cat '$T/osc'; sleep 60")"
+t rename-window -t "$sid:" 'w\in\\dow'
+second="$(t split-window -P -F '#{pane_id}' -t "$sid:" 'sleep 60')"
+t select-pane -t "$second" -T "$bs"
+sleep 1
+is "tmux itself prints them doubled" "$(t display-message -p -t "$second" '#{pane_title}')" 'one \\ two \\\\ lit \\n end\\'
+PA_TMUX="$T/realtmux" pa sessions --json >"$T/s.json" 2>"$T/err"; is "exits 0" "$?" "0"
+is "decoded, each title and name is byte for byte what was set" "$(python3 -I - "$T/s.json" "$bs" 'back\slash' 'w\in\\dow' <<'PY' 2>&1
+import json, sys
+path, title, session, window = sys.argv[1:]
+doc = json.load(open(path, "rb"))
+found = [s for s in doc["sessions"] if s["name"] == session]
+if not found:
+    sys.exit("no session by that name: %r" % [s["name"] for s in doc["sessions"]])
+w = found[0]["windows"][0]
+print(w["name"] == window, [p["title"] == title for p in w["panes"]])
+PY
+)" "True [True, True]"
+out="$(PA_TMUX="$T/realtmux" pa attach 'back\slash' 2>&1)"; has "and that name attaches" "$out" "not a terminal"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

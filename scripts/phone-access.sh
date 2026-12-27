@@ -206,13 +206,16 @@ sessions_json() {
   host="$(sc_host)"
   jq -n --rawfile raw "$raw" --arg host "$host" --argjson networks "$(networks_json)" '
     def int: (tonumber? // null);
+    # tmux 3.8 keeps every backslash of a title, a name or a command doubled
+    # (measured 2026-12-28): halve them, so the string is the one that was set.
+    def plain: split("\\\\") | join("\\");
     # A record that is not one costs its own pane, never the listing; none
     # understood at all is an error, not an empty Mac.
     ($raw | split("\u001e\n") | map(select(length > 0) | split("\u001f")
       | select(length == 14)
-      | {sid: .[0], sname: .[1], attached: (.[2] | int), windex: (.[3] | int), wid: .[4],
-         wname: .[5], pindex: (.[6] | int), id: .[7], command: .[8], activity: (.[9] | int),
-         width: (.[10] | int), height: (.[11] | int), title: .[12],
+      | {sid: .[0], sname: (.[1] | plain), attached: (.[2] | int), windex: (.[3] | int), wid: .[4],
+         wname: (.[5] | plain), pindex: (.[6] | int), id: .[7], command: (.[8] | plain), activity: (.[9] | int),
+         width: (.[10] | int), height: (.[11] | int), title: (.[12] | plain),
          state: (.[13] | if . == "working" or . == "needs-you" or . == "done" then . else null end)}
       | select(.windex != null and .pindex != null))) as $panes
     | if $raw != "" and $panes == [] then error("tmux output not understood") else . end
@@ -257,8 +260,9 @@ session_id_of() {
   local out
   tmpfile out
   mesh_capture "$out" "$TMUX_BIN" -u list-sessions -F "#{session_id}"$'\x1f'"$(clean session_name)" || return 1
+  # The listed name is compared as tmux prints it, backslashes doubled.
   # "" forces a string comparison: awk would call 1 and 01 the same number.
-  SESSION_ID="$(WANT="$1" awk -F '\037' '($2 "") == (ENVIRON["WANT"] "") { print $1; exit }' "$out")"
+  SESSION_ID="$(WANT="${1//\\/\\\\}" awk -F '\037' '($2 "") == (ENVIRON["WANT"] "") { print $1; exit }' "$out")"
   [ -n "$SESSION_ID" ]
 }
 
