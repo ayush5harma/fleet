@@ -87,9 +87,12 @@ _sc_terminal_tmux() {
   # Where this Mac has the tmux identity app (sc.features.identities), a
   # server that is not up yet is started inside it before anything below makes
   # a session, so the panes answer to the app for macOS privacy and not to
-  # the tmux binary. It does nothing to a server that answers, and without the
-  # app it returns before asking tmux anything (scripts/tmux-gui-server.sh).
-  (( ! $+commands[tmux-gui-server] )) || command tmux-gui-server
+  # the tmux binary. It does nothing to a server that answers
+  # (scripts/tmux-gui-server.sh). The folder test keeps a Mac without the apps
+  # from paying for a script in every new window.
+  if [[ -d ${SC_IDENTITY_APP_ROOT:-/Applications/Fleet} ]] && (( $+commands[tmux-gui-server] )); then
+    command tmux-gui-server
+  fi
 
   local id own=0 hup="" started=$SECONDS rc
   # The id Terminal gives this window, and gives again when it restores it.

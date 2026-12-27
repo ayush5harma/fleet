@@ -22,16 +22,25 @@
 #
 # bash 3.2: the launchers and the shim run under /bin/bash.
 
-_SC_ID_TAB="$(printf '\t')"
+_SC_ID_TAB=$'\t'
 _SC_ID_NL='
 '
 
 sc_identity_root() { printf '%s\n' "${SC_IDENTITY_APP_ROOT:-/Applications/Fleet}"; }
 
-# The built apps' folder, or nothing where the toggle is off.
+# The built apps' folder, or nothing where the toggle is off. Builtins only,
+# here and in the three functions below: every Claude Code launch inside tmux
+# asks, and on a Mac without the apps the question must cost no program.
 sc_identities_src() {
+  local line f="${SC_PATHS_ENV:-/etc/system-config/paths.env}"
   if [ -n "${SC_IDENTITIES_SRC+x}" ]; then printf '%s\n' "$SC_IDENTITIES_SRC"; return 0; fi
-  sed -n "s/^SC_IDENTITIES_SRC='\(.*\)'$/\1/p" "${SC_PATHS_ENV:-/etc/system-config/paths.env}" 2>/dev/null | head -n 1 || true
+  [ -r "$f" ] || return 0
+  while IFS= read -r line; do
+    case "$line" in
+      "SC_IDENTITIES_SRC='"*"'") line="${line#SC_IDENTITIES_SRC=\'}"; printf '%s\n' "${line%\'}"; return 0 ;;
+    esac
+  done < "$f"
+  return 0
 }
 
 # sc_identity_rows: the table, or status 1 where there is none.
@@ -39,7 +48,7 @@ sc_identity_rows() {
   local src
   src="$(sc_identities_src)"
   [ -n "$src" ] && [ -r "$src/identities.tsv" ] || return 1
-  cat "$src/identities.tsv"
+  printf '%s\n' "$(<"$src/identities.tsv")"
 }
 
 # sc_identity_row KEY: "<bundle id><TAB><name>" of a declared identity.
