@@ -18,6 +18,7 @@ ok()  { PASS=$((PASS+1)); printf '  PASS  %s\n' "$1"; }
 bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: got [$2], want [$3]"; fi; }
 has() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1: [$3] is not in: $2" ;; esac; }
+hasnt() { case "$2" in *"$3"*) bad "$1: [$3] is in: $2" ;; *) ok "$1" ;; esac; }
 
 S="$T/stub"; mkdir -p "$S" "$T/bin" "$T/home/Library/Keychains"
 SHA=ABCDEF0123456789ABCDEF0123456789ABCDEF01
@@ -71,6 +72,15 @@ printf 'lsregister %s\n' "$*" >> "$STUB/calls"
 STUB
 chmod +x "$T/bin/"*
 
+# mv, which a test can make fail for the one move that puts a signed app in place.
+mkdir -p "$T/mvbin"
+cat >"$T/mvbin/mv" <<'STUB'
+#!/bin/sh
+case "$1" in */.staging.*/*) [ -e "$STUB/mv-fails" ] && { echo "mv: stubbed failure" >&2; exit 1; } ;; esac
+exec /bin/mv "$@"
+STUB
+chmod +x "$T/mvbin/mv"
+
 SRC="$T/src"; ROOT="$T/Applications/Fleet"
 # built <key> <bundle id> <name> <content>: one app as the build leaves it,
 # read-only like the store, and its row in the table.
@@ -82,7 +92,7 @@ built() {
   printf 'plist of %s\n' "$2" > "$app/Contents/Info.plist"
   printf '%s\n' "$4" > "$app/Contents/Resources/build-digest"
   chmod -R a-w "$app"
-  printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$SRC/identities.tsv"
+  printf '%s\t%s\t-\t%s\n' "$1" "$2" "$3" >> "$SRC/identities.tsv"
 }
 fresh_src() {
   [ ! -d "$SRC" ] || { chmod -R u+w "$SRC"; rm -rf "$SRC"; }
@@ -90,12 +100,12 @@ fresh_src() {
   built tmux org.example.fleet.tmux tmux "${1:-digest-1}"
   built claude org.example.fleet.claude "Claude Sessions" "${1:-digest-1}"
 }
-reset() { rm -f "$S"/calls "$S"/sign-fails "$S"/sign-hangs; : > "$S/calls"; printf '%s' "$SHA" > "$S/identity"; rm -f "$T/home/deferred"; }
+reset() { rm -f "$S"/calls "$S"/sign-fails "$S"/sign-hangs "$S"/mv-fails; : > "$S/calls"; printf '%s' "$SHA" > "$S/identity"; rm -f "$T/home/deferred"; }
 calls() { cat "$S/calls"; }
 sig() { cat "$1/Contents/_sig" 2>/dev/null; }
 # run [args...]: the installer under /bin/bash 3.2 with every seam on scratch.
 run() {
-  OUT="$(env -i HOME="$T/home" PATH="/usr/bin:/bin:/usr/sbin:/sbin" STUB="$S" \
+  OUT="$(env -i HOME="$T/home" PATH="$T/mvbin:/usr/bin:/bin:/usr/sbin:/sbin" STUB="$S" \
     LCS_SECURITY="$T/bin/security" LCS_CODESIGN="$T/bin/codesign" LCS_OPENSSL="$T/bin/openssl" \
     LCS_KEYCHAIN="$T/home/Library/Keychains/login.keychain-db" LCS_DEFER_FILE="$T/home/deferred" \
     LCS_SIGN_TIMEOUT="${SIGN_TIMEOUT:-20}" SC_PATHS_ENV="$T/none.env" SC_IDENTITIES_SRC="${SRC_ENV-$SRC}" \
@@ -223,7 +233,65 @@ is "exit 0" "$RC" 0
 [ ! -d "$ROOT/Claude Sessions.app" ] && ok "an identity taken out of the table goes the same way" || bad "Claude Sessions.app is still installed"
 [ -d "$ROOT/Other.app" ] && ok "an app this did not install is left alone" || bad "Other.app was moved"
 
-echo "================ 11. how it is called"
+echo "================ 11. signed with the hardened runtime"
+# Without it the loader honours DYLD_INSERT_LIBRARIES for the app itself, and a
+# library of somebody else's choosing would run under the app's grants.
+reset; rm -rf "$ROOT" "$T/home/state"; fresh_src
+run
+n="$(calls | grep -c -- '--force .*--options runtime')"
+is "every app is signed with --options runtime" "$n" 2
+
+echo "================ 12. this Mac's signing certificate was made again"
+# The rows in the privacy database were made for the old certificate: they
+# still say allowed, and macOS refuses. The owner has to be told, and what was
+# remembered about the app's grants must not outlive them.
+SHA2=1111111111111111111111111111111111111111
+mkdir -p "$T/home/state"
+printf '1\n' > "$T/home/state/tmux.granted"; printf 'ok\t1700000000\t\n' > "$T/home/state/tmux.folders"
+printf '1\n' > "$T/home/state/claude-ready"; printf '1700000000\tx\n' > "$T/home/state/tmux.runs"
+reset; printf '%s' "$SHA2" > "$S/identity"
+run
+is "exit 0" "$RC" 0
+is "the app is signed with the new certificate" "$(sig "$ROOT/tmux.app")" "$SHA2|org.example.fleet.tmux"
+has "the owner is told every grant has to be made again" "$OUT" "every grant to tmux has to be made again"
+hasnt "  and is not told the requirement is the same" "$OUT" "same bundle id and signing requirement"
+[ ! -e "$T/home/state/tmux.granted" ] && [ ! -e "$T/home/state/tmux.folders" ] && [ ! -e "$T/home/state/claude-ready" ] \
+  && ok "what was remembered about its grants is forgotten" || bad "a remembered grant outlived the certificate: $(ls "$T/home/state")"
+[ ! -e "$T/home/state/tmux.runs" ] && ok "  and so is the last proof that the old copy ran" || bad "tmux.runs stayed"
+reset; printf '%s' "$SHA2" > "$S/identity"; fresh_src digest-2
+run
+has "a new build under the same certificate: the requirement is said to be the same" "$OUT" "same bundle id and signing requirement"
+hasnt "  and nothing is said about granting again" "$OUT" "made again"
+
+echo "================ 13. the folder the apps go in must be the user's own"
+reset; fresh_src
+rm -rf "$T/elsewhere" "$T/LinkRoot"; mkdir -p "$T/elsewhere"; ln -s "$T/elsewhere" "$T/LinkRoot"
+keep="$ROOT"; ROOT="$T/LinkRoot"; run; ROOT="$keep"
+is "a link in place of the folder: refused" "$RC" 1
+has "  with the reason" "$OUT" "is a link"
+[ -z "$(ls -A "$T/elsewhere")" ] && ok "  and nothing is put where the link leads" || bad "something was installed through the link: $(ls -A "$T/elsewhere")"
+calls | grep -q -- '--force' && bad "  something was signed" || ok "  and nothing is signed"
+if [ -d /var/empty ] && [ ! -O /var/empty ]; then
+  keep="$ROOT"; ROOT=/var/empty; run; ROOT="$keep"
+  is "a folder that belongs to another user: refused" "$RC" 1
+  has "  with the reason" "$OUT" "belongs to another user"
+else
+  echo "  SKIP  a folder of another user: /var/empty is not one here"
+fi
+
+echo "================ 14. the last move fails: the old app is put back"
+reset; rm -rf "$ROOT"; fresh_src; run
+reset; fresh_src digest-3; : > "$S/mv-fails"
+run
+is "exit 1" "$RC" 1
+has "it says the old copy is back" "$OUT" "the copy that was there is back in place"
+[ "$(cat "$ROOT/tmux.app/Contents/Resources/build-digest" 2>/dev/null)" = digest-1 ] && ok "the old app is where it was" || bad "tmux.app is missing or not the old one: $(ls "$ROOT")"
+is "  still signed" "$(sig "$ROOT/tmux.app")" "$SHA|org.example.fleet.tmux"
+[ -z "$(find "$ROOT" -name '.staging.*' 2>/dev/null)" ] && ok "  and no staging folder is left" || bad "a staging folder is left"
+reset; run
+is "the next run, with the move working, installs the new build" "$(cat "$ROOT/tmux.app/Contents/Resources/build-digest" 2>/dev/null)" digest-3
+
+echo "================ 15. how it is called"
 reset
 run --help
 is "--help: exit 0" "$RC" 0

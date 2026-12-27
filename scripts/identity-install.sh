@@ -38,6 +38,19 @@
 # restarted since: nothing can still run from it. The same for an app whose
 # identity was renamed or taken out of sc.identities.
 #
+# SIGNED WITH THE HARDENED RUNTIME, so that the loader ignores DYLD_* for the
+# app itself (helpers/identity-host.c removes them for what it hosts).
+#
+# WHEN THE CERTIFICATE IS NOT THE ONE THE OLD COPY HAD (this Mac's signing
+# identity was made again, or the old copy was not ours), the new app has
+# another requirement, and macOS kept the grants under the old one: the rows
+# still say allowed and every read is refused. That is said in so many words,
+# and what the scripts remembered about the app's grants is forgotten.
+#
+# THE FOLDER MUST BE THE USER'S OWN. A link, or a folder another user owns,
+# could be made to hold a different app under the same name; nothing is
+# installed there.
+#
 # Exit: 0 everything declared is installed and current (or signing is
 # deferred to bootstrap's second switch, which is by design); 75 something
 # could not be signed and was left as it was; 1 a copy or move failed.
@@ -86,12 +99,22 @@ ROOT="$(sc_identity_root)"
 ASIDE="$ROOT/.replaced"
 LSREGISTER="${IDENTITY_LSREGISTER-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister}"
 TAB="$(printf '\t')"
+STATE="$(sc_identity_state_dir)"
 
 say() { printf '  %s\n' "$*"; }
 
 if [ -z "$SRC" ] || [ ! -r "$SRC/identities.tsv" ]; then
   say "Identity apps: none declared on this Mac (sc.features.identities is off)"
   exit 0
+fi
+
+if [ -L "$ROOT" ]; then
+  say "WARNING: Identity apps: $ROOT is a link -- nothing installed: whoever controls where it leads could put another app under the same name and grants"
+  exit 1
+fi
+if [ -e "$ROOT" ] && { [ ! -d "$ROOT" ] || [ ! -O "$ROOT" ]; }; then
+  say "WARNING: Identity apps: $ROOT is not a folder, or belongs to another user -- nothing installed: an app there could be swapped for another under the same name and grants"
+  exit 1
 fi
 
 # LaunchServices is told where an app is (so System Settings finds its name
@@ -119,19 +142,42 @@ current() {
 # aside <app>: out of the way without deleting it, for a process that may
 # still run from it. The name starts with when, which is what the clean-up
 # below reads.
+ASIDE_TO=""
 aside() {
-  local to
-  to="$ASIDE/$(/bin/date +%s).$$.$(basename "$1")"
+  ASIDE_TO="$ASIDE/$(/bin/date +%s).$$.$(basename "$1")"
   mkdir -p "$ASIDE" || return 1
-  mv "$1" "$to" || return 1
-  ls_register -u "$to"
+  mv "$1" "$ASIDE_TO" || return 1
+  ls_register -u "$ASIDE_TO"
 }
 
-rc=0; stale=0; n=0; same=0; names=""
+# req_of <app>: the requirement its signature gives it, which is what macOS
+# keeps a grant under beside the bundle id. Nothing for an app with none.
+req_of() {
+  local out line
+  out="$("$LCS_CODESIGN" -d -r- "$1" 2>/dev/null)" || return 0
+  while IFS= read -r line; do
+    case "$line" in "designated => "*) printf '%s\n' "$line"; return 0 ;; esac
+  done <<EOF
+$out
+EOF
+  return 0
+}
+
+# forget <key>: what the scripts remembered about an app that is no longer
+# the one it was remembered of (lib/identity.sh writes these).
+forget() {   # forget <key> [grants]
+  rm -f "$STATE/$1.runs" "$STATE/$1.unusable" 2>/dev/null
+  [ "${2:-}" = grants ] || return 0
+  rm -f "$STATE/$1.granted" "$STATE/$1.folders" 2>/dev/null
+  [ "$1" != claude ] || rm -f "$STATE/claude-ready" 2>/dev/null
+  return 0
+}
+
+rc=0; stale=0; n=0; same=0; names=""; keys=""
 rows="$(cat "$SRC/identities.tsv")"
-while IFS="$TAB" read -r key id name; do
+while IFS="$TAB" read -r key id _ name; do
   [ -n "$key" ] && [ -n "$id" ] && [ -n "$name" ] || continue
-  n=$((n + 1)); names="$names$name.app$TAB"
+  n=$((n + 1)); names="$names$name.app$TAB"; keys="$keys $key"
   built="$SRC/Applications/$name.app"
   app="$ROOT/$name.app"
   if current "$built" "$app" "$id"; then
@@ -174,7 +220,7 @@ while IFS="$TAB" read -r key id name; do
   if ! { mkdir -p "$staging" && /usr/bin/ditto "$built" "$stage" && chmod -R u+w "$stage"; }; then
     rm -rf "$staging"; say "WARNING: Identity app $name: could not copy it into $ROOT"; rc=1; continue
   fi
-  lcs_sign "$stage" "$id" "$sha1"
+  lcs_sign "$stage" "$id" "$sha1" --options runtime
   sign_rc=$?
   if [ "$sign_rc" -eq 0 ] && ! lcs_signed_with "$stage" "$id" "$sha1"; then sign_rc=1; fi
   if [ "$sign_rc" -ne 0 ]; then
@@ -186,19 +232,32 @@ while IFS="$TAB" read -r key id name; do
       *) say "WARNING: Identity app $name: signing with this Mac's identity failed -- not installed; what was there stays"; [ "$rc" = 1 ] || rc=75; continue ;;
     esac
   fi
-  was=0
+  was=0; old_req=""
   if [ -d "$app" ]; then
-    was=1
+    was=1; old_req="$(req_of "$app")"
     aside "$app" || { rm -rf "$staging"; say "WARNING: Identity app $name: could not move the old copy aside"; rc=1; continue; }
   fi
   if ! mv "$stage" "$app"; then
-    rm -rf "$staging"; say "WARNING: Identity app $name: could not move the new copy into place"; rc=1; continue
+    rm -rf "$staging"
+    # Not left without an app: the copy that was moved aside goes back.
+    if [ "$was" = 1 ] && [ ! -e "$app" ] && mv "$ASIDE_TO" "$app"; then
+      ls_register -f "$app"
+      say "WARNING: Identity app $name: could not move the new copy into place -- the copy that was there is back in place"
+    else
+      say "WARNING: Identity app $name: could not move the new copy into place$([ "$was" = 0 ] || echo "; the copy that was there is in $ASIDE")"
+    fi
+    rc=1; continue
   fi
   rmdir "$staging" 2>/dev/null || true
   ls_register -f "$app"
-  if [ "$was" = 1 ]; then
+  if [ "$was" = 1 ] && [ -n "$old_req" ] && [ "$old_req" = "$(req_of "$app")" ]; then
+    forget "$key"
     say "Identity app $name updated in $ROOT (same bundle id and signing requirement, which is what a grant is kept under; a tmux server or job running inside the old copy keeps it until it ends)"
+  elif [ "$was" = 1 ]; then
+    forget "$key" grants
+    say "WARNING: Identity app $name updated in $ROOT, signed with ANOTHER certificate than the copy it replaces$([ -n "$old_req" ] || echo " (which had no signature of this Mac's)"): macOS keeps a grant under the old signature, so every grant to $name has to be made again -- privacy grant $key"
   else
+    forget "$key" grants
     say "Identity app $name installed in $ROOT -- it holds no privacy grant yet: run \`privacy grant\`"
   fi
 done <<EOF
@@ -240,6 +299,8 @@ fi
 # Whether Claude Code sessions in a pane may start inside their app is read
 # from the privacy database, which a pane often cannot read; a switch usually
 # can, so the answer is written down here for the launches that cannot
-# (sc_identity_claude_ready in lib/identity.sh).
+# (sc_identity_claude_ready in lib/identity.sh). The same for whether each app
+# holds what its jobs need (sc_identity_granted), which a launchd job asks.
 sc_identity_claude_ready || true
+for key in $keys; do sc_identity_granted "$key" || true; done
 exit "$rc"
