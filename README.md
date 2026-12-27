@@ -34,13 +34,20 @@ label on a Mac; `roles/<label>.nix` (`hosts/roles/` in a fork) sets toggles as
 defaults for every Mac that carries it, and one Mac can override them. A Mac
 with no role gets the `minimal` preset. The features are listed in:
 
-- [docs/features.md](docs/features.md): what each part does and what it writes,
-  with [Terminal and tmux](docs/terminal-and-tmux.md) and
-  [Privacy permissions](docs/permissions.md) on pages of their own;
+- [docs/features.md](docs/features.md): what each part does and what it writes;
 - the [catalogue](https://ayush5harma.github.io/fleet/#catalogue): every toggle
   and vendor app, with its default and presets;
 - [`hosts/common/sc.nix`](hosts/common/sc.nix): the declarations, with their
   reasons.
+
+Some have guides of their own:
+
+- [Pane states](docs/terminal-and-tmux.md#telling-panes-and-tabs-apart): a tmux
+  pane says whether its Claude Code session is working, needs you or is done.
+- [Named privacy apps](docs/permissions.md): macOS permissions that stay with
+  one name across updates (`identities`).
+- [Phone access](docs/phone-access.md): attach to those panes from an iPhone or
+  iPad over Tailscale or NetBird (`remoteShell`).
 
 [`ios-setup`](docs/ios-setup.md) restores an iPhone or iPad over USB.
 
