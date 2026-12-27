@@ -6,15 +6,21 @@
 #      outside tmux, a headless session, a tmux that hangs or fails. A hook
 #      prints nothing, exits 0 and is never held up;
 #   2. its two keys against the stub: M-a's order and wrap, M-s with and
-#      without fzf.
+#      without fzf;
+#   3. hosts/common/home/tmux-keys.conf and tmux-panes.conf in a throwaway
+#      server, drawn through a second one so that borders and the status line
+#      can be read off the screen: the states, the amber border, the counts,
+#      the tab title and the three keys.
 #
-# The stub records what it was asked; no case here reaches a real tmux server,
-# the owner's least of all. The script runs under /bin/bash, which on a Mac
-# is 3.2.
+# Sections 1 and 2 record what a stub tmux was asked. Section 3 runs real
+# servers on sockets of their own; no case here reaches the default socket,
+# where the owner's sessions are. The script runs under /bin/bash, which on a
+# Mac is 3.2. tmux is required: without it this fails, it does not skip.
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 T="$(mktemp -d)"
-trap 'rm -rf "$T"' EXIT
+IN="tmux-panes-in-$$" OUT="tmux-panes-out-$$"
+trap 'tmux -L "$IN" kill-server 2>/dev/null; tmux -L "$OUT" kill-server 2>/dev/null; rm -rf "$T"' EXIT
 unset TMUX TMUX_PANE CLAUDE_CODE_ENTRYPOINT
 pass=0; fail=0
 ok()  { pass=$((pass + 1)); printf '  PASS  %s\n' "$1"; }
@@ -23,6 +29,7 @@ is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$2')"; f
 says(){ case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 -- no '$3' in: $2" ;; esac; }
 
 SCRIPT="$ROOT/scripts/tmux-pane-state.sh"
+SCRIPT_REAL="$SCRIPT"
 mkdir -p "$T/bin" "$T/home"
 cat > "$T/bin/tmux" <<'STUB'
 #!/bin/sh
@@ -117,6 +124,114 @@ rm -f "$T/bin/fzf"
 sed '/^PATH="\$PATH:/d' "$SCRIPT" > "$T/no-profiles.sh"
 SCRIPT="$T/no-profiles.sh" run '' pick /dev/ttys009 %2
 says "M-s without fzf: tmux's own tree" "$calls" "choose-tree -Zw -t %2"
+
+echo "================ 3. drawn by a real tmux ================================="
+KEYS="$ROOT/hosts/common/home/tmux-keys.conf"
+PANES="$ROOT/hosts/common/home/tmux-panes.conf"
+if grep -E '^[[:space:]]*set.*(status|pane-border|set-titles).*#\(' "$PANES" "$KEYS" >/dev/null; then
+  bad "a status or border string runs a shell (polling)"
+else
+  ok "no status or border string runs a shell"
+fi
+if ! command -v tmux >/dev/null 2>&1; then
+  bad "tmux is not installed: this suite needs it"
+else
+  export LC_CTYPE=en_US.UTF-8
+  mkdir -p "$T/home/.local/bin"
+  cp "$SCRIPT_REAL" "$T/home/.local/bin/tmux-pane-state"
+  chmod +x "$T/home/.local/bin/tmux-pane-state"
+  # What shell.nix sets above the two files, as far as these cases depend on it.
+  { printf 'set -g base-index 1\nsetw -g pane-base-index 1\nset -g status-interval 0\n'
+    cat "$KEYS" "$PANES"; } > "$T/tmux.conf"
+  in_()  { tmux -u -L "$IN" "$@"; }
+  out_() { tmux -u -L "$OUT" "$@"; }
+  HOME="$T/home" in_ -f "$T/tmux.conf" new-session -d -s main -x 150 -y 30 'sleep 300' 2>"$T/conf.err"
+  is "the two files load without a complaint" "$(cat "$T/conf.err"; in_ show-messages 2>/dev/null | grep -i -E 'error|unknown|invalid' )" ""
+  in_ split-window -h -d -t main 'sleep 300'
+  in_ split-window -v -d -t main:1.1 'sleep 300'
+  in_ split-window -v -d -t main:1.2 'sleep 300'
+  # In the order the server lists them, which is by position.
+  P1="$(in_ display-message -p -t main:1.1 '#{pane_id}')"
+  P2="$(in_ display-message -p -t main:1.2 '#{pane_id}')"
+  P3="$(in_ display-message -p -t main:1.3 '#{pane_id}')"
+  P4="$(in_ display-message -p -t main:1.4 '#{pane_id}')"
+  in_ select-pane -t "$P1" -T "✳ device-fleet"
+  in_ select-pane -t "$P2" -T "⠐ parser"
+  in_ select-pane -t "$P3" -T "✳ docs #[fg=red]x"
+  in_ select-pane -t "$P4" -T "plain shell"
+  in_ select-pane -t "$P1"
+  out_ -f /dev/null new-session -d -s o -x 150 -y 31 "env -u TMUX tmux -u -L $IN attach-session -t main"
+  out_ set-option -g status off
+
+  screen()  { out_ capture-pane -p -t o; }
+  colours() { out_ capture-pane -p -e -t o; }
+  wait_for() {  # wait_for <command> <text>: up to three seconds
+    local n=0
+    while [ "$n" -lt 30 ]; do
+      case "$($1)" in *"$2"*) return 0 ;; esac
+      sleep 0.1; n=$((n + 1))
+    done
+    return 1
+  }
+  sock="$(in_ display-message -p '#{socket_path}')"
+  hook() {  # hook <pane> <word> [stdin]: the script as Claude Code calls it
+    printf '%s' "${3:-{\}}" | TMUX="$sock,1,0" TMUX_PANE="$1" CLAUDE_CODE_ENTRYPOINT=cli /bin/bash "$SCRIPT_REAL" "$2"
+  }
+  wait_for screen "device-fleet" || bad "the nested client never drew"
+  says "no state: the number and the title without the marker, no word" "$(screen)" " 1 device-fleet ─"
+  case "$(screen | tail -1)" in *working*|*"needs you"*|*done*) bad "no state: the status line counts something" ;; *) ok "no state: no counts in the status line" ;; esac
+
+  hook "$P1" working; hook "$P2" needs-you; hook "$P3" 'done'
+  wait_for screen "needs you" || true
+  shot="$(screen)"
+  says "working on the border" "$shot" " 1 device-fleet working "
+  says "needs you on the border, the spinner stripped" "$shot" " 2 parser needs you "
+  says "done on the border, a style in the title left as text" "$shot" " 3 docs #[fg=red]x done "
+  says "a pane with no state says nothing" "$shot" " 4 plain shell ─"
+  says "the status line: session, host, then the counts and the time" "$(screen | tail -1)" "1 needs you, 1 working, 1 done  "
+  case "$(screen | tail -1)" in "main@"*) ok "... with session@host on the left" ;; *) bad "status left: $(screen | tail -1)" ;; esac
+  # Pane 2 is below pane 1: the line above it is its own, and it is not active.
+  says "the waiting pane's border is amber" "$(colours | grep 'parser')" '38;5;214m'
+  case "$(colours | grep 'plain shell')" in *"38;5;214m─"*" 4 plain"*) bad "a pane with no state has an amber border" ;; *) ok "a pane with no state has its own border colour" ;; esac
+  wait_for "out_ display-message -p -t o #{pane_title}" "main · device-fleet" \
+    && ok "the tab title is the session and the active pane's title" \
+    || bad "the tab title: $(out_ display-message -p -t o '#{pane_title}')"
+
+  hook "$P3" resume
+  is "resume leaves a finished pane alone" "$(in_ show-options -pqv -t "$P3" @fleet_state)" "done"
+  hook "$P2" resume
+  is "resume turns needs-you into working" "$(in_ show-options -pqv -t "$P2" @fleet_state)" "working"
+  hook "$P2" clear
+  is "clear removes the state" "$(in_ show-options -pqv -t "$P2" @fleet_state)" ""
+  in_ kill-pane -t "$P3"
+  wait_for screen "1 working  " && ok "a killed pane leaves the counts at once" || bad "counts after a kill: $(screen | tail -1)"
+
+  # The keys, typed into the client. M-a from pane 1 to the pane that waits.
+  hook "$P4" needs-you
+  out_ send-keys -t o M-a
+  n=0; while [ "$n" -lt 30 ] && [ "$(in_ display-message -p -t main '#{pane_id}')" != "$P4" ]; do sleep 0.1; n=$((n + 1)); done
+  is "M-a lands on the pane that needs you" "$(in_ display-message -p -t main '#{pane_id}')" "$P4"
+  in_ resize-pane -t "$P1" -x 20
+  out_ send-keys -t o M-=
+  sleep 0.5
+  w1="$(in_ display-message -p -t "$P1" '#{pane_width}')"
+  [ "$w1" -gt 50 ] && ok "M-= tiles the panes again" || bad "M-= left pane 1 $w1 wide"
+  if tmux -L "$IN" run-shell 'command -v fzf || test -x /run/current-system/sw/bin/fzf || test -x "/etc/profiles/per-user/$USER/bin/fzf"' >/dev/null 2>&1; then
+    out_ send-keys -t o M-s
+    wait_for screen "pane>" && ok "M-s opens the picker" || bad "M-s: no picker: $(screen)"
+    says "... listing panes with state and title" "$(screen)" "needs you"
+    out_ send-keys -t o -l 'device'
+    wait_for screen "1/" || true
+    out_ send-keys -t o Enter
+    n=0; while [ "$n" -lt 30 ] && [ "$(in_ display-message -p -t main '#{pane_id}')" != "$P1" ]; do sleep 0.1; n=$((n + 1)); done
+    is "... type to filter, Enter jumps there" "$(in_ display-message -p -t main '#{pane_id}')" "$P1"
+  else
+    out_ send-keys -t o M-s
+    wait_for screen "(0)" && ok "M-s without fzf opens tmux's tree" || bad "M-s without fzf: $(screen)"
+  fi
+  listing="$(in_ list-keys -T root)"
+  case "$listing" in *" M-t "*) bad "M-t is bound: Claude Code uses it for thinking" ;; *) ok "M-t is left to Claude Code" ;; esac
+fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

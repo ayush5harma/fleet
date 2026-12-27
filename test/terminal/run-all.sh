@@ -222,6 +222,9 @@ if command -v tmux >/dev/null 2>&1; then
       says "the generated tmux.conf loads and carries the Option bindings" "$full_list" 'split-window -h -c "#{pane_current_path}"'
       says "its truecolor override names the terminal that is used" "$full_list" "xterm-256color:RGB"
       saysnt "and no longer names xterm-ghostty" "$full_list" "ghostty"
+      says "it carries the pane states and the tab title (test/tmux-panes draws them)" "$full" "set -g pane-border-status top"
+      says "... with titles on" "$full" "set -g set-titles on"
+      is "and no status line in it runs a shell" "$(printf '%s\n' "$full" | grep -c -E '^[[:space:]]*set.*(status|set-titles).*#\(')" "0"
     else
       bad "could not evaluate the generated tmux.conf"
     fi
