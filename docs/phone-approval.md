@@ -79,12 +79,24 @@ sudo ~/.local/bin/phone-access approver add my-phone --clipboard
 
 The command takes the key once into a file of root's that sudo does not read
 yet, shows its fingerprint without the last 12 characters, and asks you to type
-them **as the phone shows them**. Only then does the key get its name. A key
-that something put in the clipboard or the pipe in place of the phone's does
-not end as the phone's does, so read the end off the phone, never off the Mac.
+them **as the phone shows them**. Only then does the key get its name. That
+catches a key that something put in the clipboard or the pipe in place of the
+phone's. It does not by itself catch a program that can also type into your
+terminal, which knows how its own key's fingerprint ends. So `approver add`
+refuses under tmux or screen, and in a terminal that any other program is on:
+use a new Terminal window, and where new windows open into tmux
+(`sc.features.terminalTmux`) detach first (the prefix key, then `d`).
+
+It cannot see a program that macOS lets drive Terminal or the keyboard
+(Automation or Accessibility), which can type there from outside. **So compare
+the whole fingerprint it prints after enrolling with the phone's.** If any of
+it differs, run the `approver remove` line it prints. Later,
+`phone-access approver list` in another new window shows every key that can
+approve.
+
 The name is `a-z`, `0-9` and `-`; a key already enrolled under another name is
-refused. `phone-access approver list` shows what is enrolled, and `status` and
-`pending` say when the feature is on and no phone is.
+refused. `status` and `pending` say when the feature is on and no phone is
+enrolled.
 
 This is the one way to enrol: a key copied into `approvers/` by hand is checked
 by nobody. `sudo` here runs a script from your home folder, which another
@@ -265,7 +277,13 @@ before it returns. A user has at most four requests waiting.
 ```sh
 ~/.local/bin/phone-access approvals watch --json   # exec, stdin kept open
 ~/.local/bin/phone-access approvals respond        # exec, one answer on stdin
+~/.local/bin/phone-access approver list --json     # who can approve
 ```
+
+`approver list --json` prints an array, `[]` when nothing is enrolled, of
+`{"name":"my-phone","fingerprint":"SHA256:...","added":<seconds since 1970>}`.
+`fingerprint` is `null` for a file that is no key. An app should show its owner
+every entry whose fingerprint is not this device's.
 
 `watch` prints `{"heartbeat":<seconds since 1970>}` at once and every 15 s, and
 `{"id":"...","request":"<base64 of the file's bytes>"}` once for each request,

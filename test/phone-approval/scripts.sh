@@ -57,14 +57,26 @@ cat >"$T/tmux" <<'EOF'
 #!/bin/sh
 exit 1
 EOF
-chmod +x "$T/id" "$T/log" "$T/pbpaste" "$T/nc" "$T/tmux"
+# The process table as enrolment sees it, cut above the test's own terminal
+# (`expect`, or no_tty's perl), so the result does not depend on what the suite
+# itself runs under. $T/ps.as renames that process.
+cat >"$T/ps" <<EOF
+#!/bin/sh
+/bin/ps "\$@" | awk -v as="\$(cat "$T/ps.as" 2>/dev/null)" \\
+  '\$4 ~ /(^|\\/)(expect|perl)\$/ { \$2 = 1; \$3 = "??"; if (as != "") \$4 = as } { print }'
+EOF
+cat >"$T/lsof" <<EOF
+#!/bin/sh
+[ -e "$T/lsof.blind" ] || exec /usr/sbin/lsof "\$@"
+EOF
+chmod +x "$T/id" "$T/log" "$T/pbpaste" "$T/nc" "$T/tmux" "$T/ps" "$T/lsof"
 echo 501 >"$T/uid"
 root()   { echo 0 >"$T/uid"; }
 noroot() { echo 501 >"$T/uid"; }
 
 PA_RUN=(env -i HOME="$H" PATH="$PATH" TMPDIR="$T/tmp" SC_PATHS_ENV="$T/paths.env"
   PHONE_APPROVE_ROOT="$R" PHONE_APPROVE_SUDO_LOCAL="$T/sudo_local" ID_BIN="$T/id" LOG_BIN="$T/log"
-  PBPASTE_BIN="$T/pbpaste" NC_BIN="$T/nc" TMUX_BIN="$T/tmux" /bin/bash "$PA")
+  PBPASTE_BIN="$T/pbpaste" PS_BIN="$T/ps" LSOF_BIN="$T/lsof" NC_BIN="$T/nc" TMUX_BIN="$T/tmux" /bin/bash "$PA")
 pa() { "${PA_RUN[@]}" "$@"; }
 # at_tty <paste> <typed> <command...>: the command on a terminal of its own,
 # answering the two things `approver add` asks there; OUT and RC.
@@ -73,6 +85,7 @@ set timeout 20
 set paste [lindex $argv 0]
 set typed [lindex $argv 1]
 spawn -noecho {*}[lrange $argv 2 end]
+if {[info exists env(AHEAD)]} { send -- "$env(AHEAD)\r" }
 expect {
   "it is not shown): " { send -- "$paste\r"; exp_continue }
   "shows them: " { send -- "$typed\r"; exp_continue }
@@ -110,6 +123,7 @@ is "not root: refused" "$RC" "1"
 has "  saying how" "$OUT" "sudo $PA approver add phone --clipboard"
 is "  nothing written" "$(ls -A "$R/approvers" | wc -l | tr -d ' ')" "0"
 run approver list; is "list with none" "$RC" "0"; has "  says so" "$OUT" "No approver is enrolled"
+run approver list --json; is "  and --json is an empty array" "$RC $OUT" "0 []"
 root
 TAIL="${FP: -12}"
 nothing() { ls -A "$R/approvers" | tr '\n' ' '; }
@@ -128,6 +142,8 @@ has "  saying why" "$OUT" "needs a terminal"
 at_tty "" "$TAIL" "${PA_RUN[@]}" approver add phone --clipboard
 is "as root, typed off the phone: enrolled" "$RC" "0"
 has "  with its fingerprint" "$OUT" "Enrolled phone  $FP"
+has "  told to compare all of it" "$OUT" "Compare ALL of it with the phone"
+has "  and how to take it out again" "$OUT" "sudo $PA approver remove phone"
 is "  mode 0644" "$(/usr/bin/stat -f '%Lp' "$R/approvers/phone.pub")" "644"
 is "  one line, the type, key and comment" "$(cat "$R/approvers/phone.pub")" "$(printf '%s\n' "$PUB" | awk '{$1=$1; print}')"
 is "  no temporary file is left" "$(ls -A "$R/approvers")" "phone.pub"
@@ -135,6 +151,28 @@ run approver add phone --clipboard; is "the same name again is refused" "$RC" "1
 at_tty "" "$TAIL" "${PA_RUN[@]}" approver add again --clipboard
 is "the same key under another name is refused" "$RC [$(nothing)]" "1 [phone.pub ]"
 has "  naming who holds it" "$OUT" "already enrolled as phone"
+# Whatever can type into the terminal knows how its own key's fingerprint ends,
+# so a terminal something else is on enrols nothing.
+mv "$R/approvers/phone.pub" "$T/kept.pub"
+echo tmux >"$T/ps.as"
+at_tty "" "$TAIL" "${PA_RUN[@]}" approver add phone --clipboard
+is "under tmux (TMUX unset): refused" "$RC [$(nothing)]" "1 []"
+has "  saying what to do" "$OUT" "tmux or screen"
+echo SCREEN >"$T/ps.as"
+at_tty "" "$TAIL" "${PA_RUN[@]}" approver add phone --clipboard
+is "under screen: refused" "$RC [$(nothing)]" "1 []"
+rm "$T/ps.as"
+at_tty "" "$TAIL" /bin/sh -c '/bin/sleep 20 </dev/tty & "$@"; r=$?; kill $!; exit $r' sh \
+  "${PA_RUN[@]}" approver add phone --clipboard
+is "another program on the terminal: refused" "$RC [$(nothing)]" "1 []"
+has "  and named" "$OUT" "sleep"
+touch "$T/lsof.blind"
+at_tty "" "$TAIL" "${PA_RUN[@]}" approver add phone --clipboard
+is "who holds the terminal cannot be seen: refused" "$RC [$(nothing)]" "1 []"
+rm "$T/lsof.blind"
+AHEAD="$TAIL" at_tty "" "" "${PA_RUN[@]}" approver add phone --clipboard
+is "typed before it was asked: not an answer" "$RC [$(nothing)]" "1 []"
+mv "$T/kept.pub" "$R/approvers/phone.pub"
 ssh-keygen -q -t ecdsa -b 256 -N '' -f "$T/second"
 FP2="$(ssh-keygen -l -E sha256 -f "$T/second.pub" | awk '{print $2}')"
 at_tty "" "${FP2: -12}" /bin/sh -c 'key="$1"; shift; printf "%s a comment\n" "$key" | "$@"' sh "$(cat "$T/second.pub")" \
@@ -165,6 +203,16 @@ noroot
 run approver list
 has "list works for anyone" "$OUT" "phone  $FP"
 has "  every one" "$OUT" "stdin-2  $FP2"
+run approver list --json
+is "list --json: name, fingerprint, added" \
+  "$(printf '%s' "$OUT" | jq -c '[.[] | [.name, .fingerprint, (.added | type)]]' 2>&1)" \
+  "[[\"phone\",\"$FP\",\"number\"],[\"stdin-2\",\"$FP2\",\"number\"]]"
+is "  added is when the key was saved" \
+  "$(printf '%s' "$OUT" | jq -r '.[0].added' 2>&1)" "$(/usr/bin/stat -f '%m' "$R/approvers/phone.pub")"
+printf 'junk\n' >"$R/approvers/zz.pub"
+run approver list --json
+is "  a file that is no key has no fingerprint" "$(printf '%s' "$OUT" | jq -c '.[2].fingerprint' 2>&1)" "null"
+rm "$R/approvers/zz.pub"
 run approver remove stdin-2; is "remove needs root" "$RC" "1"
 is "  and left it" "$([ -f "$R/approvers/stdin-2.pub" ] && echo yes)" "yes"
 root

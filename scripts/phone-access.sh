@@ -25,7 +25,7 @@
 # The variables TMUX_BIN, TAILSCALE_BIN, NETBIRD_BIN, NC_BIN, PBPASTE_BIN,
 # QRENCODE_BIN, TMUX_GUI_SERVER_BIN, SYNC_SSH_KEYS_BIN,
 # PHONE_ACCESS_HOSTKEY_DIR, PHONE_APPROVE_ROOT, PHONE_APPROVE_SUDO_LOCAL,
-# LOG_BIN and ID_BIN name other tools and files, for the tests. None of them
+# LOG_BIN, ID_BIN, PS_BIN and LSOF_BIN name other tools and files, for the tests. None of them
 # reaches the module, whose paths are built in.
 set -uo pipefail
 
@@ -52,8 +52,9 @@ Usage: phone-access <command>
   approvals listening           exit 0 when a phone is listening for this user
   approver add NAME [--clipboard]
                                 enrol the phone's approval key (sudo, at the Mac);
-                                asks for the end of its fingerprint, off the phone
-  approver list                 the enrolled approval keys
+                                asks for the end of its fingerprint, off the phone;
+                                not under tmux or screen
+  approver list [--json]        the enrolled approval keys
   approver remove NAME          withdraw one (sudo, at the Mac)
 USAGE
 }
@@ -100,7 +101,7 @@ for a in "$@"; do
   case "$a" in
     --) [ "$cmd" = remove-key ] || usage_error "unknown option for $shown: $a"; noopts=1 ;;
     -h|--help) usage; exit 0 ;;
-    --json) case "$cmd" in sessions|approvals-watch) json=1 ;; *) usage_error "unknown option for $shown: $a" ;; esac ;;
+    --json) case "$cmd" in sessions|approvals-watch|approver-list) json=1 ;; *) usage_error "unknown option for $shown: $a" ;; esac ;;
     --clipboard) case "$cmd" in add-key|approver-add) clipboard=1 ;; *) usage_error "unknown option for $shown: $a" ;; esac ;;
     -*) usage_error "unknown option for $shown: $a" ;;
     *) case "$cmd" in
@@ -821,13 +822,66 @@ enrolled_as() {
   done < <(approvers)
 }
 
+# A program that can type into this terminal can answer for the owner: having
+# put its own key in the clipboard, it knows how that key's fingerprint ends.
+# Reproduced with `tmux send-keys` and with TIOCSTI from a job on the same
+# terminal (2026-12-28). So, for every terminal that this command or an ancestor
+# of it has: nothing else is on it or has it open, and an ancestor holds its
+# other end (master ttys N is device 15,N, measured on macOS 27.4). No ancestor
+# may be tmux or screen, whatever TMUX says, since a caller can unset it.
+private_terminal() {
+  local table held ttys tty found names=/dev/ptmx
+  local ps="${PS_BIN:-/bin/ps}" lsof="${LSOF_BIN:-/usr/sbin/lsof}"
+  tmpfile table
+  tmpfile held
+  "$ps" -axo pid=,ppid=,tty=,comm= >"$table" || die "cannot see what is running: nothing was enrolled"
+  ttys="$(awk -v me=$$ '{ up[$1] = $2; on[$1] = $3 }
+    END { for (p = me; (p in up) && !seen[p]++; p = up[p]) if (on[p] ~ /^ttys[0-9]+$/ && !got[on[p]]++) print on[p] }' "$table")"
+  if [ -n "$ttys" ]; then
+    # One lsof for all of them: a call takes up to 3 s here (measured 2026-12-28).
+    for tty in $ttys; do names="$names /dev/$tty"; done
+    "$lsof" -n -w $names 2>/dev/null | awk '$6 ~ /^1[56],[0-9]+$/ {
+      split($6, d, ",")
+      printf "%s ttys%03d %s\n", (d[1] == 15 ? "holds" : "open"), d[2], $2 }' >"$held"
+  fi
+  # Again, after lsof: what has gone by now can type nothing more.
+  "$ps" -axo pid=,ppid=,tty=,comm= >"$table" || die "cannot see what is running: nothing was enrolled"
+  found="$(awk -v me=$$ -v ttys="$ttys" '
+    function called(p,   s) { s = what[p]; sub(/.*\//, "", s); return s }
+    function ours(p,   hops) { for (; (p in up) && hops++ < 64; p = up[p]) if (p == me) return 1; return 0 }
+    NR == FNR { p = $1; up[p] = $2; on[p] = $3; s = $0; sub(/^ *[0-9]+ +[0-9]+ +[^ ]+ +/, "", s); what[p] = s; next }
+    $1 == "holds" { holds[$2] = holds[$2] " " $3; next }
+    $1 == "open" { open[$3] = $2 }
+    END {
+      if (!(me in up)) { print "cannot see this command among the running ones"; exit }
+      for (p = me; (p in up) && !anc[p]; p = up[p]) {
+        anc[p] = 1
+        if (tolower(called(p)) ~ /^-?(tmux|screen)($|[: ])/) { print "it runs under tmux or screen"; exit }
+      }
+      count = split(ttys, t, "\n")
+      for (i = 1; i <= count; i++) {
+        mine[t[i]] = 1
+        m = split(holds[t[i]], h, " ")
+        if (!m) { print "who holds " t[i] " cannot be seen"; exit }
+        for (j = 1; j <= m; j++) if (!anc[h[j]] && !ours(h[j])) { print called(h[j]) " (" h[j] ") holds the other end of " t[i]; exit }
+      }
+      for (p in up) if (mine[on[p]] && !anc[p] && !ours(p)) { print called(p) " (" p ") is on " on[p] " too"; exit }
+      for (p in open) if ((p in up) && !anc[p] && !ours(p)) { print called(p) " (" p ") has " open[p] " open"; exit }
+    }' "$table" "$held")"
+  [ -z "$found" ] || die "$found: something there could type the answer for you, so nothing was enrolled. Use a new Terminal window with nothing else running in it, outside tmux and screen (a window that opens into tmux: detach it first with the prefix key, then d)"
+}
+
 # confirm_fingerprint <fingerprint>: the owner types its end as the PHONE shows
 # it, at the terminal and nowhere else. It is not printed here, so it cannot be
-# copied from the screen: a key put in the clipboard or the pipe in place of
-# the phone's does not end as the phone's does.
+# copied from the screen. That catches a key put in the clipboard or the pipe in
+# place of the phone's, as long as private_terminal holds: what can type here
+# knows its own key's end.
 confirm_fingerprint() {
   local typed=""
   { : </dev/tty; } 2>/dev/null || die "approver add needs a terminal: it asks you to type the end of the fingerprint the phone shows"
+  # What was typed, or pushed into the terminal, before the question is no answer.
+  /usr/bin/perl -MPOSIX -e 'exit(defined tcflush(0, TCIFLUSH) ? 0 : 1)' </dev/tty \
+    || die "cannot empty the terminal's input: nothing was enrolled"
   printf 'The key that was read has the fingerprint\n  %s............\nIts last %d characters are left out. Type them as the PHONE shows them: ' \
     "${1%????????????}" "$FP_TYPED" >/dev/tty
   IFS= read -r typed </dev/tty || die "nothing was typed: nothing was enrolled"
@@ -840,6 +894,7 @@ cmd_approver_add() {
   need_root " --clipboard"
   dir="$APPROVE_ROOT/approvers"
   [ ! -e "$dir/$operand.pub" ] || die "there is already an approver called $operand: approver remove $operand first"
+  private_terminal
   if [ "$clipboard" = 1 ]; then
     input="$("${PBPASTE_BIN:-/usr/bin/pbpaste}")" || die "could not read the clipboard"
   elif [ -t 0 ]; then
@@ -871,11 +926,26 @@ cmd_approver_add() {
   confirm_fingerprint "$fp"
   # mv -n leaves an existing name alone and still exits 0.
   mv -n "$tmp" "$dir/$operand.pub" && [ ! -e "$tmp" ] || die "could not save the key in $dir: nothing was enrolled"
+  # Said from the file sudo will read, not from what was checked on the way.
+  fp="$(/usr/bin/ssh-keygen -l -E sha256 -f "$dir/$operand.pub" | awk '{ print $2 }')"
   printf 'Enrolled %s  %s\nThis phone can now approve sudo on this Mac.\n' "$operand" "$fp"
+  printf 'Compare ALL of it with the phone. If any of it differs, run:\n  sudo %s approver remove %s\n' "$0" "$operand"
 }
 
 cmd_approver_list() {
-  local name found=0
+  local name found=0 file
+  if [ "$json" = 1 ]; then
+    command -v jq >/dev/null 2>&1 || die "jq is not on PATH"
+    while IFS= read -r name; do
+      [ -n "$name" ] || continue
+      file="$APPROVE_ROOT/approvers/$name.pub"
+      KEY_FP=""
+      key_info "$(head -n 1 "$file" 2>/dev/null)" || KEY_FP=""
+      jq -nc --arg name "$name" --arg fp "$KEY_FP" --argjson added "$(/usr/bin/stat -f %m "$file" 2>/dev/null || echo 0)" \
+        '{name: $name, fingerprint: (if $fp == "" then null else $fp end), added: $added}'
+    done < <(approvers) | jq -sc .
+    return
+  fi
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     found=1
