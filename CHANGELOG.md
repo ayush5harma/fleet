@@ -42,6 +42,9 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   ([Approve sudo from the phone](docs/phone-approval.md)). With it `sudo`
   remembers no authentication, so Watch, Touch ID and the password are asked
   every time too (`sc.phoneApproval.sudoRemembers` turns that back).
+- **Stay Awake can lock the screen.** Its menu has a second mode, *Stay awake +
+  lock*: work and SSH carry on behind the lock screen, and moving the lid locks
+  again. The mode you had stays.
 - Claude Code sessions in tmux panes show `working`, `needs you` or `done`,
   set by hooks through the new `tmux-pane-state` command
   ([Terminal and tmux](docs/terminal-and-tmux.md)).
@@ -99,6 +102,9 @@ With the toggle on, look at these:
 
 ### Fixed
 
+- **The first switch on a second Mac no longer fetches settings one file at a
+  time.** `bootstrap.sh` asks iCloud for the whole settings folder before it
+  waits for the first file.
 - `phone-access remove-key`, once installed, could not find the
   key sync (only the checkout's file name was tried), so a withdrawn key stayed
   in `~/.ssh/authorized_keys` until `sync-ssh-keys` was run by hand. A
