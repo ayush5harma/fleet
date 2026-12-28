@@ -143,6 +143,9 @@ in
     SC_HIVE_DIR='${paths.hive}'
     SC_ARCHIVE_DIR='${paths.claudeArchive}'
     SC_ARTIFACTS_DIR='${paths.artifacts}'
+    # What may be written under SC_ARCHIVE_DIR (sc.claude.archiveMode):
+    # claude-sessions --pack refuses anything but "full", run by hand too.
+    SC_CLAUDE_ARCHIVE_MODE='${config.sc.claude.archiveMode}'
     # Each account's artifacts folder by name, on whichever host: the two no
     # longer share one suffix under My Drive, so the jobs that act for BOTH
     # accounts from one Mac (drive-viewer-deploy's per-account ROOT_PATH,

@@ -34,8 +34,11 @@
 # takes only younger ones, and a session asked for by name gets today's time.
 #
 # PRIVACY. The same boundary as the transcripts: this host's own Drive, and
-# only where sc.claude.archiveMode is "full" (its callers are inside that
-# gate). The nested titler's sessions are skipped, as the archive skips them.
+# only where sc.claude.archiveMode is "full". --pack checks that itself, so a
+# run by hand is inside the gate its callers are inside. The nested titler's
+# sessions are skipped, as the archive skips them. The log names sessions and
+# folders, so only its owner reads it; what a switch or a pack prints ends up
+# in another job's log, so it names a session by id alone.
 set -uo pipefail
 
 # Reading an online-only file or folder must download it here. A process
@@ -65,10 +68,17 @@ sc_load_paths
 sc_seed_path
 LOG="$HOME/.cache/system-config/claude-sessions.log"
 log_init "$LOG"
+# Its owner's alone, set when a line is written: --help leaves no file behind.
+log() {
+  ( umask 077; printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG" )
+  chmod 600 "$LOG" 2>/dev/null
+}
 
 ROOT="${CLAUDE_SESSIONS_ROOT:-$HOME/.claude/projects}"
 STATE="${CLAUDE_SESSIONS_STATE:-$HOME/.local/state/system-config/claude-sessions}"
 PACKED="$STATE/packed.tsv"
+HANDLED="$STATE/handled"   # ids a restore brought back or found here
+LOCK_WAIT=600              # seconds for another run's pack of one session
 ARCHIVE_LEDGER="${ARCHIVE_STATE_DIR:-$HOME/.local/state/system-config/archive}/ledger.tsv"
 STORE=""
 [ -n "${SC_ARCHIVE_DIR:-}" ] && STORE="$SC_ARCHIVE_DIR/Resumable Sessions"
@@ -96,13 +106,18 @@ survey() {
     | awk -F "$TAB" -v OFS="$TAB" '{ id = $3; sub(/.*\//, "", id); sub(/\.jsonl$/, "", id); print $1, $2, id, $3 }'
 }
 
-# unpacked: the survey's rows with no packed.tsv row of the same id, size and
-# time. The name column may be that of a pack somebody removed from Drive;
-# --pack compares it with the folder, --count stays local and fast.
+# unpacked: the survey's rows that have no current pack: the session's LAST
+# packed.tsv row must have its size and time, and the pack that row names must
+# be in Drive with something in it. A stat alone, which downloads nothing.
 unpacked() {
-  survey | awk -F "$TAB" -v f="$PACKED" '
-    BEGIN { while ((getline r < f) > 0) { split(r, k, "\t"); done[k[1] FS k[2] FS k[3]] = 1 } }
-    !(($3 FS $1 FS $2) in done)'
+  local size mtime id path name
+  survey | awk -F "$TAB" -v OFS="$TAB" -v f="$PACKED" '
+    BEGIN { while ((getline r < f) > 0) { split(r, k, "\t"); was[k[1]] = k[2] FS k[3]; name[k[1]] = k[4] } }
+    { print $1, $2, $3, $4, (was[$3] == $1 FS $2 ? name[$3] : "") }' \
+  | while IFS="$TAB" read -r size mtime id path name; do
+      [ -n "$name" ] && [ -s "$STORE/$name" ] && continue
+      printf '%s\t%s\t%s\t%s\n' "$size" "$mtime" "$id" "$path"
+    done
 }
 
 # title_of <jsonl>: the last title the session was given, as a file name part.
@@ -120,12 +135,16 @@ pack_one() {
   name="$(/bin/date -r "$mtime" +%Y%m%d)_$(title_of "$path")__$id.tar.gz"
   set -- "./$slug/$id.jsonl"
   [ -d "${path%.jsonl}" ] && set -- "$@" "./$slug/$id"
-  # A session that is open can grow while tar reads it, which bsdtar reports as
-  # a failure of the whole archive; the listing below is what decides.
+  # Any tar failure fails the pack: one unreadable file makes bsdtar leave out
+  # the whole side folder, with the transcript still listed. A transcript that
+  # grows while tar reads it exits 0 (measured 2026-12-29), and counts as not
+  # packed until the next run.
   /usr/bin/tar -C "$(dirname "$(dirname "$path")")" -czf "$stage/$name" "$@" 2>"$stage/err"; rc=$?
-  if ! /usr/bin/tar -tzf "$stage/$name" >"$stage/list" 2>/dev/null \
+  if [ "$rc" -ne 0 ] || ! /usr/bin/tar -tzf "$stage/$name" >"$stage/list" 2>/dev/null \
      || ! grep -qxF "./$slug/$id.jsonl" "$stage/list"; then
-    say "  FAILED to pack $id (tar $rc): $(head -n 1 "$stage/err")"; return 1
+    log "  tar: $(head -n 5 "$stage/err")"
+    rm -f "$stage/$name"
+    say "  FAILED to pack $id (tar $rc): an older pack of it is left as it was"; return 1
   fi
   tmp="$STORE/.$id.partial"
   if ! cp "$stage/$name" "$tmp" || ! cmp -s "$stage/$name" "$tmp" || ! mv -f "$tmp" "$STORE/$name"; then
@@ -138,8 +157,23 @@ pack_one() {
   printf '%s\t%s\t%s\t%s\n' "$id" "$size" "$mtime" "$name" >> "$PACKED"
 }
 
+# pack_locked <size> <mtime> <id> <path> <staging dir>: one writer at a time.
+# A switch's pack and a session's own, overlapping, left the older transcript
+# in Drive. The size and time are read again once the lock is held, so the
+# ledger row belongs to what tar is about to read. macOS has no flock(1).
+pack_locked() {
+  (
+    /usr/bin/perl -e 'alarm shift; open(my $l, ">&=", 9) or exit 2; exit(flock($l, 2) ? 0 : 2)' "$LOCK_WAIT" 2>/dev/null \
+      || { say "  FAILED to pack $3: another run has held the lock for $LOCK_WAIT s"; exit 1; }
+    now="$(/usr/bin/stat -f "%z${TAB}%m" "$4")" || exit 1
+    pack_one "${now%%"$TAB"*}" "${now##*"$TAB"}" "$3" "$4" "$5"
+  ) 9>>"$STATE/lock"
+}
+
 pack() {
   local size mtime id path n=0 bad=0 want=" $* " stage
+  [ "${SC_CLAUDE_ARCHIVE_MODE:-}" = full ] \
+    || die "no session was packed: this Mac does not keep full transcripts in Drive (sc.claude.archiveMode is not \"full\")"
   store_ready
   mkdir -p "$STORE" "$STATE" || die "cannot create the session folder"
   chmod 700 "$STATE"
@@ -149,7 +183,7 @@ pack() {
   while IFS="$TAB" read -r size mtime id path; do
     [ "$want" = "  " ] || case "$want" in *" $id "*) ;; *) continue ;; esac
     is_id "$id" || continue
-    if pack_one "$size" "$mtime" "$id" "$path" "$stage"; then n=$((n + 1)); else bad=$((bad + 1)); fi
+    if pack_locked "$size" "$mtime" "$id" "$path" "$stage"; then n=$((n + 1)); else bad=$((bad + 1)); fi
   done < <(unpacked)
   { [ "$n" -gt 0 ] || [ "$bad" -gt 0 ]; } && say "claude-sessions: packed $n session(s), $bad failed"
   [ "$bad" -eq 0 ]
@@ -164,24 +198,41 @@ in_store() {
   printf '%s\n' "$l" | grep -E '__[0-9a-f-]{36}\.tar\.gz$' | sort -r
 }
 
-# matching <word>...: names holding every word, whatever the case; words and
-# titles are compared with the same characters folded to "-".
+# matching [<word>...]: names holding every word, whatever the case; no word at
+# all is every name. ASCII punctuation separates words, as it does in a title's
+# file name. Anything else is matched as typed, and words that leave nothing to
+# match find nothing.
 matching() {
-  local names w; names="$(in_store)" || return 1
-  for w in $(printf '%s ' "$@" | LC_ALL=C tr -c 'A-Za-z0-9.-' ' '); do
-    names="$(printf '%s\n' "$names" | grep -iF -- "$w" || true)"
-  done
+  local names w words; names="$(in_store)" || return 1
+  if [ $# -gt 0 ]; then
+    words="$(printf '%s ' "$@" | LC_ALL=C tr '\001-\054\057\072-\100\133-\140\173-\177' ' ')"
+    [ -n "${words//[ .-]/}" ] || return 0   # "." is in every name
+    for w in $words; do
+      names="$(printf '%s\n' "$names" | LC_ALL=C grep -iF -- "$w" || true)"
+    done
+  fi
   [ -z "$names" ] || printf '%s\n' "$names"
 }
 
 on_this_mac() { local f; for f in "$ROOT"/*/"$1.jsonl"; do [ -e "$f" ] && return 0; done; return 1; }
 
-# restore_one <name> <touch: 1|0>: 0 restored, 2 already here, 1 failed.
+# merge_side <from> <to>: give <to> the files it lacks; what is there stays.
+merge_side() {
+  local rel
+  [ -e "$2" ] || { mv "$1" "$2"; return; }
+  while IFS= read -r -d '' rel; do
+    [ -e "$2/$rel" ] && continue
+    mkdir -p "$(dirname "$2/$rel")" && mv -n "$1/$rel" "$2/$rel" || return 1
+  done < <(cd "$1" && find . ! -type d -print0)
+}
+
+# restore_one <name> <touch: 1|0>: 0 restored, 2 already here, 1 the pack
+# cannot be read, 3 this Mac could not be written.
 restore_one() {
   local name="$1" id stage slug f size mtime cwd
   id="${name%.tar.gz}"; id="${id##*__}"
   on_this_mac "$id" && return 2
-  stage="$(mktemp -d "$ROOT/.restore.XXXXXX")" || return 1
+  stage="$(mktemp -d "$ROOT/.restore.XXXXXX")" || return 3
   if ! /usr/bin/tar -C "$stage" -xzf "$STORE/$name" 2>/dev/null; then rm -rf "$stage"; return 1; fi
   f=""; for f in "$stage"/*/"$id.jsonl"; do break; done
   if [ ! -s "$f" ]; then rm -rf "$stage"; return 1; fi
@@ -191,9 +242,10 @@ restore_one() {
   mkdir -p "$ROOT/$slug"
   # The side folder first: a run cut short then leaves no .jsonl, and the next
   # one does the session again.
-  if [ -d "${f%.jsonl}" ]; then rm -rf "$ROOT/$slug/$id.new"; mv "${f%.jsonl}" "$ROOT/$slug/$id.new" \
-      && { [ -e "$ROOT/$slug/$id" ] || mv "$ROOT/$slug/$id.new" "$ROOT/$slug/$id"; }; fi
-  mv -n "$f" "$ROOT/$slug/$id.jsonl" || { rm -rf "$stage"; return 1; }
+  if [ -d "${f%.jsonl}" ]; then
+    merge_side "${f%.jsonl}" "$ROOT/$slug/$id" || { rm -rf "$stage"; return 3; }
+  fi
+  mv -n "$f" "$ROOT/$slug/$id.jsonl" || { rm -rf "$stage"; return 3; }
   rm -rf "$stage"
   mkdir -p "$STATE" "$(dirname "$ARCHIVE_LEDGER")"
   printf '%s\t%s\t%s\t%s\n' "$id" "$size" "$mtime" "$name" >> "$PACKED"
@@ -206,7 +258,7 @@ restore_one() {
 }
 
 restore() {
-  local mode="$1" names name days floor=0 n=0 here=0 bad=0 mark=0; shift
+  local mode="$1" names name id days floor=0 n=0 here=0 bad=0 mark=0; shift
   if [ "$mode" = auto ] && [ -e "$STATE/restored" ]; then return 0; fi
   store_ready
   if [ "$mode" = auto ]; then
@@ -217,10 +269,17 @@ restore() {
     days="$(jq -r '.cleanupPeriodDays // 30' "$HOME/.claude/settings.json" 2>/dev/null || echo 30)"
     case "$days" in ''|*[!0-9]*) days=30 ;; esac
     floor="$(/bin/date -v "-${days}d" +%Y%m%d)"
+    # Until one run ends with nothing failed, every switch comes here again.
+    # What this Mac has already had, restored, found here or packed from here,
+    # is left alone, so a session deleted since stays deleted.
+    names="$(printf '%s\n' "$names" | awk -v h="$HANDLED" -v p="$PACKED" '
+      BEGIN { while ((getline r < h) > 0) had[r] = 1
+              while ((getline r < p) > 0) { sub(/\t.*/, "", r); had[r] = 1 } }
+      { id = $0; sub(/\.tar\.gz$/, "", id); sub(/.*__/, "", id) } !(id in had)')"
   elif [ "$mode" = all ]; then names="$(in_store)" || return 1; mark=1
   else names="$(matching "$@")" || return 1; mark=1
   fi
-  [ -n "$names" ] || die "no session in Drive matches: $*"
+  [ -n "$names" ] || [ "$mode" = auto ] || die "no session in Drive matches: $*"
   mkdir -p "$ROOT" "$STATE" || die "cannot create $ROOT"
   # What a run stopped half way (the switch job's bound) left behind. An hour:
   # longer than any run, so a restore in another window keeps its folder.
@@ -233,8 +292,14 @@ restore() {
     | (cd "$STORE" && xargs -0 -P 8 -n 1 cat) >/dev/null 2>&1 &
   while IFS= read -r name; do
     [ "${name%%_*}" -gt "$floor" ] 2>/dev/null || continue
+    id="${name%.tar.gz}"; id="${id##*__}"
     restore_one "$name" "$mark"
-    case $? in 0) n=$((n + 1)) ;; 2) here=$((here + 1)) ;; *) bad=$((bad + 1)); say "  FAILED to restore $name" ;; esac
+    case $? in
+      0) n=$((n + 1)); printf '%s\n' "$id" >> "$HANDLED" ;;
+      2) here=$((here + 1)); printf '%s\n' "$id" >> "$HANDLED" ;;
+      3) bad=$((bad + 1)); say "  FAILED to restore $id: $ROOT could not be written" ;;
+      *) bad=$((bad + 1)); say "  FAILED to restore $id: its pack in Drive is damaged or did not download" ;;
+    esac
   done <<<"$names"
   say "claude-sessions: restored $n session(s), $here already on this Mac, $bad failed"
   [ "$bad" -eq 0 ] || return 1
@@ -244,7 +309,9 @@ restore() {
 cmd="${1:-}"; [ $# -eq 0 ] || shift
 case "$cmd" in
   --pack)    pack "$@" ;;
-  --count)   unpacked | wc -l | tr -d ' ' ;;
+  # A Mac with no session has nothing to look up in Drive.
+  --count)   [ -z "$(survey)" ] || store_ready
+             unpacked | wc -l | tr -d ' ' ;;
   --list)    matching "$@" ;;
   --restore)
     case "${1:-}" in
