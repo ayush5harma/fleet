@@ -20,7 +20,8 @@ my ($mode, $root) = @ARGV;
 die "usage: phone-approve.pl watch|listening ROOT\n" unless defined $root && $mode =~ /^(?:watch|listening)$/;
 my $lock = "$root/listeners/$<.lock";
 
-sub fail { print STDERR "phone-access: $_[0]\n"; exit 1 }
+# The status an app tells apart: 4 is another watcher, 1 anything else.
+sub fail { print STDERR "phone-access: $_[0]\n"; exit($_[1] // 1) }
 
 if ($mode eq 'listening') {
     sysopen(my $f, $lock, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or exit 1;
@@ -39,7 +40,7 @@ chmod(0600, $held) or fail("cannot close $lock to others: $!");
 # Tried for a second: a sudo looking right now holds it shared for an instant.
 my $tries = 20;
 until (flock($held, LOCK_EX | LOCK_NB)) {
-    fail("another 'approvals watch' is already listening for this user") unless $tries--;
+    fail("another 'approvals watch' is already listening for this user", 4) unless $tries--;
     select(undef, undef, undef, 0.05);
 }
 

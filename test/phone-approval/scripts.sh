@@ -236,8 +236,21 @@ run approvals listening; is "nobody listening" "$RC [$OUT]" "1 []"
 
 echo "================ watch"
 paths
-run approvals watch; is "refused while the feature is off" "$RC" "1"
+run approvals watch; is "refused while the feature is off" "$RC" "3"
+has "  in words the app knows" "$OUT" "phone approval is not on"
 paths on
+run approvals watch "--key=$FP"; is "watching with the enrolled key" "$RC" "0"
+nobody="SHA256:$(printf '%43s' '' | tr ' ' k)"
+run approvals watch "--key=$nobody"; is "a key that is not enrolled" "$RC" "5"; has "  said" "$OUT" "not enrolled"
+lacks "  and it took no place to listen" "$OUT" "heartbeat"
+mv "$R/approvers/phone.pub" "$T/held.pub"
+run approvals watch "--key=$FP"; is "  nor with no approver at all" "$RC" "5"
+run approvals watch; is "  without --key the watch still runs, which is how the app asks whether it is offered" "$RC" "0"
+printf 'junk\n' >"$R/approvers/junk.pub"
+run approvals watch "--key=$FP"; is "an approver that cannot be read is not a key that differs" "$RC" "1"
+rm -f "$R/approvers/junk.pub"; mv "$T/held.pub" "$R/approvers/phone.pub"
+run approvals watch --key=SHA256:short; is "not a fingerprint" "$RC" "2"
+run approvals list "--key=$FP"; is "--key is watch's alone" "$RC" "2"
 req() {  # req <hex digit> <expires> <argv json>
   local id
   id="$(printf "%32s" '' | tr ' ' "$1")"
@@ -266,7 +279,7 @@ printf '%s\n' "$line" >"$T/sudo_local"
 mv "$R/approvers/phone.pub" "$T/held.pub"; run approvals listening; is "  nor with no approver" "$RC" "1"
 mv "$T/held.pub" "$R/approvers/phone.pub"
 is "the lock is closed to others" "$(/usr/bin/stat -f '%Lp' "$R/listeners/$ME.lock")" "600"
-run approvals watch; is "a second watcher is refused" "$RC" "1"; has "  saying why" "$OUT" "already listening"
+run approvals watch; is "a second watcher is refused" "$RC" "4"; has "  saying why" "$OUT" "already listening"
 req c "$later" '["sudo","later"]'
 waitfor 'grep -q "cccccccc" "$T/watch.out"'
 is "a new one arrives" "$?" "0"

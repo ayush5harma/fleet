@@ -92,6 +92,7 @@ refuses phone-access pears
 refuses phone-access approvals wtach
 refuses phone-access approver add          # needs a NAME
 refuses phone-access approver add my.phone
+refuses phone-access approvals watch --key=short
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

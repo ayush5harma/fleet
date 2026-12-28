@@ -44,8 +44,10 @@ Usage: phone-access <command>
   remove-key NAME|SHA256:...    withdraw one, and check that it is gone
   attach TARGET                 attach to a tmux session, window or pane
 
-  approvals watch [--json]      (the app) every sudo waiting for an approval, as
-                                it arrives
+  approvals watch [--json] [--key=SHA256:...]
+                                (the app) every sudo waiting for an approval, as
+                                it arrives; exit 3 approval is off, 4 another
+                                device listens, 5 the key is not enrolled
   approvals respond             (the app) one signed answer, read from stdin
   approvals list                the requests waiting now
   approvals log                 the last approvals and refusals
@@ -59,7 +61,7 @@ Usage: phone-access <command>
 USAGE
 }
 usage_error() { printf 'phone-access: %s\n' "$1" >&2; usage >&2; exit 2; }
-die() { printf 'phone-access: %s\n' "$1" >&2; exit 1; }
+die() { printf 'phone-access: %s\n' "$1" >&2; exit "${2:-1}"; }
 # A new key's name becomes a file name in a synced folder. remove-key takes any
 # name `keys` lists, a conflict copy such as "phone 2" included.
 valid_name() {
@@ -95,13 +97,14 @@ case "$cmd" in
   '') usage_error "a command is needed" ;;
   *) usage_error "unknown command: $cmd" ;;
 esac
-json=0 clipboard=0 operand="" noopts=0
+json=0 clipboard=0 operand="" noopts=0 key="" keyed=0
 for a in "$@"; do
   [ "$noopts" = 0 ] || { [ -z "$operand" ] || usage_error "unexpected argument: $a"; operand="$a"; continue; }
   case "$a" in
     --) [ "$cmd" = remove-key ] || usage_error "unknown option for $shown: $a"; noopts=1 ;;
     -h|--help) usage; exit 0 ;;
     --json) case "$cmd" in sessions|approvals-watch|approver-list) json=1 ;; *) usage_error "unknown option for $shown: $a" ;; esac ;;
+    --key=*) case "$cmd" in approvals-watch) key="${a#--key=}" keyed=1 ;; *) usage_error "unknown option for $shown: $a" ;; esac ;;
     --clipboard) case "$cmd" in add-key|approver-add) clipboard=1 ;; *) usage_error "unknown option for $shown: $a" ;; esac ;;
     -*) usage_error "unknown option for $shown: $a" ;;
     *) case "$cmd" in
@@ -110,6 +113,8 @@ for a in "$@"; do
        esac ;;
   esac
 done
+fp_shape='^SHA256:[A-Za-z0-9+/]{43}$'
+[ "$keyed" = 0 ] || [[ "$key" =~ $fp_shape ]] || usage_error "not a SHA256: fingerprint: $key"
 case "$cmd" in
   attach) [ -n "$operand" ] || usage_error "attach needs a TARGET" ;;
   remove-key) [ -n "$operand" ] || usage_error "remove-key needs a NAME" ;;
@@ -697,7 +702,7 @@ cmd_pair() {
 # ── Sudo approvals ──────────────────────────────────────────────────────────
 approve_on() {
   [ "${SC_PHONE_APPROVAL:-0}" = 1 ] \
-    || die "phone approval is not on for this Mac: sc.features.phoneApproval = true; then nix-switch"
+    || die "phone approval is not on for this Mac: sc.features.phoneApproval = true; then nix-switch" 3
   [ -d "$APPROVE_ROOT/requests" ] || die "$APPROVE_ROOT is not there: run nix-switch"
 }
 # approvers: the enrolled names, one a line.
@@ -727,7 +732,17 @@ cmd_approvals_listening() {
 }
 
 cmd_approvals_watch() {
+  local names
   approve_on
+  # A device that says which key it signs with is told when this Mac does not
+  # have it, before it takes the one place to listen.
+  if [ "$keyed" = 1 ]; then
+    if names="$(enrolled_as "$key")"; then
+      [ -n "$names" ] || die "that key is not enrolled for approval on this Mac: at the Mac, sudo $0 approver add NAME" 5
+    else
+      [ -n "$names" ] || die "cannot tell whether that key is enrolled: an approver cannot be read"
+    fi
+  fi
   cleanup
   exec /usr/bin/perl "$_LIBDIR/phone-approve.pl" watch "$APPROVE_ROOT"
 }
