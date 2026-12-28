@@ -25,6 +25,11 @@
       # The JDK is a devToolchains package (packages.nix); off, nothing
       # pulls it in for this alone.
       JAVA_HOME = lib.mkIf config.sc.features.devToolchains (lib.mkDefault "${pkgs.jdk17.home}");
+
+      # A .NET tool's own launcher (`dotnet tool install`) finds its runtime
+      # through DOTNET_ROOT and otherwise tries /usr/local/share/dotnet, which
+      # holds no .NET 9 here. Same gate as the SDK (packages.nix).
+      DOTNET_ROOT = lib.mkIf config.sc.features.devToolchains (lib.mkDefault "${pkgs.dotnet-sdk_9}/share/dotnet");
     };
 
     # Shell aliases live in home-manager (home/shell.nix), not here:
