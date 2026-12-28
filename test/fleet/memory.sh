@@ -134,6 +134,21 @@ printf 'x\n' | f memory add --project "$K3" --name one-too-many --type user --de
 printf 'x\n' | FLEET_HIVE_DIR="" f memory add --project "$K" --name nohive --type user --description "no hive declared" >/dev/null 2>&1; is "no hive declared is an error" "$?" "1"
 f memory >/dev/null 2>&1; is "memory with no subcommand is a usage error" "$?" "2"
 
+# ---- an index that is there but cannot be read ------------------------------------
+# A cloud folder can refuse to open a file it has moved off the Mac. Taken for "no
+# index", that made add replace every entry with its own line.
+K4="-tmp-unreadable"; S4="$W/hive/memory/$K4"; mkdir -p "$S4"
+printf -- '- [kept](kept.md) - an entry that must survive\n' > "$S4/MEMORY.md"; cp "$S4/MEMORY.md" "$W/index.before"
+chmod 000 "$S4/MEMORY.md"
+out="$(printf 'x\n' | f memory add --project "$K4" --name late-note --type user --description "added while the index is away" 2>&1)"; rc=$?
+chmod 600 "$S4/MEMORY.md"
+is "add stops when the index cannot be read" "$rc" "1"
+case "$out" in *"cannot be read"*) ok "and says why" ;; *) bad "and says why ($out)" ;; esac
+cmp -s "$S4/MEMORY.md" "$W/index.before" && ok "the index is as it was" || bad "the index is as it was"
+[ ! -e "$S4/late-note.md" ] && ok "no note is left without its line" || bad "no note is left without its line"
+printf 'x\n' | f memory add --project "$K4" --name late-note --type user --description "added while the index is away" >/dev/null 2>&1
+is "once it can be read, the note joins the old entry" "$(grep -c '^- ' "$S4/MEMORY.md")" "2"
+
 # ---- the shared rule block -------------------------------------------------------
 RULE="$REPO/agent-rules/fleet-ledger.md"
 [ "$(wc -l < "$RULE")" -lt 25 ] && ok "the rule block is under 25 lines" || bad "the rule block is under 25 lines ($(wc -l < "$RULE"))"

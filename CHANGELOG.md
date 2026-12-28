@@ -40,6 +40,12 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   clone and it asks a few questions, writes your own settings folder with
   `fleet-init`, checks that it evaluates and stops before the switch.
 
+### Fixed
+
+- `fleet memory add` no longer replaces a project's whole memory index with one
+  line when the index is in a cloud folder that refuses to open it. It stops,
+  writes nothing and names the file to download.
+
 ## 28 December 2026
 
 ### Changed: look at these before you update
