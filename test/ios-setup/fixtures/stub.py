@@ -74,7 +74,18 @@ def pymobiledevice3():
             value = value[key]
         say(value)
     if ARGS == ["amfi", "developer-mode-status"]:
-        say(True)
+        say(not (STUB / "developer-mode-off").exists())
+    # The device's media folder, for a test that keeps media.json.
+    if ARGS[:1] == ["afc"] and (STUB / "media.json").is_file():
+        files = canned("media.json")
+        if ARGS == ["afc", "ls", "/"]:
+            print("\n".join(["/"] + ["/" + name for name in files]))
+            sys.exit(0)
+        if ARGS[1] == "push":
+            if (STUB / "afc-push-fails").exists():
+                sys.exit("stub: the push was refused")
+            (STUB / "media.json").write_text(json.dumps(files + [ARGS[3]]))
+            sys.exit(0)
     if ARGS[:2] == ["apps", "install"]:
         install(ARGS[2])
     if ARGS[:2] == ["apps", "push"]:

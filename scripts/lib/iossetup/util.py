@@ -38,6 +38,7 @@ class Ui:
         self.interactive = sys.stdin.isatty() if interactive is None else interactive
         self.warnings: List[str] = []
         self.failures: List[str] = []
+        self.todos: List[str] = []   # what a full run ends by listing as still the person's
 
     def _emit(self, text: str) -> None:
         self.out.write(text + "\n")
@@ -58,7 +59,11 @@ class Ui:
     def would(self, text: str) -> None:
         self._emit(f"  would {text}")
 
-    def todo(self, text: str) -> None:
+    def todo(self, text: str, short: Optional[str] = None) -> None:
+        """`short` is the line for the closing list; "" leaves it out of it."""
+        line = text if short is None else short
+        if line and line not in self.todos:
+            self.todos.append(line)
         self._emit(f"  todo  {text}")
 
     def warn(self, text: str) -> None:

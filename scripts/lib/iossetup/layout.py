@@ -336,7 +336,8 @@ def apply(device: Device, layout: Dict[str, Any], ui: Ui, create_widgets: bool =
     for bundle in plan.skipped_apps:
         ui.info(f"not installed, left out of the layout: {bundle}")
     for widget in plan.missing_widgets:
-        ui.todo(f"add this widget by hand, a write cannot create one: {widget}")
+        ui.todo(f"add this widget by hand, a write cannot create one: {widget}",
+                "add the widgets named under Home Screen, then run `ios-setup --only layout`")
     for widget in plan.kept_widgets:
         ui.info(f"on the device but not in the layout file, kept on a last page: {widget}")
     if plan.problems:
@@ -373,7 +374,7 @@ def apply(device: Device, layout: Dict[str, Any], ui: Ui, create_widgets: bool =
             return True
     for line in remaining:
         ui.warn(f"after the write: {line}")
-    ui.todo(f"to put the previous layout back: ios-setup layout restore '{saved}'")
+    ui.todo(f"to put the previous layout back: ios-setup layout restore '{saved}'", "")
     return False
 
 

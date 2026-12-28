@@ -118,6 +118,13 @@ The longer routes below do the same by hand.
 [Your own settings](own-flake.md) lists every file of a route A folder, with an
 example of each.
 
+**Or be asked.** With Claude Code and Nix installed, clone fleet, run `claude`
+in the clone and type `/build-my-fleet`
+([the skill](../.claude/skills/build-my-fleet/SKILL.md)): it asks a few
+questions, writes your settings folder with `fleet-init`, checks that it
+evaluates and stops before the switch. It also changes a folder you have and
+says how to bring it to another Mac.
+
 ## Before either route
 
 1. **Pick the account.** Every path the flake computes starts at
@@ -475,6 +482,7 @@ Calendars, Contacts, Bluetooth, Notifications, the Safari extension) stay
 |---|---|
 | Full Disk Access for the terminal you switch from, or [only the folders it needs](#what-the-terminal-reads-and-granting-only-that) | The first switch's writes to protected preferences and any backup that reads protected folders; a launchd agent cannot hold this grant itself. Inside tmux a pane answers to the tmux binary, so a command typed by hand there is not covered by it |
 | `claude-tcc grant`: Full Disk Access, Accessibility and Screen Recording for Claude Code and for the terminal | Agent sessions that read protected folders and drive the screen, under one identity that carries to new Claude Code versions (a session already running during an update may need a restart) |
+| `privacy grant --open`, with `identities` on: what the apps tmux, Claude Sessions and Fleet each need | Permissions that stay with one name, icon and signature across updates, instead of going to files whose names change ([Privacy permissions](permissions.md)) |
 | Accessibility for `WorkflowServiceRunner.xpc` | Keyboard shortcuts that run Shortcuts actions (the Mail filing keys) |
 | Screen Recording for the terminal | Tools built on `screencapture` |
 | Screen Recording and Accessibility for AgenticScreens; Automation for Safari and System Events | Agent screens (`agent-screen selftest` checks them all); offered only when AgenticScreens is installed |

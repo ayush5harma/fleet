@@ -48,10 +48,11 @@ with none, from the same parent process) for five minutes, and nobody is asked.
 
 ## First run
 
-**The module has never run inside `sudo`.** The tests load it, drive the same
-code from a test binary and check every refusal, but its success path inside
-Apple's `sudo` has not been exercised. Until you have been through this list,
-treat it as untested.
+The module has run inside Apple's `sudo` on one Mac (29 December 2026, with
+Fleet Remote on an iPhone): its log holds approvals, a deny, a Ctrl+C and a
+phone that went away. That is one Mac and one build of macOS, and the tests in
+this repository never run a real `sudo`. Until you have been through this list
+on your own Mac, treat it as untested there.
 
 First open another terminal window, run `/usr/bin/sudo -i` there and leave it: that root
 shell is your way back. If `sudo` misbehaves, type this in it:
@@ -250,6 +251,7 @@ The phone holds no password, and the Mac stores only public keys.
 
 ```sh
 phone-access approvals log     # the last 50, from the last 24 hours
+phone-access approvals list    # the requests waiting now
 ```
 
 One line per request: its id (`-` when nothing was written), the user id, the

@@ -27,11 +27,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import layout as layout_mod
+from . import records
 from .apps import Store
 from .device import Device
 from .manifest import Manifest
 from .util import SetupError, Ui, expand, read_json, state_dir, variables, write_json
-from .wda import SETTINGS, Wda, WdaError
+from .wda import INSTALL_HINT, SETTINGS, Wda, WdaError
 
 SWITCH = ("XCUIElementTypeSwitch",)
 BUTTON = ("XCUIElementTypeButton",)
@@ -51,13 +52,25 @@ NOTIFICATIONS_ROW = "Notifications"
 
 
 # ── What the device says for itself ─────────────────────────────────────────
-def probes(device: Device) -> Dict[str, Optional[bool]]:
+# A computer backup older than this no longer stands in for iCloud's.
+BACKUP_FRESH_DAYS = 30
+APPLE_EPOCH = 978307200  # 2001-01-01 UTC, which the device counts its date from
+
+
+def probes(device: Device) -> Dict[str, Any]:
     from . import backup
     facts = backup.status(device)
     space = device.free_space()
+    icloud = facts["icloud"] if isinstance(facts["icloud"], bool) else None
+    last = facts.get("last_computer_backup")
+    at = APPLE_EPOCH + last if isinstance(last, (int, float)) else None
+    recent = at is not None and 0 <= time.time() - at < BACKUP_FRESH_DAYS * 86400
     return {
         "backup_encrypted": facts["encrypted"],
-        "icloud_backup": facts["icloud"] if isinstance(facts["icloud"], bool) else None,
+        "icloud_backup": icloud,
+        "computer_backup_at": at,
+        # Either will do: some people back up to a Mac on purpose.
+        "backed_up": True if icloud or recent else False if icloud is False else None,
         "storage_headroom": (space["free"] / space["total"] >= 0.10) if space else None,
     }
 
@@ -99,6 +112,8 @@ def _state_path(device: Device, name: str, env=None) -> Path:
 
 
 def checklist_state(device: Device, env=None) -> Dict[str, Any]:
+    if device.ignore_records:
+        return {}
     path = _state_path(device, "checklist.json", env)
     try:
         data = read_json(path) if path.is_file() else {}
@@ -120,7 +135,7 @@ def pending(manifest: Manifest, device: Device, env=None) -> List[Dict[str, Any]
     """Items still open. One the device can answer for itself is settled by
     asking the device, whatever was recorded."""
     state = checklist_state(device, env)
-    facts: Optional[Dict[str, Optional[bool]]] = None
+    facts: Optional[Dict[str, Any]] = None
     out = []
     for item in load_checklist(manifest, device.klass, env):
         if item.get("probe"):
@@ -380,7 +395,7 @@ def _drive(manifest: Manifest, device: Device, ui: Ui, rows: List[Dict[str, Any]
     with Wda(device, ui, automation.get("wda_bundle_id"), env) as wda:
         if not wda.start():
             ui.todo(f"{len(rows)} app(s) need their notification settings set; WebDriverAgent is not available, "
-                    "so `ios-setup notifications plan` lists them to set by hand")
+                    "so `ios-setup notifications plan` lists them to set by hand", INSTALL_HINT)
             return len(rows)
         if wda.locked():
             ui.todo("unlock the device and run `ios-setup notifications apply` again")
@@ -432,7 +447,9 @@ def apply_plan(manifest: Manifest, device: Device, ui: Ui, env=None, everything:
     if only:
         rows = [r for r in rows if r["bundle_id"] in only or r["name"] in only]
     done_path = _state_path(device, "notifications.json", env)
-    done = _read_done(done_path)
+    done = {} if device.ignore_records else _read_done(done_path)
+    # Asked before anything is written here (records.proven).
+    own = not device.runner.dry_run and records.proven(device, env)
 
     def settled(row: Dict[str, Any]) -> bool:
         entry = done.get(row["bundle_id"]) or {}
@@ -443,6 +460,8 @@ def apply_plan(manifest: Manifest, device: Device, ui: Ui, env=None, everything:
     counts = {"apps": len(rows), "changed": 0, "already": 0, "left_off": 0, "no_pane": 0, "problems": 0}
     if not rows:
         ui.ok("every app already has its notification profile")
+        if own:
+            records.stamp(device, ui, env)
         return counts
     dry_run = device.runner.dry_run
     left: Dict[str, List[str]] = {}
@@ -487,6 +506,12 @@ def apply_plan(manifest: Manifest, device: Device, ui: Ui, env=None, everything:
 
     unvisited = _drive(manifest, device, ui, rows, turn_on, each, env)  # `each` counts too, so not `+=` on one line
     counts["problems"] += unvisited
+    if own:
+        records.stamp(device, ui, env)
+    if counts["no_pane"] and not dry_run:
+        ui.todo(f"{counts['no_pane']} app(s) have not asked to notify yet: open them, then run "
+                "`ios-setup notifications apply`",
+                "open the apps that have not asked to notify yet, then run `ios-setup notifications apply`")
     ui.info(f"{counts['changed']} {'would change' if dry_run else 'changed'}, {counts['already']} already right, "
             f"{counts['left_off']} off on the device and left off, "
             f"{counts['no_pane']} have not asked to notify yet (run again after first use), {counts['problems']} need a look")
@@ -505,7 +530,7 @@ def apply_plan(manifest: Manifest, device: Device, ui: Ui, env=None, everything:
 def undo(manifest: Manifest, device: Device, ui: Ui, env=None, only: Optional[List[str]] = None) -> Dict[str, int]:
     """Put back what `apply` changed, from the record it kept per control."""
     done_path = _state_path(device, "notifications.json", env)
-    done = _read_done(done_path)
+    done = {} if device.ignore_records else _read_done(done_path)
     apps = device.apps()
     rows = []
     for bundle, entry in done.items():
@@ -554,12 +579,20 @@ def run(manifest: Manifest, device: Device, ui: Ui, env=None) -> Dict[str, Any]:
     facts = probes(device)
     for key, good, bad in (
             ("backup_encrypted", "computer backups are encrypted", "computer backups are not encrypted"),
-            ("icloud_backup", "iCloud Backup is on", "iCloud Backup is off: nothing backs this device up between runs"),
             ("storage_headroom", "at least a tenth of the storage is free", "less than a tenth of the storage is free")):
         if facts[key] is True:
             ui.ok(good)
         elif facts[key] is False:
             ui.warn(bad)
+    at = facts["computer_backup_at"]
+    when = time.strftime("%Y-%m-%d", time.localtime(at)) if at is not None else "never"
+    if facts["backed_up"]:
+        ways = ["iCloud Backup is on"] if facts["icloud_backup"] else []
+        ways += [f"last computer backup {when}"] if at is not None else []
+        ui.ok("backed up: " + "; ".join(ways))
+    elif facts["backed_up"] is False:
+        ui.warn(f"no backup of the last {BACKUP_FRESH_DAYS} days: iCloud Backup is off, last computer backup: {when}. "
+                "Run `ios-setup backup`, or turn on iCloud Backup in Settings > [your name] > iCloud > iCloud Backup")
     if manifest["settings"]["notifications"].get("enabled") and device.runner.dry_run:
         rows = [r for r in plan(manifest, device, env) if r["profile"] != "keep" and r["want"]]
         ui.would(f"bring {len(rows)} app(s) to their notification profile "

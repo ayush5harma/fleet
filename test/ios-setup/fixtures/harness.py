@@ -76,13 +76,15 @@ def put(name, value):
     (STUB / name).write_text(json.dumps(value))
 
 
-def seed(apps=None, icon=None, devices=None, encrypted=True, profiles=None):
+def seed(apps=None, icon=None, devices=None, encrypted=True, profiles=None, icloud=True, computer_backup=None):
     put("usbmux.json", [usb_entry()] if devices is None else devices)
     put("apps.json", apps or {})
     put("icon.json", icon or [[], []])
     put("lockdown.json", {
         "com.apple.disk_usage": {"TotalDataCapacity": 128 * 10**9, "TotalDataAvailable": 64 * 10**9},
-        "com.apple.mobile.backup": {"WillEncrypt": encrypted, "CloudBackupEnabled": True},
+        "com.apple.mobile.backup": {"WillEncrypt": encrypted, "CloudBackupEnabled": icloud,
+                                    # Absent until a computer has backed the device up.
+                                    **({} if computer_backup is None else {"LastiTunesBackupDate": computer_backup})},
     })
     if profiles is not None:
         put("profiles.json", profiles)
@@ -113,7 +115,7 @@ def changes():
     """Every logged call that would have altered the device or started code
     on it. What is left is reading."""
     verbs = (["apps", "install"], ["apps", "push"], ["apps", "uninstall"], ["profile", "install"],
-             ["springboard", "state", "set"], ["usbmux", "forward"], ["developer"])
+             ["springboard", "state", "set"], ["usbmux", "forward"], ["developer"], ["afc", "push"])
     found = []
     for row in calls():
         tool, argv = row["tool"], row["argv"]
