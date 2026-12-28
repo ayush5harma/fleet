@@ -112,19 +112,25 @@ the private network, which shuts it out at once.
 for iPhone and iPad: it lists the tmux panes and attaches to one. It is not in
 the App Store; its README says what it needs and how to install it.
 
-To pair a phone that is new to this Mac:
+To pair a phone that is new to this Mac, with a network chosen
+([above](#choose-a-network)):
 
-1. On the Mac, run `phone-access pair`, and scan the QR code with the app. The
-   app checks the Mac's host key against the fingerprints in the code.
-2. The login is refused: "This host does not know this device", with the
-   phone's public key. Copy the key there and, with Universal Clipboard, run on
-   the Mac `phone-access add-key --clipboard`, then `sync-ssh-keys`.
-3. Try again in the app. It logs in, with a key held in the phone's Secure
-   Enclave, and attaches to the pane you pick.
+1. In the app, tap **+** and **Copy This Device's Key**.
+2. With Universal Clipboard, run on the Mac `phone-access add-key --clipboard`,
+   then `sync-ssh-keys`.
+3. On the Mac, run `phone-access pair`, and scan the QR code with the app. The
+   app checks the Mac's host key against the fingerprints in the code, logs in
+   with a key held in the phone's Secure Enclave, and attaches to the pane you
+   pick.
 
-Tested on 28 December 2026: these steps over Tailscale from a real iPhone. Not
-tested: NetBird from one device to another, which the network available did not
-allow, and a real iPad.
+A key that is not enrolled yet is refused: "The Mac does not accept this
+device's key yet". Do step 2, then try again.
+
+Tested: pairing over Tailscale from a real iPhone (by the code) and a real iPad
+(by a link). Not tested: NetBird from one device to another, which the network
+available did not allow. The
+[app's README](https://github.com/ayush5harma/fleet-remote#what-was-tested)
+says what was tried in each version.
 
 ## Approve sudo from the phone
 

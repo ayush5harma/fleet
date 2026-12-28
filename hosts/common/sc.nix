@@ -329,8 +329,8 @@ in {
         does.
       '';
       watchIdSudo = toggle false ''
-        Apple Watch as the FIRST sudo authenticator, before Touch ID and the
-        password (hosts/common/sudo.nix; it needs `sudoTouchId`, which owns the
+        Apple Watch as a sudo authenticator before Touch ID and the password,
+        after the phone where `phoneApproval` is on (hosts/common/sudo.nix; it needs `sudoTouchId`, which owns the
         file). Docked with the lid shut, the lid's sensor is out of reach and
         the Watch is the biometric left. Off unless a role or host turns it on
         (both shipped roles do); off, sudo keeps Touch ID and the password.
@@ -442,9 +442,9 @@ in {
       '';
       devToolchains = toggle false ''
         Language toolchains and developer tools from nixpkgs: Node, Go, Lua,
-        Ruby, Rust, JDK 17 (and JAVA_HOME), Maven, language servers for Nix,
-        Python, Ruby and TypeScript, lazygit, fastlane and the iOS/Android
-        device tools (libimobiledevice,
+        Ruby, Rust, JDK 17 (and JAVA_HOME), Maven, the .NET 9 SDK (and
+        DOTNET_ROOT), language servers for Nix, Python, Ruby and TypeScript,
+        lazygit, fastlane and the iOS/Android device tools (libimobiledevice,
         ifuse, scrcpy). With `toolsUpdate` on as well, pymobiledevice3 is
         installed from PyPI as a uv tool, at its newest release.
       '';
@@ -504,7 +504,9 @@ in {
       menubarApps = toggle false ''
         Two small menu bar apps built from their public sources: Usage Meter
         (Claude, Codex and agy usage at a glance) and Stay Awake (one click
-        keeps the Mac awake with the lid shut). Includes the sudoers rule
+        keeps the Mac awake with the lid shut, and its menu's "Stay awake +
+        lock" does that behind the lock screen, locking again when the lid is
+        moved or the last monitor goes while the lid is closed). Includes the sudoers rule
         Stay Awake needs for `pmset disablesleep`.
       '';
       safariBridge = toggle false ''

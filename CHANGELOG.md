@@ -41,7 +41,11 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   `sudo` from your phone with Face ID, with no password stored or typed
   ([Approve sudo from the phone](docs/phone-approval.md)). With it `sudo`
   remembers no authentication, so Watch, Touch ID and the password are asked
-  every time too (`sc.phoneApproval.sudoRemembers` turns that back).
+  every time too (`sc.phoneApproval.sudoRemembers` turns that back). The app
+  also shows who seems to be asking and, for Claude Code, what the session says
+  it is for. Up to eight requests wait at once, each for 90 seconds.
+- With `devToolchains`, which the `recommended` preset has: the .NET 9 SDK, and
+  `DOTNET_ROOT` pointing at it.
 - **Stay Awake can lock the screen.** Its menu has a second mode, *Stay awake +
   lock*: work and SSH carry on behind the lock screen, and moving the lid locks
   again, as does losing the last monitor while the lid is closed. The mode you
