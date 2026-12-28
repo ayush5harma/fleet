@@ -52,13 +52,25 @@ NOTIFICATIONS_ROW = "Notifications"
 
 
 # ── What the device says for itself ─────────────────────────────────────────
-def probes(device: Device) -> Dict[str, Optional[bool]]:
+# A computer backup older than this no longer stands in for iCloud's.
+BACKUP_FRESH_DAYS = 30
+APPLE_EPOCH = 978307200  # 2001-01-01 UTC, which the device counts its date from
+
+
+def probes(device: Device) -> Dict[str, Any]:
     from . import backup
     facts = backup.status(device)
     space = device.free_space()
+    icloud = facts["icloud"] if isinstance(facts["icloud"], bool) else None
+    last = facts.get("last_computer_backup")
+    at = APPLE_EPOCH + last if isinstance(last, (int, float)) else None
+    recent = at is not None and time.time() - at < BACKUP_FRESH_DAYS * 86400
     return {
         "backup_encrypted": facts["encrypted"],
-        "icloud_backup": facts["icloud"] if isinstance(facts["icloud"], bool) else None,
+        "icloud_backup": icloud,
+        "computer_backup_at": at,
+        # Either will do: some people back up to a Mac on purpose.
+        "backed_up": True if icloud or recent else False if icloud is False else None,
         "storage_headroom": (space["free"] / space["total"] >= 0.10) if space else None,
     }
 
@@ -123,7 +135,7 @@ def pending(manifest: Manifest, device: Device, env=None) -> List[Dict[str, Any]
     """Items still open. One the device can answer for itself is settled by
     asking the device, whatever was recorded."""
     state = checklist_state(device, env)
-    facts: Optional[Dict[str, Optional[bool]]] = None
+    facts: Optional[Dict[str, Any]] = None
     out = []
     for item in load_checklist(manifest, device.klass, env):
         if item.get("probe"):
@@ -567,12 +579,20 @@ def run(manifest: Manifest, device: Device, ui: Ui, env=None) -> Dict[str, Any]:
     facts = probes(device)
     for key, good, bad in (
             ("backup_encrypted", "computer backups are encrypted", "computer backups are not encrypted"),
-            ("icloud_backup", "iCloud Backup is on", "iCloud Backup is off: nothing backs this device up between runs"),
             ("storage_headroom", "at least a tenth of the storage is free", "less than a tenth of the storage is free")):
         if facts[key] is True:
             ui.ok(good)
         elif facts[key] is False:
             ui.warn(bad)
+    at = facts["computer_backup_at"]
+    when = time.strftime("%Y-%m-%d", time.localtime(at)) if at is not None else "never"
+    if facts["backed_up"]:
+        ways = ["iCloud Backup is on"] if facts["icloud_backup"] else []
+        ways += [f"last computer backup {when}"] if at is not None else []
+        ui.ok("backed up: " + "; ".join(ways))
+    elif facts["backed_up"] is False:
+        ui.warn(f"no backup of the last {BACKUP_FRESH_DAYS} days: iCloud Backup is off, last computer backup: {when}. "
+                "Run `ios-setup backup`, or turn on iCloud Backup in Settings > [your name] > iCloud > iCloud Backup")
     if manifest["settings"]["notifications"].get("enabled") and device.runner.dry_run:
         rows = [r for r in plan(manifest, device, env) if r["profile"] != "keep" and r["want"]]
         ui.would(f"bring {len(rows)} app(s) to their notification profile "

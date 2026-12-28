@@ -363,10 +363,10 @@
   {
    "id": "icloud-backup",
    "group": "icloud",
-   "title": "Turn on iCloud Backup",
-   "where": "Settings > [your name] > iCloud > iCloud Backup",
+   "title": "Keep a current backup: iCloud Backup, or this Mac",
+   "where": "Settings > [your name] > iCloud > iCloud Backup, or `ios-setup backup`",
    "why": "The computer backup this tool makes is as old as its last run; iCloud's is nightly",
-   "probe": "icloud_backup"
+   "probe": "backed_up"
   },
   {
    "id": "icloud-apps",

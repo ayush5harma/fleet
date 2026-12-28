@@ -10,6 +10,7 @@ set -u
 
 python3 - <<'EOF'
 import json
+import time
 from harness import *
 from iossetup import settings
 
@@ -71,6 +72,39 @@ equal("checklist --walk records nothing in a dry run", ids(settings.pending(m, d
 live, out = device(out=ui(interactive=True))
 settings.show_checklist(m, live, out, walk=True)
 equal("and records the answers otherwise", ids(settings.pending(m, dev)), [])
+
+# ── Backups: iCloud, or a computer backup of the last 30 days ───────────────
+def ago(days):
+    return int(time.time() - 978307200 - days * 86400)  # lockdown counts from 2001
+
+
+def day(stamp):
+    return time.strftime("%Y-%m-%d", time.localtime(stamp + 978307200))
+
+
+def backups(**how):
+    seed(**how)
+    dev, out = device()
+    settings.run(manifest({}), dev, out)
+    said = " ".join(line for line in out.out.getvalue().splitlines() if "backup" in line.lower() or "backed" in line.lower())
+    open_ = "icloud-backup" in [i["id"] for i in settings.pending(manifest({}), dev)]
+    return said, out.warnings, open_
+
+
+said, warned, open_ = backups(icloud=True)
+check("iCloud Backup on is enough", "backed up: iCloud Backup is on" in said and not warned and not open_, (said, warned))
+recent = ago(2)
+said, warned, open_ = backups(icloud=False, computer_backup=recent)
+check("so is a recent computer backup, named with its date",
+      f"backed up: last computer backup {day(recent)}" in said and not warned, (said, warned))
+check("which answers the checklist item", not open_)
+old = ago(31)
+said, warned, open_ = backups(icloud=False, computer_backup=old)
+check("an older one is warned about, with its date and both ways to make one", len(warned) == 1
+      and day(old) in warned[0] and 0 <= warned[0].find("ios-setup backup") < warned[0].find("iCloud Backup in"), warned)
+check("and the item stays open", open_)
+said, warned, open_ = backups(icloud=False)
+check("a device no computer has backed up says never", len(warned) == 1 and "never" in warned[0] and open_, warned)
 
 # ── Notification profiles ───────────────────────────────────────────────────
 names = ["declared", "listed", "docked", "finance", "odd", "unknown", "cached-none"]
