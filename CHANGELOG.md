@@ -18,8 +18,21 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 
 ## 29 December 2026
 
+### Changed: look at these before you update
+
+- `ios-setup` (the full run) exits 1, not 0, when Eider does not confirm the
+  hand-over or is not on the device, an app of yours has no install file, or an
+  app did not get its notification settings. An unattended job that runs it may
+  start reporting failure.
+- `ios-setup` renames its records of earlier runs, and says so, when the device
+  looks erased since they were made. It also leaves an empty file in the
+  device's media folder to tell that by.
+
 ### Added
 
+- `ios-setup --fresh` for an erased iPhone or iPad. A full run now begins with
+  what is missing and ends with what is still yours to do. See "On a freshly
+  erased iPhone" in `docs/ios-setup.md`.
 - A Claude Code skill in the repository, `/build-my-fleet`: run `claude` in a
   clone and it asks a few questions, writes your own settings folder with
   `fleet-init`, checks that it evaluates and stops before the switch.

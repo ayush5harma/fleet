@@ -256,6 +256,11 @@ class AppPlan:
         return [i for i in self.items if i.action == action]
 
 
+def unfound(plan: AppPlan) -> List[Item]:
+    """Wanted apps of the person's own that there is nothing to install from."""
+    return [i for i in plan.items if i.action == "pending" and i.app.get("source") in ("custom", "source", "ipa")]
+
+
 def build_plan(manifest: Manifest, device: Device, ui: Ui, update: bool = False,
                env: Optional[Dict[str, str]] = None) -> AppPlan:
     variables_ = _variables(manifest, env)
@@ -416,11 +421,12 @@ class AppStore:
 
 
 def run(manifest: Manifest, device: Device, ui: Ui, update: bool = False, assume_yes: bool = False,
-        env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+        env: Optional[Dict[str, str]] = None, plan: Optional[AppPlan] = None) -> Dict[str, Any]:
     """The apps stage. Returns what happened, for the report and for Eider."""
-    plan = build_plan(manifest, device, ui, update, env)
+    plan = plan or build_plan(manifest, device, ui, update, env)
     variables_ = _variables(manifest, env)
-    report: Dict[str, Any] = {"present": [], "installed": [], "pending": [], "failed": [], "origins": []}
+    report: Dict[str, Any] = {"present": [], "installed": [], "pending": [], "failed": [], "origins": [],
+                              "not_found": [i.name for i in unfound(plan)]}
     for item in plan.by_action("present"):
         report["present"].append(item.name)
     ui.info(f"{len(plan.by_action('present'))} of {len(plan.items)} already on the device")
@@ -517,7 +523,10 @@ def run(manifest: Manifest, device: Device, ui: Ui, update: bool = False, assume
             line += f" ({store_link(dict(item.app, bundle_id=item.bundle_id))})"
         report["pending"].append(line)
     if report["pending"]:
-        ui.todo(f"{len(report['pending'])} app(s) are yours to install:")
+        others = [i.name for i in plan.by_action("pending") if i.name not in report["not_found"]]
+        shown = ", ".join(others[:6]) + (f" and {len(others) - 6} more" if len(others) > 6 else "")
+        ui.todo(f"{len(report['pending'])} app(s) are yours to install:",
+                f"install {len(others)} app(s) by hand: {shown}" if others else "")
         for line in report["pending"]:
             ui.info(f"- {line}")
     return report

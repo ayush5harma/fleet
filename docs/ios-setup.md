@@ -158,13 +158,70 @@ ios-setup
 
 Stages run in this order: `profiles`, `apps`, `eider`, `layout`, `settings`,
 `mail`. A stage that fails is reported and the later ones still run. Fix the
-problem and run again: what is already in place is not done twice. The exit
-status is 0, 1 when something failed, or 130 when you stop it.
+problem and run again: what is already in place is not done twice.
+
+Before the first stage a run says what it can see is missing: Developer Mode
+off, no WebDriverAgent, an Eider too old to read the hand-over, or apps of
+yours that no source and no folder has an `.ipa` for. It ends with one list,
+"Still to do by hand".
+
+The exit status is 0, 1, or 130 when you stop it. It is 1 when something
+failed, and also when a real run left something you asked for undone: Eider did
+not confirm the hand-over or is not there, an app of yours has no install file,
+or an app did not get its notification settings. A dry run does not count these.
 
 A layout can only place apps that are installed. After you install the listed
 App Store apps by hand, write the layout again with `ios-setup --only layout`.
 
 A run does not make a backup. `ios-setup backup` does.
+
+### On a freshly erased iPhone
+
+This order follows from what the code does. It has never been run from start to
+end, on an erased phone or any other.
+
+1. Before erasing: `ios-setup backup`, and move your eSIM or note how your
+   carrier reissues it.
+2. Set the phone up, connect it, tap Trust, turn on Developer Mode, and install
+   [WebDriverAgent](#webdriveragent).
+3. `ios-setup --fresh --dry-run`, and read what it says is missing. Then
+   `ios-setup --fresh`, and answer yes to the Home Screen write.
+4. Install the App Store and TestFlight apps it lists, add the widgets, then
+   `ios-setup --only layout`.
+5. Open the apps so that they ask to notify, then
+   `ios-setup notifications apply`. Add `--turn-on --app NAME` for one you
+   refused and want after all.
+6. If no accounts profile arrived: `ios-setup mail send`.
+7. `ios-setup checklist --walk`. If Eider did not answer, give it your sources
+   and certificate by hand.
+
+What has been run against a real phone (iOS 27.4, not erased): `status`,
+`capture`, dry runs, starting WebDriverAgent, the notification settings, and
+`notifications undo` for one app. Never run against a device: signing and
+installing an `.ipa`, writing the Home Screen, sending a profile, changing Mail
+options, backup and restore, the Eider hand-over, `ipatool`, the mark described
+below, and anything on an iPad.
+
+#### Records of earlier runs
+
+`~/.local/state/ios-setup/<udid>/` remembers which apps already have their
+notification profile, what each was before, and which checklist items you
+answered. An erase keeps the UDID, and no value the device reports is documented
+to change with it, so `ios-setup` leaves an empty file, `ios-setup-mark-...`, in
+the device's media folder. The full run, `notifications apply` and `undo`, and
+`checklist` set the records aside, and say so, when:
+
+- the device no longer has that file; or
+- there is no file to look for (records older than the mark, or the folder
+  cannot be listed) and more than half of the recorded apps, or
+  WebDriverAgent, are not on the device; or
+- you pass `--fresh`.
+
+Set aside means renamed with a `.before-<time>` ending, never deleted. A device
+restored from a backup may lose the file as well: its apps are then visited
+again, which changes only what differs, and `undo` starts over. If you installed
+WebDriverAgent and most of your apps before the first run after an erase, only
+`--fresh` tells the tool.
 
 ### Commands
 
@@ -195,6 +252,7 @@ A run does not make a backup. `ios-setup backup` does.
 | `--only <stage>` | Run only this stage. Repeatable. For `apply` |
 | `--skip <stage>` | Leave this stage out. Repeatable. For `apply` |
 | `--update` | Also update your own apps that have a newer version. For `apply` |
+| `--fresh` | The device was erased: do not use the [records of earlier runs](#records-of-earlier-runs). For `apply` |
 
 `--yes` does not answer two questions: a restore asks you to type the device's
 name, and turning on backup encryption asks for a yes. Without a terminal,
@@ -668,6 +726,10 @@ open so that it reads the file, and waits up to two minutes for the answer,
 fetched the sources, so the wait depends on the network. If no answer arrives,
 open Eider yourself.
 
+Eider releases up to 0.2.2 do not read this file. The import is on Eider's main
+branch, which still carries that number, so `ios-setup` says which version it
+saw and hands the file over anyway.
+
 Three things Eider needs for its Updates tab to follow an app: the source's
 address written exactly as in `sources`, the app's bundle identifier unchanged
 by signing, and the installed version. `ios-setup` passes all three, with the
@@ -982,7 +1044,8 @@ A profile sets only the keys it has:
 An app that has never asked to notify has no Notifications page yet. It is
 counted, not recorded as done, and picked up by a later run after you have used
 it. Apps already set are skipped unless their profile changes; `--all` checks
-them again. To redo one app:
+them again. After an erase the [records of earlier
+runs](#records-of-earlier-runs) are not used. To redo one app:
 
 ```sh
 ios-setup notifications apply --all --app com.example.parcels

@@ -27,11 +27,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import layout as layout_mod
+from . import records
 from .apps import Store
 from .device import Device
 from .manifest import Manifest
 from .util import SetupError, Ui, expand, read_json, state_dir, variables, write_json
-from .wda import SETTINGS, Wda, WdaError
+from .wda import INSTALL_HINT, SETTINGS, Wda, WdaError
 
 SWITCH = ("XCUIElementTypeSwitch",)
 BUTTON = ("XCUIElementTypeButton",)
@@ -99,6 +100,8 @@ def _state_path(device: Device, name: str, env=None) -> Path:
 
 
 def checklist_state(device: Device, env=None) -> Dict[str, Any]:
+    if device.ignore_records:
+        return {}
     path = _state_path(device, "checklist.json", env)
     try:
         data = read_json(path) if path.is_file() else {}
@@ -380,7 +383,7 @@ def _drive(manifest: Manifest, device: Device, ui: Ui, rows: List[Dict[str, Any]
     with Wda(device, ui, automation.get("wda_bundle_id"), env) as wda:
         if not wda.start():
             ui.todo(f"{len(rows)} app(s) need their notification settings set; WebDriverAgent is not available, "
-                    "so `ios-setup notifications plan` lists them to set by hand")
+                    "so `ios-setup notifications plan` lists them to set by hand", INSTALL_HINT)
             return len(rows)
         if wda.locked():
             ui.todo("unlock the device and run `ios-setup notifications apply` again")
@@ -432,7 +435,7 @@ def apply_plan(manifest: Manifest, device: Device, ui: Ui, env=None, everything:
     if only:
         rows = [r for r in rows if r["bundle_id"] in only or r["name"] in only]
     done_path = _state_path(device, "notifications.json", env)
-    done = _read_done(done_path)
+    done = {} if device.ignore_records else _read_done(done_path)
 
     def settled(row: Dict[str, Any]) -> bool:
         entry = done.get(row["bundle_id"]) or {}
@@ -443,6 +446,7 @@ def apply_plan(manifest: Manifest, device: Device, ui: Ui, env=None, everything:
     counts = {"apps": len(rows), "changed": 0, "already": 0, "left_off": 0, "no_pane": 0, "problems": 0}
     if not rows:
         ui.ok("every app already has its notification profile")
+        records.stamp(device, env)
         return counts
     dry_run = device.runner.dry_run
     left: Dict[str, List[str]] = {}
@@ -487,6 +491,11 @@ def apply_plan(manifest: Manifest, device: Device, ui: Ui, env=None, everything:
 
     unvisited = _drive(manifest, device, ui, rows, turn_on, each, env)  # `each` counts too, so not `+=` on one line
     counts["problems"] += unvisited
+    records.stamp(device, env)
+    if counts["no_pane"] and not dry_run:
+        ui.todo(f"{counts['no_pane']} app(s) have not asked to notify yet: open them, then run "
+                "`ios-setup notifications apply`",
+                "open the apps that have not asked to notify yet, then run `ios-setup notifications apply`")
     ui.info(f"{counts['changed']} {'would change' if dry_run else 'changed'}, {counts['already']} already right, "
             f"{counts['left_off']} off on the device and left off, "
             f"{counts['no_pane']} have not asked to notify yet (run again after first use), {counts['problems']} need a look")
@@ -505,7 +514,7 @@ def apply_plan(manifest: Manifest, device: Device, ui: Ui, env=None, everything:
 def undo(manifest: Manifest, device: Device, ui: Ui, env=None, only: Optional[List[str]] = None) -> Dict[str, int]:
     """Put back what `apply` changed, from the record it kept per control."""
     done_path = _state_path(device, "notifications.json", env)
-    done = _read_done(done_path)
+    done = {} if device.ignore_records else _read_done(done_path)
     apps = device.apps()
     rows = []
     for bundle, entry in done.items():
