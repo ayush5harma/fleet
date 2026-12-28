@@ -411,8 +411,8 @@ in {
         if [ -f "$HOME/google-cloud-sdk/completion.zsh.inc" ]; then source "$HOME/google-cloud-sdk/completion.zsh.inc"; fi
 
         # .NET SDK, installed by Microsoft's own installer into /usr/local.
-        # Appended rather than prepended: nothing in Nix ships `dotnet`, so
-        # there is no earlier entry to shadow.
+        # Appended rather than prepended: under devToolchains the Nix
+        # dotnet-sdk_9 (packages.nix) comes first and must win.
         if [ -d /usr/local/share/dotnet ]; then PATH="$PATH:/usr/local/share/dotnet"; fi
 
         # PMG is managed by `pmg setup`, not by Nix. Both halves are required
