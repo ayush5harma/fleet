@@ -19,6 +19,22 @@ let
   phoneTimeout = 60;
   approveRule = "/etc/sudoers.d/zz-fleet-phone-approve";
   approveModule = "${pkgs.pam-fleet-approve}/lib/pam/pam_fleet_approve.so";
+  # Removes directories any account can write in. rm stays on one volume (-x):
+  # a user can mount a disk image on a folder of their own in there, and
+  # rm -rf as root emptied it (reproduced 2026-12-28). Nothing here stops the
+  # switch, which activation's set -e would otherwise do.
+  approveRemove = names: ''
+    for d in ${names}; do
+      p=/var/db/fleet-approve/$d
+      [ -d "$p" ] || continue
+      if [ "$(/usr/bin/stat -f %d "$p")" != "$(/usr/bin/stat -f %d "$p/..")" ]; then
+        printf >&2 'WARNING: phone approval: %s is a mount point, so it is left as it is\n' "$p"
+      else
+        { /bin/chmod 0700 "$p" && /bin/rm -rfx "$p"; } \
+          || printf >&2 'WARNING: phone approval: could not remove %s: see what is in it\n' "$p"
+      fi
+    done
+  '';
   # Seconds an unanswered Watch prompt may hold sudo before the line gives up
   # and Touch ID, then the password, decide (issue #197: no hang). Read by
   # helpers/pam_watchid_local.m.
@@ -254,8 +270,9 @@ lib.mkMerge [
     if /usr/sbin/visudo -cqf /etc/sudoers.d/.zz-fleet-phone-approve.new; then
       /bin/mv -f /etc/sudoers.d/.zz-fleet-phone-approve.new ${approveRule}
     else
-      /bin/rm -rf /etc/sudoers.d/.zz-fleet-phone-approve.new /var/db/fleet-approve/listeners
+      /bin/rm -f /etc/sudoers.d/.zz-fleet-phone-approve.new
       printf >&2 '%s\n' "WARNING: visudo refused the rule that makes sudo ask every time, so phone approval is off until a switch can install it"
+      ${approveRemove "listeners"}
     fi
   '') + ''
     if [ "$approveNew" = 1 ]; then
@@ -276,9 +293,7 @@ lib.mkMerge [
   system.activationScripts.postActivation.text = lib.mkAfter ''
     # ── Phone approval of sudo is off ──
     /bin/rm -f ${approveRule}
-    if [ -d /var/db/fleet-approve ]; then
-      /bin/rm -rf /var/db/fleet-approve/requests /var/db/fleet-approve/responses /var/db/fleet-approve/listeners
-    fi
+    ${approveRemove "requests responses listeners"}
     # ── end of phone approval ──
   '';
 })

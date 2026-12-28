@@ -16,7 +16,14 @@ lacks() { case "$2" in *"$3"*) bad "$1 (found '$3')" ;; *) ok "$1" ;; esac; }
 if ! command -v nix >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
   printf 'SKIP  nix or jq is not available here\n0 passed, 0 failed\n'; exit 77
 fi
-T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+T="$(mktemp -d)"
+MOUNTS=()
+cleanup() {
+  local m
+  for m in ${MOUNTS[@]+"${MOUNTS[@]}"}; do /usr/bin/hdiutil detach -quiet -force "$m" 2>/dev/null; done
+  rm -rf -x "$T"
+}
+trap cleanup EXIT
 # shellcheck source=test/lib/hosts.sh
 . "$W/test/lib/hosts.sh" || { printf 'SKIP  the host registry cannot be read here\n0 passed, 0 failed\n'; exit 77; }
 if ! FLAKE="git+file://$W" HOST="$REG_ANY" nix eval --impure --json --file "$W/test/phone-approval/nix.nix" >"$T/v.json" 2>"$T/err"; then
@@ -79,6 +86,44 @@ has "on again: each key that can approve is named" "$OUT" \
   "WARNING: phone approval is on again, and this key can approve sudo on this Mac: my-phone $(ssh-keygen -l -E sha256 -f "$T/k.pub" | awk '{print $2}')"
 rm -rf "$S"; activate off
 is "off where it never was: nothing made" "$RC $([ -e "$S" ] && echo made)" "0 "
+
+echo "================ turning it off never stops a switch, or leaves the volume it is on"
+rm -rf "$S"; activate on
+activate off 's#/bin/rm -rfx#/usr/bin/stat -f %Lp#'
+is "nobody else can put anything in them while they go" "$RC [$(printf '%s' "$OUT" | tr '\n' ' ')]" "0 [700 700 700]"
+rm -rf "$S"; activate on
+activate off 's#/bin/rm -rfx#false#'
+is "a removal that fails does not fail activation" "$RC" "0"
+has "  and is said" "$OUT" "WARNING: phone approval: could not remove $S/var/responses"
+# Any account can make a folder in responses/ and mount a disk image on it.
+disk() {  # disk <mount point>: a scratch volume there, holding one file
+  [ -f "$T/disk.dmg" ] || /usr/bin/hdiutil create -quiet -size 2m -fs HFS+ -volname scratch "$T/disk.dmg" >/dev/null 2>&1 || return 1
+  /usr/bin/hdiutil attach -quiet -nobrowse -mountpoint "$1" "$T/disk.dmg" >/dev/null 2>&1 || return 1
+  MOUNTS+=("$1")
+}
+unmount() { /usr/bin/hdiutil detach -quiet -force "$1" 2>/dev/null; }
+rm -rf "$S"; activate on
+mkdir "$S/var/responses/sub"
+if disk "$S/var/responses/sub"; then
+  echo keep >"$S/var/responses/sub/precious"
+  activate off
+  is "a volume mounted inside keeps its files" "$RC $(cat "$S/var/responses/sub/precious" 2>/dev/null)" "0 keep"
+  has "  and is said" "$OUT" "WARNING: phone approval: could not remove $S/var/responses"
+  is "  the rest still goes" "$([ -e "$S/var/requests" ] || [ -e "$S/var/listeners" ] && echo there)" ""
+  unmount "$S/var/responses/sub"
+  rm -rf "$S"; mkdir -p "$S/var/approvers" "$S/var/responses" "$S/sudoers.d"
+  if disk "$S/var/responses"; then
+    echo keep >"$S/var/responses/precious"
+    activate off
+    is "a directory that is a volume itself is left alone" "$RC $(cat "$S/var/responses/precious" 2>/dev/null)" "0 keep"
+    has "  and is said" "$OUT" "WARNING: phone approval: $S/var/responses is a mount point"
+    unmount "$S/var/responses"
+  else
+    bad "the second scratch volume did not mount"
+  fi
+else
+  printf '  SKIP  no scratch volume can be mounted here\n'
+fi
 
 echo "================ paths.env and sshd"
 has "paths.env says it is on" "$(v .on.paths)" "SC_PHONE_APPROVAL='1'"
