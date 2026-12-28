@@ -66,6 +66,7 @@
     ".local/bin/claude-guard" = on.claudeCode;
     ".local/bin/claude-bypass-allow" = on.claudeCode;
     ".local/bin/claude-sudo-session" = on.claudeCode;
+    ".local/bin/claude-sudo-why" = on.claudeCode && on.sudoTouchId && on.phoneApproval;
     ".local/bin/claude-delegation-guard" = on.claudeCode;
     ".local/bin/claude-tcc" = on.claudeCode;
     ".local/bin/claude-auth" = on.claudeCode;
@@ -168,6 +169,8 @@ in {
     ".local/bin/claude-guard"           = { source = "${scriptsDir}/claude-guard.sh"; executable = true; };
     ".local/bin/claude-bypass-allow"    = { source = "${scriptsDir}/claude-bypass-allow.sh"; executable = true; };
     ".local/bin/claude-sudo-session"    = { source = "${scriptsDir}/claude-sudo-session.sh"; executable = true; };
+    # What a session says a sudo is for, kept for the phone that approves it.
+    ".local/bin/claude-sudo-why"        = { source = "${scriptsDir}/claude-sudo-why.pl"; executable = true; };
     # PostToolUse accountant + PreToolUse gate: the mechanism under the model
     # routing rule, so the flagship delegates instead of reading (2026-09-21).
     ".local/bin/claude-delegation-guard" = { source = "${scriptsDir}/claude-delegation-guard.sh"; executable = true; };

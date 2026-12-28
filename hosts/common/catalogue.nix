@@ -128,6 +128,8 @@
     # ── Remote access ──
     remoteShell = { group = "remote"; probe = lineProbe "SC_REMOTE_SHELL";
       caution = "Turns on Remote Login (sshd, keys only) and lets mosh through the firewall: the Mac accepts SSH connections from every network it joins, and the application firewall is not turned on for you."; };
+    phoneApproval = { group = "remote"; requires = [ "sudoTouchId" "remoteShell" ]; probe = lineProbe "SC_PHONE_APPROVAL";
+      caution = "Adds a PAM module built from this repository to sudo's authentication that lets an enrolled phone approve sudo: whoever can pass Face ID on that phone can authorise a command as root on this Mac."; };
     tailscale = { group = "remote"; probe = daemon "tailscaled";
       caution = "Joins this Mac to a Tailscale network: every device on it can reach this Mac."; };
 

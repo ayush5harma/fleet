@@ -13,6 +13,11 @@
 # 2026-12-12): the install is a copy into the suite's scratch HOME and the
 # digest is that copy's, so an unchanged block passes the comparison exactly
 # as a real one does and nothing is written outside the scratch tree.
+# FAKE_SUDO_CALLS, where set, is given one line a call: how often root is asked.
+[ -z "${FAKE_SUDO_CALLS:-}" ] || printf '%s\n' "$1 $2 $3 $4 $5" >>"$FAKE_SUDO_CALLS"
+# The one command of a sudo that remembers nothing installs and runs the block
+# itself, so it stands for the block (its script names install and shasum).
+case " $* " in *" /bin/sh -c "*) set -- /bin/bash ;; esac
 case " $* " in
   *" /usr/bin/install "*)
     for a in "$@"; do src="${dst:-}"; dst="$a"; done

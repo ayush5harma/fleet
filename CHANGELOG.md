@@ -37,9 +37,15 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 
 ### Added
 
+- `sc.features.phoneApproval`, off unless you turn it on: approve a waiting
+  `sudo` from your phone with Face ID, with no password stored or typed
+  ([Approve sudo from the phone](docs/phone-approval.md)). With it `sudo`
+  remembers no authentication, so Watch, Touch ID and the password are asked
+  every time too (`sc.phoneApproval.sudoRemembers` turns that back).
 - **Stay Awake can lock the screen.** Its menu has a second mode, *Stay awake +
   lock*: work and SSH carry on behind the lock screen, and moving the lid locks
-  again. The mode you had stays.
+  again, as does losing the last monitor while the lid is closed. The mode you
+  had stays.
 - Claude Code sessions in tmux panes show `working`, `needs you` or `done`,
   set by hooks through the new `tmux-pane-state` command
   ([Terminal and tmux](docs/terminal-and-tmux.md)).

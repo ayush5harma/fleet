@@ -389,11 +389,11 @@
     "stay-awake": {
       "flake": false,
       "locked": {
-        "lastModified": 1798416474,
-        "narHash": "sha256-bFLbLUkMfVjvPZA1UUGxeI4PQQS3CRmqXVpoE6QVnrs=",
+        "lastModified": 1798453268,
+        "narHash": "sha256-GKPgYP6OKveVmNzx4z3Vtvvi2GD57NCpAjg4ltnpAGk=",
         "owner": "ayush5harma",
         "repo": "stay-awake",
-        "rev": "5d1a17541aff0ab89a5747ef5463baa1fb454053",
+        "rev": "04cf4067c11a9a23726d3bf1fecbdcda11cc35d3",
         "type": "github"
       },
       "original": {

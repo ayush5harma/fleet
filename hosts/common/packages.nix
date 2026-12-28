@@ -89,6 +89,11 @@ in {
       # up for. personal-Mac-only until 2026-09-01, which left the work host with the
       # env var and no tool.
       maven
+      # .NET SDK, on BOTH hosts (2026-12-28): a NUnit suite run from here targets
+      # net9.0, and Microsoft's installer had left /usr/local/share/dotnet with
+      # the 6.0 runtime and no SDK, so `dotnet test` could not start.
+      # shell.nix points DOTNET_ROOT here.
+      dotnet-sdk_9
       # NOTE: the Android SDK/NDK + platform-tools are shared by ALL hosts too
       # (hosts/common/android.nix); neither host adds packages of its own.
     ];
