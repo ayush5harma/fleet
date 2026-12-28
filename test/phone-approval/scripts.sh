@@ -59,24 +59,19 @@ exit 1
 EOF
 # The process table as enrolment sees it, cut above the test's own terminal
 # (`expect`, or no_tty's perl), so the result does not depend on what the suite
-# itself runs under. $T/ps.as renames that process.
+# itself runs under.
 cat >"$T/ps" <<EOF
 #!/bin/sh
-/bin/ps "\$@" | awk -v as="\$(cat "$T/ps.as" 2>/dev/null)" \\
-  '\$4 ~ /(^|\\/)(expect|perl)\$/ { \$2 = 1; \$3 = "??"; if (as != "") \$4 = as } { print }'
+/bin/ps "\$@" | awk '\$4 ~ /(^|\\/)(expect|perl)\$/ { \$2 = 1; \$3 = "??" } { print }'
 EOF
-cat >"$T/lsof" <<EOF
-#!/bin/sh
-[ -e "$T/lsof.blind" ] || exec /usr/sbin/lsof "\$@"
-EOF
-chmod +x "$T/id" "$T/log" "$T/pbpaste" "$T/nc" "$T/tmux" "$T/ps" "$T/lsof"
+chmod +x "$T/id" "$T/log" "$T/pbpaste" "$T/nc" "$T/tmux" "$T/ps"
 echo 501 >"$T/uid"
 root()   { echo 0 >"$T/uid"; }
 noroot() { echo 501 >"$T/uid"; }
 
 PA_RUN=(env -i HOME="$H" PATH="$PATH" TMPDIR="$T/tmp" SC_PATHS_ENV="$T/paths.env"
   PHONE_APPROVE_ROOT="$R" PHONE_APPROVE_SUDO_LOCAL="$T/sudo_local" ID_BIN="$T/id" LOG_BIN="$T/log"
-  PBPASTE_BIN="$T/pbpaste" PS_BIN="$T/ps" LSOF_BIN="$T/lsof" NC_BIN="$T/nc" TMUX_BIN="$T/tmux" /bin/bash "$PA")
+  PBPASTE_BIN="$T/pbpaste" PS_BIN="$T/ps" NC_BIN="$T/nc" TMUX_BIN="$T/tmux" /bin/bash "$PA")
 pa() { "${PA_RUN[@]}" "$@"; }
 # at_tty <paste> <typed> <command...>: the command on a terminal of its own,
 # answering the two things `approver add` asks there; OUT and RC.
@@ -151,25 +146,9 @@ run approver add phone --clipboard; is "the same name again is refused" "$RC" "1
 at_tty "" "$TAIL" "${PA_RUN[@]}" approver add again --clipboard
 is "the same key under another name is refused" "$RC [$(nothing)]" "1 [phone.pub ]"
 has "  naming who holds it" "$OUT" "already enrolled as phone"
-# Whatever can type into the terminal knows how its own key's fingerprint ends,
-# so a terminal something else is on enrols nothing.
+# What was typed before the question is no answer (terminal.sh holds the rest
+# of what guards it).
 mv "$R/approvers/phone.pub" "$T/kept.pub"
-echo tmux >"$T/ps.as"
-at_tty "" "$TAIL" "${PA_RUN[@]}" approver add phone --clipboard
-is "under tmux (TMUX unset): refused" "$RC [$(nothing)]" "1 []"
-has "  saying what to do" "$OUT" "tmux or screen"
-echo SCREEN >"$T/ps.as"
-at_tty "" "$TAIL" "${PA_RUN[@]}" approver add phone --clipboard
-is "under screen: refused" "$RC [$(nothing)]" "1 []"
-rm "$T/ps.as"
-at_tty "" "$TAIL" /bin/sh -c '/bin/sleep 20 </dev/tty & "$@"; r=$?; kill $!; exit $r' sh \
-  "${PA_RUN[@]}" approver add phone --clipboard
-is "another program on the terminal: refused" "$RC [$(nothing)]" "1 []"
-has "  and named" "$OUT" "sleep"
-touch "$T/lsof.blind"
-at_tty "" "$TAIL" "${PA_RUN[@]}" approver add phone --clipboard
-is "who holds the terminal cannot be seen: refused" "$RC [$(nothing)]" "1 []"
-rm "$T/lsof.blind"
 AHEAD="$TAIL" at_tty "" "" "${PA_RUN[@]}" approver add phone --clipboard
 is "typed before it was asked: not an answer" "$RC [$(nothing)]" "1 []"
 mv "$T/kept.pub" "$R/approvers/phone.pub"

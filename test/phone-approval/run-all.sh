@@ -10,6 +10,8 @@
 #               and missing phone is refused
 #   scripts.sh  `phone-access approvals` and `approver`, `pending`'s line, and
 #               one whole round from the watcher to an approval
+#   terminal.sh enrolment refuses a terminal something else could type into,
+#               on the two ptys real sudo gives it, and whatever it cannot see
 #   hook.sh     the Claude sudo hook leaves the sudo to a listening phone
 #   nix.sh      what the toggle makes a switch write, by evaluating the flake,
 #               and that activation text run over scratch directories
@@ -24,7 +26,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 rc=0 skipped=0
 T="$(mktemp -d)" || exit 1
 trap 'rm -rf "$T"' EXIT
-suites=(module.sh scripts.sh hook.sh nix.sh fuzz.sh)
+suites=(module.sh scripts.sh terminal.sh hook.sh nix.sh fuzz.sh)
 pids=()
 for s in "${suites[@]}"; do
   bash "$s" >"$T/$s" 2>&1 &

@@ -65,7 +65,8 @@ rm -f /etc/pam.d/sudo_local /etc/sudoers.d/zz-fleet-phone-approve
 ordinary window, which also puts Touch ID and the Watch back. Never run
 `nix-switch` from the root shell; it refuses root.
 
-Then enrol the phone and, with the app open:
+Then enrol the phone, compare its fingerprint from that root shell
+([Enrol a phone](#enrol-a-phone)) and, with the app open:
 
 1. **Approve.** `sudo true` shows on the phone with that command; approve it,
    and `sudo` returns with no password asked. If nothing shows, look for
@@ -98,11 +99,22 @@ use a new Terminal window, and where new windows open into tmux
 (`sc.features.terminalTmux`) detach first (the prefix key, then `d`).
 
 It cannot see a program that macOS lets drive Terminal or the keyboard
-(Automation or Accessibility), which can type there from outside. **So compare
-the whole fingerprint it prints after enrolling with the phone's.** If any of
-it differs, run the `approver remove` line it prints. Later,
-`phone-access approver list` in another new window shows every key that can
-approve.
+(Automation or Accessibility), which can type there from outside. And where it
+cannot tell what is on the terminal, it refuses.
+
+**So the comparison that counts is one you make yourself, somewhere the
+enrolling window cannot draw on.** Before enrolling, open a second window and
+run `sudo -s` there. Afterwards, in that root shell, read the key from the file
+`sudo` reads:
+
+```sh
+ssh-keygen -lf /var/db/fleet-approve/approvers/my-phone.pub
+```
+
+Compare all of it with the phone's, not what the enrolling window printed: a
+program that can type there can also write there. If any of it differs, remove
+that file in the root shell. `ls /var/db/fleet-approve/approvers` there names
+every key that can approve.
 
 The name is `a-z`, `0-9` and `-`; a key already enrolled under another name is
 refused. `status` and `pending` say when the feature is on and no phone is

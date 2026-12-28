@@ -25,7 +25,7 @@
 # The variables TMUX_BIN, TAILSCALE_BIN, NETBIRD_BIN, NC_BIN, PBPASTE_BIN,
 # QRENCODE_BIN, TMUX_GUI_SERVER_BIN, SYNC_SSH_KEYS_BIN,
 # PHONE_ACCESS_HOSTKEY_DIR, PHONE_APPROVE_ROOT, PHONE_APPROVE_SUDO_LOCAL,
-# LOG_BIN, ID_BIN, PS_BIN and LSOF_BIN name other tools and files, for the tests. None of them
+# LOG_BIN, ID_BIN, PS_BIN, LSOF_BIN, AWK_BIN and JQ_BIN name other tools and files, for the tests. None of them
 # reaches the module, whose paths are built in.
 set -uo pipefail
 
@@ -826,49 +826,84 @@ enrolled_as() {
 # put its own key in the clipboard, it knows how that key's fingerprint ends.
 # Reproduced with `tmux send-keys` and with TIOCSTI from a job on the same
 # terminal (2026-12-28). So, for every terminal that this command or an ancestor
-# of it has: nothing else is on it or has it open, and an ancestor holds its
-# other end (master ttys N is device 15,N, measured on macOS 27.4). No ancestor
-# may be tmux or screen, whatever TMUX says, since a caller can unset it.
+# of it has -- two under sudo, which runs a command on a pty of its own
+# (use_pty) -- an ancestor holds its other end, nothing else is on it or has it
+# open, and no ancestor is tmux or screen, whatever TMUX says.
+#
+# THE ONLY PASS IS THE WORD ok. Every step must succeed and say something that
+# can be true, and anything else refuses. This guard once let everything through
+# because awk would not take a newline in -v and its empty output read as
+# nothing found (2026-12-28). lsof's -F fields: p<pid>, f<fd>, r<device>;
+# the two ends of pty N are devices 15,N and 16,N (measured, macOS 27.4).
 private_terminal() {
-  local table held ttys tty found names=/dev/ptmx
-  local ps="${PS_BIN:-/bin/ps}" lsof="${LSOF_BIN:-/usr/sbin/lsof}"
+  local ps="${PS_BIN:-/bin/ps}" lsof="${LSOF_BIN:-/usr/sbin/lsof}" awk="${AWK_BIN:-/usr/bin/awk}"
+  local table held tty ttys names=/dev/ptmx verdict shape='^( ttys[0-9]+)+$'
+  local blind="cannot tell what else could type into this terminal, so nothing was enrolled. Try again in a new Terminal window"
   tmpfile table
   tmpfile held
-  "$ps" -axo pid=,ppid=,tty=,comm= >"$table" || die "cannot see what is running: nothing was enrolled"
-  ttys="$(awk -v me=$$ '{ up[$1] = $2; on[$1] = $3 }
-    END { for (p = me; (p in up) && !seen[p]++; p = up[p]) if (on[p] ~ /^ttys[0-9]+$/ && !got[on[p]]++) print on[p] }' "$table")"
-  if [ -n "$ttys" ]; then
-    # One lsof for all of them: a call takes up to 3 s here (measured 2026-12-28).
-    for tty in $ttys; do names="$names /dev/$tty"; done
-    "$lsof" -n -w $names 2>/dev/null | awk '$6 ~ /^1[56],[0-9]+$/ {
-      split($6, d, ",")
-      printf "%s ttys%03d %s\n", (d[1] == 15 ? "holds" : "open"), d[2], $2 }' >"$held"
-  fi
-  # Again, after lsof: what has gone by now can type nothing more.
-  "$ps" -axo pid=,ppid=,tty=,comm= >"$table" || die "cannot see what is running: nothing was enrolled"
-  found="$(awk -v me=$$ -v ttys="$ttys" '
-    function called(p,   s) { s = what[p]; sub(/.*\//, "", s); return s }
-    function ours(p,   hops) { for (; (p in up) && hops++ < 64; p = up[p]) if (p == me) return 1; return 0 }
-    NR == FNR { p = $1; up[p] = $2; on[p] = $3; s = $0; sub(/^ *[0-9]+ +[0-9]+ +[^ ]+ +/, "", s); what[p] = s; next }
-    $1 == "holds" { holds[$2] = holds[$2] " " $3; next }
-    $1 == "open" { open[$3] = $2 }
+  "$ps" -axo pid=,ppid=,tty=,comm= >"$table" && [ -s "$table" ] || die "ps failed: $blind"
+  ttys="$("$awk" -v me=$$ '
+    !/^ *[0-9]+ +[0-9]+ +[^ ]+/ { bad = 1 }
+    { up[$1] = $2; on[$1] = $3 }
     END {
-      if (!(me in up)) { print "cannot see this command among the running ones"; exit }
-      for (p = me; (p in up) && !anc[p]; p = up[p]) {
-        anc[p] = 1
-        if (tolower(called(p)) ~ /^-?(tmux|screen)($|[: ])/) { print "it runs under tmux or screen"; exit }
+      if (bad) exit 3
+      for (p = me; p != 1; p = up[p]) {
+        if (!(p in up) || seen[p]++) exit 3
+        if (on[p] ~ /^ttys[0-9]+$/ && !got[on[p]]++) list = list " " on[p]
       }
-      count = split(ttys, t, "\n")
-      for (i = 1; i <= count; i++) {
-        mine[t[i]] = 1
-        m = split(holds[t[i]], h, " ")
-        if (!m) { print "who holds " t[i] " cannot be seen"; exit }
-        for (j = 1; j <= m; j++) if (!anc[h[j]] && !ours(h[j])) { print called(h[j]) " (" h[j] ") holds the other end of " t[i]; exit }
+      print list
+    }' "$table")" && [[ $ttys =~ $shape ]] || die "this command's terminals cannot be read: $blind"
+  for tty in $ttys; do names="$names /dev/$tty"; done
+  # One call for all of them: it takes up to 3 s here (measured 2026-12-28).
+  "$lsof" -n -w -F pr $names >"$held" 2>/dev/null && [ -s "$held" ] || die "lsof failed: $blind"
+  # Again, after lsof: what has gone by now can type nothing more.
+  "$ps" -axo pid=,ppid=,tty=,comm= >"$table" && [ -s "$table" ] || die "ps failed: $blind"
+  verdict="$("$awk" -v me=$$ -v ttys="$ttys" '
+    function called(p,   s) { s = what[p]; sub(/.*\//, "", s); return s }
+    function ours(p,   hops) { for (; (p in up) && p != 1 && hops++ < 64; p = up[p]) if (p == me) return 1; return 0 }
+    function say(v) { verdict = v; exit }
+    FILENAME == ARGV[1] {
+      if ($0 !~ /^ *[0-9]+ +[0-9]+ +[^ ]+/ || ($1 in up)) say("unreadable")
+      up[$1] = $2; on[$1] = $3
+      s = $0; sub(/^ *[0-9]+ +[0-9]+ +[^ ]+ */, "", s); what[$1] = s; next
+    }
+    /^p[0-9]+$/ { pid = substr($0, 2); next }
+    /^f./ { next }
+    /^r0x[0-9a-f]+$/ { if (pid == "") say("unreadable"); dev = substr($0, 2); has[dev] = has[dev] " " pid; next }
+    { say("unreadable") }
+    END {
+      if (verdict == "") {
+        for (p = me; p != 1 && (p in up) && !anc[p]; p = up[p]) {
+          anc[p] = 1
+          if (tolower(called(p)) ~ /^-?(tmux|screen)($|[: ])/) verdict = "no: it runs under tmux or screen"
+        }
+        if (p != 1) verdict = "unreadable"
+        anc[1] = 1
       }
-      for (p in up) if (mine[on[p]] && !anc[p] && !ours(p)) { print called(p) " (" p ") is on " on[p] " too"; exit }
-      for (p in open) if ((p in up) && !anc[p] && !ours(p)) { print called(p) " (" p ") has " open[p] " open"; exit }
-    }' "$table" "$held")"
-  [ -z "$found" ] || die "$found: something there could type the answer for you, so nothing was enrolled. Use a new Terminal window with nothing else running in it, outside tmux and screen (a window that opens into tmux: detach it first with the prefix key, then d)"
+      count = split(ttys, t, " ")
+      if (verdict == "" && count < 1) verdict = "unreadable"
+      for (i = 1; verdict == "" && i <= count; i++) {
+        minor = substr(t[i], 5) + 0
+        other = sprintf("0x%x", 15 * 16777216 + minor); own = sprintf("0x%x", 16 * 16777216 + minor)
+        m = split(has[other], h, " "); found = 0
+        for (j = 1; j <= m; j++)
+          if (anc[h[j]] || ours(h[j])) found = 1
+          else if (h[j] in up) verdict = "no: " called(h[j]) " (" h[j] ") holds the other end of " t[i]
+        if (!found && verdict == "") verdict = "no: who holds " t[i] " cannot be seen"
+        m = split(has[own], o, " "); found = 0
+        for (j = 1; j <= m; j++)
+          if (anc[o[j]] || ours(o[j])) found = 1
+          else if (o[j] in up) verdict = "no: " called(o[j]) " (" o[j] ") has " t[i] " open"
+        if (!found && verdict == "") verdict = "no: who has " t[i] " open cannot be seen"
+        for (p in up) if (on[p] == t[i] && !anc[p] && !ours(p)) verdict = "no: " called(p) " (" p ") is on " t[i] " too"
+      }
+      print (verdict == "" ? "ok" : verdict)
+    }' "$table" "$held")" || die "what is on this terminal cannot be judged: $blind"
+  case "$verdict" in
+    ok) ;;
+    'no: '*) die "${verdict#no: }: something there could type the answer for you, so nothing was enrolled. Use a new Terminal window with nothing else running in it, outside tmux and screen (a window that opens into tmux: detach it first with the prefix key, then d)" ;;
+    *) die "what is on this terminal cannot be judged: $blind" ;;
+  esac
 }
 
 # confirm_fingerprint <fingerprint>: the owner types its end as the PHONE shows
@@ -877,8 +912,11 @@ private_terminal() {
 # place of the phone's, as long as private_terminal holds: what can type here
 # knows its own key's end.
 confirm_fingerprint() {
-  local typed=""
+  local typed="" shape='^SHA256:[A-Za-z0-9+/]{43}$'
+  # Against an empty one, typing nothing would match.
+  [[ $1 =~ $shape ]] || die "the key's fingerprint cannot be read: nothing was enrolled"
   { : </dev/tty; } 2>/dev/null || die "approver add needs a terminal: it asks you to type the end of the fingerprint the phone shows"
+  private_terminal
   # What was typed, or pushed into the terminal, before the question is no answer.
   /usr/bin/perl -MPOSIX -e 'exit(defined tcflush(0, TCIFLUSH) ? 0 : 1)' </dev/tty \
     || die "cannot empty the terminal's input: nothing was enrolled"
@@ -894,7 +932,6 @@ cmd_approver_add() {
   need_root " --clipboard"
   dir="$APPROVE_ROOT/approvers"
   [ ! -e "$dir/$operand.pub" ] || die "there is already an approver called $operand: approver remove $operand first"
-  private_terminal
   if [ "$clipboard" = 1 ]; then
     input="$("${PBPASTE_BIN:-/usr/bin/pbpaste}")" || die "could not read the clipboard"
   elif [ -t 0 ]; then
@@ -927,9 +964,11 @@ cmd_approver_add() {
   # mv -n leaves an existing name alone and still exits 0.
   mv -n "$tmp" "$dir/$operand.pub" && [ ! -e "$tmp" ] || die "could not save the key in $dir: nothing was enrolled"
   # Said from the file sudo will read, not from what was checked on the way.
-  fp="$(/usr/bin/ssh-keygen -l -E sha256 -f "$dir/$operand.pub" | awk '{ print $2 }')"
+  key_info "$(head -n 1 "$dir/$operand.pub")" && fp="$KEY_FP" \
+    || die "enrolled $operand, but cannot read it back: run sudo $0 approver remove $operand"
   printf 'Enrolled %s  %s\nThis phone can now approve sudo on this Mac.\n' "$operand" "$fp"
-  printf 'Compare ALL of it with the phone. If any of it differs, run:\n  sudo %s approver remove %s\n' "$0" "$operand"
+  printf 'Compare ALL of it with the phone. Read it in a root shell of another window, since what can type here can draw here:\n  ssh-keygen -lf %s\n' "$dir/$operand.pub"
+  printf 'If any of it differs, run:\n  sudo %s approver remove %s\n' "$0" "$operand"
 }
 
 cmd_approver_list() {
