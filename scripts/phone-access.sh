@@ -772,10 +772,12 @@ cmd_approvals_list() {
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     # Whatever a request holds, nothing of it moves or hides text here.
-    out="$(jq -r --argjson now "$now" '
+    if ! out="$(jq -r --argjson now "$now" '
       def safe: tostring | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}\\x{034F}\\x{115F}\\x{1160}\\x{17B4}\\x{17B5}\\x{180B}-\\x{180F}\\x{2060}-\\x{206F}\\x{2800}\\x{3164}\\x{FE00}-\\x{FE0F}\\x{FFA0}\\x{FFF0}-\\x{FFF8}\\x{E0000}-\\x{E0FFF}]"; "?");
       select(.expires >= $now)
-      | "\(.id | safe)  \(.expires - $now)s left  pane \(.pane | safe)  in \(.cwd | safe)\n  \(.argv | map(safe) | join(" "))\(if .truncated then " [cut]" else "" end)\((.env // {}) | to_entries | map("\n  \(.key | safe)=\(.value | safe)") | join(""))"' "$f" 2>/dev/null)"
+      | "\(.id | safe)  \(.expires - $now)s left  pane \(.pane | safe)  in \(.cwd | safe)\n  \(.argv | map(safe) | join(" "))\(if .truncated then " [cut]" else "" end)\((.env // {}) | to_entries | map("\n  \(.key | safe)=\(.value | safe)") | join(""))"' "$f" 2>/dev/null)"; then
+      out="A request cannot be read: $f"
+    fi
     [ -z "$out" ] || { printf '%s\n' "$out"; found=1; }
   done < <(own_requests)
   [ "$found" = 1 ] || printf 'No request is waiting.\n'
@@ -789,7 +791,8 @@ cmd_approvals_log() {
   "${LOG_BIN:-/usr/bin/log}" show --last 24h --style compact \
     --predicate 'processImagePath == "/usr/bin/sudo" AND eventMessage BEGINSWITH "fleet-approve:"' >"$raw" 2>/dev/null \
     || die "the system log cannot be read by this account (log show needs an administrator)"
-  lines="$(grep 'fleet-approve: id=' "$raw" | tail -n 50)"
+  lines="$(grep 'fleet-approve: id=' "$raw")" || [ "$?" = 1 ] || die "the system log could not be searched"
+  lines="$(printf '%s\n' "$lines" | tail -n 50)"
   if [ -n "$lines" ]; then
     printf '%s\n' "$lines"
   else
@@ -813,13 +816,18 @@ need_root() {
 FP_TYPED=12
 
 # enrolled_as <fingerprint>: the names of the approvers that hold that key.
+# Fails when one of them cannot be read: that is not a key that differs.
 enrolled_as() {
-  local name
+  local name unread=0
   while IFS= read -r name; do
     [ -n "$name" ] || continue
-    key_info "$(head -n 1 "$APPROVE_ROOT/approvers/$name.pub" 2>/dev/null)" && [ "$KEY_FP" = "$1" ] \
-      && printf '%s\n' "$name"
+    if ! key_info "$(head -n 1 "$APPROVE_ROOT/approvers/$name.pub" 2>/dev/null)"; then
+      unread=1
+    elif [ "$KEY_FP" = "$1" ]; then
+      printf '%s\n' "$name"
+    fi
   done < <(approvers)
+  return "$unread"
 }
 
 # A program that can type into this terminal can answer for the owner: having
@@ -958,8 +966,10 @@ cmd_approver_add() {
   # does not read: what is checked is what gets the name.
   parse_key "$(head -n 1 "$tmp")"
   fp="$KEY_FP"
-  held="$(enrolled_as "$fp")"
+  local unread=0
+  held="$(enrolled_as "$fp")" || unread=1
   [ -z "$held" ] || die "that key is already enrolled as ${held//$'\n'/ and }: nothing was added"
+  [ "$unread" = 0 ] || die "cannot read every enrolled key, so cannot tell whether this one is among them: nothing was added (phone-access approver list shows which)"
   confirm_fingerprint "$fp"
   # mv -n leaves an existing name alone and still exits 0.
   mv -n "$tmp" "$dir/$operand.pub" && [ ! -e "$tmp" ] || die "could not save the key in $dir: nothing was enrolled"
@@ -974,15 +984,19 @@ cmd_approver_add() {
 cmd_approver_list() {
   local name found=0 file
   if [ "$json" = 1 ]; then
-    command -v jq >/dev/null 2>&1 || die "jq is not on PATH"
+    local jq="${JQ_BIN:-jq}" entries
+    command -v "$jq" >/dev/null 2>&1 || die "jq is not on PATH"
+    tmpfile entries
     while IFS= read -r name; do
       [ -n "$name" ] || continue
       file="$APPROVE_ROOT/approvers/$name.pub"
       KEY_FP=""
       key_info "$(head -n 1 "$file" 2>/dev/null)" || KEY_FP=""
-      jq -nc --arg name "$name" --arg fp "$KEY_FP" --argjson added "$(/usr/bin/stat -f %m "$file" 2>/dev/null || echo 0)" \
-        '{name: $name, fingerprint: (if $fp == "" then null else $fp end), added: $added}'
-    done < <(approvers) | jq -sc .
+      "$jq" -nc --arg name "$name" --arg fp "$KEY_FP" --argjson added "$(/usr/bin/stat -f %m "$file" 2>/dev/null || echo 0)" \
+        '{name: $name, fingerprint: (if $fp == "" then null else $fp end), added: $added}' >>"$entries" \
+        || die "cannot list the approver $name, so no list is given"
+    done < <(approvers)
+    "$jq" -sc . "$entries" || die "cannot list the approvers"
     return
   fi
   while IFS= read -r name; do
@@ -998,14 +1012,15 @@ cmd_approver_list() {
 }
 
 cmd_approver_remove() {
-  local file fp="" held=""
+  local file fp="" held="" unread=0
   need_root
   file="$APPROVE_ROOT/approvers/$operand.pub"
   [ -e "$file" ] || die "no approver is called $operand (phone-access approver list)"
   ! key_info "$(head -n 1 "$file" 2>/dev/null)" || fp="$KEY_FP"
   rm -f "$file" && [ ! -e "$file" ] || die "could not remove $file: it can still approve"
-  [ -z "$fp" ] || held="$(enrolled_as "$fp")"
+  held="$(enrolled_as "$fp")" || unread=1
   [ -z "$held" ] || die "removed $operand, but NOT WITHDRAWN: the same key is still enrolled as ${held//$'\n'/ and }, so that phone can still approve sudo. Remove that too"
+  [ -n "$fp" ] && [ "$unread" = 0 ] || die "removed $operand, but cannot tell whether its key is still enrolled under another name: compare what is left in $APPROVE_ROOT/approvers (ssh-keygen -lf on each)"
   printf 'Removed %s: it can no longer approve sudo on this Mac.\n' "$operand"
 }
 

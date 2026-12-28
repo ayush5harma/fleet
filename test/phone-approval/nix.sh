@@ -95,6 +95,10 @@ rm -rf "$S"; activate on
 activate off 's#/bin/rm -rfx#false#'
 is "a removal that fails does not fail activation" "$RC" "0"
 has "  and is said" "$OUT" "WARNING: phone approval: could not remove $S/var/responses"
+rm -rf "$S"; activate on
+activate off 's#/usr/bin/stat -f %d#false#g'
+is "which volume it is on cannot be seen: left" "$RC $([ -d "$S/var/responses" ] && echo there)" "0 there"
+has "  and is said" "$OUT" "WARNING: phone approval: cannot tell"
 # Any account can make a folder in responses/ and mount a disk image on it.
 disk() {  # disk <mount point>: a scratch volume there, holding one file
   [ -f "$T/disk.dmg" ] || /usr/bin/hdiutil create -quiet -size 2m -fs HFS+ -volname scratch "$T/disk.dmg" >/dev/null 2>&1 || return 1

@@ -27,7 +27,9 @@ let
     for d in ${names}; do
       p=/var/db/fleet-approve/$d
       [ -d "$p" ] || continue
-      if [ "$(/usr/bin/stat -f %d "$p")" != "$(/usr/bin/stat -f %d "$p/..")" ]; then
+      if ! { here="$(/usr/bin/stat -f %d "$p")" && above="$(/usr/bin/stat -f %d "$p/..")" && [ -n "$here" ] && [ -n "$above" ]; }; then
+        printf >&2 'WARNING: phone approval: cannot tell which volume %s is on, so it is left as it is\n' "$p"
+      elif [ "$here" != "$above" ]; then
         printf >&2 'WARNING: phone approval: %s is a mount point, so it is left as it is\n' "$p"
       else
         { /bin/chmod 0700 "$p" && /bin/rm -rfx "$p"; } \

@@ -201,6 +201,23 @@ cp "$R/approvers/phone.pub" "$R/approvers/twin.pub"
 run approver remove twin
 is "a key another name also holds is not withdrawn" "$RC" "1"
 has "  said, with the name" "$OUT" "NOT WITHDRAWN: the same key is still enrolled as phone"
+# A key that cannot be read is not a key that differs.
+printf 'junk\n' >"$R/approvers/zz.pub"
+ssh-keygen -q -t ecdsa -b 256 -N '' -f "$T/third"
+FP3="$(ssh-keygen -l -E sha256 -f "$T/third.pub" | awk '{print $2}')"
+at_tty "" "${FP3: -12}" /bin/sh -c 'printf "%s\n" "$1" >"$2"; shift 2; exec "$@"' sh "$(cat "$T/third.pub")" "$T/clipboard" \
+  "${PA_RUN[@]}" approver add third --clipboard
+is "add beside a key that cannot be read: refused" "$RC [$(nothing)]" "1 [phone.pub zz.pub ]"
+has "  saying why" "$OUT" "cannot read every enrolled key"
+cp "$T/third.pub" "$R/approvers/gone.pub"
+run approver remove gone
+is "remove beside one: removed, and not said to be withdrawn" \
+  "$RC $([ -e "$R/approvers/gone.pub" ] && echo there)" "1 "
+has "  said" "$OUT" "cannot tell whether its key is still enrolled"
+rm "$R/approvers/zz.pub"
+printf '#!/bin/sh\nexit 1\n' >"$T/jq.fails"; chmod +x "$T/jq.fails"
+OUT="$("${PA_RUN[@]:0:${#PA_RUN[@]}-2}" JQ_BIN="$T/jq.fails" /bin/bash "$PA" approver list --json 2>&1)"; RC=$?
+is "list --json that cannot list a key fails, it does not shorten" "$RC" "1"
 noroot
 
 echo "================ listening"
@@ -255,6 +272,12 @@ waitfor '! kill -0 $WATCH 2>/dev/null'
 is "stdin closes: the watcher ends" "$?" "0"
 run approvals listening; is "  and the lock is free" "$RC" "1"
 run approvals watch; is "with no stdin it ends at once" "$RC" "0"
+
+chmod 000 "$R/requests"
+run approvals watch </dev/null
+chmod 755 "$R/requests"
+is "requests that cannot be read end the watch" "$RC" "1"
+has "  said" "$OUT" "cannot read"
 
 echo "================ respond"
 rm -f "$R"/requests/*
@@ -313,6 +336,13 @@ req b 1000 '["sudo","old"]'
 run approvals list
 lacks "  no expired one" "$OUT" "sudo old"
 lacks "  no escape reaches the terminal" "$OUT" $'\x1b'
+
+rm -f "$R"/requests/*
+printf 'not json\n' >"$R/requests/$(printf '%32s' '' | tr ' ' e).req"
+run approvals list
+has "a request that cannot be read is not 'nothing waiting'" "$OUT" "cannot be read"
+lacks "  " "$OUT" "No request is waiting"
+rm -f "$R"/requests/*
 
 echo "================ log"
 for i in $(seq 1 60); do printf 'x sudo[1]: fleet-approve: id=%s result=approved\n' "$i"; done >"$T/log.out"

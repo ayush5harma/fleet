@@ -52,7 +52,9 @@ my (%sent, $beat);
 sub say_line { print "$_[0]\n" or exit 0 }
 
 sub requests {
-    opendir(my $d, "$root/requests") or return;
+    # An unreadable folder is not an empty one: ending frees the lock, and
+    # sudo goes on to the other methods.
+    opendir(my $d, "$root/requests") or fail("cannot read $root/requests: $!");
     my %there;
     for my $name (sort readdir $d) {
         next unless $name =~ /^([0-9a-f]{32})\.req\z/;
