@@ -46,6 +46,27 @@ sc.phoneApproval.sudoRemembers = true;   # sudo's own five minutes again
 With that, an approval also covers every further `sudo` in that terminal (or,
 with none, from the same parent process) for five minutes, and nobody is asked.
 
+## First run
+
+**The module has never run inside `sudo`.** The tests load it, drive the same
+code from a test binary and check every refusal, but its success path inside
+Apple's `sudo` has not been exercised. Until you have been through this list,
+treat it as untested.
+
+First open another terminal window, run `sudo -s` there and leave it: that root
+shell is your way back (`sc.features.phoneApproval = false;` and `nix-switch`
+from it) if `sudo` misbehaves. Then enrol the phone and, with the app open:
+
+1. **Approve.** `sudo true` shows on the phone with that command; approve it,
+   and `sudo` returns with no password asked.
+2. **Once only.** `sudo true` again shows a second request.
+3. **Deny.** Deny it: the next method (Touch ID or the password) asks.
+4. **Ctrl+C** while it waits: the wait ends within a second or so.
+5. **No listener.** Close the app: `sudo true` behaves as before, at once.
+6. **The log.** `phone-access approvals log` names each of the above.
+
+Only then close the root shell.
+
 ## Enrol a phone
 
 Copy the phone's approval public key from the app (an `ecdsa-sha2-nistp256`
