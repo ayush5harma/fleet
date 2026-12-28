@@ -1809,8 +1809,9 @@ run_after_switch() {
 say_still_manual() {
   say "Still manual, because no script can do them (\`pending\` names each while it is open):"
   say "  - Xcode provisioning profiles: Xcode > Settings > Accounts > Download Manual Profiles"
-  say "  - Claude Code sessions older than the cleanup period: a switch brings the recent"
-  say "    ones back from Drive by itself; an older one needs claude-sessions --restore <words>"
+  say "  - Claude Code sessions older than the cleanup period. With sc.claude.archiveMode = \"full\""
+  say "    (off by default) a switch brings the recent ones back from Drive by itself; an older"
+  say "    one needs claude-sessions --restore <words>"
   if [ -f "$HOME/.vault-token" ]; then
     say "  - vault login, if the restored vault token has expired"
   fi
