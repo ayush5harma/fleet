@@ -98,6 +98,12 @@ refuses under tmux or screen, and in a terminal that any other program is on:
 use a new Terminal window, and where new windows open into tmux
 (`sc.features.terminalTmux`) detach first (the prefix key, then `d`).
 
+The window itself must be held by a terminal it knows, judged by the program's
+real path and not by its name: Terminal, or iTerm or Ghostty in
+`/Applications` with their own signatures (the list is `TERMINAL_APPS` in
+`scripts/phone-access.sh`). Anything else is refused, ssh and editors'
+terminals included.
+
 It cannot see a program that macOS lets drive Terminal or the keyboard
 (Automation or Accessibility), which can type there from outside. And where it
 cannot tell what is on the terminal, it refuses.

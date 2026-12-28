@@ -25,7 +25,7 @@
 # The variables TMUX_BIN, TAILSCALE_BIN, NETBIRD_BIN, NC_BIN, PBPASTE_BIN,
 # QRENCODE_BIN, TMUX_GUI_SERVER_BIN, SYNC_SSH_KEYS_BIN,
 # PHONE_ACCESS_HOSTKEY_DIR, PHONE_APPROVE_ROOT, PHONE_APPROVE_SUDO_LOCAL,
-# LOG_BIN, ID_BIN, PS_BIN, LSOF_BIN, AWK_BIN and JQ_BIN name other tools and files, for the tests. None of them
+# LOG_BIN, ID_BIN, PS_BIN, LSOF_BIN, AWK_BIN, JQ_BIN and CODESIGN_BIN name other tools and files, for the tests. None of them
 # reaches the module, whose paths are built in.
 set -uo pipefail
 
@@ -830,13 +830,55 @@ enrolled_as() {
   return "$unread"
 }
 
+# The terminal applications enrolment accepts, and the one place that says so:
+# the program that holds the window, at this path, and what its signature must
+# say. /System cannot be written; /Applications can, by an administrator, so
+# those are checked. WezTerm and kitty are left out on purpose: they take typed
+# text from other programs of yours (`wezterm cli send-text`, kitty's remote
+# control).
+TERMINAL_APPS='/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal|
+/Applications/iTerm.app/Contents/MacOS/iTerm2|anchor apple generic and identifier "com.googlecode.iterm2"
+/Applications/Ghostty.app/Contents/MacOS/ghostty|anchor apple generic and identifier "com.mitchellh.ghostty"'
+
+# code_fact <field> <codesign args...>: one line of what codesign says.
+code_fact() {
+  local field="$1" out
+  shift
+  out="$("${CODESIGN_BIN:-/usr/bin/codesign}" -d --verbose=3 "$@" 2>&1)" || return 1
+  out="$(printf '%s\n' "$out" | sed -n "s/^$field=//p")"
+  [ -n "$out" ] && printf '%s\n' "$out"
+}
+
+# known_terminal <pid>: the program that process runs is one of TERMINAL_APPS.
+# The path comes from codesign, which asks the kernel: ps shows argv[0], so a
+# tmux server started as `login` passed a check of names (2026-12-28). For an
+# application outside /System the file must also be signed as listed and be the
+# code that is running, not one put at the path since.
+known_terminal() {
+  local exe hash path wanted arch
+  exe="$(code_fact Executable "+$1")" || return 1
+  while IFS='|' read -r path wanted; do
+    [ "$exe" = "$path" ] || continue
+    [ -n "$wanted" ] || return 0
+    "${CODESIGN_BIN:-/usr/bin/codesign}" --verify "-R=$wanted" "$path" >/dev/null 2>&1 || return 1
+    hash="$(code_fact CDHash "+$1")" || return 1
+    for arch in arm64e arm64 x86_64; do
+      [ "$(code_fact CDHash -a "$arch" "$path")" != "$hash" ] || return 0
+    done
+    return 1
+  done <<<"$TERMINAL_APPS"
+  return 1
+}
+
 # A program that can type into this terminal can answer for the owner: having
 # put its own key in the clipboard, it knows how that key's fingerprint ends.
 # Reproduced with `tmux send-keys` and with TIOCSTI from a job on the same
 # terminal (2026-12-28). So, for every terminal that this command or an ancestor
 # of it has -- two under sudo, which runs a command on a pty of its own
 # (use_pty) -- an ancestor holds its other end, nothing else is on it or has it
-# open, and no ancestor is tmux or screen, whatever TMUX says.
+# open, and no ancestor is tmux or screen, whatever TMUX says. And it is
+# allow, not deny: the window itself, the terminal furthest up, must be held by
+# a known terminal application (known_terminal above).
 #
 # THE ONLY PASS IS THE WORD ok. Every step must succeed and say something that
 # can be true, and anything else refuses. This guard once let everything through
@@ -845,7 +887,10 @@ enrolled_as() {
 # the two ends of pty N are devices 15,N and 16,N (measured, macOS 27.4).
 private_terminal() {
   local ps="${PS_BIN:-/bin/ps}" lsof="${LSOF_BIN:-/usr/sbin/lsof}" awk="${AWK_BIN:-/usr/bin/awk}"
-  local table held tty ttys names=/dev/ptmx verdict shape='^( ttys[0-9]+)+$'
+  local table held tty ttys pid names=/dev/ptmx verdict shape='^( ttys[0-9]+)+$'
+  local holders='^ok( [0-9]+)+$'
+  # A process name that is not UTF-8 made awk fail, and nobody could enrol.
+  local -x LC_ALL=C
   local blind="cannot tell what else could type into this terminal, so nothing was enrolled. Try again in a new Terminal window"
   tmpfile table
   tmpfile held
@@ -898,6 +943,11 @@ private_terminal() {
           if (anc[h[j]] || ours(h[j])) found = 1
           else if (h[j] in up) verdict = "no: " called(h[j]) " (" h[j] ") holds the other end of " t[i]
         if (!found && verdict == "") verdict = "no: who holds " t[i] " cannot be seen"
+        # The last one is the window.
+        if (i == count) {
+          for (j = 1; j <= m; j++) if (anc[h[j]] && !listed[h[j]]++) window = window " " h[j]
+          if (window == "" && verdict == "") verdict = "no: who holds " t[i] " cannot be seen"
+        }
         m = split(has[own], o, " "); found = 0
         for (j = 1; j <= m; j++)
           if (anc[o[j]] || ours(o[j])) found = 1
@@ -905,13 +955,17 @@ private_terminal() {
         if (!found && verdict == "") verdict = "no: who has " t[i] " open cannot be seen"
         for (p in up) if (on[p] == t[i] && !anc[p] && !ours(p)) verdict = "no: " called(p) " (" p ") is on " t[i] " too"
       }
-      print (verdict == "" ? "ok" : verdict)
+      print (verdict == "" ? "ok" window : verdict)
     }' "$table" "$held")" || die "what is on this terminal cannot be judged: $blind"
   case "$verdict" in
-    ok) ;;
+    'ok '*) [[ $verdict =~ $holders ]] || die "what is on this terminal cannot be judged: $blind" ;;
     'no: '*) die "${verdict#no: }: something there could type the answer for you, so nothing was enrolled. Use a new Terminal window with nothing else running in it, outside tmux and screen (a window that opens into tmux: detach it first with the prefix key, then d)" ;;
     *) die "what is on this terminal cannot be judged: $blind" ;;
   esac
+  for pid in ${verdict#ok }; do
+    known_terminal "$pid" \
+      || die "this window is not held by a terminal that is accepted here, so nothing was enrolled. Run approver add from Terminal, outside tmux and screen (not over ssh)"
+  done
 }
 
 # confirm_fingerprint <fingerprint>: the owner types its end as the PHONE shows

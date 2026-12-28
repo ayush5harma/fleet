@@ -64,14 +64,20 @@ cat >"$T/ps" <<EOF
 #!/bin/sh
 /bin/ps "\$@" | awk '\$4 ~ /(^|\\/)(expect|perl)\$/ { \$2 = 1; \$3 = "??" } { print }'
 EOF
-chmod +x "$T/id" "$T/log" "$T/pbpaste" "$T/nc" "$T/tmux" "$T/ps"
+# `expect` holds these terminals as Terminal does on a Mac (terminal.sh holds
+# the check itself).
+cat >"$T/codesign" <<'EOF'
+#!/bin/sh
+printf 'Executable=/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal\nCDHash=aaaa\n' >&2
+EOF
+chmod +x "$T/id" "$T/log" "$T/pbpaste" "$T/nc" "$T/tmux" "$T/ps" "$T/codesign"
 echo 501 >"$T/uid"
 root()   { echo 0 >"$T/uid"; }
 noroot() { echo 501 >"$T/uid"; }
 
 PA_RUN=(env -i HOME="$H" PATH="$PATH" TMPDIR="$T/tmp" SC_PATHS_ENV="$T/paths.env"
   PHONE_APPROVE_ROOT="$R" PHONE_APPROVE_SUDO_LOCAL="$T/sudo_local" ID_BIN="$T/id" LOG_BIN="$T/log"
-  PBPASTE_BIN="$T/pbpaste" PS_BIN="$T/ps" NC_BIN="$T/nc" TMUX_BIN="$T/tmux" /bin/bash "$PA")
+  PBPASTE_BIN="$T/pbpaste" PS_BIN="$T/ps" CODESIGN_BIN="$T/codesign" NC_BIN="$T/nc" TMUX_BIN="$T/tmux" /bin/bash "$PA")
 pa() { "${PA_RUN[@]}" "$@"; }
 # at_tty <paste> <typed> <command...>: the command on a terminal of its own,
 # answering the two things `approver add` asks there; OUT and RC.

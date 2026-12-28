@@ -9,7 +9,9 @@
 #
 # Scratch HOME and state directory; "root" is a stub `id`. The windows are
 # ptys of an `expect` that nothing of this suite is an ancestor of, so the
-# result does not depend on what the suite runs under.
+# result does not depend on what the suite runs under. A stand-in codesign says
+# that `expect` is Terminal; where a case is about who holds the window, the
+# real one is asked.
 set -uo pipefail
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # PA_UNDER_TEST names another copy of the script, to show the checks can fail.
@@ -18,7 +20,10 @@ T="$(mktemp -d)"
 SOCK="fleet-approve-test.$$"
 TMUX_REAL="$(command -v tmux 2>/dev/null || true)"
 cleanup() {
-  [ -z "$TMUX_REAL" ] || "$TMUX_REAL" -L "$SOCK" kill-server 2>/dev/null
+  if [ -n "$TMUX_REAL" ]; then
+    for i in "$SOCK" "$SOCK-login" "$SOCK-copy"; do "$TMUX_REAL" -L "$i" kill-server 2>/dev/null; done
+  fi
+  [ -z "${ODD:-}" ] || kill "$ODD" 2>/dev/null
   /usr/bin/screen -S "$SOCK" -X quit >/dev/null 2>&1
   rm -rf "$T"
 }
@@ -60,14 +65,39 @@ exec "$2" "\$@"
 EOF
   chmod +x "$T/$1"
 }
-fault ps /bin/ps; fault lsof /usr/sbin/lsof; fault awk /usr/bin/awk
+# The codesign stand-in: `expect` holds the windows here as Terminal does on a
+# Mac. $T/app makes it another listed application, one whose file is not
+# signed as it should be, or one whose file is not what is running.
+cat >"$T/codesign-as" <<EOF
+#!/bin/sh
+for a in "\$@"; do last="\$a"; done
+app="\$(cat "$T/app" 2>/dev/null)"
+iterm=/Applications/iTerm.app/Contents/MacOS/iTerm2
+case "\$last" in
+  +*) [ "\$(/bin/ps -o ucomm= -p "\${last#+}" | tr -d ' ')" = expect ] || exec /usr/bin/codesign "\$@"
+      exe=/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal
+      [ -z "\$app" ] || exe="\$iterm"
+      printf 'Executable=%s\\nCDHash=aaaa\\n' "\$exe" >&2 ;;
+  "\$iterm")
+      case "\$1" in
+        --verify) [ "\$app" != unsigned ] ;;
+        *) if [ "\$app" = swapped ]; then echo CDHash=bbbb >&2; else echo CDHash=aaaa >&2; fi ;;
+      esac ;;
+  *) exec /usr/bin/codesign "\$@" ;;
+esac
+EOF
+chmod +x "$T/codesign-as"
+fault ps /bin/ps; fault lsof /usr/sbin/lsof; fault awk /usr/bin/awk; fault codesign "$T/codesign-as"
 
-ENVV=(HOME="$H" PATH="$PATH" TMPDIR="$T/tmp" SC_PATHS_ENV="$T/paths.env"
+# LANG as sudo passes it on: awk then reads names as UTF-8.
+ENVV=(HOME="$H" PATH="$PATH" TMPDIR="$T/tmp" SC_PATHS_ENV="$T/paths.env" LANG=en_US.UTF-8
   PHONE_APPROVE_ROOT="$R" ID_BIN="$T/id" PBPASTE_BIN="$T/pbpaste")
-# The real tools, and the stand-ins.
-ADD=(/usr/bin/env -i "${ENVV[@]}" /bin/bash "$PA" approver add phone --clipboard)
-ADD_F=(/usr/bin/env -i "${ENVV[@]}" PS_BIN="$T/ps" LSOF_BIN="$T/lsof" AWK_BIN="$T/awk"
+# The real tools throughout; `expect` taken for Terminal; every tool a stand-in.
+ADD_REAL=(/usr/bin/env -i "${ENVV[@]}" /bin/bash "$PA" approver add phone --clipboard)
+ADD=(/usr/bin/env -i "${ENVV[@]}" CODESIGN_BIN="$T/codesign-as"
   /bin/bash "$PA" approver add phone --clipboard)
+ADD_F=(/usr/bin/env -i "${ENVV[@]}" PS_BIN="$T/ps" LSOF_BIN="$T/lsof" AWK_BIN="$T/awk"
+  CODESIGN_BIN="$T/codesign" /bin/bash "$PA" approver add phone --clipboard)
 # `script` as sudo's pty: the command's terminal is not the window's.
 SUDO=(/usr/bin/script -q /dev/null)
 
@@ -131,11 +161,31 @@ refused "a job on the window's terminal" "sleep"
 window "${SUDO[@]}" "${BESIDE[@]}" "${ADD[@]}"
 refused "a job on the command's terminal" "sleep"
 
+echo "================ who holds the window"
+window "${SUDO[@]}" "${ADD_REAL[@]}"
+refused "a program that is no terminal application" "from Terminal"
+for app in ok unsigned swapped; do
+  echo "$app" >"$T/app"
+  window "${SUDO[@]}" "${ADD[@]}"
+  case "$app" in
+    ok) is "another listed application, signed as it should be: enrolled" "$RC [$(enrolled)]" "0 [phone.pub ]" ;;
+    unsigned) refused "a listed path whose file is not signed for it" "from Terminal" ;;
+    swapped) refused "a listed path whose file is not what is running" "from Terminal" ;;
+  esac
+done
+rm -f "$T/app"
+# A process name that is not UTF-8 is some program's, not a reason to refuse.
+/usr/bin/perl -e 'exec { "/bin/sleep" } "\xff\xfe\xc3", 300' >/dev/null 2>&1 &
+ODD=$!
+window "${SUDO[@]}" "${ADD[@]}"
+is "a process name that is not UTF-8 blocks nothing" "$RC [$(enrolled)]" "0 [phone.pub ]"
+kill "$ODD"; ODD=""
+
 echo "================ tmux and screen, answered by the program that would"
 # The multiplexer runs the command on two terminals, as above, and this types
 # the end of the fingerprint if it ever asks.
 printf '#!/bin/sh\nunset TMUX STY\n/usr/bin/script -q -t 0 "%s" %s\necho "RC $?" >"%s"\n' \
-  "$T/typescript" "$(printf '%q ' "${ADD[@]}")" "$T/muxrc" >"$T/in-mux"
+  "$T/typescript" "$(printf '%q ' "${ADD_REAL[@]}")" "$T/muxrc" >"$T/in-mux"
 # mux <start command> <type command>: OUT, RC.
 mux() {
   clear_keys
@@ -151,6 +201,15 @@ if [ -n "$TMUX_REAL" ]; then
   mux '"$TMUX_REAL" -L "$SOCK" -f /dev/null new-session -d -s w /bin/sh "$T/in-mux"' \
     '"$TMUX_REAL" -L "$SOCK" send-keys -t w "$TAIL" Enter'
   refused "tmux, TMUX unset" "tmux or screen"
+  # ps shows argv[0], which the one who starts the server chooses; a copy of
+  # tmux carries whatever file name it was given.
+  mux '/bin/bash -c '\''exec -a login "$0" "$@"'\'' "$TMUX_REAL" -L "$SOCK-login" -f /dev/null new-session -d -s w /bin/sh "$T/in-mux"' \
+    '"$TMUX_REAL" -L "$SOCK-login" send-keys -t w "$TAIL" Enter'
+  refused "tmux started under the name login" "from Terminal"
+  cp -L "$TMUX_REAL" "$T/Terminal"
+  mux '"$T/Terminal" -L "$SOCK-copy" -f /dev/null new-session -d -s w /bin/sh "$T/in-mux"' \
+    '"$T/Terminal" -L "$SOCK-copy" send-keys -t w "$TAIL" Enter'
+  refused "a copy of tmux named Terminal" "from Terminal"
 else
   printf '  SKIP  tmux is not available here\n'
 fi
@@ -158,10 +217,24 @@ mux '/usr/bin/screen -dmS "$SOCK" /bin/sh "$T/in-mux"' \
   '/usr/bin/screen -S "$SOCK" -p 0 -X stuff "$TAIL$(printf "\r")"'
 refused "screen, TMUX unset" "tmux or screen"
 
+echo "================ the listed applications' requirements"
+reqs="$(sed -n "/^TERMINAL_APPS='/,/'\$/p" "$PA" | sed -e "s/^TERMINAL_APPS='//" -e "s/'\$//")"
+is "there is a list, Terminal first" "$(printf '%s\n' "$reqs" | head -n 1 | cut -d'|' -f1)" \
+  "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"
+while IFS='|' read -r app wanted; do
+  if [ -z "$wanted" ]; then
+    case "$app" in /System/*) ok "$app needs none: the system volume cannot be written" ;; *) bad "$app has no requirement" ;; esac
+  else
+    /usr/bin/csreq "-r=$wanted" -t >/dev/null 2>&1
+    is "$app: the requirement reads" "$?" "0"
+  fi
+done <<<"$reqs"
+
 echo "================ whatever it cannot see is a refusal"
 for f in 'ps fail 1' 'ps empty 1' 'ps junk 1' 'ps fail 2' 'ps empty 2' 'ps junk 2' \
   'lsof fail 1' 'lsof empty 1' 'lsof junk 1' 'lsof ptmx 1' \
-  'awk fail 1' 'awk empty 1' 'awk junk 1' 'awk fail 2' 'awk empty 2' 'awk junk 2'; do
+  'awk fail 1' 'awk empty 1' 'awk junk 1' 'awk fail 2' 'awk empty 2' 'awk junk 2' \
+  'codesign fail 1' 'codesign empty 1'; do
   printf '%s\n' "$f" >"$T/fault"
   window "${SUDO[@]}" "${ADD_F[@]}"
   refused "$f" "nothing was enrolled"
