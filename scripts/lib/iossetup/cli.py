@@ -13,6 +13,7 @@ from . import backup as backup_mod
 from . import eider as eider_mod
 from . import layout as layout_mod
 from . import mail as mail_mod
+from . import preflight, records
 from . import profiles as profiles_mod
 from . import settings as settings_mod
 from .device import Device, pick_device
@@ -75,6 +76,15 @@ def cmd_apply(ctx: Context) -> int:
     ui.info("manifest: " + ", then ".join(manifest.layers))
     if ctx.runner.dry_run:
         ui.info("dry run: the device is read, nothing on it is changed")
+    ui.stage("Before anything changes")
+    records.check(manifest, device, ui, ctx.env, fresh=args.fresh)
+    plan, warned = None, len(ui.warnings)
+    if "apps" in chosen:
+        try:
+            plan = apps_mod.build_plan(manifest, device, ui, args.update, ctx.env)
+        except SetupError:
+            pass  # the apps stage builds it again and reports why it cannot
+    preflight.report(manifest, device, ui, chosen, plan, len(ui.warnings) > warned, ctx.env)
     report: Dict[str, Any] = {}
     origins: List[Dict[str, str]] = []
     for stage in chosen:
@@ -84,7 +94,8 @@ def cmd_apply(ctx: Context) -> int:
                 report["profiles"] = profiles_mod.run(manifest, device, ui, env=ctx.env)
             elif stage == "apps":
                 ui.stage("Apps")
-                report["apps"] = apps_mod.run(manifest, device, ui, update=args.update, assume_yes=args.yes, env=ctx.env)
+                report["apps"] = apps_mod.run(manifest, device, ui, update=args.update, assume_yes=args.yes, env=ctx.env,
+                                              plan=plan)
                 origins = report["apps"]["origins"]
             elif stage == "eider":
                 ui.stage("Eider")
@@ -125,7 +136,31 @@ def cmd_apply(ctx: Context) -> int:
     ui.info(f"last backup of this device: {mine[0]['created'] if mine else 'none'} (`ios-setup backup` makes one)")
     if ui.failures:
         ui.info(f"{len(ui.failures)} failure(s) above; fix and run again, finished steps are not repeated")
-    return 1 if ui.failures else 0
+    undone = [] if ctx.runner.dry_run else unfinished(manifest, device, report)
+    if undone:
+        ui.warn("not everything asked for is done (exit status 1): " + "; ".join(undone))
+    if ui.todos:
+        ui.stage("Still to do by hand")
+        for line in ui.todos:
+            ui.info(f"- {line}")
+    return 1 if ui.failures or undone else 0
+
+
+def unfinished(manifest: Any, device: Any, report: Dict[str, Any]) -> List[str]:
+    """What the run was asked for and did not do, without anything having failed."""
+    undone = []
+    if "eider" in report and manifest["eider"].get("handover"):
+        if report["eider"] is False:
+            undone.append("Eider did not confirm the hand-over")
+        elif report["eider"] is None and device.installed_version(manifest["eider"].get("bundle_id")) is None:
+            undone.append("Eider is not on the device")
+    missing = len(report.get("apps", {}).get("not_found", []))
+    if missing:
+        undone.append(f"{missing} app(s) of yours have no install file")
+    problems = report.get("settings", {}).get("notifications", {}).get("problems", 0)
+    if problems:
+        undone.append(f"{problems} app(s) did not get their notification settings")
+    return undone
 
 
 def _backup_root(ctx: Context) -> Optional[Path]:
@@ -309,6 +344,7 @@ def cmd_layout(ctx: Context) -> int:
 
 def cmd_checklist(ctx: Context) -> int:
     device, manifest = ctx.device, ctx.manifest(require_owner=False)
+    records.check(manifest, device, ctx.ui, ctx.env)
     for ids, value, verb in ((ctx.args.done, "done", "mark done"), (ctx.args.skip_item, "skipped", "mark skipped"),
                              (ctx.args.reopen, None, "reopen")):
         for item in ids or []:
@@ -317,6 +353,7 @@ def cmd_checklist(ctx: Context) -> int:
             else:
                 settings_mod.mark(device, item, value, ctx.env)
     left = settings_mod.show_checklist(manifest, device, ctx.ui, ctx.env, walk=ctx.args.walk)
+    records.stamp(device, ctx.env)
     if not left:
         ctx.ui.ok("nothing open on the checklist")
     return 0
@@ -328,6 +365,7 @@ def cmd_notifications(ctx: Context) -> int:
         settings_mod.show_plan(settings_mod.plan(manifest, device, ctx.env), ui)
         return 0
     ui.stage("Notifications")
+    records.check(manifest, device, ui, ctx.env, fresh=getattr(ctx.args, "fresh", False))
     if ctx.args.action == "undo":
         counts = settings_mod.undo(manifest, device, ui, ctx.env, only=ctx.args.app)
     else:
@@ -363,6 +401,8 @@ def build_parser() -> argparse.ArgumentParser:
                        help="leave this stage out (repeatable)")
         p.add_argument("--update", action="store_true", default=argparse.SUPPRESS,
                        help="also update custom apps that have a newer version")
+        p.add_argument("--fresh", action="store_true", default=argparse.SUPPRESS,
+                       help="the device was erased: do not use the records of earlier runs (they are kept, renamed)")
     sub.add_parser("capture", parents=[common], help="write a manifest and a layout from the connected device")
     sub.add_parser("status", parents=[common], help="tools, manifest and what a run would do")
     sub.add_parser("doctor", parents=[common], help="the same as status")
@@ -403,7 +443,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not args.command:
         args.command = "apply"
     for name, default in (("dir", None), ("device", None), ("dry_run", False), ("yes", False),
-                          ("only", None), ("skip", None), ("update", False)):
+                          ("only", None), ("skip", None), ("update", False), ("fresh", False)):
         if not hasattr(args, name):
             setattr(args, name, default)
     started = time.monotonic()

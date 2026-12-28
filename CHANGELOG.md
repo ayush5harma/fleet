@@ -16,6 +16,24 @@ inputs.fleet.url = "github:ayush5harma/fleet/<commit>";
 switching and `nvd diff /run/current-system ./result` lists the difference.
 `git log <old>..<new>` in a clone of fleet has the reason for each change.
 
+## 29 December 2026
+
+### Changed: look at these before you update
+
+- `ios-setup` (the full run) exits 1, not 0, when Eider does not confirm the
+  hand-over or is not on the device, an app of yours has no install file, or an
+  app did not get its notification settings. An unattended job that runs it may
+  start reporting failure.
+- `ios-setup` renames its records of earlier runs, and says so, when the device
+  looks erased since they were made. It also leaves an empty file in the
+  device's media folder to tell that by.
+
+### Added
+
+- `ios-setup --fresh` for an erased iPhone or iPad. A full run now begins with
+  what is missing and ends with what is still yours to do. See "On a freshly
+  erased iPhone" in `docs/ios-setup.md`.
+
 ## 28 December 2026
 
 ### Changed: look at these before you update

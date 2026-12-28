@@ -113,7 +113,7 @@ def changes():
     """Every logged call that would have altered the device or started code
     on it. What is left is reading."""
     verbs = (["apps", "install"], ["apps", "push"], ["apps", "uninstall"], ["profile", "install"],
-             ["springboard", "state", "set"], ["usbmux", "forward"], ["developer"])
+             ["springboard", "state", "set"], ["usbmux", "forward"], ["developer"], ["afc", "push"])
     found = []
     for row in calls():
         tool, argv = row["tool"], row["argv"]

@@ -141,7 +141,8 @@ def run(manifest: Manifest, device: Device, ui: Ui, origins: List[Dict[str, str]
         ui.info("Eider hand-over is off (eider.handover)")
         return None
     if device.installed_version(bundle) is None:
-        ui.todo(f"Eider ({bundle}) is not on the device; add it to `apps` so it is installed first")
+        ui.todo(f"Eider ({bundle}) is not on the device; add it to `apps` so it is installed first",
+                "install Eider, then run `ios-setup --only eider`")
         return None
     if device.runner.dry_run:
         ui.would(f"hand Eider {len(manifest.get('sources', []))} source(s), the signing certificate with its profile, "
@@ -200,5 +201,6 @@ def run(manifest: Manifest, device: Device, ui: Ui, origins: List[Dict[str, str]
         shutil.rmtree(private, ignore_errors=True)
     if not cleared:
         ui.warn(f"{SETUP_NAME}, with the signing certificate in it, is still in Eider's files on the device")
-    ui.todo("Eider did not answer: unlock the device, open Eider, and run this step again while it is in front")
+    ui.todo("Eider did not answer: unlock the device, open Eider, and run this step again while it is in front",
+            "open Eider on the device and run `ios-setup --only eider` with it in front")
     return False

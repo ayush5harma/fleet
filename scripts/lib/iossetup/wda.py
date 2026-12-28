@@ -35,6 +35,8 @@ from .util import SetupError, Ui, state_dir
 DEVICE_PORT = 8100
 SETTINGS = "com.apple.Preferences"
 DEFAULT_RUNNER = "com.facebook.WebDriverAgentRunner.xctrunner"
+# One line for the closing list, however many stages found it missing.
+INSTALL_HINT = "install WebDriverAgent (docs/ios-setup.md), then run `ios-setup` again"
 
 
 class WdaError(SetupError):
