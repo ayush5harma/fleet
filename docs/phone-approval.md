@@ -53,7 +53,7 @@ code from a test binary and check every refusal, but its success path inside
 Apple's `sudo` has not been exercised. Until you have been through this list,
 treat it as untested.
 
-First open another terminal window, run `sudo -s` there and leave it: that root
+First open another terminal window, run `/usr/bin/sudo -i` there and leave it: that root
 shell is your way back. If `sudo` misbehaves, type this in it:
 
 ```sh
@@ -85,8 +85,19 @@ Copy the phone's approval public key from the app (an `ecdsa-sha2-nistp256`
 line; it is not the key the app logs in with). Then, at the Mac:
 
 ```sh
-sudo ~/.local/bin/phone-access approver add my-phone --clipboard
+/usr/bin/sudo /run/current-system/sw/bin/fleet-approver add my-phone --clipboard
 ```
+
+Type it as it stands. `fleet-approver` is `phone-access approver` in root's own
+copy, in the system profile while the feature is on: it starts with an empty
+environment and reads nothing of yours. `~/.local/bin/phone-access` is yours to
+write, so any program of yours could put its own script there for `sudo` to
+run; as root it refuses to enrol or remove from there.
+
+**Your shell stays a limit.** An alias or a function named `sudo`, or anything
+else in your shell's start files, sees what you type before `sudo` does, and
+the full path only makes that harder. Hence a fresh window for this, and the
+comparison in a root shell below.
 
 The command takes the key once into a file of root's that sudo does not read
 yet, shows its fingerprint without the last 12 characters, and asks you to type
@@ -110,11 +121,12 @@ cannot tell what is on the terminal, it refuses.
 
 **So the comparison that counts is one you make yourself, somewhere the
 enrolling window cannot draw on.** Before enrolling, open a second window and
-run `sudo -s` there. Afterwards, in that root shell, read the key from the file
+run `/usr/bin/sudo -i` there: it takes root's start files, where `sudo -s` would
+run yours as root. Afterwards, in that root shell, read the key from the file
 `sudo` reads:
 
 ```sh
-ssh-keygen -lf /var/db/fleet-approve/approvers/my-phone.pub
+/usr/bin/ssh-keygen -lf /var/db/fleet-approve/approvers/my-phone.pub
 ```
 
 Compare all of it with the phone's, not what the enrolling window printed: a
@@ -127,15 +139,14 @@ refused. `status` and `pending` say when the feature is on and no phone is
 enrolled.
 
 This is the one way to enrol: a key copied into `approvers/` by hand is checked
-by nobody. `sudo` here runs a script from your home folder, which another
-program of yours could have replaced, as with anything you run with `sudo` from
-your home; `phone-access approver list` afterwards shows what was enrolled, and
-`ls /var/db/fleet-approve/approvers` shows it without that script.
+by nobody. `phone-access approver list`, without `sudo`, shows what was
+enrolled, and `ls /var/db/fleet-approve/approvers` shows it without that
+script.
 
 ## Remove a phone
 
 ```sh
-sudo ~/.local/bin/phone-access approver remove my-phone
+/usr/bin/sudo /run/current-system/sw/bin/fleet-approver remove my-phone
 ```
 
 A removed key approves nothing from that moment. For a lost phone also remove

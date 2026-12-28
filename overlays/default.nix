@@ -223,6 +223,19 @@ final: prev: {
     meta.platforms = prev.lib.platforms.darwin;
   };
 
+  # `phone-access approver` from files root alone can change: the owner runs it
+  # with sudo, and ~/.local/bin is theirs to write (docs/phone-approval.md).
+  # In the system profile only with sc.features.phoneApproval.
+  fleet-approver = final.runCommandLocal "fleet-approver" { pname = "fleet-approver"; } ''
+    mkdir -p $out/bin $out/libexec/fleet-approver
+    cd $out/libexec/fleet-approver
+    cp ${../scripts/fleet-approver.sh} fleet-approver
+    cp ${../scripts/phone-access.sh} phone-access.sh
+    cp -R ${../scripts/lib} lib
+    chmod 755 fleet-approver
+    ln -s ../libexec/fleet-approver/fleet-approver $out/bin/fleet-approver
+  '';
+
   # The Apple Watch line of /etc/pam.d/sudo_local (hosts/common/sudo.nix): an
   # Objective-C PAM module that asks LocalAuthentication itself, with a bound
   # on the wait, behind a guard that answers PAM_IGNORE for any session that

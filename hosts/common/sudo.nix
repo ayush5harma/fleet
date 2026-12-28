@@ -250,6 +250,7 @@ lib.mkMerge [
 # name sudo skips before it takes the real one, and where it will not have it
 # the listeners' directory goes, which leaves the phone unasked.
 (lib.mkIf (touch && phone) {
+  environment.systemPackages = [ pkgs.fleet-approver ];
   system.activationScripts.postActivation.text = lib.mkAfter (''
     # ── Phone approval of sudo (sc.features.phoneApproval) ──
     approveNew=0

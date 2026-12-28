@@ -18,6 +18,7 @@ let
     sshd = cfg.environment.etc."ssh/sshd_config.d/100-system-config.conf".text or "";
     paths = cfg.environment.etc."system-config/paths.env".text;
     activation = cfg.system.activationScripts.postActivation.text;
+    approver = builtins.any (p: (p.pname or p.name or "") == "fleet-approver") cfg.environment.systemPackages;
     refused = map (a: a.message) (builtins.filter ours cfg.assertions);
   };
 in {

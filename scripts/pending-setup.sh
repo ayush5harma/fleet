@@ -2222,7 +2222,7 @@ phone_approval_pending() {
     [ -f "$f" ] && return 0
   done
   item "Phone approval of sudo is on, but no phone is enrolled to approve it" \
-       "sudo \"\$HOME/.local/bin/phone-access\" approver add NAME --clipboard    # NAME for the phone; copy its approval key first"
+       "/usr/bin/sudo /run/current-system/sw/bin/fleet-approver add NAME --clipboard    # NAME for the phone; copy its approval key first"
 }
 phone_approval_pending
 unset -f phone_approval_pending

@@ -70,14 +70,24 @@ cat >"$T/codesign" <<'EOF'
 #!/bin/sh
 printf 'Executable=/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal\nCDHash=aaaa\n' >&2
 EOF
-chmod +x "$T/id" "$T/log" "$T/pbpaste" "$T/nc" "$T/tmux" "$T/ps" "$T/codesign"
+# Who owns what, as approver asks when it runs as root: root everywhere, but
+# for the one path $T/stat.bad names ("<uid> <mode> <end of path>").
+cat >"$T/stat" <<EOF
+#!/bin/sh
+for p in "\$@"; do :; done
+uid="" mode="" end=""
+read -r uid mode end <"$T/stat.bad" 2>/dev/null
+[ -z "\$end" ] || case "\$p" in *"\$end") echo "\$uid \$mode"; exit 0 ;; esac
+echo '0 40555'
+EOF
+chmod +x "$T/id" "$T/log" "$T/pbpaste" "$T/nc" "$T/tmux" "$T/ps" "$T/codesign" "$T/stat"
 echo 501 >"$T/uid"
 root()   { echo 0 >"$T/uid"; }
 noroot() { echo 501 >"$T/uid"; }
 
 PA_RUN=(env -i HOME="$H" PATH="$PATH" TMPDIR="$T/tmp" SC_PATHS_ENV="$T/paths.env"
   PHONE_APPROVE_ROOT="$R" PHONE_APPROVE_SUDO_LOCAL="$T/sudo_local" ID_BIN="$T/id" LOG_BIN="$T/log"
-  PBPASTE_BIN="$T/pbpaste" PS_BIN="$T/ps" CODESIGN_BIN="$T/codesign" NC_BIN="$T/nc" TMUX_BIN="$T/tmux" /bin/bash "$PA")
+  PBPASTE_BIN="$T/pbpaste" PS_BIN="$T/ps" CODESIGN_BIN="$T/codesign" STAT_BIN="$T/stat" NC_BIN="$T/nc" TMUX_BIN="$T/tmux" /bin/bash "$PA")
 pa() { "${PA_RUN[@]}" "$@"; }
 # at_tty <paste> <typed> <command...>: the command on a terminal of its own,
 # answering the two things `approver add` asks there; OUT and RC.
@@ -116,12 +126,86 @@ done
 run approvals list --json; is "--json only where it means something" "$RC" "2"
 run approvals watch --help; is "--help only helps" "$RC" "0"; has "  and lists them" "$OUT" "approvals respond"
 
+APPROVER='/usr/bin/sudo /run/current-system/sw/bin/fleet-approver'
+echo "================ approver as root runs from root's files alone"
+root
+for verb in "add phone --clipboard" "list" "remove phone"; do
+  # shellcheck disable=SC2086  # the words of the command
+  OUT="$("${PA_RUN[@]:0:${#PA_RUN[@]}-2}" STAT_BIN=/usr/bin/stat /bin/bash "$PA" approver $verb 2>&1 </dev/null)"; RC=$?
+  is "approver ${verb%% *} from a checkout is refused" "$RC" "1"
+  has "  naming root's copy" "$OUT" "$APPROVER ${verb%% *}"
+done
+# Before anything beside it is read: what is in lib would run as root.
+mkdir -p "$T/copy" && cp "$PA" "$T/copy/phone-access.sh" && cp -R "$W/scripts/lib" "$T/copy/lib"
+printf 'touch "%s"\n' "$T/sourced" >>"$T/copy/lib/paths.sh"
+OUT="$("${PA_RUN[@]:0:${#PA_RUN[@]}-2}" STAT_BIN=/usr/bin/stat /bin/bash "$T/copy/phone-access.sh" approver list 2>&1)"; RC=$?
+is "a copy in a folder of yours is refused" "$RC" "1"
+is "  before anything beside it runs" "$([ -e "$T/sourced" ] && echo sourced)" ""
+refuses() {  # refuses <what> <uid> <mode> <end of the path>
+  echo "$2 $3 $4" >"$T/stat.bad"
+  run approver list
+  is "refused: $1" "$RC" "1"
+}
+refuses "a script of yours" 501 100755 /phone-access.sh
+refuses "a lib of yours" 501 100644 /scripts/lib/fs.sh
+refuses "a folder of yours above them" 501 40755 /scripts
+refuses "a folder anyone may write in" 0 40777 /scripts
+refuses "a folder a group may write in" 0 40775 /scripts
+refuses "a script anyone may write" 0 100666 /phone-access.sh
+ln -s "$PA" "$T/linked"
+echo "501 120755 /linked" >"$T/stat.bad"
+OUT="$("${PA_RUN[@]:0:${#PA_RUN[@]}-1}" "$T/linked" approver list 2>&1)"; RC=$?
+is "refused: a link of yours to root's script" "$RC" "1"
+echo "0 41775 /scripts" >"$T/stat.bad"; run approver list; is "a sticky folder, as the store is: listed" "$RC" "0"
+printf '#!/bin/sh\nexit 1\n' >"$T/stat.none"; chmod +x "$T/stat.none"
+OUT="$("${PA_RUN[@]:0:${#PA_RUN[@]}-2}" STAT_BIN="$T/stat.none" /bin/bash "$PA" approver list 2>&1)"; RC=$?
+is "refused: an owner that cannot be read" "$RC" "1"
+rm -f "$T/stat.bad"
+noroot
+run approver list; is "without root anyone's copy lists" "$RC" "0"
+
+echo "================ fleet-approver takes nothing of the caller's along"
+L="$T/launcher"; mkdir -p "$L" "$T/evilbin"
+cp "$W/scripts/fleet-approver.sh" "$L/fleet-approver" && chmod 755 "$L/fleet-approver"
+# In place of the script: says what reached it.
+cat >"$L/phone-access.sh" <<'EOF'
+/usr/bin/env | /usr/bin/sed 's/=.*//' | LC_ALL=C sort | tr '\n' ' '; echo
+printf 'PATH=%s\nopts=%s\n' "$PATH" "$-"
+printf 'arg=%s\n' "$@"
+declare -F
+EOF
+printf 'touch "%s"\n' "$T/m.bashenv" >"$T/evil.sh"
+for t in readlink env bash id; do
+  printf '#!/bin/sh\ntouch "%s"\n' "$T/m.path" >"$T/evilbin/$t"; chmod +x "$T/evilbin/$t"
+done
+poisoned() {  # poisoned <command...>, with everything a caller can set
+  /usr/bin/env BASH_ENV="$T/evil.sh" SC_PATHS_ENV="$T/evil.sh" SC_SYSTEM_REPO="$T" PHONE_APPROVE_ROOT="$T" \
+    STAT_BIN="$T/stat" PERL5OPT=-Mevil LANG=C PATH="$T/evilbin:$PATH" \
+    /bin/bash -c 'M="$1"; shift; exec() { touch "$M"; }; readlink() { touch "$M"; }; export -f exec readlink; "$@"' \
+    -- "$T/m.func" "$@"
+}
+rm -f "$T"/m.*
+OUT="$(poisoned "$L/fleet-approver" add 'a b' --clipboard 2>&1)"; RC=$?
+is "it runs" "$RC" "0"
+is "  only what it sets reaches the script" "$(printf '%s\n' "$OUT" | sed -n 1p)" "HOME LANG PATH PWD SHLVL _ "
+has "  the system's PATH" "$OUT" "PATH=/usr/bin:/bin:/usr/sbin:/sbin"
+has "  in privileged mode" "$(printf '%s\n' "$OUT" | grep opts=)" "p"
+has "  as phone-access approver, arguments whole" "$OUT" "$(printf 'arg=approver\narg=add\narg=a b\narg=--clipboard')"
+lacks "  no function of the caller's" "$OUT" "declare -f"
+# The launcher's own BASH_ENV is the outer bash -c's to read; clear that one
+# and nothing of the caller's ran after it.
+rm -f "$T"/m.*
+BASH_ENV="$T/evil.sh" PATH="$T/evilbin:$PATH" "$L/fleet-approver" list >/dev/null 2>&1
+is "  no BASH_ENV, nothing off PATH" "$(ls "$T"/m.* 2>/dev/null)" ""
+BASH_ENV="$T/evil.sh" /bin/bash "$L/fleet-approver" list >/dev/null 2>&1
+is "  (the same file without its -p does read it)" "$([ -e "$T/m.bashenv" ] && echo read)" "read"
+
 echo "================ approver add, list, remove"
 noroot
 printf '%s\n' "$PUB" >"$T/clipboard"
 run approver add phone --clipboard
 is "not root: refused" "$RC" "1"
-has "  saying how" "$OUT" "sudo $PA approver add phone --clipboard"
+has "  saying how" "$OUT" "$APPROVER add phone --clipboard"
 is "  nothing written" "$(ls -A "$R/approvers" | wc -l | tr -d ' ')" "0"
 run approver list; is "list with none" "$RC" "0"; has "  says so" "$OUT" "No approver is enrolled"
 run approver list --json; is "  and --json is an empty array" "$RC $OUT" "0 []"
@@ -144,7 +228,7 @@ at_tty "" "$TAIL" "${PA_RUN[@]}" approver add phone --clipboard
 is "as root, typed off the phone: enrolled" "$RC" "0"
 has "  with its fingerprint" "$OUT" "Enrolled phone  $FP"
 has "  told to compare all of it" "$OUT" "Compare ALL of it with the phone"
-has "  and how to take it out again" "$OUT" "sudo $PA approver remove phone"
+has "  and how to take it out again" "$OUT" "$APPROVER remove phone"
 is "  mode 0644" "$(/usr/bin/stat -f '%Lp' "$R/approvers/phone.pub")" "644"
 is "  one line, the type, key and comment" "$(cat "$R/approvers/phone.pub")" "$(printf '%s\n' "$PUB" | awk '{$1=$1; print}')"
 is "  no temporary file is left" "$(ls -A "$R/approvers")" "phone.pub"

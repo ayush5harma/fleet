@@ -318,7 +318,7 @@ in {
         Face ID (docs/phone-approval.md): a PAM module built from this
         repository joins sudo's stack, ahead of the Watch and Touch ID lines,
         and accepts a signature over that one request from a key enrolled at
-        the Mac (`sudo phone-access approver add`). No password is stored or
+        the Mac (`sudo fleet-approver add`, from the system profile). No password is stored or
         typed. It asks nothing unless a phone is listening, and then the
         answer can also be Deny, or nothing, and the other methods follow. So
         that one approval is one command, sudo then remembers no authentication,

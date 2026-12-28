@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # What sc.features.phoneApproval makes a switch write, by evaluating the real
-# flake (nothing is built or switched): the PAM line and its place, the state
+# flake (nothing is switched; the one small package of root's approver commands
+# is built): the PAM line and its place, the state
 # directory and its modes, paths.env, sshd's keepalive, and nothing at all
 # where it is off. No shipped role turns it on. Needs nix and jq.
 #
@@ -39,6 +40,25 @@ is "on: after reattach, before the Watch and Touch ID" "$(modules on)" \
 is "on without the Watch" "$(modules noWatch)" "optional:pam_reattach.so sufficient:pam_fleet_approve.so sufficient:pam_tid.so "
 has "its timeout and the name the phone paired with" "$(v .on.sudoLocal)" "pam_fleet_approve.so timeout=60 host=$REG_ANY"
 has "a module path in the store, which the activation guard load-tests" "$(v .on.sudoLocal)" "/nix/store/"
+
+echo "================ root's copy of the approver commands"
+is "in the system profile only where it is on" "$(v '"\(.on.approver) \(.off.approver) \(.noTouch.approver)"')" "true false false"
+if ! pkg="$(nix build --no-link --print-out-paths "git+file://$W#darwinConfigurations.$REG_ANY.pkgs.fleet-approver" 2>"$T/err")"; then
+  bad "the package builds: $(tail -3 "$T/err")"
+else
+  is "its first line reads no environment" "$(head -n 1 "$pkg/bin/fleet-approver")" "#!/bin/bash -p"
+  OUT="$("$pkg/bin/fleet-approver" add phone 2>&1 </dev/null)"; RC=$?
+  is "add without sudo is refused" "$RC" "1"
+  has "  with the command" "$OUT" "/usr/bin/sudo /run/current-system/sw/bin/fleet-approver add phone"
+  OUT="$("$pkg/bin/fleet-approver" sessions 2>&1)"; RC=$?
+  is "approver commands alone" "$RC" "2"
+  # The store is what the ownership check must accept, with the real stat.
+  printf '#!/bin/sh\necho 0\n' >"$T/id0"; chmod +x "$T/id0"; mkdir -p "$T/state/approvers"; : >"$T/paths.env"
+  OUT="$(ID_BIN="$T/id0" PHONE_APPROVE_ROOT="$T/state" SC_PATHS_ENV="$T/paths.env" \
+    /bin/bash "$pkg/libexec/fleet-approver/phone-access.sh" approver list 2>&1)"; RC=$?
+  is "as root it runs from the store" "$RC" "0"
+  has "  and lists" "$OUT" "No approver is enrolled"
+fi
 
 echo "================ the state directory"
 act="$(v .on.activation)"

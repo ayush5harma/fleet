@@ -23,7 +23,7 @@
 # signature. Nothing here can approve anything by itself.
 #
 # The variables TMUX_BIN, TAILSCALE_BIN, NETBIRD_BIN, NC_BIN, PBPASTE_BIN,
-# QRENCODE_BIN, TMUX_GUI_SERVER_BIN, SYNC_SSH_KEYS_BIN,
+# QRENCODE_BIN, TMUX_GUI_SERVER_BIN, SYNC_SSH_KEYS_BIN, STAT_BIN,
 # PHONE_ACCESS_HOSTKEY_DIR, PHONE_APPROVE_ROOT, PHONE_APPROVE_SUDO_LOCAL,
 # LOG_BIN, ID_BIN, PS_BIN, LSOF_BIN, AWK_BIN, JQ_BIN and CODESIGN_BIN name other tools and files, for the tests. None of them
 # reaches the module, whose paths are built in.
@@ -53,11 +53,15 @@ Usage: phone-access <command>
   approvals log                 the last approvals and refusals
   approvals listening           exit 0 when a phone is listening for this user
   approver add NAME [--clipboard]
-                                enrol the phone's approval key (sudo, at the Mac);
+                                enrol the phone's approval key (at the Mac, with
+                                sudo, through fleet-approver: see below);
                                 asks for the end of its fingerprint, off the phone;
                                 not under tmux or screen
   approver list [--json]        the enrolled approval keys
-  approver remove NAME          withdraw one (sudo, at the Mac)
+  approver remove NAME          withdraw one (at the Mac, with sudo, the same way)
+
+With sudo, the approver commands run only from root's copy:
+  /usr/bin/sudo /run/current-system/sw/bin/fleet-approver add|list|remove ...
 USAGE
 }
 usage_error() { printf 'phone-access: %s\n' "$1" >&2; usage >&2; exit 2; }
@@ -134,6 +138,50 @@ case "$cmd" in
     esac ;;
 esac
 
+# As root, `approver` decides who may approve root's commands. It then runs
+# only from files that no other account can replace: this script or a lib
+# beside it, swapped by any program of the owner's, is what sudo would run
+# (2026-12-28). The system profile's copy is built for this (overlays,
+# fleet-approver). Checked here, before anything beside this file is read.
+APPROVER='/usr/bin/sudo /run/current-system/sw/bin/fleet-approver'
+# root_only <path>: root's, as is every folder above it, and none of them one
+# that another account can write in without the sticky bit (the store has it).
+root_only() {
+  local stat=/usr/bin/stat p="$1" facts uid mode
+  [ "$EUID" = 0 ] || stat="${STAT_BIN:-$stat}"
+  case "$p" in /*) ;; *) p="$PWD/$p" ;; esac
+  while :; do
+    facts="$("$stat" -f '%u %p' "${p:-/}" 2>/dev/null)" || return 1
+    uid="${facts%% *}" mode="${facts#* }"
+    [ "$uid" = 0 ] || return 1
+    case "$mode" in ''|*[!0-7]*) return 1 ;; esac
+    # A link's own mode says nothing: who owns it and its folder does.
+    (( (8#$mode & 8#170000) == 8#120000 || !(8#$mode & 8#22) || (8#$mode & 8#1000) )) || return 1
+    [ -n "$p" ] || return 0
+    p="${p%/*}"
+  done
+}
+seed=1
+case "$cmd" in
+  approver-*)
+    uid=0
+    [ "$EUID" = 0 ] || uid="$("${ID_BIN:-/usr/bin/id}" -u)"
+    if [ "$uid" = 0 ]; then
+      # Real root: nothing the caller set stands in for a tool or a folder.
+      if [ "$EUID" = 0 ]; then
+        PATH=/usr/bin:/bin:/usr/sbin:/sbin seed=0
+        export PATH
+        unset ID_BIN STAT_BIN PS_BIN LSOF_BIN AWK_BIN JQ_BIN CODESIGN_BIN PBPASTE_BIN \
+          PHONE_APPROVE_ROOT PHONE_APPROVE_SUDO_LOCAL SC_PATHS_ENV SC_SYSTEM_REPO
+      fi
+      self="$(/usr/bin/readlink -f "${BASH_SOURCE[0]}")" || self=""
+      for f in "${BASH_SOURCE[0]}" "$self" "${self%/*}"/lib/*.sh; do
+        [ -n "$self" ] && root_only "$f" \
+          || die "as root this enrols and removes only from files that root alone can change, and $f is not one. At the Mac: $APPROVER ${shown#approver }${operand:+ $operand}"
+      done
+    fi ;;
+esac
+
 # Resolve scripts/lib/*.sh -- same probe order as scripts/lib/secrets.sh.
 _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib"
 [ -d "$_LIBDIR" ] || { _sc_r="${SC_SYSTEM_REPO:-}"
@@ -151,7 +199,7 @@ _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BAS
 . "$_LIBDIR/mesh.sh"
 
 # An `ssh mac phone-access ...` from the app is a non-login shell.
-sc_seed_path
+[ "$seed" = 0 ] || sc_seed_path
 sc_load_paths
 TMUX_BIN="${TMUX_BIN:-tmux}"
 SSH_DIR="${SC_SSH_DIR:-}"
@@ -738,7 +786,7 @@ cmd_approvals_watch() {
   # have it, before it takes the one place to listen.
   if [ "$keyed" = 1 ]; then
     if names="$(enrolled_as "$key")"; then
-      [ -n "$names" ] || die "that key is not enrolled for approval on this Mac: at the Mac, sudo $0 approver add NAME" 5
+      [ -n "$names" ] || die "that key is not enrolled for approval on this Mac: at the Mac, $APPROVER add NAME" 5
     else
       [ -n "$names" ] || die "cannot tell whether that key is enrolled: an approver cannot be read"
     fi
@@ -819,7 +867,7 @@ cmd_approvals_log() {
 # tools it runs then come from the system only, not from the caller's PATH.
 need_root() {
   [ "$("${ID_BIN:-/usr/bin/id}" -u)" = 0 ] \
-    || die "$shown must run as root. At the Mac: sudo $0 $shown $operand${1:-}"
+    || die "$shown must run as root. At the Mac: $APPROVER ${shown#approver } $operand${1:-}"
   [ "$EUID" != 0 ] || { PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; }
   [ -d "$APPROVE_ROOT/approvers" ] \
     || die "$APPROVE_ROOT is not there: sc.features.phoneApproval = true; then nix-switch"
@@ -1044,10 +1092,10 @@ cmd_approver_add() {
   mv -n "$tmp" "$dir/$operand.pub" && [ ! -e "$tmp" ] || die "could not save the key in $dir: nothing was enrolled"
   # Said from the file sudo will read, not from what was checked on the way.
   key_info "$(head -n 1 "$dir/$operand.pub")" && fp="$KEY_FP" \
-    || die "enrolled $operand, but cannot read it back: run sudo $0 approver remove $operand"
+    || die "enrolled $operand, but cannot read it back: run $APPROVER remove $operand"
   printf 'Enrolled %s  %s\nThis phone can now approve sudo on this Mac.\n' "$operand" "$fp"
-  printf 'Compare ALL of it with the phone. Read it in a root shell of another window, since what can type here can draw here:\n  ssh-keygen -lf %s\n' "$dir/$operand.pub"
-  printf 'If any of it differs, run:\n  sudo %s approver remove %s\n' "$0" "$operand"
+  printf 'Compare ALL of it with the phone. Read it in a root shell of another window, since what can type here can draw here:\n  /usr/bin/ssh-keygen -lf %s\n' "$dir/$operand.pub"
+  printf 'If any of it differs, run:\n  %s remove %s\n' "$APPROVER" "$operand"
 }
 
 cmd_approver_list() {
@@ -1077,7 +1125,7 @@ cmd_approver_list() {
       printf '%s  (not a key: remove it)\n' "$name"
     fi
   done < <(approvers)
-  [ "$found" = 1 ] || printf 'No approver is enrolled. At the Mac: sudo %s approver add NAME --clipboard\n' "$0"
+  [ "$found" = 1 ] || printf 'No approver is enrolled. At the Mac: %s add NAME --clipboard\n' "$APPROVER"
 }
 
 cmd_approver_remove() {
@@ -1180,7 +1228,7 @@ cmd_status() {
       line approval "sudo can be approved by: ${k//$'\n'/, }"
     else
       line approval "on, but no approver is enrolled, so no phone can approve sudo"
-      fix "at the Mac: sudo $0 approver add NAME --clipboard"
+      fix "at the Mac: $APPROVER add NAME --clipboard"
     fi
   fi
 

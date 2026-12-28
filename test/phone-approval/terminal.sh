@@ -44,8 +44,10 @@ ssh-keygen -q -t ecdsa -b 256 -N '' -f "$T/phone"
 FP="$(ssh-keygen -l -E sha256 -f "$T/phone.pub" | awk '{print $2}')"
 TAIL="${FP: -12}"
 printf '#!/bin/sh\necho 0\n' >"$T/id"
+# Root's files, whoever runs this (scripts.sh holds that check).
+printf '#!/bin/sh\necho "0 40555"\n' >"$T/stat"
 printf '#!/bin/sh\ncat "%s"\n' "$T/phone.pub" >"$T/pbpaste"
-chmod +x "$T/id" "$T/pbpaste"
+chmod +x "$T/id" "$T/pbpaste" "$T/stat"
 # fault <tool> <real>: a stand-in that passes through, but on the call $T/fault
 # names ("<tool> <how> <n>") fails, says nothing or says nonsense.
 fault() {
@@ -91,7 +93,7 @@ fault ps /bin/ps; fault lsof /usr/sbin/lsof; fault awk /usr/bin/awk; fault codes
 
 # LANG as sudo passes it on: awk then reads names as UTF-8.
 ENVV=(HOME="$H" PATH="$PATH" TMPDIR="$T/tmp" SC_PATHS_ENV="$T/paths.env" LANG=en_US.UTF-8
-  PHONE_APPROVE_ROOT="$R" ID_BIN="$T/id" PBPASTE_BIN="$T/pbpaste")
+  PHONE_APPROVE_ROOT="$R" ID_BIN="$T/id" PBPASTE_BIN="$T/pbpaste" STAT_BIN="$T/stat")
 # The real tools throughout; `expect` taken for Terminal; every tool a stand-in.
 ADD_REAL=(/usr/bin/env -i "${ENVV[@]}" /bin/bash "$PA" approver add phone --clipboard)
 ADD=(/usr/bin/env -i "${ENVV[@]}" CODESIGN_BIN="$T/codesign-as"
