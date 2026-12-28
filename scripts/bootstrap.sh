@@ -1053,6 +1053,11 @@ fetch_settings() {
   [ -f "$REPO/flake.nix" ] || {
     say "  No settings at $REPO (no flake.nix there): let iCloud Drive finish"
     say "  syncing, then re-run."; return 1; }
+  # Every file is asked for before the first is waited on. Measured 2026-12-28
+  # on a Mac whose folder was still in iCloud: asked for one by one, each took
+  # up to two minutes in turn.
+  /usr/bin/find "$REPO" -type f ! -name .DS_Store -flags +dataless \
+    -exec /usr/bin/brctl download {} \; >/dev/null 2>&1 || true
   while IFS= read -r -d '' f; do
     [ -s "$f" ] || continue
     materialise "$f" 240 </dev/null || { say "  $f never materialised — check iCloud sync, then re-run."; return 1; }

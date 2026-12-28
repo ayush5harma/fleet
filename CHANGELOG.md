@@ -97,6 +97,9 @@ With the toggle on, look at these:
 
 ### Fixed
 
+- **The first switch on a second Mac no longer fetches settings one file at a
+  time.** `bootstrap.sh` asks iCloud for the whole settings folder before it
+  waits for the first file.
 - `phone-access remove-key`, once installed, could not find the
   key sync (only the checkout's file name was tried), so a withdrawn key stayed
   in `~/.ssh/authorized_keys` until `sync-ssh-keys` was run by hand. A
