@@ -33,12 +33,16 @@ for SH in bash /bin/bash; do
   if [ "${serial:-0}" -ge 3 ]; then ok "$SH: serial sum counts each step (${serial}s)"; else bad "$SH: serial sum counts each step (${serial}s)"; fi
   has "$SH: all succeeded -> rc 0" "$out" "rc=0"
 
-  # 2. A limit of 1 runs them one at a time.
+  # 2. A limit of 1 runs them one at a time. Asked of the steps themselves, not
+  # of the clock: on a busy runner two steps side by side also took 2 s, and the
+  # no-limit mutant passed (CI, 2026-12-28).
+  rm -rf "$T/running"
+  # shellcheck disable=SC2016  # $1 belongs to the inner shells
   out="$("$SH" -c '. "$1"; par_begin 1
-    par_step a sleep 1; par_step b sleep 1
-    par_end; echo "wall=$PAR_WALL"' _ "$LIB")"
-  wall="$(printf '%s\n' "$out" | sed -n 's/.*wall=\([0-9]*\).*/\1/p')"
-  if [ "${wall:-0}" -ge 2 ]; then ok "$SH: limit 1 serialises (wall ${wall}s)"; else bad "$SH: limit 1 serialises (wall ${wall}s)"; fi
+    one="mkdir \"\$0\" || { echo overlapped; exit 0; }; sleep 1; rmdir \"\$0\"; echo alone"
+    par_step a sh -c "$one" "$2"; par_step b sh -c "$one" "$2"
+    par_end' _ "$LIB" "$T/running" 2>/dev/null)"
+  if [ "$(printf '%s\n' "$out" | grep -c alone)" = 2 ]; then ok "$SH: limit 1 serialises"; else bad "$SH: limit 1 serialises: $out"; fi
 
   # 3. Output is in add order even when the second step finishes first.
   out="$("$SH" -c '. "$1"; par_begin 2
