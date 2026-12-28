@@ -169,6 +169,25 @@ if [ -n "$ac" ]; then
   else
     ok "Claude transcripts archived"
   fi
+  # Archived is readable; packed is resumable, subagents and tool results
+  # included. Two counts, because either copy can be behind the other.
+  if [ "$mode" = full ]; then
+    cs="$(command -v claude-sessions 2>/dev/null || true)"
+    [ -n "$cs" ] || cs="$_SCRIPTS/claude-sessions.sh"
+    out="$(mktemp "${TMPDIR:-/tmp}/erase-readiness-cs.XXXXXX")"
+    n=""
+    bounded_capture 120 1 "$out" bash "$cs" --count && n="$(tail -1 "$out" | tr -cd '0-9')"
+    rm -f "$out"
+    if [ -z "$n" ]; then
+      finding transcripts "Could not count the Claude sessions without a resumable copy (claude-sessions --count failed or took over 120 s)" \
+        "claude-sessions --count"
+    elif [ "$n" -gt 0 ]; then
+      finding transcripts "$n Claude session(s) have no up-to-date resumable copy in Drive (an open session counts until it is closed)" \
+        "claude-sessions --pack; erase-readiness"
+    else
+      ok "Claude sessions packed for resuming on the next Mac"
+    fi
+  fi
 fi
 
 # ── Codex and agy sessions (exported into the hive by claude-hive) ───────────

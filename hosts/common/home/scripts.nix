@@ -70,6 +70,7 @@
     ".local/bin/claude-tcc" = on.claudeCode;
     ".local/bin/claude-auth" = on.claudeCode;
     ".local/bin/archive-conversation" = on.claudeCode;
+    ".local/bin/claude-sessions" = on.claudeCode;
     # The MCP launchers are what generate-mcp-config writes into the clients'
     # files, and activation runs it only under mcpConfigs (2026-12-20).
     ".local/bin/mcp-grafana-launcher" = on.mcpConfigs;
@@ -115,6 +116,7 @@ in {
     ".local/bin/sync-credentials"       = { source = "${scriptsDir}/sync-credentials.sh"; executable = true; };
     ".local/bin/claude-auth"            = { source = "${scriptsDir}/claude-auth.sh"; executable = true; };
     ".local/bin/archive-conversation"   = { source = "${scriptsDir}/archive-conversation.sh"; executable = true; };
+    ".local/bin/claude-sessions"        = { source = "${scriptsDir}/claude-sessions.sh"; executable = true; };
     # SCRIPTS rather than aliases (2026-09-20): a tmux command runs through no
     # interactive shell, so the Claude identity the `claude` alias sets has to
     # be passed explicitly.
