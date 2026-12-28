@@ -208,6 +208,8 @@ for a in "$@"; do
     *) echo "nix-switch: unknown flag $a" >&2; exit 2 ;;
   esac
 done
+# From a root shell it would build and write this user's files as root.
+[ "$(id -u)" != 0 ] || { echo "nix-switch: run it as yourself, not as root: it asks for root when it needs it" >&2; exit 1; }
 # -e, not -d: a git worktree's .git is a FILE naming its gitdir (the header promises a worktree works; 2026-09-09).
 # No .git at all: a settings folder of plain files, built as it stands.
 SETTINGS_FOLDER=0

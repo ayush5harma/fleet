@@ -54,8 +54,18 @@ Apple's `sudo` has not been exercised. Until you have been through this list,
 treat it as untested.
 
 First open another terminal window, run `sudo -s` there and leave it: that root
-shell is your way back (`sc.features.phoneApproval = false;` and `nix-switch`
-from it) if `sudo` misbehaves. Then enrol the phone and, with the app open:
+shell is your way back. If `sudo` misbehaves, type this in it:
+
+```sh
+rm -f /etc/pam.d/sudo_local /etc/sudoers.d/zz-fleet-phone-approve
+```
+
+`sudo` is then as macOS ships it, asking for your password. Set
+`sc.features.phoneApproval = false;` and run `nix-switch` as yourself, in an
+ordinary window, which also puts Touch ID and the Watch back. Never run
+`nix-switch` from the root shell; it refuses root.
+
+Then enrol the phone and, with the app open:
 
 1. **Approve.** `sudo true` shows on the phone with that command; approve it,
    and `sudo` returns with no password asked. If nothing shows, look for
@@ -116,6 +126,12 @@ its login key and take it off the private network
 the module out of sudo at the next switch, with the sudoers rule and everything
 in `/var/db/fleet-approve` but `approvers/`. **The enrolled keys stay**: the
 switch that turns it on again names each one, and they approve at once.
+
+Only a switch to a generation that has this feature, turned off, cleans up.
+Going back to one without it (a rollback, or a checkout from before it) leaves
+`/etc/sudoers.d/zz-fleet-phone-approve`, so `sudo` goes on asking every time,
+and leaves `/var/db/fleet-approve`. Turn the feature off and switch first, or
+remove the rule by hand with `sudo rm /etc/sudoers.d/zz-fleet-phone-approve`.
 
 ## What happens at a sudo
 

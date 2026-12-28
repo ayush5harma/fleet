@@ -67,6 +67,13 @@ says "the lock is step 9 of 9"     "$out" "[9/9] Lock"
 # line comes first and --dry-run never fetches.
 says "the checkout sync is previewed"   "$out" "checkout: "
 says "the repo sync would start"   "$out" "would start clone-repos in the background"
+# The way back from a broken sudo is a root shell, and a switch run from it
+# builds and writes this user's files as root.
+mkdir -p "$T/as-root"; printf '#!/bin/sh\necho 0\n' >"$T/as-root/id"; chmod +x "$T/as-root/id"
+out="$(PATH="$T/as-root:$PATH" plan; echo "rc=$?")"
+says "run as root: refused"        "$out" "run it as yourself, not as root"
+says "  with status 1"             "$out" "rc=1"
+saysnt "  before any step"         "$out" "Checkout"
 
 echo "================ 2. --no-update has no update step of its own ==========="
 out="$(plan --no-update)"
