@@ -103,6 +103,8 @@ said, warned, open_ = backups(icloud=False, computer_backup=old)
 check("an older one is warned about, with its date and both ways to make one", len(warned) == 1
       and day(old) in warned[0] and 0 <= warned[0].find("ios-setup backup") < warned[0].find("iCloud Backup in"), warned)
 check("and the item stays open", open_)
+said, warned, open_ = backups(icloud=False, computer_backup=ago(-400))
+check("a date in the future, from a wrong clock, is not a recent backup", len(warned) == 1 and open_, (said, warned))
 said, warned, open_ = backups(icloud=False)
 check("a device no computer has backed up says never", len(warned) == 1 and "never" in warned[0] and open_, warned)
 

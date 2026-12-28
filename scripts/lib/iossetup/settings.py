@@ -64,7 +64,7 @@ def probes(device: Device) -> Dict[str, Any]:
     icloud = facts["icloud"] if isinstance(facts["icloud"], bool) else None
     last = facts.get("last_computer_backup")
     at = APPLE_EPOCH + last if isinstance(last, (int, float)) else None
-    recent = at is not None and time.time() - at < BACKUP_FRESH_DAYS * 86400
+    recent = at is not None and 0 <= time.time() - at < BACKUP_FRESH_DAYS * 86400
     return {
         "backup_encrypted": facts["encrypted"],
         "icloud_backup": icloud,
