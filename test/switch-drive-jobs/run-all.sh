@@ -26,7 +26,7 @@ hasnt(){ case "$2" in *"$3"*) bad "$1 (found '$3')" ;; *) ok "$1" ;; esac; }
 
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 STUBS="$T/stubs"; mkdir -p "$STUBS"
-for s in claude-hive filing-system resilience-backup messages-backup archive-conversation artifacts-reconcile html-sidecars; do
+for s in claude-hive filing-system resilience-backup messages-backup archive-conversation claude-sessions artifacts-reconcile html-sidecars; do
   # STUB_SLEEP_<name> / STUB_RC_<name>, dashes as underscores, steer a stub.
   v="$(printf '%s' "$s" | tr '-' '_')"
   cat >"$STUBS/$s.sh" <<STUB
@@ -59,10 +59,11 @@ fresh
 run --sidecars --artifacts --archive-backfill --messages --hive-backup --filing --hive \
     --drive-root "$T/My Drive" --filing-root "$T/i Cloud" --filing-root "$T/My Drive" >/dev/null 2>&1
 is   "jobs ran in the activation's order" "$(starts)" \
-     "claude-hive filing-system filing-system resilience-backup messages-backup archive-conversation artifacts-reconcile html-sidecars"
+     "claude-hive filing-system filing-system resilience-backup messages-backup claude-sessions archive-conversation claude-sessions artifacts-reconcile html-sidecars"
 has  "filing ran once per root, spaces kept" "$(grep '^filing-system start' "$T/calls" | head -1)" "args=[--apply --quiet --root $T/i Cloud]"
 has  "hive backup got --hive-only"        "$(cat "$T/calls")" "resilience-backup start"
 has  "the backfill is budgeted"           "$(grep '^archive-conversation start' "$T/calls")" "args=[--backfill --budget 300]"
+is   "sessions come back before the backfill, go out after it" "$(sed -n 's/^claude-sessions start.*args=/args=/p' "$T/calls" | tr '\n' ' ')" "args=[--restore --auto] args=[--pack] "
 has  "the sidecars root keeps its space"  "$(grep '^html-sidecars start' "$T/calls")" "--root $T/My Drive]"
 has  "last-run lists every job ok"        "$(cat "$T/home/.local/state/system-config/switch-drive-jobs/last-run")" "html-sidecars ok"
 

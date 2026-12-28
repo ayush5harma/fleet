@@ -93,8 +93,9 @@ BOUND_OVERRIDE="${SDJ_BOUND:-}"
 # A run that finds another in flight waits this long for it: the worst case
 # of every bound below added up (two 600 s waits on claude-hive's lock, the
 # hive 600, two filing roots at 120, hive tar 600, fleet 300, Messages 600,
-# backfill 1200, artifacts 600, sidecars 120 = 5460 s), rounded up.
-WAIT_MAX="${SDJ_WAIT_MAX:-5700}"
+# sessions restore 1800 and pack 1200, backfill 1200, artifacts 600, sidecars
+# 120 = 8460 s), rounded up.
+WAIT_MAX="${SDJ_WAIT_MAX:-8700}"
 POLL="${SDJ_POLL:-5}"
 
 DETACH=0 DRY=0 ROOT="" EXTRA=""
@@ -130,7 +131,7 @@ queued() {
   [ "$want_hive_backup" -eq 1 ] && q="$q hive-backup"
   [ "$want_fleet" -eq 1 ]       && q="$q fleet-durable"
   [ "$want_messages" -eq 1 ]    && q="$q messages-backup"
-  [ "$want_backfill" -eq 1 ]    && q="$q archive-backfill"
+  [ "$want_backfill" -eq 1 ]    && q="$q sessions-restore archive-backfill sessions-pack"
   [ "$want_artifacts" -eq 1 ]   && q="$q artifacts-reconcile"
   [ "$want_sidecars" -eq 1 ]    && q="$q html-sidecars"
   printf '%s' "${q# }"
@@ -267,6 +268,7 @@ if [ "$DRY" -eq 1 ]; then
   [ "$want_fleet" -eq 1 ]       && echo "would run (background): fleet export; fleet doctor"
   [ "$want_messages" -eq 1 ]    && echo "would run (background): messages-backup --switch"
   [ "$want_backfill" -eq 1 ]    && dry bash "$SCRIPTS/archive-conversation.sh" --backfill --dry-run
+  [ "$want_backfill" -eq 1 ]    && echo "would run (background): claude-sessions --restore --auto; claude-sessions --pack"
   [ "$want_artifacts" -eq 1 ]   && dry bash "$SCRIPTS/artifacts-reconcile.sh"
   if [ "$want_sidecars" -eq 1 ] && [ -n "$ROOT" ]; then
     dry bash "$SCRIPTS/html-sidecars.sh" --root "$ROOT"
@@ -348,7 +350,13 @@ fi
 [ "$want_hive_backup" -eq 1 ] && job hive-backup         600  bash "$SCRIPTS/resilience-backup.sh" --hive-only
 [ "$want_fleet" -eq 1 ]       && job fleet-durable       300  /bin/bash -c "$FLEET_DURABLE"
 [ "$want_messages" -eq 1 ]    && job messages-backup     600  bash "$SCRIPTS/messages-backup.sh" --switch
+# claude-sessions shares the backfill's flag because it shares its privacy gate
+# (full transcripts, sc.claude.archiveMode). Restore goes FIRST: it enters what
+# it brings back in the archive's ledger, so the backfill does not take a fresh
+# Mac's whole history for new sessions. Pack goes last, on what is there then.
+[ "$want_backfill" -eq 1 ]    && job sessions-restore    1800 bash "$SCRIPTS/claude-sessions.sh" --restore --auto
 [ "$want_backfill" -eq 1 ]    && job archive-backfill    1200 bash "$SCRIPTS/archive-conversation.sh" --backfill --budget 300
+[ "$want_backfill" -eq 1 ]    && job sessions-pack       1200 bash "$SCRIPTS/claude-sessions.sh" --pack
 [ "$want_artifacts" -eq 1 ]   && job artifacts-reconcile 600  bash "$SCRIPTS/artifacts-reconcile.sh" --apply
 if [ "$want_sidecars" -eq 1 ]; then
   if [ -n "$ROOT" ]; then

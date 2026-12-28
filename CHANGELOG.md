@@ -101,6 +101,13 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   granted once, by hand. [docs/permissions.md](docs/permissions.md) has the
   whole of it, and how to rename an app or give it your own icon
   (`sc.identities.<key>`).
+- `claude-sessions`, where `sc.claude.archiveMode` is `"full"`: every Claude
+  Code session, its subagents and tool results included, as one file in your
+  Drive that can be resumed. A session is packed when it closes and at each
+  switch; the first switch on a new Mac that finds Google Drive signed in
+  brings back the ones Claude Code would still keep (`cleanupPeriodDays`), and
+  `claude-sessions --restore <words of its title>` an older one.
+  `erase-readiness` counts the sessions not packed yet.
 - `privacy status`, `privacy grant` and `privacy clean`, installed with that
   toggle: what each app holds and still needs, where to grant it, and the old
   rows to remove by hand. `pending` lists what is missing.

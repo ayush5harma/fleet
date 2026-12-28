@@ -493,6 +493,13 @@ run_worker() {
     "$(/usr/bin/stat -f %z "$out" 2>/dev/null || echo 0)" \
     "$(/usr/bin/stat -f %z "${out%.md}.jsonl" 2>/dev/null || echo 0)" \
     "$EXPORTED" "$art_missing" "$SIDECARS"
+  # The resumable copy, side folders included (claude-sessions.sh). Only here,
+  # past the artifacts-only return above, so it stays inside the same privacy
+  # boundary; not for the backfill, whose caller packs everything at its end.
+  if [ -z "${ARCHIVE_RESULT:-}" ] && [ -x "$HOME/.local/bin/claude-sessions" ]; then
+    "$HOME/.local/bin/claude-sessions" --pack "$session_id" >/dev/null 2>&1 \
+      || log "worker: claude-sessions could not pack $session_id (the next switch retries)"
+  fi
 }
 
 # worker_result <id> <md bytes> <jsonl bytes> <artifacts> <missing> <sidecars>:
