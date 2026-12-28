@@ -680,6 +680,13 @@ sc_switch_ancestry_state_write "$SWITCH_ANCESTRY_FILE" "$$" "$SWITCH_ANCESTRY" |
 # keep-alive or prompt (review L9). Swapping it can only take root away.
 SUDO="${NIX_SWITCH_SUDO:-sudo}"
 [ -z "${NIX_SWITCH_SUDO:-}" ] || printf 'nix-switch: NIX_SWITCH_SUDO is set (test seam): root steps run through %s, not sudo\n' "$NIX_SWITCH_SUDO" >&2
+# A SUDO THAT REMEMBERS NOTHING (sc.features.phoneApproval, 2026-12-28): with
+# timestamp_timeout=0 there is no ticket to take up front or to keep alive, and
+# every `sudo -n` after an authentication fails. hosts/common/sudo.nix installs
+# that rule, so its file says which sudo this is. NIX_SWITCH_SUDO_RULE is a
+# test seam.
+SUDO_FORGETS=0
+[ ! -e "${NIX_SWITCH_SUDO_RULE:-/etc/sudoers.d/zz-fleet-phone-approve}" ] || SUDO_FORGETS=1
 SUDO_KEEPALIVE=""
 sudo_keepalive_stop() { [ -z "$SUDO_KEEPALIVE" ] || kill "$SUDO_KEEPALIVE" 2>/dev/null; SUDO_KEEPALIVE=""; }
 cleanup() {
@@ -817,7 +824,12 @@ run_root_block() {
   # reasoning is with the dialog below) and that copy must hash to the digest
   # write_root_block took from the text in memory. A copy that does not is
   # removed and nothing runs: the switch fails, saying the script changed.
-  local block="/var/root/nix-switch-root.sh" sudo_flags=(-H) got
+  local block="/var/root/nix-switch-root.sh" sudo_flags=(-H) got once=0
+  # The one command for a sudo that remembers nothing: install, compare and run
+  # under one authentication, short enough for a phone to show whole.
+  local root_once='/usr/bin/install -m 0700 -o root -g wheel "$1" "$2" || exit 1
+[ "$(/usr/bin/shasum -a 256 "$2" | /usr/bin/cut -c1-64)" = "$3" ] || { /bin/rm -f "$2"; echo "ERROR: the root script changed after this run wrote it: nothing was run as root"; exit 65; }
+exec /bin/bash "$2"'
   case "${ROOT_BLOCK_SHA:-}" in
     *[!0-9a-f]*|"") echo "  ${RD}no digest of the root script was recorded — refusing to hand anything to root${R}"; return 1 ;;
   esac
@@ -878,6 +890,10 @@ run_root_block() {
       echo "  ${RD}the administrator dialog was cancelled or refused, or the root script changed after this run wrote it (nothing was run) — see $LOG${R}"
       return 1
     fi
+    sudo_flags+=(-n)
+  elif [ "${SUDO_FORGETS:-0}" -eq 1 ]; then
+    once=1
+    printf '\n%s▸ sudo%s  %s\n' "${Y:-}" "${R:-}" "activation runs as root — approve this one command"
   else
     # The ticket sudo_upfront took is normally still alive (its keep-alive);
     # if it lapsed, ask again HERE, before the renderer's live line is drawn
@@ -894,10 +910,16 @@ run_root_block() {
       echo "  ${RD}Something running as you wrote to $ROOT_BLOCK; find out what before switching again.${R}"
       return 1
     fi
+    sudo_flags+=(-n)
   fi
-  sudo_flags+=(-n)
   R_N="$STEP"
-  "$SUDO" "${sudo_flags[@]}" /bin/bash "$block" 2>&1 | render
+  if [ "$once" -eq 1 ]; then
+    # Line by line: the live spinner would draw over the password prompt.
+    "$SUDO" "${sudo_flags[@]}" -p "  password for %u: " /bin/sh -c "$root_once" sh "$ROOT_BLOCK" "$block" "$ROOT_BLOCK_SHA" 2>&1 \
+      | { LIVE=0; render; }
+  else
+    "$SUDO" "${sudo_flags[@]}" /bin/bash "$block" 2>&1 | render
+  fi
   root_status=${PIPESTATUS[0]}
   sudo_keepalive_stop
   STEP=$((STEP + ROOT_STEPS))
@@ -982,7 +1004,7 @@ if [ "$DRYRUN" -eq 0 ]; then
     exit 1
   fi
   MAINT_HELD=1
-  if ! need_gui; then
+  if ! need_gui && [ "$SUDO_FORGETS" -eq 0 ]; then
     sudo_upfront || { echo "${RD}sudo was not granted — nothing was changed${R}"; exit 1; }
   fi
   # model-brain's daily Claude probe cost claudeSettingsBase 7-21 s on the first

@@ -462,6 +462,9 @@ fi
 # No-op when already root or when the timestamp is still cached.
 ensure_sudo() {
   [ "${#INSTALLER_PREFIX[@]}" -eq 0 ] && return 0   # running as root already
+  # sc.features.phoneApproval keeps no ticket (timestamp_timeout=0): priming
+  # would ask once for nothing, and each command below asks for itself.
+  [ ! -e "${SUDO_FORGETS_RULE:-/etc/sudoers.d/zz-fleet-phone-approve}" ] || return 0
   sudo -n true 2>/dev/null && return 0              # credential still cached
   echo "    Administrator rights required for this install — authenticate (Touch ID):"
   sudo -v || { echo "    ERROR: sudo authentication failed" >&2; return 1; }

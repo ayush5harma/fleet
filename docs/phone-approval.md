@@ -1,8 +1,8 @@
 # Approve sudo from the phone
 
 A `sudo` waiting on the Mac, in a tmux pane or inside a Claude Code session
-with no terminal, appears on your phone. Face ID approves that one request.
-Off unless you turn it on.
+with no terminal, appears on your phone. Face ID approves that one request,
+and that one command: sudo keeps no memory of it. Off unless you turn it on.
 
 No password is stored on the phone or typed into a pane. Any program in a pane
 can print a `Password:` prompt and keep what is typed into it, and your login
@@ -27,6 +27,24 @@ is listening and a key is enrolled; otherwise that step passes at once. sshd
 also gains a keepalive (`ClientAliveInterval 15`, three tries) for every
 session, so that a phone that drops off the network stops counting as
 listening.
+
+### `sudo` then asks every time
+
+The feature also installs `Defaults timestamp_timeout=0`
+(`/etc/sudoers.d/zz-fleet-phone-approve`, checked by `visudo` at the switch), so
+that an approval is not remembered for the next command. sudo has one memory
+for every way of authenticating, so **Apple Watch, Touch ID and the password
+are asked for every `sudo` too**. `nix-switch` asks at activation instead of at its
+start, `install-apps` and `bootstrap.sh` ask for each command of theirs, and
+`tools-update` run by hand can no longer use a ticket to reclaim files root
+owns (it prints the command instead).
+
+```nix
+sc.phoneApproval.sudoRemembers = true;   # sudo's own five minutes again
+```
+
+With that, an approval also covers every further `sudo` in that terminal (or,
+with none, from the same parent process) for five minutes, and nobody is asked.
 
 ## Enrol a phone
 
@@ -59,8 +77,9 @@ sudo ~/.local/bin/phone-access approver remove my-phone
 A removed key approves nothing from that moment. For a lost phone also remove
 its login key and take it off the private network
 ([A lost phone](phone-access.md#a-lost-phone)). Turning the feature off takes
-the module out of sudo at the next switch; the enrolled keys stay in
-`/var/db/fleet-approve` until you remove them.
+the module out of sudo at the next switch, with the sudoers rule and everything
+in `/var/db/fleet-approve` but `approvers/`. **The enrolled keys stay**: the
+switch that turns it on again names each one, and they approve at once.
 
 ## What happens at a sudo
 
@@ -93,7 +112,7 @@ only when no phone is listening. While a grant from an earlier dialog lasts,
   approved by its path, and can change before it runs. What is piped into a
   command (`curl ... | sudo sh`) is not shown.
 - `sudo -s`, `sudo -i` or a `sudo` of an interpreter hands over a root shell;
-  `sudo -v` only refreshes sudo's memory, for whatever follows.
+  `sudo -v` approves nothing further, unless `sudoRemembers`.
 - **The environment can change what an approved command does.** `sudo` keeps
   `HOME`, `EDITOR`, `VISUAL` and `PATH`, so `sudo visudo` runs `EDITOR` as
   root and `sudo git` reads `$HOME/.gitconfig`, which can name programs to run.
@@ -108,9 +127,8 @@ only when no phone is listening. While a grant from an earlier dialog lasts,
   read whole, the phone is not asked: a variable set twice, a directory since
   deleted, `--preserve-env=A,B` (which `sudo` splits where it stands). The log
   says `cannot-read`.
-- `sudo` then remembers the approval for that terminal (or, with none, for the
-  same parent process) for its usual five minutes, and further `sudo` there
-  asks nobody.
+- With `sc.phoneApproval.sudoRemembers`, `sudo` remembers the approval for five
+  minutes ([above](#sudo-then-asks-every-time)).
 
 ## Who can do what
 
@@ -130,8 +148,9 @@ The phone holds no password, and the Mac stores only public keys.
 - macOS's own administrator dialogs (System Settings, installers, the Claude
   Code sudo dialog): they do not go through sudo's PAM stack.
 - `su`, `login`, ssh key passphrases and keychain prompts.
-- `sudo -n`, a `NOPASSWD` rule and a remembered approval: none of them
-  authenticates, so nothing is asked.
+- `sudo -n`, a `NOPASSWD` rule (the Claude session grant is one) and, with
+  `sudoRemembers`, a remembered approval: none of them authenticates, so nothing
+  is asked.
 
 ## The audit log
 

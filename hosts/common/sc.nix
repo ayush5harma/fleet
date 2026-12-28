@@ -320,7 +320,10 @@ in {
         and accepts a signature over that one request from a key enrolled at
         the Mac (`sudo phone-access approver add`). No password is stored or
         typed. It asks nothing unless a phone is listening, and then the
-        answer can also be Deny, or nothing, and the other methods follow. It
+        answer can also be Deny, or nothing, and the other methods follow. So
+        that one approval is one command, sudo then remembers no authentication,
+        and Watch, Touch ID and the password are asked every time too
+        (`sc.phoneApproval.sudoRemembers` gives sudo its five minutes back). It
         needs `sudoTouchId`, which owns the file, and `remoteShell`, which
         brings `phone-access`. Off unless a host turns it on; no shipped role
         does.
@@ -1222,6 +1225,19 @@ in {
     # (hosts/common/remote-shell.nix). Empty unless a host names one, whatever
     # the tailscale toggle says: a limit is opted into, so that an update never
     # takes LAN logins away from a Mac that had them.
+    phoneApproval.sudoRemembers = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Whether sudo keeps remembering an authentication (five minutes) while
+        `sc.features.phoneApproval` is on. false, the default, installs
+        `Defaults timestamp_timeout=0`, so that one approval on the phone is one
+        command. That holds for every way of authenticating: Apple Watch, Touch
+        ID and the password are then asked for every `sudo` too. true keeps
+        sudo's memory, and an approval then also covers further `sudo` in that
+        terminal for those five minutes.
+      '';
+    };
     remoteShell = {
       networks = lib.mkOption {
         type = lib.types.listOf lib.types.str;

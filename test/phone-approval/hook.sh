@@ -73,5 +73,19 @@ rm "$T/free"
 fire 'echo sudo'
 is "a command that runs no sudo: nor then" "$(calls)$(dialogs)" "0"
 
+# install-apps primes sudo once for a run of installers. With the rule the
+# feature installs there is nothing to prime: each command asks for itself.
+awk '/^ensure_sudo\(\) \{/ {p=1} p {print} p && /^\}/ {exit}' "$W/scripts/install-apps.sh" >"$T/ensure.sh"
+prime() { rm -f "$T/sudo.calls"; (
+  # shellcheck disable=SC1091
+  . "$T/ensure.sh"
+  sudo() { echo "$*" >>"$T/sudo.calls"; [ "$1" != -n ]; }
+  # shellcheck disable=SC2034
+  INSTALLER_PREFIX=(sudo)
+  SUDO_FORGETS_RULE="$1" ensure_sudo >/dev/null ); RC=$?; }
+: >"$T/rule"
+prime "$T/rule"; is "install-apps: a sudo that remembers nothing is not primed" "$RC $(cat "$T/sudo.calls" 2>/dev/null)" "0 "
+prime "$T/no-rule"; is "  and one that remembers is, as before" "$RC $(tr '\n' ' ' <"$T/sudo.calls")" "0 -n true -v "
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

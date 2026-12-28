@@ -132,7 +132,9 @@
 # reaches although it has no tty; only `sudo -n` skips PAM. The dialog is for
 # someone at the Mac and would hold the command for two minutes first, so when
 # `phone-access approvals listening` answers yes the hook does nothing: sudo
-# runs, asks the phone, and one approval covers that one command.
+# runs, asks the phone, and one approval covers that one command: the feature
+# also tells sudo to remember nothing (sc.phoneApproval.sudoRemembers gives it
+# its five minutes back, and an approval then covers them too).
 #
 # IT NEVER DECIDES THE TOOL CALL. The hook prints nothing on stdout and always
 # exits 0, so the command proceeds exactly as it would have and the permission

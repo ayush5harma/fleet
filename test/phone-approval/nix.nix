@@ -5,10 +5,12 @@ let
   flake = builtins.getFlake (builtins.getEnv "FLAKE");
   base = flake.darwinConfigurations.${builtins.getEnv "HOST"};
   ours = a: !a.assertion && builtins.match ".*sc\\.features\\.phoneApproval is on.*" a.message != null;
-  variant = features: let
+  variant = features: variantWith features false;
+  variantWith = features: remembers: let
     cfg = (base.extendModules {
       modules = [ ({ lib, ... }: {
         sc.features = lib.mapAttrs (_: lib.mkForce) ({ sudoTouchId = true; remoteShell = true; watchIdSudo = true; } // features);
+        sc.phoneApproval.sudoRemembers = lib.mkForce remembers;
       }) ];
     }).config;
   in {
@@ -21,6 +23,7 @@ let
 in {
   off = variant { phoneApproval = false; };
   on = variant { phoneApproval = true; };
+  remembers = variantWith { phoneApproval = true; } true;
   noWatch = variant { phoneApproval = true; watchIdSudo = false; };
   noTouch = variant { phoneApproval = true; sudoTouchId = false; watchIdSudo = false; };
   noRemote = variant { phoneApproval = true; remoteShell = false; };

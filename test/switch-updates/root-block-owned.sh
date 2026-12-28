@@ -49,10 +49,19 @@ case "\${1:-}" in
   /usr/bin/shasum) /usr/bin/shasum -a 256 "$T/root-copy" | sed "s#$T/root-copy#$DEST#" ;;
   /bin/rm) rm -f "$T/root-copy"; : >"$T/removed" ;;
   /bin/bash) printf '%s\n' "\$2" >"$T/ran"; cp "$T/root-copy" "$T/ran.text" 2>/dev/null; printf '@@ rc=0\n' ;;
+  -p) shift 2; [ -e "$T/before-install" ] && . "$T/before-install"; exec /bin/bash "$T/once.sh" "\$3" "\$5" "\$7" "$T" ;;
   *) exit 64 ;;
 esac
 EOF
 chmod +x "$SUDO"
+# The one command of a sudo that remembers nothing, run for effect: the
+# install is a copy into the scratch tree and the block is only recorded.
+cat >"$T/once.sh" <<'EOF'
+script="$(printf '%s\n' "$1" | sed -e 's#/usr/bin/install -m 0700 -o root -g wheel#cp#' -e 's#exec /bin/bash "\$2"#record "$2"#')"
+record="record() { cp \"\$1\" '$4/ran.text'; printf '%s\\n' \"\$1\" >'$4/ran'; echo '@@ rc=0'; }"
+exec /bin/sh -c "$record
+$script" sh "$2" "$4/root-copy" "$3"
+EOF
 
 # The functions under test, lifted from the real script.
 awk '/^store_preflight\(\) \{/ {p=1} p {print} p && /^\}/ {exit}' "$NS" >"$T/fns.sh"
@@ -108,6 +117,21 @@ reset; write_root_block /nix/store/fake-system
 run_root_block >/dev/null 2>&1
 printf 'echo late\n' >>"$ROOT_BLOCK"
 grep -q late "$T/ran.text" 2>/dev/null && bad "what root ran follows the user's file" || ok "what root ran is the copy made before"
+
+echo "== a sudo that remembers nothing: one authentication, one command =="
+SUDO_FORGETS=1
+reset; write_root_block /nix/store/fake-system
+run_root_block >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 0 ] && ok "an untouched block runs" || bad "an untouched block was refused (rc=$rc; $(cat "$LOG" | tr '\n' '|'))"
+[ "$(cat "$T/ran" 2>/dev/null)" = "$T/root-copy" ] && ok "root executes its own copy" || bad "root executed '$(cat "$T/ran" 2>/dev/null)'"
+[ "$(grep -c '^-' "$T/sudo.calls")" -eq 1 ] && ok "sudo is asked once, and never with -n" || bad "sudo calls: $(tr '\n' '|' <"$T/sudo.calls" | head -c 300)"
+grep -q '^-H -p ' "$T/sudo.calls" && ok "and can prompt" || bad "the call cannot prompt"
+reset; write_root_block /nix/store/fake-system
+printf 'echo planted\n' >>"$ROOT_BLOCK"
+run_root_block >/dev/null 2>&1; rc=$?
+[ "$rc" -ne 0 ] && [ ! -e "$T/ran" ] && [ ! -e "$T/root-copy" ] && ok "a block edited after it was written runs nothing and leaves no copy" || bad "an edited block: rc=$rc ran=$(cat "$T/ran" 2>/dev/null)"
+grep -q 'ERROR: the root script changed' "$LOG" && ok "and says so" || bad "no plain reason in the log"
+SUDO_FORGETS=0
 
 echo "== a missing or malformed digest never reaches sudo =="
 reset; write_root_block /nix/store/fake-system

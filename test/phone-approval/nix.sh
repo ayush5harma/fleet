@@ -39,7 +39,46 @@ has "modes: root and the keys" "$act" "chmod 0755 /var/db/fleet-approve /var/db/
 has "responses: written by all, listed by none" "$act" "chmod 1733 /var/db/fleet-approve/responses"
 has "listeners: sticky" "$act" "chmod 1777 /var/db/fleet-approve/listeners"
 has "root:wheel" "$act" "chown root:wheel /var/db/fleet-approve "
-lacks "off: activation does not mention it" "$(v .off.activation)" "fleet-approve"
+# What activation does, run for real with the two directories moved under the
+# scratch tree and chown answered by true: nothing here is root.
+S="$T/s"
+section() {  # section <variant>
+  v ".$1.activation" | sed -n '/── Phone approval of sudo/,/── end of phone approval ──/p' \
+    | sed -e "s#/var/db/fleet-approve#$S/var#g" -e "s#/etc/sudoers\.d#$S/sudoers.d#g" -e 's#/usr/sbin/chown#true#g'
+}
+activate() { OUT="$(section "$1" | sed "${2:-s/^//}" | /bin/bash -eu 2>&1)"; RC=$?; }
+RULE="$S/sudoers.d/zz-fleet-phone-approve"
+rules() { grep -v '^#' "$RULE" 2>/dev/null; }
+
+echo "================ one approval is one command"
+activate on
+is "on: activation runs" "$RC [$OUT]" "0 []"
+is "  sudo is told to remember nothing" "$(rules)" "Defaults timestamp_timeout=0"
+is "  in a file sudo will read" "$(/usr/bin/stat -f '%Lp' "$RULE") $(ls -A "$S/sudoers.d" | tr '\n' ' ')" "440 zz-fleet-phone-approve "
+has "  checked by visudo before it takes that name" "$(section on)" "/usr/sbin/visudo -cqf"
+activate remembers
+is "sudoRemembers: the rule goes" "$RC $([ -e "$RULE" ] && echo there)" "0 "
+rm -rf "$S"; activate on 's#/usr/sbin/visudo -cqf#false#'
+is "a rule visudo refuses is not installed" "$RC $([ -e "$RULE" ] && echo there) $(ls -A "$S/sudoers.d" | wc -l | tr -d ' ')" "0  0"
+is "  and the phone cannot be asked" "$([ -d "$S/var/listeners" ] && echo listeners)" ""
+has "  said" "$OUT" "WARNING: visudo refused"
+
+echo "================ turned off, and on again"
+rm -rf "$S"; activate on
+ssh-keygen -q -t ecdsa -b 256 -N '' -f "$T/k" && cp "$T/k.pub" "$S/var/approvers/my-phone.pub"
+: >"$S/var/requests/left.req"; : >"$S/var/responses/left.rsp"; : >"$S/var/listeners/501.lock"
+activate on
+lacks "a switch with it on says nothing about keys" "$OUT" "can approve"
+activate off
+is "off: activation runs" "$RC [$OUT]" "0 []"
+is "  only the enrolled keys stay" "$(ls -A "$S/var")" "approvers"
+is "  the key is one of them" "$(ls -A "$S/var/approvers")" "my-phone.pub"
+is "  and the rule is gone" "$([ -e "$RULE" ] && echo there)" ""
+activate on
+has "on again: each key that can approve is named" "$OUT" \
+  "WARNING: phone approval is on again, and this key can approve sudo on this Mac: my-phone $(ssh-keygen -l -E sha256 -f "$T/k.pub" | awk '{print $2}')"
+rm -rf "$S"; activate off
+is "off where it never was: nothing made" "$RC $([ -e "$S" ] && echo made)" "0 "
 
 echo "================ paths.env and sshd"
 has "paths.env says it is on" "$(v .on.paths)" "SC_PHONE_APPROVAL='1'"

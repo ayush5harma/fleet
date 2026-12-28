@@ -236,6 +236,9 @@ else
       exit(($s & 127) ? 128 + ($s & 127) : $s >> 8)' "$@"
   }
   switch_() { (cd "$R" && HOME="$T/home" SC_PATHS_ENV="$T/paths-repo.env" NIX_SWITCH_SUDO="$FAKE_SUDO" NIX_GC_FLOOR_BYTES=0 NIX_CONFIG="substituters =" as_job bash "$NS" "$@" 2>&1 </dev/null; echo "rc=$?"); }
+  # NIX_SWITCH_SUDO_RULE points nowhere unless a case says otherwise, so a
+  # Mac with phone approval on runs these cases as any other does.
+  export NIX_SWITCH_SUDO_RULE="$T/no-sudo-rule"
   move_dep() { printf '%s\n' "$1" >"$DEP/payload.txt"; git -C "$DEP" add payload.txt >/dev/null 2>&1; git -C "$DEP" commit -q -m "$1" >/dev/null 2>&1; }
 
   echo "================ 8. a failed build restores flake.lock =================="
@@ -342,6 +345,15 @@ else
   says   "a failed repository is a warning" "$out" "last sync: 1 updated, 0 cloned, 0 skipped, 40 current, 1 FAILED — \`pending\` lists them"
   says   "the summary carries the totals"   "$out" "Repos     last sync: 1 updated, 0 cloned, 0 skipped, 40 current, 1 FAILED · next one started"
   says   "the lock is step 9 of 9"          "$out" "[9/9] Lock"
+
+  echo "================ 12b. a sudo that remembers nothing is asked once ========"
+  # The rule sc.features.phoneApproval installs, by another name.
+  : >"$T/sudo-rule"; rm -f "$T/sudo.calls"
+  out="$(NIX_SWITCH_SUDO_RULE="$T/sudo-rule" FAKE_SUDO_CALLS="$T/sudo.calls" FAKE_ROOT=ok switch_ --no-commit-lock)"
+  is     "exit 0"                          "${out##*rc=}" "0"
+  says   "it asks at activation"           "$out" "approve this one command"
+  is     "one call installs and runs the block" "$(grep -c '/bin/sh -c' "$T/sudo.calls")" "1"
+  is     "and no sudo -n has to follow an authentication" "$(grep -cE '/usr/bin/(install|shasum)|/bin/bash|^-n -v' "$T/sudo.calls")" "0"
 
   echo "================ 13. a Ctrl-C during the input update stops the run ====="
   # nix catches SIGINT and exits 1, the status an outage gives (review round 2,

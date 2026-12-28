@@ -17,6 +17,7 @@ let
   # Seconds a request waits for the phone before the next line decides.
   # helpers/pam_fleet_approve.m holds it to 10..120.
   phoneTimeout = 60;
+  approveRule = "/etc/sudoers.d/zz-fleet-phone-approve";
   approveModule = "${pkgs.pam-fleet-approve}/lib/pam/pam_fleet_approve.so";
   # Seconds an unanswered Watch prompt may hold sudo before the line gives up
   # and Touch ID, then the password, decide (issue #197: no hang). Read by
@@ -223,9 +224,18 @@ lib.mkMerge [
 # writes requests/ for the invoking user to read, the user drops an answer in
 # responses/ (sticky and writable, not listable) and a lock in listeners/, and
 # only root writes approvers/, the keys that may approve.
+#
+# ONE APPROVAL IS ONE COMMAND: sudo's own memory of an authentication (five
+# minutes, per terminal or parent process) would otherwise let whatever asks
+# next ride on it, so `Defaults timestamp_timeout=0` goes in with the feature
+# unless sc.phoneApproval.sudoRemembers says not. visudo reads the file under a
+# name sudo skips before it takes the real one, and where it will not have it
+# the listeners' directory goes, which leaves the phone unasked.
 (lib.mkIf (touch && phone) {
-  system.activationScripts.postActivation.text = lib.mkAfter ''
+  system.activationScripts.postActivation.text = lib.mkAfter (''
     # ── Phone approval of sudo (sc.features.phoneApproval) ──
+    approveNew=0
+    [ -d /var/db/fleet-approve/listeners ] || approveNew=1
     /bin/mkdir -p /var/db/fleet-approve/approvers /var/db/fleet-approve/requests \
       /var/db/fleet-approve/responses /var/db/fleet-approve/listeners
     /usr/sbin/chown root:wheel /var/db/fleet-approve /var/db/fleet-approve/approvers \
@@ -233,6 +243,43 @@ lib.mkMerge [
     /bin/chmod 0755 /var/db/fleet-approve /var/db/fleet-approve/approvers /var/db/fleet-approve/requests
     /bin/chmod 1733 /var/db/fleet-approve/responses
     /bin/chmod 1777 /var/db/fleet-approve/listeners
+  '' + (if config.sc.phoneApproval.sudoRemembers then ''
+    /bin/rm -f ${approveRule}
+  '' else ''
+    /bin/mkdir -p /etc/sudoers.d
+    printf '%s\n' '# fleet, sc.features.phoneApproval: every sudo authenticates anew.' \
+      'Defaults timestamp_timeout=0' >/etc/sudoers.d/.zz-fleet-phone-approve.new
+    /usr/sbin/chown root:wheel /etc/sudoers.d/.zz-fleet-phone-approve.new
+    /bin/chmod 0440 /etc/sudoers.d/.zz-fleet-phone-approve.new
+    if /usr/sbin/visudo -cqf /etc/sudoers.d/.zz-fleet-phone-approve.new; then
+      /bin/mv -f /etc/sudoers.d/.zz-fleet-phone-approve.new ${approveRule}
+    else
+      /bin/rm -rf /etc/sudoers.d/.zz-fleet-phone-approve.new /var/db/fleet-approve/listeners
+      printf >&2 '%s\n' "WARNING: visudo refused the rule that makes sudo ask every time, so phone approval is off until a switch can install it"
+    fi
+  '') + ''
+    if [ "$approveNew" = 1 ]; then
+      for f in /var/db/fleet-approve/approvers/*.pub; do
+        [ -f "$f" ] || continue
+        name="''${f##*/}"
+        printf >&2 'WARNING: phone approval is on again, and this key can approve sudo on this Mac: %s %s\n' \
+          "''${name%.pub}" "$(/usr/bin/ssh-keygen -l -E sha256 -f "$f" 2>/dev/null | /usr/bin/awk '{ print $2 }')"
+      done
+    fi
+    # ── end of phone approval ──
+  '');
+})
+
+# Off: the rule goes, and so does everything in the state directory but the
+# enrolled keys, so that nothing waits there for a module sudo no longer loads.
+(lib.mkIf (!(touch && phone)) {
+  system.activationScripts.postActivation.text = lib.mkAfter ''
+    # ── Phone approval of sudo is off ──
+    /bin/rm -f ${approveRule}
+    if [ -d /var/db/fleet-approve ]; then
+      /bin/rm -rf /var/db/fleet-approve/requests /var/db/fleet-approve/responses /var/db/fleet-approve/listeners
+    fi
+    # ── end of phone approval ──
   '';
 })
 
