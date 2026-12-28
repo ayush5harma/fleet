@@ -496,7 +496,7 @@ exec 7>"$T/in"
 waitfor '[ "$(grep -c "\"about\"" "$T/watch.out")" -ge 13 ]'
 is "one line for each request" "$(grep -c '"about"' "$T/watch.out")" "13"
 is "its keys, and no other" "$(grep '"about"' "$T/watch.out" | head -n 1 | jq -r 'keys_unsorted | join(",")')" \
-  "about,tool,session,pane,title"
+  "about,tool,session,pane,title,why"
 is "  after every request it has" "$(awk '/"request"/ { r = NR } /"about"/ && !a { a = NR } END { print (r < a) }' "$T/watch.out")" "1"
 is "a session in a pane" "$(about 1)" "Claude Code|work|main:1.0|first title"
 is "another of the same name, told apart by its pane" "$(about 2)" "Claude Code|work|main:2.0|second title"
@@ -524,6 +524,107 @@ is "  and the line follows without the pane" "$(about e)" "Claude Code|work||"
 rm -f "$T/tmux.hangs"
 exec 7>&-
 waitfor '! kill -0 $WATCH 2>/dev/null'
+
+echo "================ what the sudo is for"
+HOOK="$W/scripts/claude-sudo-why.pl"
+WHYS="$H/.cache/fleet/sudo-why"
+# hook <event> <session> <call> <command> [description]: the hook as Claude
+# Code runs it; HOUT is what it printed and HRC its status.
+hook() {
+  HOUT="$(jq -cn --arg e "$1" --arg s "$2" --arg u "$3" --arg c "$4" --arg d "${5:-}" \
+    '{hook_event_name: $e, session_id: $s, tool_use_id: $u, tool_name: "Bash", tool_input: {command: $c, description: $d}}' \
+    | env -i HOME="$H" /usr/bin/perl "$HOOK" 2>&1)"; HRC=$?
+}
+# sum <arguments after sudo>...: as the hook and the watch hash them.
+sum() { local a="$1"; shift; { printf '%s' "$a"; for a in "$@"; do printf '\0%s' "$a"; done; } | /usr/bin/shasum -a 256 | awk '{ print $1 }'; }
+# parsed <command>: the hashes written for it, or nothing.
+parsed() {
+  rm -rf "$WHYS"; hook PreToolUse s x "$1" d
+  [ ! -f "$WHYS/x" ] || jq -r '.argv | join(" ")' "$WHYS/x"
+}
+rm -rf "$H/.cache"
+hook PreToolUse s-100 one 'make build' 'Build it'
+is "a command with no sudo: nothing written, nothing said" "$HRC [$HOUT] $([ -e "$WHYS" ] && echo there)" "0 [] "
+hook PreToolUse s-100 one 'cd /tmp && sudo true --the-flag' 'Restart the thing'
+is "one with sudo: kept, quietly" "$HRC [$HOUT] $(jq -r '"\(.session) \(.why)"' "$WHYS/one")" "0 [] s-100 Restart the thing"
+is "  in a folder of the user's alone" "$(/usr/bin/stat -f '%Lp' "$WHYS") $(/usr/bin/stat -f '%Lp' "$WHYS/one")" "700 600"
+lacks "  and never the command" "$(cat "$WHYS/one")" "the-flag"
+is "  its keys" "$(jq -r 'keys | join(",")' "$WHYS/one")" "argv,at,session,why"
+hook PostToolUse s-100 one 'cd /tmp && sudo true --the-flag'
+is "removed after the call" "$([ -e "$WHYS/one" ] && echo there)" ""
+hook PreToolUse s-100 two 'sudo true' d; hook PostToolUseFailure s-100 two 'sudo true'
+is "  also after one that failed" "$([ -e "$WHYS/two" ] && echo there)" ""
+hook PreToolUse s-100 old 'sudo true' d; touch -t 200001010000 "$WHYS/old"
+hook PreToolUse s-100 new 'sudo true' d
+is "an old one is swept" "$(ls "$WHYS" | tr '\n' ' ')" "new "
+for bad in 'not json sudo' '{"tool_name":"Bash","tool_use_id":"../../x","hook_event_name":"PreToolUse","session_id":"s","tool_input":{"command":"sudo true","description":"d"}}'; do
+  HOUT="$(printf '%s' "$bad" | env -i HOME="$H" /usr/bin/perl "$HOOK" 2>&1)"; HRC=$?
+  is "input it cannot use: quiet, and never a failed call" "$HRC [$HOUT]" "0 []"
+done
+is "  and nothing outside its folder" "$([ -e "$H/.cache/x" ] || [ -e "$H/x" ] && echo there)" ""
+
+is "words as they stand" "$(parsed 'sudo launchctl list')" "$(sum launchctl list)"
+is "quotes are undone" "$(parsed "sudo sh -c 'echo a; b' \"c d\" e\\ f")" "$(sum sh -c 'echo a; b' 'c d' 'e f')"
+is "two sudos in one command" "$(parsed 'sudo true && sudo /bin/ls -l')" "$(sum true) $(sum /bin/ls -l)"
+is "redirections are not arguments" "$(parsed 'sudo ls -l 2>/dev/null >out </dev/null | tee log')" "$(sum ls -l)"
+is "assignments, keywords and a full path" "$(parsed $'if A=1 /usr/bin/sudo x; then\n  sudo y # z\nfi')" "$(sum x) $(sum y)"
+is "a continued line" "$(parsed $'sudo one \\\n  two')" "$(sum one two)"
+is "a variable: no guess" "$(parsed 'sudo rm "$TARGET"')" ""
+is "  nor a glob" "$(parsed 'sudo rm /tmp/*')" ""
+is "  nor a tilde" "$(parsed 'sudo rm ~/x')" ""
+is "  nor a substitution anywhere" "$(parsed 'sudo rm x; echo $(date)')" ""
+is "  nor a here-document" "$(parsed $'cat <<E\nsudo rm x\nE')" ""
+is "  nor an open quote" "$(parsed "sudo echo 'a")" ""
+is "the sudo of one that is literal still counts" "$(parsed 'sudo rm "$A"; sudo true')" "$(sum true)"
+is "sudo inside a quoted word is not a command" "$(parsed 'echo "a; sudo rm x"')" ""
+is "  nor as another command's argument" "$(parsed 'echo sudo rm x')" ""
+
+# The watch matches by session and by the sudo's own arguments.
+proc 112 110 '??' /bin/bash; proc 113 112 '??' sudo
+rm -rf "$R"/requests/* "$T/in" "$T/watch.out" "$WHYS"
+hook PreToolUse s-100 c1 'sudo true' 'first session: true'
+hook PreToolUse s-200 c2 'sudo true' 'second session: true'
+hook PreToolUse s-100 c3 'sudo one; sudo two' 'both of these'
+hook PreToolUse s-100 c4 'sudo twice' 'one of two'
+hook PreToolUse s-100 c5 'sudo twice' 'the other'
+hook PreToolUse s-100 c6 'sudo long' "$(printf 'a\tb\x1b[2J\xe2\x80\xae%10000s' '' | tr ' ' w)"
+hook PreToolUse s-100 c7 'sudo stale' 'long ago'
+jq -c '.at -= 7200' "$WHYS/c7" >"$T/c7" && cat "$T/c7" >"$WHYS/c7"
+wants() {  # wants <hex digit> <sudo's pid> <argv json> [truncated]
+  local id
+  id="$(printf '%32s' '' | tr ' ' "$1")"
+  printf '{"v":1,"id":"%s","nonce":"00","created":%s,"expires":%s,"host":"testhost","user":"tester","uid":%s,"pid":%s,"service":"sudo","tty":"","cwd":"/tmp","argv":%s,"env":{},%s"pane":"","parent":"zsh"}\n' \
+    "$id" "$now" "$((now + 600))" "$ME" "$2" "$3" "${4:-}" >"$R/requests/$id.req"
+  chmod 400 "$R/requests/$id.req"
+}
+now="$(date +%s)"
+why() { grep "\"about\":\"$(printf '%32s' '' | tr ' ' "$1")\"" "$T/watch.out" | jq -r .why; }
+wants 1 111 '["sudo","true"]'; wants 2 211 '["sudo","true"]'
+wants 3 111 '["sudo","one"]'; wants 4 111 '["/usr/bin/sudo","two"]'
+wants 5 111 '["sudo","twice"]'; wants 6 111 '["sudo","long"]'
+wants 7 111 '["sudo","stale"]'; wants 8 111 '["sudo","other"]'
+wants 9 113 '["sudo","true"]'; wants a 111 '["sudo","true"]' '"truncated":true,'
+wants b 411 '["sudo","true"]'
+mkfifo "$T/in"
+"${PA_RUN[@]:0:${#PA_RUN[@]}-2}" PS_BIN="$T/ps.about" TMUX_BIN="$T/tmux.about" /bin/bash "$PA" approvals watch --json \
+  <"$T/in" >"$T/watch.out" 2>"$T/watch.err" &
+WATCH=$!
+exec 7>"$T/in"
+waitfor '[ "$(grep -c "\"about\"" "$T/watch.out")" -ge 11 ]'
+is "the reason given for this command" "$(why 1)" "first session: true"
+is "  each session its own" "$(why 2)" "second session: true"
+is "  either of two sudos in one command" "$(why 3) / $(why 4)" "both of these / both of these"
+is "two calls that could have made it: none" "$(why 5)" ""
+is "a stale one: none" "$(why 7)" ""
+is "no call with these arguments: none" "$(why 8)" ""
+is "a sudo from a script below the session's shell: none" "$(why 9)" ""
+is "a request that was cut: none" "$(why a)" ""
+is "no agent: none" "$(why b)" ""
+line="$(grep "\"about\":\"$(printf '%32s' '' | tr ' ' 6)\"" "$T/watch.out")"
+is "a hostile description is cut at 200 bytes" "$(printf '%s' "$line" | jq -r '.why | utf8bytelength')" "200"
+is "  and nothing of it is raw" "$(printf '%s' "$line" | LC_ALL=C tr -dc '\000-\037\177' | wc -c | tr -d ' ')$(case "$line" in *$'\xe2\x80\xae'*) echo raw ;; esac)" "0"
+exec 7>&-
+waitfor "! kill -0 $WATCH 2>/dev/null"
 
 echo "================ respond"
 rm -f "$R"/requests/*

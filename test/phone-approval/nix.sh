@@ -72,6 +72,19 @@ else
   has "  and lists" "$OUT" "No approver is enrolled"
 fi
 
+echo "================ Claude Code's hook for what a sudo is for"
+is "installed only where it is on" "$(v '"\(.on.hookInstalled) \(.off.hookInstalled)"')" "true false"
+# The settings merge's own words for it, run on the floor.
+added() { v ".$1.claude" | sed -n 's/.*{ hooks: { SessionEnd: \$sessionEnd } }\(.*\) | \.permissions\.allow = .*/\1/p'; }
+is "off: the merge is as it was" "$(added off)" ""
+jq "del(._comment) | .$(added on | sed 's/^ | \.//')" "$W/claude-settings.base.json" >"$T/merged.json" 2>"$T/err"
+is "on: before and after each Bash call, a failed one too" \
+  "$(jq -r '[.hooks | to_entries[] | select(any(.value[].hooks[]; .command | test("claude-sudo-why"))) | .key] | sort | join(",")' "$T/merged.json")" \
+  "PostToolUse,PostToolUseFailure,PreToolUse"
+is "  on Bash alone" "$(jq -r '[.hooks[][] | select(any(.hooks[]; .command | test("claude-sudo-why"))) | .matcher] | unique | join(",")' "$T/merged.json")" "Bash"
+is "the floor empties the event it alone uses, so turning off removes it" \
+  "$(jq -c '.hooks.PostToolUseFailure' "$W/claude-settings.base.json")" "[]"
+
 echo "================ the state directory"
 act="$(v .on.activation)"
 has "modes: root and the keys" "$act" "chmod 0755 /var/db/fleet-approve /var/db/fleet-approve/approvers /var/db/fleet-approve/requests"

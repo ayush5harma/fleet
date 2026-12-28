@@ -98,6 +98,13 @@
   # PreToolUse one from the floor, the SessionEnd one below) and its expiry
   # daemon (../sudo.nix). Off, both hooks are taken out of the merge.
   sudoSessionOn = osConfig.sc.features.claudeSudoSession;
+  # sc.features.phoneApproval: the hook that keeps what a session says a sudo is
+  # for, so that the phone can show it (scripts/claude-sudo-why.pl). Added to
+  # the merged hooks only where the module is on; jq, inside single quotes.
+  sudoWhyHooks = lib.optionalString (osConfig.sc.features.sudoTouchId && osConfig.sc.features.phoneApproval)
+    (lib.concatMapStrings (event:
+      " | .hooks.${event} += [{matcher: \"Bash\", hooks: [{type: \"command\", command: \"~/.local/bin/claude-sudo-why\", timeout: 5}]}]")
+      [ "PreToolUse" "PostToolUse" "PostToolUseFailure" ]);
   #
   # A server with `allow_tools` (round-3 security review H5: the ones that read
   # the owner's private data or can send it out) gets one rule per listed tool
@@ -385,7 +392,7 @@ in {
            --argjson mcpAllow ${lib.escapeShellArg (builtins.toJSON mcpAllowRules)} \
            --argjson footerLinks ${lib.escapeShellArg (builtins.toJSON osConfig.sc.claude.footerLinks)} \
            --slurpfile b <(${pkgs.jq}/bin/jq 'del(._comment)' "$base") \
-           '${lib.optionalString (!sudoSessionOn) "def nosudo: .hooks |= with_entries(.value |= (map(.hooks |= map(select((.command // \"\") | contains(\"claude-sudo-session\") | not))) | map(select((.hooks | length) > 0)))); "}def nofleet: if $fleet then . else .hooks |= with_entries(.value |= (map(.hooks |= map(select((.command // "") | contains("fleet-hook") | not))) | map(select((.hooks | length) > 0)))) end; del(.env.CLAUDE_SESSION_TITLE_CLAUDE_BIN, .env.CLAUDE_SESSION_JIRA, .env.CLAUDE_SESSION_JIRA_PROJECTS, .env.CLAUDE_SESSION_JIRA_DEFAULT_PROJECT) | . * ($b[0] | nofleet${lib.optionalString (!sudoSessionOn) " | nosudo"}${lib.optionalString (!autoApproveOn) " | del(.permissions.defaultMode)"}) * $brain * $titleEnv * { hooks: { SessionEnd: $sessionEnd } } | .permissions.allow = (((.permissions.allow // []) | map(select(startswith("mcp__") | not))) + $mcpAllow | unique) | .footerLinksRegexes = $footerLinks' "$target" > "$tmp" 2>/dev/null && [ -s "$tmp" ]; then
+           '${lib.optionalString (!sudoSessionOn) "def nosudo: .hooks |= with_entries(.value |= (map(.hooks |= map(select((.command // \"\") | contains(\"claude-sudo-session\") | not))) | map(select((.hooks | length) > 0)))); "}def nofleet: if $fleet then . else .hooks |= with_entries(.value |= (map(.hooks |= map(select((.command // "") | contains("fleet-hook") | not))) | map(select((.hooks | length) > 0)))) end; del(.env.CLAUDE_SESSION_TITLE_CLAUDE_BIN, .env.CLAUDE_SESSION_JIRA, .env.CLAUDE_SESSION_JIRA_PROJECTS, .env.CLAUDE_SESSION_JIRA_DEFAULT_PROJECT) | . * ($b[0] | nofleet${lib.optionalString (!sudoSessionOn) " | nosudo"}${lib.optionalString (!autoApproveOn) " | del(.permissions.defaultMode)"}) * $brain * $titleEnv * { hooks: { SessionEnd: $sessionEnd } }${sudoWhyHooks} | .permissions.allow = (((.permissions.allow // []) | map(select(startswith("mcp__") | not))) + $mcpAllow | unique) | .footerLinksRegexes = $footerLinks' "$target" > "$tmp" 2>/dev/null && [ -s "$tmp" ]; then
         if cmp -s "$tmp" "$target"; then
           rm -f "$tmp"
         else

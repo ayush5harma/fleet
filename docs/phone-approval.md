@@ -364,17 +364,30 @@ After the requests, within about a second, `watch` prints one more line for
 each, saying who seems to be asking:
 
 ```json
-{"about":"<id>","tool":"Claude Code","session":"<name>","pane":"<session:window.pane>","title":"<pane title>"}
+{"about":"<id>","tool":"Claude Code","session":"<name>","pane":"<session:window.pane>","title":"<pane title>","why":"<text>"}
 ```
 
-Every value is a string, `""` for what it cannot find, at most 128 bytes,
-escaped as the request is. `watch` starts from the request's `pid`, which has
+Every value is a string, `""` for what it cannot find, at most 128 bytes (`why`
+200), escaped as the request is. `watch` starts from the request's `pid`, which has
 to be a `sudo` that started no later than the request, and walks up. `tool` is
 the nearest of Claude Code, `Codex` or `agy` above it. `session` is the name
 Claude Code wrote in `<config>/sessions/<pid>.json` for that process, in a
 `~/.claude*` folder. `pane` and `title` are the tmux pane of the first terminal
 from `sudo` upward, so a session in the background names none. Nothing of a
 prompt or a transcript is read.
+
+`why` is the description Claude Code gave with the Bash call that ran `sudo`:
+**what the session says it is for, not proof of it.** A hook
+(`claude-sudo-why`, installed while the feature is on) keeps, for a command
+with `sudo` in it, the session's id, that description and a hash of each
+`sudo`'s arguments, in `~/.cache/fleet/sudo-why` (yours alone), until the call
+ends or for an hour. Never the command, a prompt or a transcript. `watch` says
+it only when exactly one kept call of that session has a `sudo` with the
+request's own arguments and the asking `sudo` is that call's shell's child or
+grandchild. It is `""` otherwise: a `sudo` built from a variable, a glob, a
+`~` or a substitution, one run by a script, a here-document anywhere in the
+command, two calls that could both have made it, a request that was cut, and
+always for Codex and agy.
 
 **It helps to tell requests apart and proves nothing.** The names come from
 files, process names and tmux, which any program of yours can change, so a

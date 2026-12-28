@@ -162,6 +162,35 @@ sub quoted {
     return '"' . Encode::encode('UTF-8', $s) . '"';
 }
 
+# What the session says this sudo is for, from its hook
+# (scripts/claude-sudo-why.pl): the call of that session whose command line has
+# a sudo with these very arguments. None, or more than one, and nothing is
+# said: a guess would be read as an answer.
+sub why_of {
+    my ($session, $request) = @_;
+    my $argv = $request->{argv};
+    return '' unless ref $argv eq 'ARRAY' && @$argv && !$request->{truncated};
+    require Digest::SHA;
+    my $want = Digest::SHA::sha256_hex(Encode::encode('UTF-8', join("\0", @$argv[1 .. $#$argv])));
+    my $dir = ($ENV{HOME} // return '') . '/.cache/fleet/sudo-why';
+    my @s = lstat $dir;
+    return '' unless @s && -d _ && $s[4] == $< && !($s[2] & 077);
+    opendir(my $d, $dir) or return '';
+    my $created = $request->{created} // 0;
+    my @found;
+    for my $name (grep { !/^\./ } readdir $d) {
+        sysopen(my $f, "$dir/$name", O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or next;
+        next unless -f $f;
+        sysread($f, my $bytes, 65536) or next;
+        my $call = eval { JSON::PP::decode_json($bytes) };
+        next unless ref $call eq 'HASH' && ($call->{session} // '') eq $session && ref $call->{argv} eq 'ARRAY';
+        # From before the request, and no older than a long call runs.
+        next unless ($call->{at} // 0) <= $created + 1 && ($call->{at} // 0) >= $created - 3600;
+        push @found, $call->{why} if grep { $_ eq $want } @{ $call->{argv} };
+    }
+    return @found == 1 ? $found[0] : '';
+}
+
 # /dev/ttysNNN => [session:window.pane, title], from the tmux server the app's
 # own list of panes comes from.
 sub panes {
@@ -186,16 +215,22 @@ sub about {
     for (@new) {
         my ($id, $bytes) = @$_;
         my $request = eval { JSON::PP::decode_json($bytes) };
-        my ($tool, $session, $pane, $title) = ('', '', '', '');
+        my ($tool, $session, $pane, $title, $why) = ('', '', '', '', '');
         my @chain = ref $request eq 'HASH' && ($request->{pid} // '') =~ /^\d+\z/
             ? chain($ps, $request->{pid}, $request->{created} // 0) : ();
         # The nearest agent above sudo.
-        for (@chain[1 .. $#chain]) {
-            my ($pid, $process) = @$_;
+        for my $depth (1 .. $#chain) {
+            my ($pid, $process) = @{ $chain[$depth] };
             my $known = session_of($pid, $process);
             $tool = $known ? 'Claude Code' : tool_of($process->{comm});
             next unless $tool;
-            $session = $known->{name} if $known;
+            if ($known) {
+                $session = $known->{name};
+                # Only for a sudo of the call's own shell: the session's child,
+                # or its child's. One further down is a script's.
+                $why = why_of($known->{sessionId}, $request)
+                    if $depth <= 2 && defined $known->{sessionId} && !ref $known->{sessionId};
+            }
             last;
         }
         # The first terminal from sudo upward is where this one shows. An agent
@@ -207,7 +242,7 @@ sub about {
             ($pane, $title) = @{ $panes->{"/dev/$own->[1]{tty}"} // ['', ''] };
         }
         say_line(qq({"about":"$id","tool":) . quoted($tool, 128) . ',"session":' . quoted($session, 128)
-            . ',"pane":' . quoted($pane, 128) . ',"title":' . quoted($title, 128) . '}');
+            . ',"pane":' . quoted($pane, 128) . ',"title":' . quoted($title, 128) . ',"why":' . quoted($why, 200) . '}');
     }
 }
 

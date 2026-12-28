@@ -9,7 +9,7 @@ let
   variantWith = features: remembers: let
     cfg = (base.extendModules {
       modules = [ ({ lib, ... }: {
-        sc.features = lib.mapAttrs (_: lib.mkForce) ({ sudoTouchId = true; remoteShell = true; watchIdSudo = true; } // features);
+        sc.features = lib.mapAttrs (_: lib.mkForce) ({ sudoTouchId = true; remoteShell = true; watchIdSudo = true; claudeCode = true; } // features);
         sc.phoneApproval.sudoRemembers = lib.mkForce remembers;
       }) ];
     }).config;
@@ -19,6 +19,9 @@ let
     paths = cfg.environment.etc."system-config/paths.env".text;
     activation = cfg.system.activationScripts.postActivation.text;
     approver = builtins.any (p: (p.pname or p.name or "") == "fleet-approver") cfg.environment.systemPackages;
+    claude = builtins.concatStringsSep "\n" (map (u: u.home.activation.claudeSettingsBase.data or "")
+      (builtins.attrValues cfg.home-manager.users));
+    hookInstalled = builtins.any (u: u.home.file ? ".local/bin/claude-sudo-why") (builtins.attrValues cfg.home-manager.users);
     refused = map (a: a.message) (builtins.filter ours cfg.assertions);
   };
 in {
