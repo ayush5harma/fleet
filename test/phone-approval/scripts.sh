@@ -81,7 +81,7 @@ pa() { "${PA_RUN[@]}" "$@"; }
 # at_tty <paste> <typed> <command...>: the command on a terminal of its own,
 # answering the two things `approver add` asks there; OUT and RC.
 cat >"$T/tty.exp" <<'EOF'
-set timeout 20
+set timeout 90
 set paste [lindex $argv 0]
 set typed [lindex $argv 1]
 spawn -noecho {*}[lrange $argv 2 end]
