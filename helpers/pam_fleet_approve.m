@@ -389,9 +389,12 @@ static int fa_listening(const char *root, uid_t owner, uid_t uid) {
 
 /* What the command gets from sudo's environment that can change what it does
  * (kept by /etc/sudoers, or by sudo's own built-in list, which has PATH: the
- * command itself is looked up through it, and macOS sets no secure_path). */
-static const char *const fa_env_names[] = { "HOME", "EDITOR", "VISUAL", "PATH" };
-#define FA_NENV 4
+ * command itself is looked up through it, and macOS sets no secure_path), and
+ * SUDO_EDITOR, which `sudo -e` itself reads for the editor whose output it
+ * then writes as root (sudo(8)). PATH stays last, so a long one is what is
+ * cut. */
+static const char *const fa_env_names[] = { "HOME", "EDITOR", "VISUAL", "SUDO_EDITOR", "PATH" };
+#define FA_NENV 5
 
 struct fa_facts {
   const char *host, *user, *tty, *cwd, *pane, *parent;

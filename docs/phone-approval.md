@@ -152,7 +152,9 @@ only when no phone is listening. While a grant from an earlier dialog lasts,
 - **The environment can change what an approved command does.** `sudo` keeps
   `HOME`, `EDITOR`, `VISUAL` and `PATH`, so `sudo visudo` runs `EDITOR` as
   root and `sudo git` reads `$HOME/.gitconfig`, which can name programs to run.
-  The request shows those four in `env`. It does not show the rest of what
+  `sudo -e` takes its editor from `SUDO_EDITOR`, `VISUAL` or `EDITOR`, and what
+  that editor leaves is written as root.
+  The request shows those five in `env`. It does not show the rest of what
   `sudo` keeps (Apple's `/etc/sudoers` lists `SSH_AUTH_SOCK`, `TZ`, `DISPLAY`,
   `XAUTHORITY`, the locale variables and more), and `-E` or `--preserve-env`
   on the command line carries variables that are not shown either.
@@ -234,7 +236,7 @@ One line of UTF-8 JSON ending in a newline, its keys in this order:
 | `tty` | `/dev/ttys003`, or `""` with no terminal |
 | `cwd` | The working directory |
 | `argv` | `sudo`'s own command line, `argv[0]` included: at most 64 items and 4096 bytes in all |
-| `env` | An object, `{}` when empty, of those set among `HOME`, `EDITOR`, `VISUAL`, `PATH`, in that order; `HOME` only when it is not the account's home directory. Its values are at most 4096 bytes in all: the one that passes it is cut, and those after it are `""` |
+| `env` | An object, `{}` when empty, of those set among `HOME`, `EDITOR`, `VISUAL`, `SUDO_EDITOR`, `PATH`, in that order; `HOME` only when it is not the account's home directory. Its values are at most 4096 bytes in all: the one that passes it is cut, and those after it are `""` |
 | `truncated` | `true`, present only when `argv` or `env` was cut |
 | `pane` | `TMUX_PANE` when it is `%` and digits, else `""` |
 | `parent` | The name of the parent process, as the kernel keeps it (at most 32 bytes) |
@@ -299,4 +301,7 @@ An app must:
   `sudo` and `expires` is ahead;
 - ask for Face ID for every signature;
 - say plainly when a request is `truncated`;
+- warn when `argv` has `-E` (also inside a group such as `-HE`) or
+  `--preserve-env`: variables then reach the command that the request does not
+  show;
 - show `env` with the command, and show hidden characters as visible marks.

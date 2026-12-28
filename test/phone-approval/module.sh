@@ -358,8 +358,8 @@ reqenv() { env -i "$@" "$H" request 2>/dev/null | jq -c .env; }
 OWN="$(/usr/bin/perl -e 'print((getpwuid($<))[7])')"
 is "nothing set" "$(reqenv)" "{}"
 is "HOME as the account has it is left out" "$(reqenv HOME="$OWN")" "{}"
-is "the four, in their order" "$(reqenv PATH=/tmp/x:/usr/bin VISUAL=v EDITOR=e HOME=/tmp/h LANG=C)" \
-  '{"HOME":"/tmp/h","EDITOR":"e","VISUAL":"v","PATH":"/tmp/x:/usr/bin"}'
+is "the five, in their order" "$(reqenv PATH=/tmp/x:/usr/bin SUDO_EDITOR=s VISUAL=v EDITOR=e HOME=/tmp/h LANG=C)" \
+  '{"HOME":"/tmp/h","EDITOR":"e","VISUAL":"v","SUDO_EDITOR":"s","PATH":"/tmp/x:/usr/bin"}'
 env -i EDITOR=e PATH="$(printf '%9000s' '' | tr ' ' p)" "$H" request >"$T/q.req" 2>/dev/null
 is "4096 bytes of them at most, marked" "$(jq -r '"\([.env[] | utf8bytelength] | add) \(.truncated)"' "$T/q.req")" "4096 true"
 

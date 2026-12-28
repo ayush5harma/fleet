@@ -109,7 +109,7 @@ static void command_line(void) {
   memset(&f, 0, sizeof f);
   if (fa_read_argv(argc, argv, &f)) {
     char *env[8];
-    static const char *const vars[] = { "HOME=/h", "EDITOR=vi", "VISUAL=", "PATH=/usr/bin:\xc2\xad", "LANG=C",
+    static const char *const vars[] = { "HOME=/h", "EDITOR=vi", "VISUAL=", "SUDO_EDITOR=ed", "PATH=/usr/bin:\xc2\xad", "LANG=C",
                                         "HOMEX=1", "PATH" };
     int e, envs = (int)pick(7);
     for (e = 0; e < envs; e++) env[e] = mangle_string(vars[pick(sizeof vars / sizeof vars[0])]);
