@@ -242,7 +242,9 @@ jobs:
       #   usage-meter                   not run: they use sudo, hdiutil, osascript, launchd or
       #                                 the keychain, even if only through stubs; code-signing
       #                                 is in the list below, on a scratch HOME and keychain
-      #   phone-access                  not run (it must not be run from agent sessions)
+      #   phone-access                  not run here; run it on a Mac, by hand or from an
+      #                                 agent session (the owner allowed that, 2026-12-28:
+      #                                 every suite in it works on scratch trees and stubs)
       #   bootstrap, except mas-host-apps, own-flake and new-mac   not run: they drive the first-run script
       #   lib caliper                   helpers and a fixture, not suites
       # bash 4+ where the suites look for it: xcode-archive's fetch run takes the
