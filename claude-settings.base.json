@@ -99,6 +99,9 @@
     "hook's terminalSequence for the events Claude Code itself turns into a",
     "desktop notification, so the terminal's own bell handling marks WHICH",
     "window or tab wants a human.",
+    "PostToolUseFailure is declared empty so that a switch resets it: claude.nix",
+    "adds claude-sudo-why there and before and after Bash only where",
+    "sc.features.phoneApproval is on (docs/phone-approval.md).",
     "PreToolUse on Write|Edit -> claude-guard: refuses new content that carries",
     "a credential shape (AWS/GitHub/Slack/Google/Anthropic/Atlassian tokens,",
     "an age secret key, a private-key block); obvious placeholders pass.",
@@ -714,6 +717,7 @@
         ]
       }
     ],
+    "PostToolUseFailure": [],
     "PostToolUse": [
       {
         "matcher": "*",

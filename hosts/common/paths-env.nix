@@ -27,7 +27,7 @@ let
   ownLine = [
     "icloudFiling" "safariIosExport" "devenvCache" "icloudMirror" "mdmEnrollment"
     "messagesBackup" "codexCli" "antigravityCli" "watchIdSudo" "tailscale"
-    "remoteShell" "fleet" "identities"
+    "remoteShell" "fleet" "identities" "phoneApproval"
   ];
   # null where sc.features.identities is off (./identity-apps.nix).
   # The agents are the user's, read through home-manager where it is part of
@@ -88,7 +88,10 @@ in
       # no blank one, where none is chosen.
       lib.optionalString (config.sc.features.remoteShell && config.sc.remoteShell.networks != [ ]) (
         "\nSC_REMOTE_NETWORKS='${lib.concatStringsSep " " config.sc.remoteShell.networks}'"
-        + "\nSC_REMOTE_ALLOW_FROM='${lib.concatStringsSep " " config.sc.remoteShell.allowFrom}'")}
+        + "\nSC_REMOTE_ALLOW_FROM='${lib.concatStringsSep " " config.sc.remoteShell.allowFrom}'")}${
+      # A sudo the phone may approve (sc.features.phoneApproval): `phone-access`
+      # and `pending` read it. No line where it is off.
+      lib.optionalString config.sc.features.phoneApproval "\nSC_PHONE_APPROVAL='1'"}
     # Whether this host declares the Messages backup (sc.features.messagesBackup,
     # scripts/messages-backup.sh). Read by the script itself and by `pending`,
     # so a host that turns it off is never nagged about a backup it does not

@@ -10,7 +10,8 @@
 # fails pam_start for every sudo, NOPASSWD included.
 #
 # The Watch module is called the way OpenPAM would, with SSH_CONNECTION set,
-# which it answers PAM_IGNORE before reading anything; pam_reattach reads its
+# which it answers PAM_IGNORE before reading anything, and the phone module
+# the same way (it ignores a null handle); pam_reattach reads its
 # options through the PAM handle, so it is loaded and resolved, never called
 # (helpers/pam_watchid_local_load.c, --resolve-only). The load check's own
 # reason goes to stderr. With no usable load check (a generation that has
@@ -22,7 +23,7 @@ pam_refused() {
       [ -e "$so" ] && continue
     else
       case "$so" in
-        */pam_watchid_local.so) "$load" "$so" >/dev/null && continue ;;
+        */pam_watchid_local.so|*/pam_fleet_approve.so) "$load" "$so" >/dev/null && continue ;;
         *) "$load" --resolve-only "$so" >/dev/null && continue ;;
       esac
     fi

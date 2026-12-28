@@ -2201,12 +2201,31 @@ elif [ ! -e "$watch_pam" ] && [ -e "$watch_rendered" ]; then
     */pam_watchid_local.so)
       item "sudo asks only for the password: the Apple Watch module does not load on this Mac, so activation removed /etc/pam.d/sudo_local (no Watch, Touch ID or tmux reattach until a switch whose modules load)" \
            "nix-switch --no-update    # after sc.features.watchIdSudo = false; in hosts/<this Mac>/default.nix, or after a flake update rebuilds the module" ;;
+    */pam_fleet_approve.so)
+      item "sudo asks only for the password: the phone approval module does not load on this Mac, so activation removed /etc/pam.d/sudo_local (no Watch, Touch ID or tmux reattach until a switch whose modules load)" \
+           "nix-switch --no-update    # after sc.features.phoneApproval = false; in hosts/<this Mac>/default.nix, or after a flake update rebuilds the module" ;;
     *)
       item "sudo asks only for the password: $watch_so does not load on this Mac, so activation removed /etc/pam.d/sudo_local (no Watch, Touch ID or tmux reattach until a switch whose modules load)" \
            "${watch_load:-pam_watchid_local_load} --resolve-only $watch_so    # the reason; fix forward (a flake update that rebuilds it, then nix-switch): a rollback to a generation from before #215 links its own pam_reattach unguarded" ;;
   esac
 fi
 unset watch_pam watch_pairings watch_so watch_load watch_sys watch_rendered
+
+# ── Phone approval of sudo (sc.features.phoneApproval) ──────────────────────
+# Enrolling is a person's act at the Mac, with the phone in hand; until then
+# the module has nobody to ask (docs/phone-approval.md). PENDING_APPROVE_ROOT
+# exists for test/phone-approval/scripts.sh.
+phone_approval_pending() {
+  local f
+  [ "${SC_PHONE_APPROVAL:-0}" = 1 ] || return 0
+  for f in "${PENDING_APPROVE_ROOT:-/var/db/fleet-approve}"/approvers/*.pub; do
+    [ -f "$f" ] && return 0
+  done
+  item "Phone approval of sudo is on, but no phone is enrolled to approve it" \
+       "/usr/bin/sudo /run/current-system/sw/bin/fleet-approver add NAME --clipboard    # NAME for the phone; copy its approval key first"
+}
+phone_approval_pending
+unset -f phone_approval_pending
 
 # ── Fleet routing (sc.fleet.enable, SC_FLEET) ───────────────────────────────
 # What the owner has to do for the router and the ledger, and what `fleet

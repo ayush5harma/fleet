@@ -532,16 +532,16 @@ already runs the flake.
    (`sudoTouchId`, `watchIdSudo`),
    and the clean-ups that delete files (`migrations`, `diskCleanup`);
    `personal` adds, among others, `messagesBackup`, `icloudMirror`,
-   `icloudFiling` and `tailscale`. Of the 25 toggles `fleet-init` marks
+   `icloudFiling` and `tailscale`. Of the 26 toggles `fleet-init` marks
    CAUTION (`antigravityCli`, `appInstallers`, `backups`, `claudeAutoApprove`,
    `claudeHive`, `claudeSudoSession`, `diskCleanup`, `downloadsSweep`,
    `filing`, `flakeBundle`, `icloudFiling`, `icloudMirror`, `mcpConfigs`, `messagesBackup`,
-   `migrations`, `nixTrustedUser`, `remoteShell`, `safariAutomation`,
+   `migrations`, `nixTrustedUser`, `phoneApproval`, `remoteShell`, `safariAutomation`,
    `safariBridge`, `sshKeySync`, `sudoTouchId`, `tailscale`, `toolsUpdate`,
    `watchIdSudo`,
-   `wblock`), `personal` turns on 23 (all but `flakeBundle` and `nixTrustedUser`) and `work`
+   `wblock`), `personal` turns on 23 (all but `flakeBundle`, `nixTrustedUser` and `phoneApproval`) and `work`
    19 (not `antigravityCli`, `flakeBundle`, `icloudFiling`, `icloudMirror`,
-   `messagesBackup` or `tailscale`). Read the role file before you give a Mac
+   `messagesBackup`, `phoneApproval` or `tailscale`). Read the role file before you give a Mac
    its label. A host that carries `personal` or `work` does not build, with an
    error that says what the role turns on, until its own module
    sets `sc.acceptShippedRole = true;`.
