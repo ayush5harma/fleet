@@ -16,6 +16,14 @@ inputs.fleet.url = "github:ayush5harma/fleet/<commit>";
 switching and `nvd diff /run/current-system ./result` lists the difference.
 `git log <old>..<new>` in a clone of fleet has the reason for each change.
 
+## 29 December 2026
+
+### Added
+
+- A Claude Code skill in the repository, `/build-my-fleet`: run `claude` in a
+  clone and it asks a few questions, writes your own settings folder with
+  `fleet-init`, checks that it evaluates and stops before the switch.
+
 ## 28 December 2026
 
 ### Changed: look at these before you update

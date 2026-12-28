@@ -129,6 +129,11 @@ writes a flake of your own in `~/Github/my-macs` and switches once.
 [Unattended runs](docs/quickstart.md#the-short-way-one-command-and-choose-what-you-get)
 take the choice from `BOOTSTRAP_` variables.
 
+**With Claude Code and Nix installed**, a clone of fleet can ask you the
+questions instead: run `claude` in it and type `/build-my-fleet`
+([the skill](.claude/skills/build-my-fleet/SKILL.md)). It writes your own
+settings folder, checks it and stops before the switch.
+
 ### With Nix installed: fleet-init
 
 It writes the same folder for this Mac, runs `git init` and locks the flake. It
