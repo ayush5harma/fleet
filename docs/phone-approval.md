@@ -270,8 +270,8 @@ One line of UTF-8 JSON ending in a newline, its keys in this order:
 | `v` | `1` |
 | `id` | 32 lowercase hex digits, the file's name |
 | `nonce` | 64 lowercase hex digits, random |
-| `created`, `expires` | Seconds since 1970 |
-| `host` | This Mac's fleet host name, as in the pairing URL |
+| `created`, `expires` | Seconds since 1970, by the Mac's clock, which alone decides when a request has expired |
+| `host` | This Mac's fleet host name, as in the pairing URL: a name to show, never an identity |
 | `user`, `uid` | Who ran `sudo` |
 | `service` | `"sudo"` |
 | `tty` | `/dev/ttys003`, or `""` with no terminal |
@@ -318,7 +318,7 @@ before it returns. A user has at most four requests waiting.
 ### For the app
 
 ```sh
-~/.local/bin/phone-access approvals watch --json   # exec, stdin kept open
+~/.local/bin/phone-access approvals watch --json [--key=SHA256:...]   # exec, stdin kept open
 ~/.local/bin/phone-access approvals respond        # exec, one answer on stdin
 ~/.local/bin/phone-access approver list --json     # who can approve
 ```
