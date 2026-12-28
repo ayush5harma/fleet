@@ -413,6 +413,118 @@ is "  nor when the file goes later" "$(gone f)" "1"
 exec 7>&-
 waitfor '! kill -0 $WATCH 2>/dev/null'
 
+echo "================ who is asking"
+# A process table, tmux's panes and Claude Code's session files, all made up:
+# the watch reads each the way it reads the real ones.
+rm -rf "$R"/requests/* "$T/in" "$T/watch.out" "$H"/.claude*
+now="$(date +%s)"
+then_="Mon Jan  1 00:00:00 2024"
+ahead="Fri Jan  1 00:00:00 2100"
+: >"$T/table"
+proc() {  # proc <pid> <ppid> <tty> <comm> [started]
+  printf '%5s %5s %-8s %s %s\n' "$1" "$2" "$3" "${5:-$then_}" "$4" >>"$T/table"
+}
+cat >"$T/ps.about" <<EOF
+#!/bin/sh
+cat "$T/table"
+EOF
+cat >"$T/tmux.about" <<EOF
+#!/bin/sh
+[ ! -e "$T/tmux.hangs" ] || exec sleep 30
+cat "$T/panes"
+EOF
+chmod +x "$T/ps.about" "$T/tmux.about"
+pane() { printf '/dev/%s\037%s\037%s\037%s\037%s\n' "$@" >>"$T/panes"; }
+: >"$T/panes"
+pane ttys001 main 1 0 'first title'
+pane ttys002 main 2 0 'second title'
+pane ttys003 main 0 0 'the foreground claude'
+pane ttys005 main 3 0 'a plain shell'
+# session <config dir> <pid> <name> [start]
+session() {
+  mkdir -p "$H/$1/sessions"
+  jq -cn --argjson pid "$2" --arg name "$3" --arg start "${4:-$then_}" \
+    '{pid: $pid, sessionId: ("s-" + ($pid | tostring)), procStart: $start, name: $name, promptedAt: 1}' \
+    >"$H/$1/sessions/$2.json"
+}
+proc 1 0 '??' /sbin/launchd
+proc 90 1 '??' /run/current-system/sw/bin/tmux
+# Two sessions at once, the same name in two config folders.
+proc 99 90 ttys001 -zsh;  proc 100 99 ttys001 claude;  proc 110 100 '??' /bin/zsh; proc 111 110 '??' sudo
+proc 199 90 ttys002 -zsh; proc 200 199 ttys002 claude; proc 210 200 '??' /bin/zsh; proc 211 210 '??' /usr/bin/sudo
+session .claude 100 work "$then_    "
+session .claude-personal 200 work
+# A background session: its own terminal is no pane, though a claude further up
+# sits in one.
+proc 297 90 ttys003 claude; proc 298 297 '??' claude; proc 299 298 '??' 'claude bg-pty-host'
+proc 300 299 ttys009 'claude bg-spare'; proc 310 300 '??' /bin/zsh; proc 311 310 '??' sudo
+session .claude 297 'the one in the pane'
+session .claude 300 'in the background'
+# Plain Terminal, and tmux, with no agent at all.
+proc 409 1 ttys004 login; proc 410 409 ttys004 -zsh; proc 411 410 ttys004 sudo
+proc 510 90 ttys005 -zsh; proc 511 510 ttys005 sudo
+proc 610 1 '??' /opt/x/codex; proc 611 610 '??' /bin/zsh; proc 612 611 '??' sudo
+proc 620 100 '??' 'agy --print'; proc 621 620 '??' sudo
+# A session file a dead process left, its pid taken since.
+proc 700 90 ttys001 claude; proc 710 700 '??' /bin/zsh; proc 711 710 '??' sudo
+session .claude 700 'somebody else' "Sun Jan  1 00:00:00 2023"
+# A pid that is no longer the sudo that asked.
+proc 800 100 '??' sudo "$ahead"; proc 801 100 '??' vim
+# A name nobody should read raw, and one too long to show.
+proc 900 90 ttys002 claude; proc 910 900 '??' sudo
+proc 920 90 ttys002 claude; proc 930 920 '??' sudo
+session .claude 900 $'bad\tname\x1b[2J\xe2\x80\xae"q"\\'
+session .claude 920 "$(printf '%10000s' '' | tr ' ' n)"
+asking() {  # asking <hex digit> <sudo's pid>
+  local id
+  id="$(printf '%32s' '' | tr ' ' "$1")"
+  printf '{"v":1,"id":"%s","nonce":"00","created":%s,"expires":%s,"host":"testhost","user":"tester","uid":%s,"pid":%s,"service":"sudo","tty":"","cwd":"/tmp","argv":["sudo","true"],"env":{},"pane":"","parent":"zsh"}\n' \
+    "$id" "$now" "$((now + 600))" "$ME" "$2" >"$R/requests/$id.req"
+  chmod 400 "$R/requests/$id.req"
+}
+# about <hex digit>: that line's facts, in one line.
+about() {
+  grep "\"about\":\"$(printf '%32s' '' | tr ' ' "$1")\"" "$T/watch.out" | jq -r '[.tool, .session, .pane, .title] | join("|")'
+}
+asking 1 111; asking 2 211; asking 3 311; asking 4 411; asking 5 511; asking 6 612
+asking 7 621; asking 8 711; asking 9 800; asking a 801; asking b 910; asking c 930; asking d 99999
+mkfifo "$T/in"
+"${PA_RUN[@]:0:${#PA_RUN[@]}-2}" PS_BIN="$T/ps.about" TMUX_BIN="$T/tmux.about" /bin/bash "$PA" approvals watch --json \
+  <"$T/in" >"$T/watch.out" 2>"$T/watch.err" &
+WATCH=$!
+exec 7>"$T/in"
+waitfor '[ "$(grep -c "\"about\"" "$T/watch.out")" -ge 13 ]'
+is "one line for each request" "$(grep -c '"about"' "$T/watch.out")" "13"
+is "its keys, and no other" "$(grep '"about"' "$T/watch.out" | head -n 1 | jq -r 'keys_unsorted | join(",")')" \
+  "about,tool,session,pane,title"
+is "  after every request it has" "$(awk '/"request"/ { r = NR } /"about"/ && !a { a = NR } END { print (r < a) }' "$T/watch.out")" "1"
+is "a session in a pane" "$(about 1)" "Claude Code|work|main:1.0|first title"
+is "another of the same name, told apart by its pane" "$(about 2)" "Claude Code|work|main:2.0|second title"
+is "a background session: its name, and no pane of another's" "$(about 3)" "Claude Code|in the background||"
+is "plain Terminal" "$(about 4)" "|||"
+is "tmux without an agent" "$(about 5)" "||main:3.0|a plain shell"
+is "codex" "$(about 6)" "Codex|||"
+is "agy run by claude: the nearest is named, in the pane it shows in" "$(about 7)" "agy||main:1.0|first title"
+is "a session file left by a dead process names nobody" "$(about 8)" "Claude Code||main:1.0|first title"
+is "a pid that started after the request: nothing" "$(about 9)" "|||"
+is "a pid that is not sudo: nothing" "$(about a)" "|||"
+is "a pid that is gone: nothing" "$(about d)" "|||"
+line="$(grep "\"about\":\"$(printf '%32s' '' | tr ' ' b)\"" "$T/watch.out")"
+is "a hostile name comes back whole" "$(printf '%s' "$line" | jq -r .session)" $'bad\tname\x1b[2J\xe2\x80\xae"q"\\'
+is "  and nothing of it is raw" "$(printf '%s' "$line" | LC_ALL=C tr -dc '\000-\037\177' | wc -c | tr -d ' ')$(case "$line" in *$'\xe2\x80\xae'*) echo raw ;; esac)" "0"
+is "a long name is cut at 128 bytes" \
+  "$(grep "\"about\":\"$(printf '%32s' '' | tr ' ' c)\"" "$T/watch.out" | jq -r '.session | utf8bytelength')" "128"
+lacks "no prompt field is read out" "$(cat "$T/watch.out")" "promptedAt"
+: >"$T/tmux.hangs"
+asking e 111
+waitfor 'grep -q "\"id\":\"eeee" "$T/watch.out"'
+is "tmux hangs: the request is not held up by it" "$? $(grep -c '"about":"eeee' "$T/watch.out")" "0 0"
+waitfor 'grep -q "\"about\":\"eeee" "$T/watch.out"'
+is "  and the line follows without the pane" "$(about e)" "Claude Code|work||"
+rm -f "$T/tmux.hangs"
+exec 7>&-
+waitfor '! kill -0 $WATCH 2>/dev/null'
+
 echo "================ respond"
 rm -f "$R"/requests/*
 req a "$later" '["sudo","true"]'
@@ -552,6 +664,31 @@ if "$CC" -O1 "$W/test/phone-approval/harness.m" -o "$T/as/sudo" -framework Secur
   waitfor '[ -n "$(ls "$R/requests")" ]'
   exec 7>&-
   wait "$ASK"; is "the phone goes while sudo waits" "$(sed 's/ ms=.*//' "$T/ask.out")" "result=listener-gone"
+  # who.sh runs as "claude" with a session file written from the real ps, in a
+  # pane of a tmux server of this test's own, and starts the module under it.
+  if command -v tmux >/dev/null 2>&1; then
+    rm -rf "$R"/requests/* "$T/in" "$T/watch.out" "$H"/.claude*
+    mkdir -p "$H/.claude/sessions"
+    cat >"$T/who.sh" <<EOF
+start="\$(TZ=UTC0 LC_ALL=C /bin/ps -o lstart= -p \$\$)"
+printf '{"pid":%s,"sessionId":"s","name":"a real one","procStart":"%s"}' \$\$ "\$start" >"$H/.claude/sessions/\$\$.json"
+"$T/as/sudo" ask "$R" 20 >"$T/ask.out" 2>"$T/ask.log"
+EOF
+    real="fleet-approve-test-$$"
+    printf '#!/bin/sh\nexec tmux -L %s "$@"\n' "$real" >"$T/tmux.real"; chmod +x "$T/tmux.real"
+    mkfifo "$T/in"
+    "${PA_RUN[@]:0:${#PA_RUN[@]}-2}" PS_BIN=/bin/ps TMUX_BIN="$T/tmux.real" /bin/bash "$PA" approvals watch --json \
+      <"$T/in" >"$T/watch.out" 2>"$T/watch.err" &
+    exec 7>"$T/in"
+    waitfor '[ -s "$T/watch.out" ]'
+    "$T/tmux.real" -f /dev/null new-session -d -s s1 "exec -a claude /bin/bash '$T/who.sh'" 7>&-
+    "$T/tmux.real" select-pane -t s1 -T 'its title' 7>&-
+    waitfor 'grep -q "\"about\"" "$T/watch.out"'
+    is "for real: tool, name and pane" "$(grep '"about"' "$T/watch.out" | jq -r '[.tool, .session, .pane] | join("|")')" \
+      "Claude Code|a real one|s1:0.0"
+    "$T/tmux.real" kill-server 2>/dev/null
+    exec 7>&-
+  fi
 else
   bad "the test binary builds: $(head -c 2000 "$T/cc.err")"
 fi

@@ -792,7 +792,8 @@ cmd_approvals_watch() {
     fi
   fi
   cleanup
-  exec /usr/bin/perl "$_LIBDIR/phone-approve.pl" watch "$APPROVE_ROOT"
+  # tmux for the pane of whoever is asking, the one `sessions` lists.
+  TMUX_BIN="$TMUX_BIN" exec /usr/bin/perl "$_LIBDIR/phone-approve.pl" watch "$APPROVE_ROOT"
 }
 
 # One response line: its shape and the request it answers are checked here,

@@ -165,7 +165,12 @@ remove the rule by hand with `sudo rm /etc/sudoers.d/zz-fleet-phone-approve`.
 ## What happens at a sudo
 
 1. No phone enrolled or listening: nothing, and the usual methods follow.
-2. Otherwise the request is written and the module waits up to 60 seconds.
+2. Otherwise the request is written and the module waits up to 120 seconds,
+   long enough to look at one of several. An owner at the Mac with the app open
+   presses Ctrl+C to go straight to Touch ID. Claude Code gives a Bash command
+   two minutes unless it asks for more, so a `sudo` approved near the end of
+   the wait can be stopped before it finishes: answer early, or have the
+   session allow the command longer.
    Nothing is printed in the terminal while it waits.
 3. Approve: `sudo` runs the command. Deny, a bad answer, no answer or a phone
    that goes away: the usual methods follow. A Deny does not stop `sudo`; it
@@ -284,6 +289,7 @@ One line of UTF-8 JSON ending in a newline, its keys in this order:
 | `created`, `expires` | Seconds since 1970, by the Mac's clock, which alone decides when a request has expired |
 | `host` | This Mac's fleet host name, as in the pairing URL: a name to show, never an identity |
 | `user`, `uid` | Who ran `sudo` |
+| `pid` | `sudo`'s own process id, from the kernel: where `watch` starts looking for who asks |
 | `service` | `"sudo"` |
 | `tty` | `/dev/ttys003`, or `""` with no terminal |
 | `cwd` | The working directory |
@@ -324,7 +330,7 @@ fleet-approve-v1\n<id>\n<hash>\napprove\n
 
 The module accepts it only from the invoking user's own regular file with one
 name (no hard link), with a key in `approvers/`, up to `expires`. It deletes the request and the answer
-before it returns. A user has at most four requests waiting.
+before it returns. A user has at most eight requests waiting.
 
 ### For the app
 
@@ -353,6 +359,28 @@ ends when its stdin does, which frees the lock. Its exit status:
 | 4 | This user already has a watcher |
 | 5 | The key given with `--key` is not enrolled. Without `--key` the key is not checked |
 | 1 | Anything else, with the reason on stderr |
+
+After the requests, within about a second, `watch` prints one more line for
+each, saying who seems to be asking:
+
+```json
+{"about":"<id>","tool":"Claude Code","session":"<name>","pane":"<session:window.pane>","title":"<pane title>"}
+```
+
+Every value is a string, `""` for what it cannot find, at most 128 bytes,
+escaped as the request is. `watch` starts from the request's `pid`, which has
+to be a `sudo` that started no later than the request, and walks up. `tool` is
+the nearest of Claude Code, `Codex` or `agy` above it. `session` is the name
+Claude Code wrote in `<config>/sessions/<pid>.json` for that process, in a
+`~/.claude*` folder. `pane` and `title` are the tmux pane of the first terminal
+from `sudo` upward, so a session in the background names none. Nothing of a
+prompt or a transcript is read.
+
+**It helps to tell requests apart and proves nothing.** The names come from
+files, process names and tmux, which any program of yours can change, so a
+request can be made to look like another session's. The signature covers the
+request alone, and an app shows these beside it, never in place of it. Two
+sessions can go by one name: the pane tells them apart.
 
 When a request it printed stops waiting, however that happens, `watch` prints
 `{"gone":"<id>"}` within about a second: once for each id, and only for ids it
