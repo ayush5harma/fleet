@@ -39,7 +39,8 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 
 - **Stay Awake can lock the screen.** Its menu has a second mode, *Stay awake +
   lock*: work and SSH carry on behind the lock screen, and moving the lid locks
-  again. The mode you had stays.
+  again, as does losing the last monitor while the lid is closed. The mode you
+  had stays.
 - Claude Code sessions in tmux panes show `working`, `needs you` or `done`,
   set by hooks through the new `tmux-pane-state` command
   ([Terminal and tmux](docs/terminal-and-tmux.md)).
