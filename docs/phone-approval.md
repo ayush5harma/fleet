@@ -165,12 +165,12 @@ remove the rule by hand with `sudo rm /etc/sudoers.d/zz-fleet-phone-approve`.
 ## What happens at a sudo
 
 1. No phone enrolled or listening: nothing, and the usual methods follow.
-2. Otherwise the request is written and the module waits up to 120 seconds,
+2. Otherwise the request is written and the module waits up to 90 seconds,
    long enough to look at one of several. An owner at the Mac with the app open
    presses Ctrl+C to go straight to Touch ID. Claude Code gives a Bash command
-   two minutes unless it asks for more, so a `sudo` approved near the end of
-   the wait can be stopped before it finishes: answer early, or have the
-   session allow the command longer.
+   two minutes unless it asks for more, so a `sudo` approved late still has
+   about 30 seconds to run: for a longer command, answer early or have the
+   session allow it longer.
    Nothing is printed in the terminal while it waits.
 3. Approve: `sudo` runs the command. Deny, a bad answer, no answer or a phone
    that goes away: the usual methods follow. A Deny does not stop `sudo`; it
@@ -381,13 +381,18 @@ prompt or a transcript is read.
 (`claude-sudo-why`, installed while the feature is on) keeps, for a command
 with `sudo` in it, the session's id, that description and a hash of each
 `sudo`'s arguments, in `~/.cache/fleet/sudo-why` (yours alone), until the call
-ends or for an hour. Never the command, a prompt or a transcript. `watch` says
-it only when exactly one kept call of that session has a `sudo` with the
-request's own arguments and the asking `sudo` is that call's shell's child or
-grandchild. It is `""` otherwise: a `sudo` built from a variable, a glob, a
-`~` or a substitution, one run by a script, a here-document anywhere in the
-command, two calls that could both have made it, a request that was cut, and
-always for Codex and agy.
+ends; one that was refused or interrupted stays until an hour has passed and a
+later call with `sudo` sweeps it. Never the command, a prompt or a transcript.
+The hash is unsalted: whoever can read that folder can test a guess at the
+arguments against it. `watch` says `why` only when exactly one kept call of
+that session has a `sudo` with the request's own arguments, and the asking
+`sudo` is the call's shell or its child. A later call of the session retires
+the earlier ones, except for a `sudo` whose shell was already running. It is
+`""` otherwise: while a call of the session has a `sudo` that cannot be read
+(built from a variable, a glob, a `~` or a substitution, run through another
+command, or in a command with a here-document), for a `sudo` run by a script,
+two calls that could both have made it, a request that was cut, and always for
+Codex and agy.
 
 **It helps to tell requests apart and proves nothing.** The names come from
 files, process names and tmux, which any program of yours can change, so a

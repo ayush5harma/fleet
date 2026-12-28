@@ -101,9 +101,11 @@
   # sc.features.phoneApproval: the hook that keeps what a session says a sudo is
   # for, so that the phone can show it (scripts/claude-sudo-why.pl). Added to
   # the merged hooks only where the module is on; jq, inside single quotes.
+  # A PreToolUse hook that exits 2 refuses the call, which perl does on a bad
+  # PERL5OPT: the variables are dropped and the status is always 0.
   sudoWhyHooks = lib.optionalString (osConfig.sc.features.sudoTouchId && osConfig.sc.features.phoneApproval)
     (lib.concatMapStrings (event:
-      " | .hooks.${event} += [{matcher: \"Bash\", hooks: [{type: \"command\", command: \"~/.local/bin/claude-sudo-why\", timeout: 5}]}]")
+      " | .hooks.${event} += [{matcher: \"Bash\", hooks: [{type: \"command\", command: \"env -u PERL5OPT -u PERL5LIB ~/.local/bin/claude-sudo-why || true\", timeout: 5}]}]")
       [ "PreToolUse" "PostToolUse" "PostToolUseFailure" ]);
   #
   # A server with `allow_tools` (round-3 security review H5: the ones that read

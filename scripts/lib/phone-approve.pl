@@ -164,10 +164,12 @@ sub quoted {
 
 # What the session says this sudo is for, from its hook
 # (scripts/claude-sudo-why.pl): the call of that session whose command line has
-# a sudo with these very arguments. None, or more than one, and nothing is
-# said: a guess would be read as an answer.
+# a sudo with these very arguments. A record counts if it was written before
+# the asking shell started and no later call of the session had come by then.
+# None, or more than one, or one whose sudos the hook could not all read, and
+# nothing is said: a guess would be read as an answer.
 sub why_of {
-    my ($session, $request) = @_;
+    my ($session, $request, $started) = @_;
     my $argv = $request->{argv};
     return '' unless ref $argv eq 'ARRAY' && @$argv && !$request->{truncated};
     require Digest::SHA;
@@ -177,15 +179,20 @@ sub why_of {
     return '' unless @s && -d _ && $s[4] == $< && !($s[2] & 077);
     opendir(my $d, $dir) or return '';
     my $created = $request->{created} // 0;
+    my @names = grep { !/^\./ } readdir $d;
+    # Far more than the calls of an hour: not worth the watch's time.
+    return '' if @names > 64;
     my @found;
-    for my $name (grep { !/^\./ } readdir $d) {
+    for my $name (@names) {
         sysopen(my $f, "$dir/$name", O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or next;
         next unless -f $f;
         sysread($f, my $bytes, 65536) or next;
         my $call = eval { JSON::PP::decode_json($bytes) };
         next unless ref $call eq 'HASH' && ($call->{session} // '') eq $session && ref $call->{argv} eq 'ARRAY';
         # From before the request, and no older than a long call runs.
-        next unless ($call->{at} // 0) <= $created + 1 && ($call->{at} // 0) >= $created - 3600;
+        next unless ($call->{at} // 0) <= $started && ($call->{at} // 0) >= $created - 3600;
+        next if $call->{retired} && $started >= $call->{retired};
+        return '' if $call->{unsure};
         push @found, $call->{why} if grep { $_ eq $want } @{ $call->{argv} };
     }
     return @found == 1 ? $found[0] : '';
@@ -199,7 +206,10 @@ sub panes {
     my $format = join "\x1f", map { "#{$_}" } qw(pane_tty session_name window_index pane_index pane_title);
     for (split /\n/, output_of($tmux, '-u', 'list-panes', '-a', '-F', $format)) {
         my ($tty, $session, $window, $index, $title) = split /\x1f/, Encode::decode('UTF-8', $_), 5;
-        $pane{$tty} = ["$session:$window.$index", $title // ''] if defined $index;
+        next unless defined $index;
+        # tmux 3.8 keeps every backslash of a name or a title doubled.
+        s/\\\\/\\/g for $session, $title //= '';
+        $pane{$tty} = ["$session:$window.$index", $title];
     }
     return \%pane;
 }
@@ -228,7 +238,7 @@ sub about {
                 $session = $known->{name};
                 # Only for a sudo of the call's own shell: the session's child,
                 # or its child's. One further down is a script's.
-                $why = why_of($known->{sessionId}, $request)
+                $why = why_of($known->{sessionId}, $request, $chain[$depth - 1][1]{at})
                     if $depth <= 2 && defined $known->{sessionId} && !ref $known->{sessionId};
             }
             last;
@@ -274,7 +284,8 @@ sub requests {
         say_line(qq({"id":"$id","request":") . encode_base64($bytes, '') . qq("}));
         push @new, [$id, $bytes];
     }
-    about(@new) if @new;
+    # A help only: nothing in it may delay or end the watch.
+    eval { about(@new) } if @new;
 }
 
 while (1) {

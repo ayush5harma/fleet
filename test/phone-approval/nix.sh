@@ -38,7 +38,7 @@ is "off: as it was" "$(modules off)" "optional:pam_reattach.so sufficient:pam_wa
 is "on: after reattach, before the Watch and Touch ID" "$(modules on)" \
   "optional:pam_reattach.so sufficient:pam_fleet_approve.so sufficient:pam_watchid_local.so sufficient:pam_tid.so "
 is "on without the Watch" "$(modules noWatch)" "optional:pam_reattach.so sufficient:pam_fleet_approve.so sufficient:pam_tid.so "
-has "its timeout and the name the phone paired with" "$(v .on.sudoLocal)" "pam_fleet_approve.so timeout=120 host=$REG_ANY"
+has "its timeout and the name the phone paired with" "$(v .on.sudoLocal)" "pam_fleet_approve.so timeout=90 host=$REG_ANY"
 has "a module path in the store, which the activation guard load-tests" "$(v .on.sudoLocal)" "/nix/store/"
 
 echo "================ the switch script passes the lint its build runs"
@@ -82,6 +82,19 @@ is "on: before and after each Bash call, a failed one too" \
   "$(jq -r '[.hooks | to_entries[] | select(any(.value[].hooks[]; .command | test("claude-sudo-why"))) | .key] | sort | join(",")' "$T/merged.json")" \
   "PostToolUse,PostToolUseFailure,PreToolUse"
 is "  on Bash alone" "$(jq -r '[.hooks[][] | select(any(.hooks[]; .command | test("claude-sudo-why"))) | .matcher] | unique | join(",")' "$T/merged.json")" "Bash"
+# A PreToolUse hook that exits 2 refuses the call: the command as merged, run
+# with a PERL5OPT that perl dies on, and with the script gone.
+cmd="$(jq -r '.hooks.PreToolUse[].hooks[].command | select(test("claude-sudo-why"))' "$T/merged.json")"
+mkdir -p "$T/home/.local/bin"
+cp "$W/scripts/claude-sudo-why.pl" "$T/home/.local/bin/claude-sudo-why"; chmod 755 "$T/home/.local/bin/claude-sudo-why"
+ran() {
+  printf '%s' '{"hook_event_name":"PreToolUse","session_id":"s","tool_use_id":"u","tool_name":"Bash","tool_input":{"command":"sudo true","description":"d"}}' \
+    | env -i PATH=/usr/bin:/bin HOME="$T/home" PERL5OPT=-Mno_such_module PERL5LIB="$T" /bin/sh -c "$cmd" >/dev/null 2>&1
+}
+ran; is "a bad PERL5OPT fails no call" "$?" "0"
+is "  and the hook still did its work" "$(jq -r .why "$T/home/.cache/fleet/sudo-why/u" 2>/dev/null)" "d"
+rm "$T/home/.local/bin/claude-sudo-why"
+ran; is "no script there: no failed call either" "$?" "0"
 is "the floor empties the event it alone uses, so turning off removes it" \
   "$(jq -c '.hooks.PostToolUseFailure' "$W/claude-settings.base.json")" "[]"
 

@@ -597,6 +597,16 @@ wants() {  # wants <hex digit> <sudo's pid> <argv json> [truncated]
     "$id" "$now" "$((now + 600))" "$ME" "$2" "$3" "${4:-}" >"$R/requests/$id.req"
   chmod 400 "$R/requests/$id.req"
 }
+# started <epoch>: as ps writes a start.
+started() { TZ=UTC0 LC_ALL=C date -r "$1" '+%a %b %e %H:%M:%S %Y'; }
+# The shells here were all running before the next call of their session came,
+# and started after the call that made them.
+for f in "$WHYS"/c*; do jq -c 'del(.retired)' "$f" >"$T/c" && cat "$T/c" >"$f"; done
+grep -vE '^ *(110|111|112|113|210|211) ' "$T/table" >"$T/table.new"; cat "$T/table.new" >"$T/table"
+late="$(started "$(date +%s)")"
+proc 110 100 '??' /bin/zsh "$late"; proc 111 110 '??' sudo "$late"
+proc 112 110 '??' /bin/bash "$late"; proc 113 112 '??' sudo "$late"
+proc 210 200 '??' /bin/zsh "$late"; proc 211 210 '??' /usr/bin/sudo "$late"
 now="$(date +%s)"
 why() { grep "\"about\":\"$(printf '%32s' '' | tr ' ' "$1")\"" "$T/watch.out" | jq -r .why; }
 wants 1 111 '["sudo","true"]'; wants 2 211 '["sudo","true"]'
@@ -625,6 +635,53 @@ is "a hostile description is cut at 200 bytes" "$(printf '%s' "$line" | jq -r '.
 is "  and nothing of it is raw" "$(printf '%s' "$line" | LC_ALL=C tr -dc '\000-\037\177' | wc -c | tr -d ' ')$(case "$line" in *$'\xe2\x80\xae'*) echo raw ;; esac)" "0"
 exec 7>&-
 waitfor "! kill -0 $WATCH 2>/dev/null"
+
+echo "================ a call that never said it ended"
+rm -rf "$R"/requests/* "$T/in" "$T/watch.out" "$WHYS"
+for s in 1100 1200 1300 1400 1500; do
+  proc "$s" 90 ttys006 claude; session .claude "$s" "case $s"
+  hook PreToolUse "s-$s" "left$s" 'sudo ls /x' 'List the folder'
+done
+pane ttys006 main 6 0 'one\\two'
+# 1400's shell was already running when the next call of its session came.
+jq -c '.at -= 10' "$WHYS/left1400" >"$T/c" && cat "$T/c" >"$WHYS/left1400"
+ran="$(started "$(($(date +%s) - 5))")"
+hook PreToolUse s-1100 n1100 'sudo ls "$D"' 'Delete the folder'
+hook PreToolUse s-1200 n1200 './clean.sh' 'Delete the folder'
+hook PreToolUse s-1300 n1300 'sudo ls /x' 'List it again'
+hook PreToolUse s-1400 n1400 'sudo ls /x' 'Another call'
+hook PreToolUse s-1500 n1500 'env sudo ls /x' 'Delete the folder'
+late="$(started "$(date +%s)")"
+for s in 1100 1200 1300 1500; do proc "$((s + 10))" "$s" '??' /bin/zsh "$late"; proc "$((s + 11))" "$((s + 10))" '??' sudo "$late"; done
+proc 1410 1400 '??' /bin/zsh "$ran"; proc 1411 1410 '??' sudo "$ran"
+now="$(date +%s)"
+wants 1 1111 '["sudo","ls","/x"]'; wants 2 1211 '["sudo","ls","/x"]'; wants 3 1311 '["sudo","ls","/x"]'
+wants 4 1411 '["sudo","ls","/x"]'; wants 5 1511 '["sudo","ls","/x"]'
+mkfifo "$T/in"
+"${PA_RUN[@]:0:${#PA_RUN[@]}-2}" PS_BIN="$T/ps.about" TMUX_BIN="$T/tmux.about" /bin/bash "$PA" approvals watch --json \
+  <"$T/in" >"$T/watch.out" 2>"$T/watch.err" &
+WATCH=$!
+exec 7>"$T/in"
+waitfor '[ "$(grep -c "\"about\"" "$T/watch.out")" -ge 5 ]'
+is "the next call's sudo cannot be read: no reason, not the old one" "$(why 1)" ""
+is "the next call has no sudo in it (a script): no reason" "$(why 2)" ""
+is "the next call is the same command: its reason, not the old one" "$(why 3)" "List it again"
+is "a shell already running keeps its own reason" "$(why 4)" "List the folder"
+is "sudo run through another command: no reason" "$(why 5)" ""
+is "tmux's doubled backslashes are halved" \
+  "$(grep '"about":"1111' "$T/watch.out" | jq -r .title)" 'one\two'
+exec 7>&-
+waitfor "! kill -0 $WATCH 2>/dev/null"
+unsure() { parsed "$1" >/dev/null; jq -r '.unsure // false' "$WHYS/x"; }
+is "a literal sudo is sure" "$(unsure 'cat /etc/sudoers.d/a && sudo ls')" "false"
+is "  a variable beside it is not" "$(unsure 'sudo rm "$A"; sudo true')" "true"
+is "  nor xargs" "$(unsure 'xargs sudo rm; sudo true')" "true"
+is "  nor a here-document" "$(unsure $'cat <<E\nsudo rm x\nE')" "true"
+rm -rf "$WHYS"
+perl -CO -e 'print q({"hook_event_name":"PreToolUse","session_id":"s","tool_use_id":"big","tool_name":"Bash","tool_input":{"description":"), "\x{e9}\\ud83d\\ude00\\n\\\"" x 100000, q(","command":"sudo true"}})' \
+  | env -i HOME="$H" /usr/bin/perl "$HOOK"
+is "a description of a megabyte is cut before it is decoded" \
+  "$(jq -r '"\(.why | utf8bytelength <= 200) \(.argv | length)"' "$WHYS/big")" "true 1"
 
 echo "================ respond"
 rm -f "$R"/requests/*

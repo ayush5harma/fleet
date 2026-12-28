@@ -66,7 +66,7 @@ typedef int (*pam_get_item_fn)(const pam_handle_t *, int, const void **);
 #define LIBPAM_DYLIB "/usr/lib/libpam.2.dylib"
 
 #define FA_ROOT "/var/db/fleet-approve"
-#define FA_TIMEOUT_DEFAULT 120
+#define FA_TIMEOUT_DEFAULT 90
 #define FA_TIMEOUT_MIN 10
 #define FA_TIMEOUT_MAX 120
 #define FA_MAX_PENDING 8

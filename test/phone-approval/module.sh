@@ -59,11 +59,11 @@ is "a service that is not sudo, a null handle, and setcred: PAM_IGNORE" "$("$H" 
 
 echo "================ the PAM line's arguments"
 opt() { "$H" options "$@"; }
-is "default" "$(opt)" "120 -"
+is "default" "$(opt)" "90 -"
 is "held to at least 10" "$(opt timeout=5)" "10 -"
 is "held to at most 120" "$(opt timeout=100000)" "120 -"
-is "not a number" "$(opt timeout=1x)" "120 -"
-is "negative" "$(opt timeout=-4)" "120 -"
+is "not a number" "$(opt timeout=1x)" "90 -"
+is "negative" "$(opt timeout=-4)" "90 -"
 is "a value and a host" "$(opt timeout=30 host=testhost)" "30 testhost"
 
 echo "================ keys"

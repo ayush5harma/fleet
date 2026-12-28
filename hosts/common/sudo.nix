@@ -16,7 +16,7 @@ let
   phone = config.sc.features.phoneApproval;
   # Seconds a request waits for the phone before the next line decides.
   # helpers/pam_fleet_approve.m holds it to 10..120.
-  phoneTimeout = 120;
+  phoneTimeout = 90;
   approveRule = "/etc/sudoers.d/zz-fleet-phone-approve";
   approveModule = "${pkgs.pam-fleet-approve}/lib/pam/pam_fleet_approve.so";
   # Removes directories any account can write in. rm stays on one volume (-x):
