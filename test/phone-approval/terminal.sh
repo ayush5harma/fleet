@@ -91,7 +91,8 @@ await() {
 # window <command...>: the command in a window of its own, the end of the
 # fingerprint typed when asked; OUT, and RC its status.
 window() {
-  rm -f "$R"/approvers/* "$T"/calls.*
+  clear_keys
+  rm -f "$T"/calls.*
   : >"$T/out"
   /usr/bin/perl -MPOSIX -e '
     my $out = shift;
@@ -104,6 +105,8 @@ window() {
   OUT="$(tr -d '\r' <"$T/out")"
   RC="$(printf '%s\n' "$OUT" | sed -n 's/^RC //p' | tail -n 1)"
 }
+# Nobody enrolled, and no file a run that was cut off staged.
+clear_keys() { rm -rf "$R/approvers"; mkdir "$R/approvers"; }
 enrolled() { ls -A "$R/approvers" | tr '\n' ' '; }
 refused() {  # refused <what> <text it says>
   is "$1: refused" "$RC [$(enrolled)]" "1 []"
@@ -135,7 +138,8 @@ printf '#!/bin/sh\nunset TMUX STY\n/usr/bin/script -q -t 0 "%s" %s\necho "RC $?"
   "$T/typescript" "$(printf '%q ' "${ADD[@]}")" "$T/muxrc" >"$T/in-mux"
 # mux <start command> <type command>: OUT, RC.
 mux() {
-  rm -f "$R"/approvers/* "$T/typescript" "$T/muxrc"
+  clear_keys
+  rm -f "$T/typescript" "$T/muxrc"
   eval "$1" >/dev/null 2>&1
   await "$T/typescript" 'shows them|nothing was enrolled|^phone-access:'
   ! grep -q 'shows them' "$T/typescript" 2>/dev/null || eval "$2" >/dev/null 2>&1
@@ -151,7 +155,7 @@ else
   printf '  SKIP  tmux is not available here\n'
 fi
 mux '/usr/bin/screen -dmS "$SOCK" /bin/sh "$T/in-mux"' \
-  '/usr/bin/screen -S "$SOCK" -X stuff "$TAIL$(printf "\r")"'
+  '/usr/bin/screen -S "$SOCK" -p 0 -X stuff "$TAIL$(printf "\r")"'
 refused "screen, TMUX unset" "tmux or screen"
 
 echo "================ whatever it cannot see is a refusal"
