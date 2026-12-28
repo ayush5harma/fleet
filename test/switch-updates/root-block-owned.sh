@@ -119,6 +119,7 @@ printf 'echo late\n' >>"$ROOT_BLOCK"
 grep -q late "$T/ran.text" 2>/dev/null && bad "what root ran follows the user's file" || ok "what root ran is the copy made before"
 
 echo "== a sudo that remembers nothing: one authentication, one command =="
+# shellcheck disable=SC2034  # read by the functions lifted from nix-switch
 SUDO_FORGETS=1
 reset; write_root_block /nix/store/fake-system
 run_root_block >/dev/null 2>&1; rc=$?
@@ -131,6 +132,7 @@ printf 'echo planted\n' >>"$ROOT_BLOCK"
 run_root_block >/dev/null 2>&1; rc=$?
 [ "$rc" -ne 0 ] && [ ! -e "$T/ran" ] && [ ! -e "$T/root-copy" ] && ok "a block edited after it was written runs nothing and leaves no copy" || bad "an edited block: rc=$rc ran=$(cat "$T/ran" 2>/dev/null)"
 grep -q 'ERROR: the root script changed' "$LOG" && ok "and says so" || bad "no plain reason in the log"
+# shellcheck disable=SC2034
 SUDO_FORGETS=0
 
 echo "== a missing or malformed digest never reaches sudo =="
