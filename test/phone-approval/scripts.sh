@@ -62,11 +62,29 @@ echo 501 >"$T/uid"
 root()   { echo 0 >"$T/uid"; }
 noroot() { echo 501 >"$T/uid"; }
 
-pa() {
-  env -i HOME="$H" PATH="$PATH" TMPDIR="$T/tmp" SC_PATHS_ENV="$T/paths.env" \
-    PHONE_APPROVE_ROOT="$R" PHONE_APPROVE_SUDO_LOCAL="$T/sudo_local" ID_BIN="$T/id" LOG_BIN="$T/log" \
-    PBPASTE_BIN="$T/pbpaste" NC_BIN="$T/nc" TMUX_BIN="$T/tmux" /bin/bash "$PA" "$@"
+PA_RUN=(env -i HOME="$H" PATH="$PATH" TMPDIR="$T/tmp" SC_PATHS_ENV="$T/paths.env"
+  PHONE_APPROVE_ROOT="$R" PHONE_APPROVE_SUDO_LOCAL="$T/sudo_local" ID_BIN="$T/id" LOG_BIN="$T/log"
+  PBPASTE_BIN="$T/pbpaste" NC_BIN="$T/nc" TMUX_BIN="$T/tmux" /bin/bash "$PA")
+pa() { "${PA_RUN[@]}" "$@"; }
+# at_tty <paste> <typed> <command...>: the command on a terminal of its own,
+# answering the two things `approver add` asks there; OUT and RC.
+cat >"$T/tty.exp" <<'EOF'
+set timeout 20
+set paste [lindex $argv 0]
+set typed [lindex $argv 1]
+spawn -noecho {*}[lrange $argv 2 end]
+expect {
+  "it is not shown): " { send -- "$paste\r"; exp_continue }
+  "shows them: " { send -- "$typed\r"; exp_continue }
+  timeout { exit 98 }
+  eof {}
 }
+catch wait result
+exit [lindex $result 3]
+EOF
+at_tty() { OUT="$(/usr/bin/expect "$T/tty.exp" "$@" 2>&1 | tr -d '\r'; exit "${PIPESTATUS[0]}")"; RC=$?; }
+# no_tty <command...>: with no terminal at all, whoever runs the suite has one.
+no_tty() { /usr/bin/perl -MPOSIX -e 'if (my $p = fork) { waitpid $p, 0; exit($? >> 8) } setsid; exec @ARGV' "$@"; }
 run() { OUT="$(pa "$@" 2>&1 </dev/null)"; RC=$?; }
 
 genkey() { /usr/bin/openssl ecparam -name prime256v1 -genkey -noout -out "$1" 2>/dev/null && chmod 600 "$1" && ssh-keygen -y -f "$1" >"$1.pub"; }
@@ -93,18 +111,42 @@ has "  saying how" "$OUT" "sudo $PA approver add phone --clipboard"
 is "  nothing written" "$(ls -A "$R/approvers" | wc -l | tr -d ' ')" "0"
 run approver list; is "list with none" "$RC" "0"; has "  says so" "$OUT" "No approver is enrolled"
 root
-run approver add phone --clipboard
-is "as root: enrolled" "$RC" "0"
-has "  with its fingerprint" "$OUT" "$FP"
+TAIL="${FP: -12}"
+nothing() { ls -A "$R/approvers" | tr '\n' ' '; }
+at_tty "" "wrongwrongwr" "${PA_RUN[@]}" approver add phone --clipboard
+is "an end the phone does not show: refused" "$RC [$(nothing)]" "1 []"
+has "  said" "$OUT" "nothing was enrolled"
+lacks "  and the end to copy was never on the screen" "$OUT" "$TAIL"
+has "  only the start of it" "$OUT" "${FP%????????????}............"
+at_tty "" "" "${PA_RUN[@]}" approver add phone --clipboard
+is "nothing typed: refused" "$RC [$(nothing)]" "1 []"
+at_tty "" "${FP: -6}" "${PA_RUN[@]}" approver add phone --clipboard
+is "six of the twelve: refused" "$RC [$(nothing)]" "1 []"
+OUT="$(no_tty "${PA_RUN[@]}" approver add phone --clipboard 2>&1 </dev/null)"; RC=$?
+is "with no terminal: refused" "$RC [$(nothing)]" "1 []"
+has "  saying why" "$OUT" "needs a terminal"
+at_tty "" "$TAIL" "${PA_RUN[@]}" approver add phone --clipboard
+is "as root, typed off the phone: enrolled" "$RC" "0"
+has "  with its fingerprint" "$OUT" "Enrolled phone  $FP"
 is "  mode 0644" "$(/usr/bin/stat -f '%Lp' "$R/approvers/phone.pub")" "644"
 is "  one line, the type, key and comment" "$(cat "$R/approvers/phone.pub")" "$(printf '%s\n' "$PUB" | awk '{$1=$1; print}')"
 is "  no temporary file is left" "$(ls -A "$R/approvers")" "phone.pub"
 run approver add phone --clipboard; is "the same name again is refused" "$RC" "1"
-OUT="$(printf '%s a comment\n' "$PUB" | pa approver add stdin-2 2>&1)"; is "from stdin" "$?" "0"
+at_tty "" "$TAIL" "${PA_RUN[@]}" approver add again --clipboard
+is "the same key under another name is refused" "$RC [$(nothing)]" "1 [phone.pub ]"
+has "  naming who holds it" "$OUT" "already enrolled as phone"
+ssh-keygen -q -t ecdsa -b 256 -N '' -f "$T/second"
+FP2="$(ssh-keygen -l -E sha256 -f "$T/second.pub" | awk '{print $2}')"
+at_tty "" "${FP2: -12}" /bin/sh -c 'key="$1"; shift; printf "%s a comment\n" "$key" | "$@"' sh "$(cat "$T/second.pub")" \
+  "${PA_RUN[@]}" approver add stdin-2
+is "from stdin, confirmed at the terminal" "$RC" "0"
+rm "$R/approvers/stdin-2.pub"
+at_tty "$(cat "$T/second.pub")" "${FP2: -12}" "${PA_RUN[@]}" approver add stdin-2
+is "pasted at the terminal" "$RC" "0"
 refused() {  # refused <name> <text>
   local before after
   before="$(ls -A "$R/approvers")"
-  OUT="$(printf '%s\n' "$2" | pa approver add bad 2>&1)"; RC=$?
+  OUT="$(printf '%s\n' "$2" | no_tty "${PA_RUN[@]}" approver add bad 2>&1)"; RC=$?
   after="$(ls -A "$R/approvers")"
   is "refused: $1" "$RC $after" "1 $before"
 }
@@ -122,12 +164,16 @@ lacks "  which is not echoed" "$OUT" "$(sed -n 2p "$T/phone")"
 noroot
 run approver list
 has "list works for anyone" "$OUT" "phone  $FP"
-has "  every one" "$OUT" "stdin-2  $FP"
+has "  every one" "$OUT" "stdin-2  $FP2"
 run approver remove stdin-2; is "remove needs root" "$RC" "1"
 is "  and left it" "$([ -f "$R/approvers/stdin-2.pub" ] && echo yes)" "yes"
 root
 run approver remove stdin-2; is "removed as root" "$RC $([ -e "$R/approvers/stdin-2.pub" ] && echo there)" "0 "
 run approver remove stdin-2; is "removing what is not there fails" "$RC" "1"
+cp "$R/approvers/phone.pub" "$R/approvers/twin.pub"
+run approver remove twin
+is "a key another name also holds is not withdrawn" "$RC" "1"
+has "  said, with the name" "$OUT" "NOT WITHDRAWN: the same key is still enrolled as phone"
 noroot
 
 echo "================ listening"

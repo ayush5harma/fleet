@@ -51,7 +51,8 @@ Usage: phone-access <command>
   approvals log                 the last approvals and refusals
   approvals listening           exit 0 when a phone is listening for this user
   approver add NAME [--clipboard]
-                                enrol the phone's approval key (sudo, at the Mac)
+                                enrol the phone's approval key (sudo, at the Mac);
+                                asks for the end of its fingerprint, off the phone
   approver list                 the enrolled approval keys
   approver remove NAME          withdraw one (sudo, at the Mac)
 USAGE
@@ -805,8 +806,37 @@ need_root() {
     || die "$APPROVE_ROOT is not there: sc.features.phoneApproval = true; then nix-switch"
 }
 
+# How much of the fingerprint the owner types off the phone. 12 base64
+# characters are 70 bits: a key made to end like another cannot be searched
+# for, as one of 36 bits (six characters) could be in minutes.
+FP_TYPED=12
+
+# enrolled_as <fingerprint>: the names of the approvers that hold that key.
+enrolled_as() {
+  local name
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    key_info "$(head -n 1 "$APPROVE_ROOT/approvers/$name.pub" 2>/dev/null)" && [ "$KEY_FP" = "$1" ] \
+      && printf '%s\n' "$name"
+  done < <(approvers)
+}
+
+# confirm_fingerprint <fingerprint>: the owner types its end as the PHONE shows
+# it, at the terminal and nowhere else. It is not printed here, so it cannot be
+# copied from the screen: a key put in the clipboard or the pipe in place of
+# the phone's does not end as the phone's does.
+confirm_fingerprint() {
+  local typed=""
+  { : </dev/tty; } 2>/dev/null || die "approver add needs a terminal: it asks you to type the end of the fingerprint the phone shows"
+  printf 'The key that was read has the fingerprint\n  %s............\nIts last %d characters are left out. Type them as the PHONE shows them: ' \
+    "${1%????????????}" "$FP_TYPED" >/dev/tty
+  IFS= read -r typed </dev/tty || die "nothing was typed: nothing was enrolled"
+  [ "$typed" = "${1: -$FP_TYPED}" ] \
+    || die "that is not how this key's fingerprint ends, so nothing was enrolled. If the start above is not the phone's either, something gave this command another key than the phone's: find out what before trying again"
+}
+
 cmd_approver_add() {
-  local input="" dir tmp
+  local input="" dir tmp fp held
   need_root " --clipboard"
   dir="$APPROVE_ROOT/approvers"
   [ ! -e "$dir/$operand.pub" ] || die "there is already an approver called $operand: approver remove $operand first"
@@ -830,10 +860,18 @@ cmd_approver_add() {
   TMPFILES="$TMPFILES $tmp"
   # The module reads at most 1024 bytes, so a long comment is cut.
   printf '%s\n' "ecdsa-sha2-nistp256 $KEY_B64${KEY_COMMENT:+ ${KEY_COMMENT:0:200}}" >"$tmp" \
-    && chmod 644 "$tmp" && { [ "$EUID" != 0 ] || chown 0:0 "$tmp"; } && mv -n "$tmp" "$dir/$operand.pub" \
+    && chmod 644 "$tmp" && { [ "$EUID" != 0 ] || chown 0:0 "$tmp"; } \
     || die "could not save the key in $dir"
-  printf 'Enrolled %s  %s\n' "$operand" "$KEY_FP"
-  printf 'Check that the app shows the same fingerprint. This phone can now approve sudo on this Mac.\n'
+  # From here on the key is the one in root's own file, under a name the module
+  # does not read: what is checked is what gets the name.
+  parse_key "$(head -n 1 "$tmp")"
+  fp="$KEY_FP"
+  held="$(enrolled_as "$fp")"
+  [ -z "$held" ] || die "that key is already enrolled as ${held//$'\n'/ and }: nothing was added"
+  confirm_fingerprint "$fp"
+  # mv -n leaves an existing name alone and still exits 0.
+  mv -n "$tmp" "$dir/$operand.pub" && [ ! -e "$tmp" ] || die "could not save the key in $dir: nothing was enrolled"
+  printf 'Enrolled %s  %s\nThis phone can now approve sudo on this Mac.\n' "$operand" "$fp"
 }
 
 cmd_approver_list() {
@@ -851,11 +889,14 @@ cmd_approver_list() {
 }
 
 cmd_approver_remove() {
-  local file
+  local file fp="" held=""
   need_root
   file="$APPROVE_ROOT/approvers/$operand.pub"
   [ -e "$file" ] || die "no approver is called $operand (phone-access approver list)"
+  ! key_info "$(head -n 1 "$file" 2>/dev/null)" || fp="$KEY_FP"
   rm -f "$file" && [ ! -e "$file" ] || die "could not remove $file: it can still approve"
+  [ -z "$fp" ] || held="$(enrolled_as "$fp")"
+  [ -z "$held" ] || die "removed $operand, but NOT WITHDRAWN: the same key is still enrolled as ${held//$'\n'/ and }, so that phone can still approve sudo. Remove that too"
   printf 'Removed %s: it can no longer approve sudo on this Mac.\n' "$operand"
 }
 

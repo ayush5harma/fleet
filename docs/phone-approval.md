@@ -53,20 +53,22 @@ line; it is not the key the app logs in with). Then, at the Mac:
 
 ```sh
 sudo ~/.local/bin/phone-access approver add my-phone --clipboard
-phone-access approver list        # compare the fingerprint with the app
 ```
 
-The name is `a-z`, `0-9` and `-`. `phone-access status` and `pending` say when
-the feature is on and no phone is enrolled.
+The command takes the key once into a file of root's that sudo does not read
+yet, shows its fingerprint without the last 12 characters, and asks you to type
+them **as the phone shows them**. Only then does the key get its name. A key
+that something put in the clipboard or the pipe in place of the phone's does
+not end as the phone's does, so read the end off the phone, never off the Mac.
+The name is `a-z`, `0-9` and `-`; a key already enrolled under another name is
+refused. `phone-access approver list` shows what is enrolled, and `status` and
+`pending` say when the feature is on and no phone is.
 
-`sudo` there runs a script from your home folder, which another program of
-yours could have replaced, as with anything you run with `sudo` from your home.
-To enrol without it, save the line to a file, compare `ssh-keygen -lf key.pub`
-with the app, and:
-
-```sh
-sudo install -o root -g wheel -m 0644 key.pub /var/db/fleet-approve/approvers/my-phone.pub
-```
+This is the one way to enrol: a key copied into `approvers/` by hand is checked
+by nobody. `sudo` here runs a script from your home folder, which another
+program of yours could have replaced, as with anything you run with `sudo` from
+your home; `phone-access approver list` afterwards shows what was enrolled, and
+`ls /var/db/fleet-approve/approvers` shows it without that script.
 
 ## Remove a phone
 
