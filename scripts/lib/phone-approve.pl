@@ -48,6 +48,7 @@ $| = 1;
 $SIG{PIPE} = 'IGNORE';
 $SIG{$_} = sub { exit 0 } for qw(HUP INT TERM);
 my $parent = getppid();
+# A printed request's id to when it expires, 0 once it was said to be gone.
 my (%sent, $beat);
 
 sub say_line { print "$_[0]\n" or exit 0 }
@@ -56,22 +57,28 @@ sub requests {
     # An unreadable folder is not an empty one: ending frees the lock, and
     # sudo goes on to the other methods.
     opendir(my $d, "$root/requests") or fail("cannot read $root/requests: $!");
-    my %there;
-    for my $name (sort readdir $d) {
-        next unless $name =~ /^([0-9a-f]{32})\.req\z/;
-        my $id = $1;
-        $there{$id} = 1;
-        next if $sent{$id};
-        sysopen(my $f, "$root/requests/$name", O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or next;
+    my %there = map { /^([0-9a-f]{32})\.req\z/ ? ($1 => 1) : () } readdir $d;
+    # Said once for each request printed here: its file went, as it does
+    # however a sudo ends, or its time passed, which is all a killed one leaves.
+    my $now = time;
+    for my $id (sort keys %sent) {
+        if ($sent{$id} && (!$there{$id} || $now > $sent{$id})) {
+            say_line(qq({"gone":"$id"}));
+            $sent{$id} = 0;
+        }
+        delete $sent{$id} unless $there{$id};
+    }
+    for my $id (sort keys %there) {
+        next if exists $sent{$id};
+        sysopen(my $f, "$root/requests/$id.req", O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or next;
         my @st = stat($f);
         next unless -f _ && $st[4] == $<;
         sysread($f, my $bytes, 65536) or next;
         # Every quote inside a string is escaped, so this is the key itself.
-        next unless $bytes =~ /"expires":(\d+),"host":/ && $1 >= time;
-        $sent{$id} = 1;
+        next unless $bytes =~ /"expires":(\d+),"host":/ && $1 >= $now;
+        $sent{$id} = $1;
         say_line(qq({"id":"$id","request":") . encode_base64($bytes, '') . qq("}));
     }
-    delete @sent{ grep { !$there{$_} } keys %sent };
 }
 
 while (1) {

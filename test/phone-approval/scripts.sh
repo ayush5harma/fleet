@@ -382,6 +382,37 @@ chmod 755 "$R/requests"
 is "requests that cannot be read end the watch" "$RC" "1"
 has "  said" "$OUT" "cannot read"
 
+echo "================ a request that stops waiting"
+rm -f "$R"/requests/* "$T/in" "$T/watch.out"
+id_of() { printf '%32s' '' | tr ' ' "$1"; }
+gone() { grep -c "\"gone\":\"$(id_of "$1")\"" "$T/watch.out"; }
+req b 1000 '["sudo","old"]'
+req d "$later" '["sudo","interrupted"]'
+req e "$later" '["sudo","waiting"]'
+mkfifo "$T/in"
+pa approvals watch --json <"$T/in" >"$T/watch.out" 2>"$T/watch.err" &
+WATCH=$!
+exec 7>"$T/in"
+waitfor '[ "$(grep -c "\"request\"" "$T/watch.out")" -ge 2 ]'
+# What the module does however a sudo ends: Ctrl+C, an answer, no answer.
+rm -f "$R/requests/$(id_of d).req" "$R/requests/$(id_of b).req"
+waitfor '[ "$(gone d)" -ge 1 ]'
+is "its file goes: said" "$(grep gone "$T/watch.out")" "{\"gone\":\"$(id_of d)\"}"
+is "  not of the one still waiting" "$(gone e)" "0"
+is "  nor of one never printed" "$(gone b)" "0"
+# A killed sudo leaves the file: its time is what ends it.
+req f "$(($(date +%s) + 2))" '["sudo","killed"]'
+waitfor 'grep -q "\"id\":\"$(id_of f)\"" "$T/watch.out"'
+waitfor '[ "$(gone f)" -ge 1 ]'
+is "its time passes: said, though the file is there" "$(gone f) $([ -e "$R/requests/$(id_of f).req" ] && echo there)" "1 there"
+sleep 1
+is "  once, and it is not offered again" "$(gone d) $(gone f) $(grep -c "\"id\":\"$(id_of f)\"" "$T/watch.out")" "1 1 1"
+rm -f "$R/requests/$(id_of f).req"
+sleep 1
+is "  nor when the file goes later" "$(gone f)" "1"
+exec 7>&-
+waitfor '! kill -0 $WATCH 2>/dev/null'
+
 echo "================ respond"
 rm -f "$R"/requests/*
 req a "$later" '["sudo","true"]'
@@ -498,6 +529,24 @@ if "$CC" -O1 "$W/test/phone-approval/harness.m" -o "$T/as/sudo" -framework Secur
   is "respond takes it" "$RC" "0"
   wait "$ASK"; is "the module approves it" "$? $(sed 's/ ms=.*//' "$T/ask.out")" "0 result=approved"
   is "  and nothing is left" "$(find "$R/requests" "$R/responses" -type f | wc -l | tr -d ' ')" "0"
+  waitfor 'grep -q "\"gone\":\"$id\"" "$T/watch.out"'
+  is "  and the watch says that it is gone" "$?" "0"
+  # ended <what> <result>: the watch names the request of the sudo at $ASK.
+  ended() {
+    local n
+    wait "$ASK"; is "$1" "$(sed 's/ ms=.*//' "$T/ask.out" | cut -d' ' -f1)" "result=$2"
+    n="$(sed -n 's/.* id=\([0-9a-f]\{32\}\) .*/\1/p' "$T/ask.log" | head -n 1)"
+    waitfor 'grep -q "\"gone\":\"$n\"" "$T/watch.out"'
+    is "  and the watch says so" "${n:+$(grep -c "\"gone\":\"$n\"" "$T/watch.out")}" "1"
+  }
+  HARNESS_SIGNALS=sudo "$T/as/sudo" ask "$R" 15 >"$T/ask.out" 2>"$T/ask.log" 7>&- &
+  ASK=$!
+  waitfor '[ "$(grep -c "\"request\"" "$T/watch.out")" -ge 2 ]'
+  kill -INT "$ASK"
+  ended "Ctrl+C at the Mac" interrupted
+  "$T/as/sudo" ask "$R" 2 >"$T/ask.out" 2>"$T/ask.log" 7>&- &
+  ASK=$!
+  ended "nobody answers in time" expired
   "$T/as/sudo" ask "$R" 15 >"$T/ask.out" 2>"$T/ask.log" 7>&- &
   ASK=$!
   waitfor '[ -n "$(ls "$R/requests")" ]'

@@ -354,12 +354,14 @@ ends when its stdin does, which frees the lock. Its exit status:
 | 5 | The key given with `--key` is not enrolled. Without `--key` the key is not checked |
 | 1 | Anything else, with the reason on stderr |
 
-**How a request ended is not told.** The module removes the request and keeps
-the outcome to its log, and the answers' directory is written by the user's
-side, so `watch` has nothing to tell it from. An app knows what it answered;
-for one it has not, `expires` is the end, and `respond` refuses an answer to a
-request that is already gone (Ctrl+C at the Mac). `respond` exiting 0 is not
-`sudo` accepting the answer.
+When a request it printed stops waiting, however that happens, `watch` prints
+`{"gone":"<id>"}` within about a second: once for each id, and only for ids it
+printed on this watch. A `sudo` killed outright leaves its file behind, and is
+then told when its time passes. The line is information, not proof. It carries
+nothing but the id, and an app may only close or mark what it shows with it,
+never approve. It is not the outcome: that stays in the module's log, and the
+answers' directory is written by the user's side. An app knows what it answered,
+and `respond` exiting 0 is not `sudo` accepting the answer.
 
 `respond` exits 0 once the answer is in place and 1, with the reason on stderr,
 when it is not. It does not check the signature: the module does.
