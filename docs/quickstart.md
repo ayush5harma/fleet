@@ -118,6 +118,13 @@ The longer routes below do the same by hand.
 [Your own settings](own-flake.md) lists every file of a route A folder, with an
 example of each.
 
+**Or be asked.** With Claude Code and Nix installed, clone fleet, run `claude`
+in the clone and type `/build-my-fleet`
+([the skill](../.claude/skills/build-my-fleet/SKILL.md)): it asks a few
+questions, writes your settings folder with `fleet-init`, checks that it
+evaluates and stops before the switch. It also changes a folder you have and
+says how to bring it to another Mac.
+
 ## Before either route
 
 1. **Pick the account.** Every path the flake computes starts at

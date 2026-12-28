@@ -581,6 +581,7 @@
   <p class="lede">You need an Apple silicon Mac, an administrator account and <a href="https://docs.determinate.systems/">Determinate Nix</a>, and to be signed in to iCloud if the folder lives there. Only the last step changes the Mac. fleet is one person's working setup, published as a base: it is built and used on macOS 27, and earlier releases are not tested. Read <a href="https://github.com/ayush5harma/fleet#before-you-run-it">what a switch replaces</a> before the last step.</p>
   <noscript><p class="holder">These steps need JavaScript to fill in your names. The same commands, in text: <a href="#own-flake">your own settings</a>.</p></noscript>
   <ol class="sx-steps" id="sx-steps"></ol>
+  <p class="note">Rather be asked? With Claude Code and Nix installed, clone fleet, run <code>claude</code> in the clone and type <code>/build-my-fleet</code>: it asks a few questions, writes your folder, checks it and stops before the switch.</p>
   <div class="panel you">
     <h3>No Nix on the Mac yet?</h3>
     <p>This one script installs Nix, asks what you want, writes your settings and switches, all in one go. By default it makes a git folder at <code>~/Github/my-macs</code>, not an iCloud one. Before you run it, know that:</p>
