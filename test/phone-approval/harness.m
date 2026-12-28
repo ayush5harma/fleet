@@ -59,6 +59,7 @@ static int ask(int argc, char **argv) {
   static struct fa_self self;
   struct fa_facts facts;
   enum fa_result r;
+  enum fa_gathered got;
   sigset_t block, pending;
 
   if (mode != NULL && strcmp(mode, "sudo") == 0) {
@@ -80,8 +81,9 @@ static int ask(int argc, char **argv) {
     printf("result=skipped ms=%lld\n", now_ms() - start);
     return 1;
   }
-  if (!fa_gather(&self, "testhost", "tester", own_home(), &facts)) {
-    printf("result=%s ms=%lld\n", fa_result_name(FA_CANNOT_READ), now_ms() - start);
+  if ((got = fa_gather(&self, "testhost", "tester", own_home(), &facts)) != FA_GATHERED) {
+    printf("result=%s ms=%lld\n", fa_result_name(got == FA_OTHER_NAME ? FA_NOT_SUDO : FA_CANNOT_READ),
+           now_ms() - start);
     return 1;
   }
   /* A Ctrl+C that came before the module looked at anything. */
@@ -104,6 +106,8 @@ int main(int argc, char **argv) {
   const char *cmd = argc > 1 ? argv[1] : "";
   char who[42];
 
+  /* A program name no file can give: an empty one. */
+  if (getenv("HARNESS_PROGNAME") != NULL) setprogname(getenv("HARNESS_PROGNAME"));
   if (strcmp(cmd, "ask") == 0 && argc >= 4) return ask(argc, argv);
 
   /* decide ROOT ID REQUEST_FILE EXPIRES NOW RESPONSE_FILE */
@@ -157,8 +161,9 @@ int main(int argc, char **argv) {
     long n;
     int i;
     for (i = 2; strcmp(cmd, "cut") == 0 && i < argc; i++) argv[i][strcspn(argv[i], ",")] = '\0';
-    if (!fa_gather(&self, getenv("HARNESS_HOST"), "tester", own_home(), &facts)) {
-      printf("%s\n", fa_result_name(FA_CANNOT_READ));
+    enum fa_gathered got = fa_gather(&self, getenv("HARNESS_HOST"), "tester", own_home(), &facts);
+    if (got != FA_GATHERED) {
+      printf("%s\n", fa_result_name(got == FA_OTHER_NAME ? FA_NOT_SUDO : FA_CANNOT_READ));
       return 1;
     }
     n = fa_build_request(req, sizeof req, "0123456789abcdef0123456789abcdef",

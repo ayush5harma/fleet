@@ -27,10 +27,13 @@ done
 SRC="$W/helpers/pam_fleet_approve.m"
 FLAGS=(-Wall -Wextra -Werror -O1)
 LIBS=(-framework Security -framework CoreFoundation)
-"$CC" "${FLAGS[@]}" "$W/test/phone-approval/harness.m" -o "$T/h" "${LIBS[@]}" -lpam 2>"$T/cc.err" \
+# Named sudo: the module asks a phone only for a process that runs under that
+# name, and macOS takes the name from the file that was run.
+mkdir "$T/as"
+H="$T/as/sudo"
+"$CC" "${FLAGS[@]}" "$W/test/phone-approval/harness.m" -o "$H" "${LIBS[@]}" -lpam 2>"$T/cc.err" \
   || { bad "the test binary builds: $(head -c 2000 "$T/cc.err")"; printf '%d passed, %d failed\n' "$PASS" "$FAIL"; exit 1; }
 ME="$(id -u)"
-H="$T/h"
 
 echo "================ the module that ships"
 "$CC" "${FLAGS[@]}" -bundle -fvisibility=hidden "$SRC" -o "$T/pam_fleet_approve.so" "${LIBS[@]}" 2>"$T/cc.err"
@@ -325,6 +328,21 @@ TMUX_PANE='%1;x' "$H" request >"$T/q.req" 2>/dev/null; is "anything else is no p
 is "the parent's name" "$(jq -r .parent "$T/q.req")" "bash"
 (exec -a '' "$H" request after) >"$T/q.req" 2>/dev/null
 is "an empty argv[0] does not slide the environment into argv" "$(jq -c .argv "$T/q.req")" '["","request","after"]'
+
+echo "================ sudo that edits files is not asked about"
+# sudo under the name sudoedit (a link) edits files while its command line can
+# read like a command to run.
+ln -s "$H" "$T/as/sudoedit"; ln -s "$H" "$T/as/sudo-other"
+is "a link named sudoedit" "$("$T/as/sudoedit" request /etc/hosts 2>/dev/null)" "not-run-as-sudo"
+is "  whatever argv[0] says" "$( (exec -a sudo "$T/as/sudoedit" request /bin/ls) 2>/dev/null)" "not-run-as-sudo"
+is "  nor with a path there" "$( (exec -a /usr/bin/sudo "$T/as/sudoedit" request) 2>/dev/null)" "not-run-as-sudo"
+is "a link by any other name" "$("$T/as/sudo-other" request 2>/dev/null)" "not-run-as-sudo"
+is "a name that cannot be read" "$(HARNESS_PROGNAME='' "$H" request 2>/dev/null)" "not-run-as-sudo"
+is "sudo under another argv[0] still runs commands: asked, and shown it" \
+  "$( (exec -a sudoedit "$H" request x) 2>/dev/null | jq -r '.argv[0]')" "sudoedit"
+is "  the same with a path" "$( (exec -a /x/y/sudoedit "$H" request x) 2>/dev/null | jq -r '.argv[0]')" "/x/y/sudoedit"
+is "sudo -e stays in the command line" "$("$H" request -e /etc/hosts 2>/dev/null | jq -c '.argv[1:]')" \
+  '["request","-e","/etc/hosts"]'
 
 echo "================ a command line that cannot be read whole"
 # A padded environment, the largest exec takes: KERN_PROCARGS2 then returns

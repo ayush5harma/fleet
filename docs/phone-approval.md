@@ -170,6 +170,12 @@ module looks for the pending signal every 200 ms, and for HUP and TERM, then
 removes its request and steps aside. It changes no handler or mask, so the
 signal is still `sudo`'s to act on when it unblocks it.
 
+**Editing files.** Under the name `sudoedit` (a link of that name is enough),
+`sudo` edits files, and its command line need not say so: macOS takes the name
+from the file that was run, not from `argv[0]`. No phone is asked then; the log
+says `not-run-as-sudo`, as it does for a link by any other name. `sudo -e`, or
+`--edit`, does ask, with the option in `argv`.
+
 A Claude Code session with `claudeSudoSession` raises its administrator dialog
 only when no phone is listening. While a grant from an earlier dialog lasts,
 `sudo` needs no authentication, so neither the phone nor anything else is asked.
@@ -233,7 +239,8 @@ phone-access approvals log     # the last 50, from the last 24 hours
 One line per request: its id (`-` when nothing was written), the user id, the
 result (`approved`, `denied`,
 `expired`, `listener-gone`, `interrupted`, `bad-signature`, `unknown-key`,
-`bad-response`, `too-many-pending`, `cannot-read`, `error`), the approver's name and the first
+`bad-response`, `too-many-pending`, `cannot-read`, `not-run-as-sudo`,
+`error`), the approver's name and the first
 200 bytes of the command. The signature is never logged. Reading it needs an
 administrator account. It comes from the unified log, which macOS keeps for a
 limited time.
@@ -323,18 +330,42 @@ every entry whose fingerprint is not this device's.
 
 `watch` prints `{"heartbeat":<seconds since 1970>}` at once and every 15 s, and
 `{"id":"...","request":"<base64 of the file's bytes>"}` once for each request,
-those already waiting included. It ends when its stdin does, which frees the
-lock, and exits 1 if this user already has a watcher or the feature is off.
+those already waiting included. A heartbeat's time is the Mac's clock as it
+sends it: count down to `expires` from that, not from the phone's clock. It
+ends when its stdin does, which frees the lock. Its exit status:
+
+| Status | Means |
+| --- | --- |
+| 0 | The input ended |
+| 2 | Not a command this `phone-access` knows |
+| 3 | Phone approval is not on for this Mac |
+| 4 | This user already has a watcher |
+| 5 | The key given with `--key` is not enrolled. Without `--key` the key is not checked |
+| 1 | Anything else, with the reason on stderr |
+
+**How a request ended is not told.** The module removes the request and keeps
+the outcome to its log, and the answers' directory is written by the user's
+side, so `watch` has nothing to tell it from. An app knows what it answered;
+for one it has not, `expires` is the end, and `respond` refuses an answer to a
+request that is already gone (Ctrl+C at the Mac). `respond` exiting 0 is not
+`sudo` accepting the answer.
+
 `respond` exits 0 once the answer is in place and 1, with the reason on stderr,
 when it is not. It does not check the signature: the module does.
 
 An app must:
 
 - hash the bytes it decodes and shows, and never sign a hash sent by the Mac;
-- check that `id` matches, `host` is the Mac it paired with, `service` is
-  `sudo` and `expires` is ahead;
+- check that `id` matches, `service` is `sudo` and `expires` is ahead;
+- tell Macs apart by the pinned ssh host key, never by `host`. Comparing
+  `host` with the name paired under still catches a request passed on from
+  another Mac, which cannot be renamed without breaking its signature, but two
+  Macs may go by one name;
 - ask for Face ID for every signature;
-- say plainly when a request is `truncated`;
+- say plainly when a request is `truncated`; an empty value in `env` may then
+  be one that was cut away, not one set to nothing;
+- word `sudo -e` or `--edit` (also inside a group such as `-He`) as editing
+  files, not as running a command;
 - warn when `argv` has `-E` (also inside a group such as `-HE`) or
   `--preserve-env`: variables then reach the command that the request does not
   show;

@@ -380,13 +380,14 @@ is "pending: feature off, nothing" "$(pend 2>&1)" ""
 paths on; mv "$T/held.pub" "$R/approvers/phone.pub"
 
 echo "================ the whole round"
-if "$CC" -O1 "$W/test/phone-approval/harness.m" -o "$T/h" -framework Security -framework CoreFoundation -lpam 2>"$T/cc.err"; then
+mkdir "$T/as"
+if "$CC" -O1 "$W/test/phone-approval/harness.m" -o "$T/as/sudo" -framework Security -framework CoreFoundation -lpam 2>"$T/cc.err"; then
   rm -f "$R"/requests/* "$T/in" "$T/watch.out"
   mkfifo "$T/in"
   pa approvals watch <"$T/in" >"$T/watch.out" 2>"$T/watch.err" &
   exec 7>"$T/in"
   waitfor '[ -s "$T/watch.out" ]'
-  "$T/h" ask "$R" 15 >"$T/ask.out" 2>"$T/ask.log" 7>&- &
+  "$T/as/sudo" ask "$R" 15 >"$T/ask.out" 2>"$T/ask.log" 7>&- &
   ASK=$!
   waitfor 'grep -q "\"request\"" "$T/watch.out"'
   got="$(grep '"request"' "$T/watch.out")"
@@ -400,7 +401,7 @@ if "$CC" -O1 "$W/test/phone-approval/harness.m" -o "$T/h" -framework Security -f
   is "respond takes it" "$RC" "0"
   wait "$ASK"; is "the module approves it" "$? $(sed 's/ ms=.*//' "$T/ask.out")" "0 result=approved"
   is "  and nothing is left" "$(find "$R/requests" "$R/responses" -type f | wc -l | tr -d ' ')" "0"
-  "$T/h" ask "$R" 15 >"$T/ask.out" 2>"$T/ask.log" 7>&- &
+  "$T/as/sudo" ask "$R" 15 >"$T/ask.out" 2>"$T/ask.log" 7>&- &
   ASK=$!
   waitfor '[ -n "$(ls "$R/requests")" ]'
   exec 7>&-

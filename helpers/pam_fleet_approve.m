@@ -85,13 +85,13 @@ typedef int (*pam_get_item_fn)(const pam_handle_t *, int, const void **);
 
 enum fa_result {
   FA_APPROVED, FA_DENIED, FA_BAD_RESPONSE, FA_UNKNOWN_KEY, FA_BAD_SIGNATURE,
-  FA_EXPIRED, FA_NO_LISTENER, FA_INTERRUPTED, FA_TOO_MANY, FA_CANNOT_READ, FA_ERROR,
+  FA_EXPIRED, FA_NO_LISTENER, FA_INTERRUPTED, FA_TOO_MANY, FA_CANNOT_READ, FA_NOT_SUDO, FA_ERROR,
 };
 
 static const char *fa_result_name(enum fa_result r) {
   static const char *const names[] = {
     "approved", "denied", "bad-response", "unknown-key", "bad-signature",
-    "expired", "listener-gone", "interrupted", "too-many-pending", "cannot-read", "error",
+    "expired", "listener-gone", "interrupted", "too-many-pending", "cannot-read", "not-run-as-sudo", "error",
   };
   return names[r];
 }
@@ -841,23 +841,31 @@ struct fa_self {
   char host[256], tty[64], cwd[PATH_MAX], pane[16], parent[64];
 };
 
+enum fa_gathered { FA_GATHERED, FA_UNREADABLE, FA_OTHER_NAME };
+
 /* 0 when the command line, the environment, the directory or the parent cannot
  * be read whole: the phone is then not asked, rather than shown a guess. Read
  * or not, they are what the caller made them (docs/phone-approval.md). */
-static int fa_gather(struct fa_self *s, const char *host, const char *user, const char *home, struct fa_facts *f) {
+static enum fa_gathered fa_gather(struct fa_self *s, const char *host, const char *user, const char *home, struct fa_facts *f) {
   int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid() };
   struct kinfo_proc kp;
   size_t kpn = sizeof kp;
   const char *pane = getenv("TMUX_PANE");
   char ***argv = _NSGetArgv(), ***envp = _NSGetEnviron();
   int *argc = _NSGetArgc();
+  const char *name = getprogname();
 
   memset(f, 0, sizeof *f);
+  /* sudo edits files instead of running a command when it goes by sudoedit,
+   * and its command line need not show it: the name comes from the file that
+   * was run, not from argv[0] (macOS 27.4, measured 2026-12-28). This is the
+   * name sudo 1.9.17p2 itself tests (parse_args.c, getprogname()). */
+  if (name == NULL || strcmp(name, "sudo") != 0) return FA_OTHER_NAME;
   if (argc == NULL || argv == NULL || envp == NULL || !fa_read_argv(*argc, *argv, f) ||
       !fa_read_env(*envp, home, f) || getcwd(s->cwd, sizeof s->cwd) == NULL ||
       proc_name(getppid(), s->parent, sizeof s->parent) <= 0) {
     f->argc = 0;
-    return 0;
+    return FA_UNREADABLE;
   }
 
   s->host[0] = '\0';
@@ -881,7 +889,7 @@ static int fa_gather(struct fa_self *s, const char *host, const char *user, cons
   f->cwd = s->cwd;
   f->pane = s->pane;
   f->parent = s->parent;
-  return 1;
+  return FA_GATHERED;
 }
 
 /* timeout=<seconds> from the PAM line: digits, held to 10..120; anything else
@@ -921,6 +929,7 @@ FA_EXPORT int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const
   struct fa_facts facts;
   uid_t uid = getuid();
   int lockfd, result = PAM_IGNORE;
+  enum fa_gathered got;
 
   (void)flags;
   if (pamh == NULL) return PAM_IGNORE;   /* the load check calls it so */
@@ -936,8 +945,9 @@ FA_EXPORT int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const
 
   lockfd = fa_ready(FA_ROOT, 0, uid);
   if (lockfd < 0) return PAM_IGNORE;
-  if (!fa_gather(&self, fa_host_option(argc, argv), pw.pw_name, pw.pw_dir, &facts))
-    fa_log("-", uid, fa_result_name(FA_CANNOT_READ), "", &facts);
+  got = fa_gather(&self, fa_host_option(argc, argv), pw.pw_name, pw.pw_dir, &facts);
+  if (got != FA_GATHERED)
+    fa_log("-", uid, fa_result_name(got == FA_OTHER_NAME ? FA_NOT_SUDO : FA_CANNOT_READ), "", &facts);
   else if (fa_ask(FA_ROOT, 0, uid, fa_timeout(argc, argv), lockfd, &facts) == FA_APPROVED) result = PAM_SUCCESS;
   close(lockfd);
   return result;
