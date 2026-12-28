@@ -771,9 +771,9 @@ cmd_approvals_list() {
     [ -n "$f" ] || continue
     # Whatever a request holds, nothing of it moves or hides text here.
     out="$(jq -r --argjson now "$now" '
-      def safe: tostring | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; "?");
+      def safe: tostring | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}\\x{034F}\\x{115F}\\x{1160}\\x{17B4}\\x{17B5}\\x{180B}-\\x{180F}\\x{2060}-\\x{206F}\\x{2800}\\x{3164}\\x{FE00}-\\x{FE0F}\\x{FFA0}\\x{FFF0}-\\x{FFF8}\\x{E0000}-\\x{E0FFF}]"; "?");
       select(.expires >= $now)
-      | "\(.id | safe)  \(.expires - $now)s left  pane \(.pane | safe)  in \(.cwd | safe)\n  \(.argv | map(safe) | join(" "))\(if .truncated then " [cut]" else "" end)"' "$f" 2>/dev/null)"
+      | "\(.id | safe)  \(.expires - $now)s left  pane \(.pane | safe)  in \(.cwd | safe)\n  \(.argv | map(safe) | join(" "))\(if .truncated then " [cut]" else "" end)\((.env // {}) | to_entries | map("\n  \(.key | safe)=\(.value | safe)") | join(""))"' "$f" 2>/dev/null)"
     [ -z "$out" ] || { printf '%s\n' "$out"; found=1; }
   done < <(own_requests)
   [ "$found" = 1 ] || printf 'No request is waiting.\n'

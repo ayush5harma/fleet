@@ -43,6 +43,11 @@ static long long now_ms(void) {
   return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
+static const char *own_home(void) {
+  struct passwd *pw = getpwuid(getuid());
+  return pw != NULL ? pw->pw_dir : NULL;
+}
+
 /* ask ROOT LIFETIME [UID]: steps 2 to 8 as pam_sm_authenticate runs them.
  * HARNESS_SIGNALS=sudo sets signals up as sudo has them during PAM (INT and
  * QUIT blocked), =caught catches all four, as sudo's front end does. */
@@ -75,7 +80,12 @@ static int ask(int argc, char **argv) {
     printf("result=skipped ms=%lld\n", now_ms() - start);
     return 1;
   }
-  fa_gather(&self, "testhost", "tester", &facts);
+  if (!fa_gather(&self, "testhost", "tester", own_home(), &facts)) {
+    printf("result=%s ms=%lld\n", fa_result_name(FA_CANNOT_READ), now_ms() - start);
+    return 1;
+  }
+  /* A Ctrl+C that came before the module looked at anything. */
+  if (getenv("HARNESS_PRESIGNAL") != NULL) raise(SIGINT);
   r = fa_ask(root, owner, uid, lifetime, lockfd, &facts);
   close(lockfd);
   sigpending(&pending);
@@ -138,12 +148,19 @@ int main(int argc, char **argv) {
     fwrite(msg, 1, len, stdout);
     return len ? 0 : 1;
   }
-  /* request ...: the request this process's own command line makes */
-  if (strcmp(cmd, "request") == 0) {
+  /* request ...: the request this process's own command line makes.
+   * cut ...: the same after each argument with a comma is split where it
+   * stands, as sudo does to --preserve-env=A,B before PAM runs. */
+  if (strcmp(cmd, "request") == 0 || strcmp(cmd, "cut") == 0) {
     static struct fa_self self;
     struct fa_facts facts;
     long n;
-    fa_gather(&self, getenv("HARNESS_HOST"), "tester", &facts);
+    int i;
+    for (i = 2; strcmp(cmd, "cut") == 0 && i < argc; i++) argv[i][strcspn(argv[i], ",")] = '\0';
+    if (!fa_gather(&self, getenv("HARNESS_HOST"), "tester", own_home(), &facts)) {
+      printf("%s\n", fa_result_name(FA_CANNOT_READ));
+      return 1;
+    }
     n = fa_build_request(req, sizeof req, "0123456789abcdef0123456789abcdef",
                          "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", 100, 160, 501, &facts);
     if (n < 0) return 1;

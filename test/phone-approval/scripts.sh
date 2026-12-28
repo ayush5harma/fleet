@@ -230,6 +230,14 @@ req b 1000 '["sudo","old"]'
 run approvals list
 has "the command and its pane" "$OUT" "sudo echo ?[2Jhidden?txt"
 has "  id and pane" "$OUT" "pane %3"
+rm -f "$R"/requests/*
+req d "$later" '["sudo","visudo"],"env":{"EDITOR":"/tmp/e\u3164\udb40\udc41d","PATH":"/tmp/x"}'
+run approvals list
+has "the environment that travels with it" "$OUT" $'\n  EDITOR=/tmp/e??d\n  PATH=/tmp/x'
+rm -f "$R"/requests/*
+req c "$later" '["sudo","echo","\u001b[2Jhidden\u202etxt"]'
+req b 1000 '["sudo","old"]'
+run approvals list
 lacks "  no expired one" "$OUT" "sudo old"
 lacks "  no escape reaches the terminal" "$OUT" $'\x1b'
 

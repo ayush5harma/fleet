@@ -14,9 +14,10 @@
  * `sufficient`, so Apple Watch, Touch ID and the password are what they were.
  * With no phone listening it costs a directory scan and one flock.
  *
- * No PAM conversation. Nothing from the environment moves a path (sudo is
- * setuid): TMUX_PANE alone is read, after a pattern check, and only to be
- * shown. FA_ROOT is the one place the state directory is named. The functions
+ * No PAM conversation. Nothing from the environment moves a path or changes a
+ * decision (sudo is setuid): TMUX_PANE and the few variables of
+ * fa_env_names are read only to be shown. FA_ROOT is the one place the state
+ * directory is named. The functions
  * take the root as an argument so that the test can compile this file into its
  * own binary with a scratch one; the module passes the constant and exports
  * nothing but its two entry points.
@@ -73,6 +74,8 @@ typedef int (*pam_get_item_fn)(const pam_handle_t *, int, const void **);
 #define FA_MAX_ARG_BYTES 4096
 #define FA_MAX_RESPONSE 4096
 #define FA_MAX_APPROVER 1024
+/* responses/ is writable by every account, so a sweep looks at so many. */
+#define FA_SWEEP_MAX 512
 /* Older than the longest wait: left behind by a sudo that was killed. */
 #define FA_STALE (FA_TIMEOUT_MAX + 10)
 #define FA_REQUEST_CAP 65536
@@ -82,13 +85,13 @@ typedef int (*pam_get_item_fn)(const pam_handle_t *, int, const void **);
 
 enum fa_result {
   FA_APPROVED, FA_DENIED, FA_BAD_RESPONSE, FA_UNKNOWN_KEY, FA_BAD_SIGNATURE,
-  FA_EXPIRED, FA_NO_LISTENER, FA_INTERRUPTED, FA_TOO_MANY, FA_ERROR,
+  FA_EXPIRED, FA_NO_LISTENER, FA_INTERRUPTED, FA_TOO_MANY, FA_CANNOT_READ, FA_ERROR,
 };
 
 static const char *fa_result_name(enum fa_result r) {
   static const char *const names[] = {
     "approved", "denied", "bad-response", "unknown-key", "bad-signature",
-    "expired", "listener-gone", "interrupted", "too-many-pending", "error",
+    "expired", "listener-gone", "interrupted", "too-many-pending", "cannot-read", "error",
   };
   return names[r];
 }
@@ -127,11 +130,22 @@ static size_t fa_utf8(const char *s, size_t n, uint32_t *cp) {
   return len;
 }
 
-/* Characters that move, hide or reorder text: controls, bidi overrides, line
- * separators and the zero-width ones. */
+/* Characters that move, hide, reorder or stand for nothing on screen: the
+ * controls, the line separators and Unicode's default-ignorables (soft
+ * hyphen, bidi marks, zero widths, fillers, variation selectors, tags), with
+ * the interlinear marks and the blank braille cell. */
 static int fa_hidden(uint32_t c) {
-  return c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0x061C || (c >= 0x200B && c <= 0x200F) ||
-         (c >= 0x2028 && c <= 0x202E) || (c >= 0x2060 && c <= 0x2069) || c == 0xFEFF;
+  static const uint32_t ranges[][2] = {
+    { 0x00, 0x1F }, { 0x7F, 0x9F }, { 0xAD, 0xAD }, { 0x034F, 0x034F }, { 0x061C, 0x061C },
+    { 0x115F, 0x1160 }, { 0x17B4, 0x17B5 }, { 0x180B, 0x180F }, { 0x200B, 0x200F }, { 0x2028, 0x202E },
+    { 0x2060, 0x206F }, { 0x2800, 0x2800 }, { 0x3164, 0x3164 }, { 0xFE00, 0xFE0F }, { 0xFEFF, 0xFEFF },
+    { 0xFFA0, 0xFFA0 }, { 0xFFF0, 0xFFFB }, { 0x1BCA0, 0x1BCA3 }, { 0x1D173, 0x1D17A },
+    { 0xE0000, 0xE0FFF },
+  };
+  size_t i;
+  for (i = 0; i < sizeof ranges / sizeof ranges[0]; i++)
+    if (c >= ranges[i][0] && c <= ranges[i][1]) return 1;
+  return 0;
 }
 
 /* A JSON string of UTF-8: a byte that is not UTF-8 becomes U+FFFD, and a
@@ -145,8 +159,10 @@ static void fa_json_string(struct fa_buf *b, const char *s, size_t n) {
     if (len == 0) { fa_puts(b, "\xEF\xBF\xBD"); i++; continue; }
     if (c == '"' || c == '\\') { fa_puts(b, "\\"); fa_put(b, s + i, 1); }
     else if (fa_hidden(c)) {
-      char esc[8];
-      snprintf(esc, sizeof esc, "\\u%04x", (unsigned)c);
+      char esc[16];   /* JSON has no \u past U+FFFF: a surrogate pair */
+      if (c < 0x10000) snprintf(esc, sizeof esc, "\\u%04x", (unsigned)c);
+      else snprintf(esc, sizeof esc, "\\u%04x\\u%04x", (unsigned)(0xD800 + ((c - 0x10000) >> 10)),
+                    (unsigned)(0xDC00 + ((c - 0x10000) & 0x3FF)));
       fa_puts(b, esc);
     } else fa_put(b, s + i, len);
     i += len;
@@ -326,7 +342,8 @@ static SecKeyRef fa_find_approver(const char *root, uid_t owner, const char *wan
     if (!fa_approver_name(e->d_name, who)) continue;
     fd = openat(dirfd, e->d_name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) continue;
-    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == owner &&
+    /* One name only: a hard link is a second way to the same key. */
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == owner && st.st_nlink == 1 &&
         (st.st_mode & (S_IWGRP | S_IWOTH)) == 0)
       n = fa_slurp(fd, line, sizeof line);
     close(fd);
@@ -370,48 +387,90 @@ static int fa_listening(const char *root, uid_t owner, uid_t uid) {
 
 /* ── Requests ──────────────────────────────────────────────────────────── */
 
+/* What the command gets from sudo's environment that can change what it does
+ * (kept by /etc/sudoers, or by sudo's own built-in list, which has PATH: the
+ * command itself is looked up through it, and macOS sets no secure_path). */
+static const char *const fa_env_names[] = { "HOME", "EDITOR", "VISUAL", "PATH" };
+#define FA_NENV 4
+
 struct fa_facts {
   const char *host, *user, *tty, *cwd, *pane, *parent;
-  const char *argv[FA_MAX_ARGS];
-  size_t arglen[FA_MAX_ARGS];
-  int argc, truncated;
+  const char *argv[FA_MAX_ARGS], *envname[FA_NENV], *env[FA_NENV];
+  size_t arglen[FA_MAX_ARGS], envlen[FA_NENV];
+  int argc, nenv, truncated;
 };
 
-/* KERN_PROCARGS2's block: int argc, the executable's path, NUL padding, then
- * argv[0..argc-1] and the environment. An empty leading argument looks like
- * padding, which would end the list with the environment's first entries, so
- * the caller says how many there are (`empty`, from its own argv). */
-static int fa_parse_procargs(const char *buf, size_t n, int empty, struct fa_facts *f) {
-  const char *p, *end = buf + n, *path_end;
+/* How much of s goes in when `left` bytes remain: never part of a character. */
+static size_t fa_cut(const char *s, size_t len, size_t left, int *truncated) {
+  if (len <= left) return len;
+  while (left > 0 && (s[left] & 0xC0) == 0x80) left--;
+  *truncated = 1;
+  return left;
+}
+
+/* `--preserve-env=A,B` reads as `--preserve-env=A` by the time PAM runs: sudo's
+ * parse_env_list (1.9.17p2, src/parse_args.c) splits it with strtok_r where it
+ * stands. Between two arguments the gap that leaves shows; after the last one
+ * it cannot, so there every spelling sudo accepts of the option counts. */
+static int fa_may_be_cut(const char *arg) {
+  const char *eq;
+  size_t n;
+  if (strncmp(arg, "--", 2) != 0 || (eq = strchr(arg + 2, '=')) == NULL) return 0;
+  n = (size_t)(eq - (arg + 2));
+  return n >= 10 && n <= 12 && strncmp(arg + 2, "preserve-env", n) == 0;
+}
+
+/* sudo's own command line, from the argv it was started with. 0 unless it is
+ * whole. KERN_PROCARGS2 is not the source: read into ARG_MAX bytes it gives
+ * the last ARG_MAX of the process's strings, so a padded environment pushed
+ * the first arguments out and put its own text in their place (measured on
+ * macOS 27.4, 2026-12-28). exec lays the strings end to end, and sudo never
+ * reorders the array (getopt_long in "+" mode), so a gap means one was
+ * changed. */
+static int fa_read_argv(int argc, char *const *argv, struct fa_facts *f) {
   size_t total = 0;
-  int argc, i;
-  f->argc = 0;
-  f->truncated = 0;
-  if (n < sizeof argc) return 0;
-  memcpy(&argc, buf, sizeof argc);
-  p = buf + sizeof argc;
-  while (p < end && *p != '\0') p++;
-  path_end = p;
-  while (p < end && *p == '\0') p++;
-  if (empty > 0 && p - path_end > empty) p -= empty;
+  int i;
+  if (argc < 1 || argv == NULL || argv[argc] != NULL) return 0;
+  for (i = 0; i < argc; i++)
+    if (argv[i] == NULL) return 0;
+  for (i = 0; i + 1 < argc; i++)
+    if (argv[i] + strlen(argv[i]) + 1 != argv[i + 1]) return 0;
+  if (fa_may_be_cut(argv[argc - 1])) return 0;
   for (i = 0; i < argc; i++) {
-    const char *z;
-    size_t len;
-    if (p >= end || f->argc == FA_MAX_ARGS) { f->truncated = 1; break; }
-    z = memchr(p, '\0', (size_t)(end - p));
-    len = (size_t)((z != NULL ? z : end) - p);
-    if (total + len > FA_MAX_ARG_BYTES) {
-      len = FA_MAX_ARG_BYTES - total;
-      while (len > 0 && (p[len] & 0xC0) == 0x80) len--;   /* not inside a character */
-      f->argv[f->argc] = p;
-      f->arglen[f->argc++] = len;
-      f->truncated = 1;
-      break;
+    size_t len = strlen(argv[i]), take;
+    if (f->argc == FA_MAX_ARGS) { f->truncated = 1; break; }
+    take = fa_cut(argv[i], len, FA_MAX_ARG_BYTES - total, &f->truncated);
+    f->argv[f->argc] = argv[i];
+    f->arglen[f->argc++] = take;
+    total += take;
+    if (take < len) break;
+  }
+  return 1;
+}
+
+/* The variables of fa_env_names that are set, HOME only when it is not the
+ * account's own. 0 when one is set twice: which of the two the command gets is
+ * not this module's to guess. */
+static int fa_read_env(char *const *envp, const char *home, struct fa_facts *f) {
+  size_t total = 0;
+  int k;
+  if (envp == NULL) return 0;
+  for (k = 0; k < FA_NENV; k++) {
+    const char *name = fa_env_names[k], *value = NULL;
+    size_t n = strlen(name), len, take;
+    char *const *e;
+    for (e = envp; *e != NULL; e++) {
+      if (strncmp(*e, name, n) != 0 || (*e)[n] != '=') continue;
+      if (value != NULL) return 0;
+      value = *e + n + 1;
     }
-    f->argv[f->argc] = p;
-    f->arglen[f->argc++] = len;
-    total += len;
-    p = z != NULL ? z + 1 : end;
+    if (value == NULL || (strcmp(name, "HOME") == 0 && home != NULL && strcmp(value, home) == 0)) continue;
+    len = strlen(value);
+    take = fa_cut(value, len, FA_MAX_ARG_BYTES - total, &f->truncated);
+    f->envname[f->nenv] = name;
+    f->env[f->nenv] = value;
+    f->envlen[f->nenv++] = take;
+    total += take;
   }
   return 1;
 }
@@ -438,7 +497,14 @@ static long fa_build_request(char *out, size_t cap, const char *id, const char *
     if (i > 0) fa_puts(&b, ",");
     fa_json_string(&b, f->argv[i], f->arglen[i]);
   }
-  fa_puts(&b, f->truncated ? "],\"truncated\":true,\"pane\":" : "],\"pane\":");
+  fa_puts(&b, "],\"env\":{");
+  for (i = 0; i < f->nenv; i++) {
+    if (i > 0) fa_puts(&b, ",");
+    fa_json_string(&b, f->envname[i], strlen(f->envname[i]));
+    fa_puts(&b, ":");
+    fa_json_string(&b, f->env[i], f->envlen[i]);
+  }
+  fa_puts(&b, f->truncated ? "},\"truncated\":true,\"pane\":" : "},\"pane\":");
   fa_json_string(&b, f->pane, strlen(f->pane));
   fa_puts(&b, ",\"parent\":");
   fa_json_string(&b, f->parent, strlen(f->parent));
@@ -570,7 +636,8 @@ static enum fa_read fa_read_response(int dirfd, const char *name, uid_t uid, cha
   if (st.st_uid != uid) return FA_RSP_STRANGERS;
   fd = openat(dirfd, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
   if (fd < 0) return FA_RSP_BAD;
-  if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == uid && st.st_size <= FA_MAX_RESPONSE)
+  if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == uid && st.st_nlink == 1 &&
+      st.st_size <= FA_MAX_RESPONSE)
     n = fa_slurp(fd, out, FA_MAX_RESPONSE);
   close(fd);
   if (n < 0) return FA_RSP_BAD;
@@ -593,9 +660,9 @@ static int fa_signal_queue(void) {
   return kq;
 }
 
-/* Waits one poll; 1 when the person asked to stop. */
-static int fa_pause(int kq) {
-  const struct timespec tick = { 0, FA_POLL_NS };
+/* Waits nsec (0 only looks); 1 when the person asked to stop. */
+static int fa_pause(int kq, long nsec) {
+  const struct timespec tick = { 0, nsec };
   struct kevent ev;
   sigset_t pending;
   int i;
@@ -607,18 +674,31 @@ static int fa_pause(int kq) {
   return 0;
 }
 
-/* The user's requests still waiting; what a killed sudo left is removed. */
-static int fa_sweep(int dirfd, uid_t uid, time_t now) {
-  int copy = openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), count = 0;
+/* Past the lifetime by the clock that nobody can set back. */
+static int fa_late(const struct timespec *start, int lifetime) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return now.tv_sec - start->tv_sec > lifetime + 1;
+}
+
+/* The user's requests still waiting; what a killed sudo left is removed. Every
+ * account can fill responses/, so at most FA_SWEEP_MAX entries are looked at
+ * and the wait can end between any two: -1 then, and why says how. */
+static int fa_sweep(int dirfd, uid_t uid, time_t now, int kq, const struct timespec *start, int lifetime,
+                    enum fa_result *why) {
+  int copy = openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), count = 0, seen = 0;
   struct dirent *e;
   DIR *d;
   if (copy < 0) return 0;
   d = fdopendir(copy);
   if (d == NULL) { close(copy); return 0; }
-  while ((e = readdir(d)) != NULL) {
+  while (seen < FA_SWEEP_MAX && (e = readdir(d)) != NULL) {
     struct stat st;
     size_t n = strlen(e->d_name);
     if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+    seen++;
+    if (fa_pause(kq, 0)) { *why = FA_INTERRUPTED; count = -1; break; }
+    if (fa_late(start, lifetime)) { *why = FA_EXPIRED; count = -1; break; }
     if (fstatat(dirfd, e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
     if (now - st.st_mtime > FA_STALE || st.st_mtime - now > FA_STALE) {
       (void)unlinkat(dirfd, e->d_name, 0);
@@ -696,11 +776,11 @@ static enum fa_result fa_ask(const char *root, uid_t owner, uid_t uid, int lifet
   char *req = malloc(FA_REQUEST_CAP);
   char rsp[FA_MAX_RESPONSE];
   uint8_t random[32];
-  struct timespec start, mono;
+  struct timespec start;
   enum fa_result result = FA_ERROR;
   int reqdir = fa_opendir(root, "requests", owner, 0);
   int rspdir = fa_opendir(root, "responses", owner, 1);
-  int kq = -1;
+  int kq = -1, pending;
   long reqlen;
   time_t created = time(NULL), expires = created + lifetime;
 
@@ -712,22 +792,23 @@ static enum fa_result fa_ask(const char *root, uid_t owner, uid_t uid, int lifet
   snprintf(rspname, sizeof rspname, "%s.rsp", id);
 
   if (req == NULL || reqdir < 0 || rspdir < 0) goto out;
-  (void)fa_sweep(rspdir, uid, created);
-  if (fa_sweep(reqdir, uid, created) >= FA_MAX_PENDING) { result = FA_TOO_MANY; goto log; }
-  reqlen = fa_build_request(req, FA_REQUEST_CAP, id, nonce, created, expires, uid, facts);
-  if (reqlen < 0) goto log;
   kq = fa_signal_queue();
   clock_gettime(CLOCK_MONOTONIC, &start);
+  if (fa_sweep(rspdir, uid, created, kq, &start, lifetime, &result) < 0) goto log;
+  pending = fa_sweep(reqdir, uid, created, kq, &start, lifetime, &result);
+  if (pending < 0) goto log;
+  if (pending >= FA_MAX_PENDING) { result = FA_TOO_MANY; goto log; }
+  reqlen = fa_build_request(req, FA_REQUEST_CAP, id, nonce, created, expires, uid, facts);
+  if (reqlen < 0) goto log;
   if (!fa_write_request(reqdir, id, uid, req, (size_t)reqlen)) goto log;
 
   for (;;) {
     size_t rsplen = 0;
     enum fa_read got;
     time_t now = time(NULL);
-    clock_gettime(CLOCK_MONOTONIC, &mono);
     /* The wall clock is the request's promise; the other one holds if the
      * clock is set back. */
-    if (now > expires || mono.tv_sec - start.tv_sec > lifetime + 1) { result = FA_EXPIRED; break; }
+    if (now > expires || fa_late(&start, lifetime)) { result = FA_EXPIRED; break; }
     got = fa_read_response(rspdir, rspname, uid, rsp, &rsplen);
     if (got == FA_RSP_READ) {
       result = fa_decide(root, owner, id, req, (size_t)reqlen, expires, time(NULL), rsp, rsplen, who);
@@ -736,7 +817,7 @@ static enum fa_result fa_ask(const char *root, uid_t owner, uid_t uid, int lifet
     if (got == FA_RSP_BAD) { result = FA_BAD_RESPONSE; break; }
     if (got == FA_RSP_STRANGERS) (void)unlinkat(rspdir, rspname, 0);
     if (!fa_lock_held(lockfd)) { result = FA_NO_LISTENER; break; }
-    if (fa_pause(kq)) { result = FA_INTERRUPTED; break; }
+    if (fa_pause(kq, FA_POLL_NS)) { result = FA_INTERRUPTED; break; }
   }
   /* Single use, whatever the answer: the next sudo has its own id and nonce. */
   (void)unlinkat(reqdir, reqname, 0);
@@ -754,40 +835,42 @@ out:
 /* ── What sudo knows about itself ──────────────────────────────────────── */
 
 struct fa_self {
-  char args[ARG_MAX], host[256], tty[64], cwd[PATH_MAX], pane[16], parent[64];
+  char host[256], tty[64], cwd[PATH_MAX], pane[16], parent[64];
 };
 
-static void fa_gather(struct fa_self *s, const char *host, const char *user, struct fa_facts *f) {
-  int mib[4] = { CTL_KERN, KERN_PROCARGS2, getpid(), 0 };
+/* 0 when the command line, the environment, the directory or the parent cannot
+ * be read whole: the phone is then not asked, rather than shown a guess. Read
+ * or not, they are what the caller made them (docs/phone-approval.md). */
+static int fa_gather(struct fa_self *s, const char *host, const char *user, const char *home, struct fa_facts *f) {
+  int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid() };
   struct kinfo_proc kp;
-  size_t n = sizeof s->args, kpn = sizeof kp;
+  size_t kpn = sizeof kp;
   const char *pane = getenv("TMUX_PANE");
-  char ***own = _NSGetArgv();
-  int empty = 0;
+  char ***argv = _NSGetArgv(), ***envp = _NSGetEnviron();
+  int *argc = _NSGetArgc();
 
   memset(f, 0, sizeof *f);
-  while (own != NULL && *own != NULL && (*own)[empty] != NULL && (*own)[empty][0] == '\0') empty++;
-  if (sysctl(mib, 3, s->args, &n, NULL, 0) != 0 || !fa_parse_procargs(s->args, n, empty, f)) f->truncated = 1;
+  if (argc == NULL || argv == NULL || envp == NULL || !fa_read_argv(*argc, *argv, f) ||
+      !fa_read_env(*envp, home, f) || getcwd(s->cwd, sizeof s->cwd) == NULL ||
+      proc_name(getppid(), s->parent, sizeof s->parent) <= 0) {
+    f->argc = 0;
+    return 0;
+  }
 
   s->host[0] = '\0';
   if (host != NULL) snprintf(s->host, sizeof s->host, "%s", host);
   else if (gethostname(s->host, sizeof s->host - 1) == 0) s->host[strcspn(s->host, ".")] = '\0';
 
   s->tty[0] = '\0';
-  mib[1] = KERN_PROC;
-  mib[2] = KERN_PROC_PID;
-  mib[3] = getpid();
   if (sysctl(mib, 4, &kp, &kpn, NULL, 0) == 0 && kpn == sizeof kp && kp.kp_eproc.e_tdev != NODEV) {
     const char *dev = devname(kp.kp_eproc.e_tdev, S_IFCHR);
     if (dev != NULL) snprintf(s->tty, sizeof s->tty, "/dev/%s", dev);
   }
 
-  if (getcwd(s->cwd, sizeof s->cwd) == NULL) s->cwd[0] = '\0';
   s->pane[0] = '\0';
   if (pane != NULL && pane[0] == '%' && pane[1] != '\0' && strlen(pane) < sizeof s->pane &&
       strspn(pane + 1, "0123456789") == strlen(pane + 1))
     snprintf(s->pane, sizeof s->pane, "%s", pane);
-  if (proc_name(getppid(), s->parent, sizeof s->parent) <= 0) s->parent[0] = '\0';
 
   f->host = s->host;
   f->user = user;
@@ -795,6 +878,7 @@ static void fa_gather(struct fa_self *s, const char *host, const char *user, str
   f->cwd = s->cwd;
   f->pane = s->pane;
   f->parent = s->parent;
+  return 1;
 }
 
 /* timeout=<seconds> from the PAM line: digits, held to 10..120; anything else
@@ -830,7 +914,7 @@ FA_EXPORT int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const
   const void *service = NULL, *user = NULL;
   struct passwd pw, *found = NULL;
   char pwbuf[4096];
-  struct fa_self *self;
+  struct fa_self self;
   struct fa_facts facts;
   uid_t uid = getuid();
   int lockfd, result = PAM_IGNORE;
@@ -849,12 +933,9 @@ FA_EXPORT int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const
 
   lockfd = fa_ready(FA_ROOT, 0, uid);
   if (lockfd < 0) return PAM_IGNORE;
-  self = malloc(sizeof *self);
-  if (self != NULL) {
-    fa_gather(self, fa_host_option(argc, argv), pw.pw_name, &facts);
-    if (fa_ask(FA_ROOT, 0, uid, fa_timeout(argc, argv), lockfd, &facts) == FA_APPROVED) result = PAM_SUCCESS;
-    free(self);
-  }
+  if (!fa_gather(&self, fa_host_option(argc, argv), pw.pw_name, pw.pw_dir, &facts))
+    fa_log("-", uid, fa_result_name(FA_CANNOT_READ), "", &facts);
+  else if (fa_ask(FA_ROOT, 0, uid, fa_timeout(argc, argv), lockfd, &facts) == FA_APPROVED) result = PAM_SUCCESS;
   close(lockfd);
   return result;
 }

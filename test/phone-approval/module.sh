@@ -42,6 +42,7 @@ is "the load check loads and calls it" "$?" "0"
 is "it takes no test switch: nothing in the source is conditional on one" "$(grep -cE '^#[[:space:]]*(if|ifdef|ifndef)' "$SRC")" "0"
 is "the state directory is one constant" "$(grep -c '/var/db/fleet-approve' <(grep -v '^ \*\|^/\*' "$SRC"))" "1"
 is "getenv reads TMUX_PANE alone" "$(grep -oE 'getenv\([^)]*\)' "$SRC" | sort -u)" 'getenv("TMUX_PANE")'
+is "  and the rest of the environment is read in one place, to be shown" "$(grep -c '_NSGetEnviron' "$SRC")" "1"
 cat >"$T/const.c" <<'C'
 #include <security/pam_appl.h>
 #include <stdio.h>
@@ -128,7 +129,7 @@ is "the request is mode 0400" "$(/usr/bin/stat -f '%Lp %u' "$REQ")" "400 $ME"
 cp "$REQ" "$T/first.req"; first_id="$ID"
 is "one line" "$(wc -l <"$T/first.req" | tr -d ' ')" "1"
 is "keys in the protocol's order" "$(jq -r 'keys_unsorted | join(",")' "$T/first.req")" \
-  "v,id,nonce,created,expires,host,user,uid,service,tty,cwd,argv,pane,parent"
+  "v,id,nonce,created,expires,host,user,uid,service,tty,cwd,argv,env,pane,parent"
 is "its id is its name, 32 hex" "$(jq -r .id "$T/first.req")" "$ID"
 is "the nonce is 64 hex" "$(jq -r '.nonce | test("^[0-9a-f]{64}$")' "$T/first.req")" "true"
 is "it lives for the timeout" "$(jq -r '.expires - .created' "$T/first.req")" "8"
@@ -229,6 +230,14 @@ CASES
 is "refused: two lines" "$(p "{\"v\":1,\"id\":\"$id\",
 \"decision\":\"deny\"}")" "refused"
 
+echo "================ a second name for a file"
+mkroot; hold
+ln "$R/approvers/phone.pub" "$R/approvers/second-name"
+OUT="$("$H" ask "$R" 2 2>/dev/null)"; has "a hard linked approver key is no key" "$OUT" "result=skipped"
+printf 'x\n' >"$R/responses/a.rsp"; ln "$R/responses/a.rsp" "$R/responses/b.rsp"
+is "a hard linked response is refused" "$("$H" readrsp "$R/responses" b.rsp "$ME")" "bad 0"
+release
+
 echo "================ nobody to ask: at once, and nothing written"
 quick() {  # quick <name>: skipped, under a second, no request
   OUT="$("$H" ask "$R" 8 2>"$T/log")"
@@ -308,7 +317,7 @@ is "the log's command is cut at 200 bytes" "${#cmd}" "200"
 many=(); for i in $(seq 1 100); do many+=("$i"); done
 "$H" request "${many[@]}" >"$T/q.req" 2>/dev/null
 is "64 arguments at most, marked" "$(jq -r '"\(.argv | length) \(.truncated)"' "$T/q.req")" "64 true"
-is "  truncated stands before pane" "$(jq -r 'keys_unsorted[11:14] | join(",")' "$T/q.req")" "argv,truncated,pane"
+is "  truncated stands before pane" "$(jq -r 'keys_unsorted[11:15] | join(",")' "$T/q.req")" "argv,env,truncated,pane"
 "$H" request "$(printf '%9000s' '' | tr ' ' b)" tail >"$T/q.req" 2>/dev/null
 is "4096 bytes of arguments at most, marked" "$(jq -r '"\([.argv[] | utf8bytelength] | add) \(.truncated)"' "$T/q.req")" "4096 true"
 TMUX_PANE='%12' "$H" request >"$T/q.req" 2>/dev/null; is "a tmux pane id" "$(jq -r .pane "$T/q.req")" "%12"
@@ -316,6 +325,65 @@ TMUX_PANE='%1;x' "$H" request >"$T/q.req" 2>/dev/null; is "anything else is no p
 is "the parent's name" "$(jq -r .parent "$T/q.req")" "bash"
 (exec -a '' "$H" request after) >"$T/q.req" 2>/dev/null
 is "an empty argv[0] does not slide the environment into argv" "$(jq -c .argv "$T/q.req")" '["","request","after"]'
+
+echo "================ a command line that cannot be read whole"
+# A padded environment, the largest exec takes: KERN_PROCARGS2 then returns
+# the end of the process's strings, and the leading arguments vanish from it.
+env -i /usr/bin/perl -e 'for (my $n = 1048576; $n > 800000; $n -= 16) { $ENV{PAD} = "A" x $n; exec @ARGV } die "no size fits"' \
+  "$H" request LEADING-one LEADING-two >"$T/q.req" 2>/dev/null
+is "a padded environment takes no argument out of the request" "$(jq -c '.argv[1:]' "$T/q.req")" \
+  '["request","LEADING-one","LEADING-two"]'
+is "sudo splits --preserve-env=A,B where it stands: not asked" "$("$H" cut --preserve-env=HOME,PATH -v 2>/dev/null)" "cannot-read"
+is "  nor when it is the last argument" "$("$H" cut -s --preserve-env=HOME,PATH 2>/dev/null)" "cannot-read"
+is "  nor abbreviated there" "$("$H" cut -s --preserve-e=HOME,PATH 2>/dev/null)" "cannot-read"
+is "one variable, not the last argument: asked" "$("$H" request --preserve-env=HOME -s 2>/dev/null | jq -r '.argv[2]')" \
+  "--preserve-env=HOME"
+is "another --name=value at the end: asked" "$("$H" request --accept-dns=false 2>/dev/null | jq -r '.argv[2]')" \
+  "--accept-dns=false"
+cat >"$T/twice.c" <<'C'
+#include <unistd.h>
+int main(int argc, char **argv) {
+  char *env[] = { "EDITOR=/usr/bin/true", "EDITOR=/bin/sh", 0 };
+  if (argc > 1) execve(argv[1], argv + 1, env);
+  return 1;
+}
+C
+"$CC" "$T/twice.c" -o "$T/twice" 2>"$T/cc.err"
+is "a variable set twice: not asked" "$("$T/twice" "$H" request 2>/dev/null)" "cannot-read"
+mkdir "$T/gone"
+is "a directory that no longer exists: not asked" "$( (cd "$T/gone" && rmdir "$T/gone" && "$H" request 2>/dev/null) )" "cannot-read"
+
+echo "================ the environment that travels with the command"
+reqenv() { env -i "$@" "$H" request 2>/dev/null | jq -c .env; }
+OWN="$(/usr/bin/perl -e 'print((getpwuid($<))[7])')"
+is "nothing set" "$(reqenv)" "{}"
+is "HOME as the account has it is left out" "$(reqenv HOME="$OWN")" "{}"
+is "the four, in their order" "$(reqenv PATH=/tmp/x:/usr/bin VISUAL=v EDITOR=e HOME=/tmp/h LANG=C)" \
+  '{"HOME":"/tmp/h","EDITOR":"e","VISUAL":"v","PATH":"/tmp/x:/usr/bin"}'
+env -i EDITOR=e PATH="$(printf '%9000s' '' | tr ' ' p)" "$H" request >"$T/q.req" 2>/dev/null
+is "4096 bytes of them at most, marked" "$(jq -r '"\([.env[] | utf8bytelength] | add) \(.truncated)"' "$T/q.req")" "4096 true"
+
+echo "================ characters that show nothing"
+shy=$'\xc2\xad'; filler=$'\xe3\x85\xa4'; tag=$'\xf3\xa0\x81\x81'
+"$H" request "a${shy}b" "c${filler}d" "e${tag}f" >"$T/q.req" 2>"$T/log"
+for c in "$shy" "$filler" "$tag"; do lacks "not raw in the request" "$(cat "$T/q.req")" "$c"; lacks "  nor in the log" "$(cat "$T/log")" "$c"; done
+has "past U+FFFF, a surrogate pair" "$(cat "$T/q.req")" 'e\udb40\udc41f'
+is "  and all of them come back" "$(jq -c '.argv[2:]' "$T/q.req")" \
+  "$(jq -cn --arg a "a${shy}b" --arg b "c${filler}d" --arg c "e${tag}f" '[$a,$b,$c]')"
+
+echo "================ a directory anybody fills"
+mkroot; hold
+( cd "$R/responses" && i=0; while [ "$i" -lt 2000 ]; do : >"junk$i"; i=$((i+1)); done; touch -t 200001010000 junk* )
+export HARNESS_SIGNALS=sudo HARNESS_PRESIGNAL=1
+OUT="$("$H" ask "$R" 8 2>/dev/null)"
+unset HARNESS_SIGNALS HARNESS_PRESIGNAL
+has "a Ctrl+C already pending ends the sweep" "$OUT" "result=interrupted"
+is "  before it touched anything, and no request" \
+  "$(find "$R/responses" -type f | wc -l | tr -d ' ') $(find "$R/requests" -type f | wc -l | tr -d ' ')" "2000 0"
+start 1; finish
+left="$(find "$R/responses" -type f | wc -l | tr -d ' ')"
+is "one sweep looks at 512 entries, no more" "$left $RESULT" "1488 expired"
+release
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

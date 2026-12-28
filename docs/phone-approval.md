@@ -88,14 +88,26 @@ only when no phone is listening. While a grant from an earlier dialog lasts,
 ## Read the request before you approve it
 
 - **It is the command as typed, not the file that will run.** A bare name such
-  as `brew` is looked up in the `PATH` of whoever ran `sudo`, which a hostile
-  program can set for its own `sudo`. A script is approved by its path, and can
-  change before it runs. What is piped into a command (`curl ... | sudo sh`) is
-  not shown.
+  as `brew` is looked up in the `PATH` of whoever ran `sudo` (macOS sets no
+  `secure_path`), so `env.PATH` decides which file that is. A script is
+  approved by its path, and can change before it runs. What is piped into a
+  command (`curl ... | sudo sh`) is not shown.
 - `sudo -s`, `sudo -i` or a `sudo` of an interpreter hands over a root shell;
   `sudo -v` only refreshes sudo's memory, for whatever follows.
-- The directory is real. The pane, the parent's name and the first argument
-  are chosen by the program that ran `sudo`.
+- **The environment can change what an approved command does.** `sudo` keeps
+  `HOME`, `EDITOR`, `VISUAL` and `PATH`, so `sudo visudo` runs `EDITOR` as
+  root and `sudo git` reads `$HOME/.gitconfig`, which can name programs to run.
+  The request shows those four in `env`. It does not show the rest of what
+  `sudo` keeps (Apple's `/etc/sudoers` lists `SSH_AUTH_SOCK`, `TZ`, `DISPLAY`,
+  `XAUTHORITY`, the locale variables and more), and `-E` or `--preserve-env`
+  on the command line carries variables that are not shown either.
+- **What the caller chooses:** `argv`, `env`, `cwd`, `parent`, `pane` and,
+  by opening a terminal of its own, `tty`. They are information, not proof.
+  `user`, `uid`, `host`, `created` and `expires` are not the caller's to set.
+- When the command line, the environment, the directory or the parent cannot be
+  read whole, the phone is not asked: a variable set twice, a directory since
+  deleted, `--preserve-env=A,B` (which `sudo` splits where it stands). The log
+  says `cannot-read`.
 - `sudo` then remembers the approval for that terminal (or, with none, for the
   same parent process) for its usual five minutes, and further `sudo` there
   asks nobody.
@@ -127,9 +139,10 @@ The phone holds no password, and the Mac stores only public keys.
 phone-access approvals log     # the last 50, from the last 24 hours
 ```
 
-One line per request: its id, the user id, the result (`approved`, `denied`,
+One line per request: its id (`-` when nothing was written), the user id, the
+result (`approved`, `denied`,
 `expired`, `listener-gone`, `interrupted`, `bad-signature`, `unknown-key`,
-`bad-response`, `too-many-pending`, `error`), the approver's name and the first
+`bad-response`, `too-many-pending`, `cannot-read`, `error`), the approver's name and the first
 200 bytes of the command. The signature is never logged. Reading it needs an
 administrator account. It comes from the unified log, which macOS keeps for a
 limited time.
@@ -164,15 +177,18 @@ One line of UTF-8 JSON ending in a newline, its keys in this order:
 | `user`, `uid` | Who ran `sudo` |
 | `service` | `"sudo"` |
 | `tty` | `/dev/ttys003`, or `""` with no terminal |
-| `cwd` | The working directory, or `""` |
+| `cwd` | The working directory |
 | `argv` | `sudo`'s own command line, `argv[0]` included: at most 64 items and 4096 bytes in all |
-| `truncated` | `true`, present only when `argv` was cut |
+| `env` | An object, `{}` when empty, of those set among `HOME`, `EDITOR`, `VISUAL`, `PATH`, in that order; `HOME` only when it is not the account's home directory. Its values are at most 4096 bytes in all: the one that passes it is cut, and those after it are `""` |
+| `truncated` | `true`, present only when `argv` or `env` was cut |
 | `pane` | `TMUX_PANE` when it is `%` and digits, else `""` |
-| `parent` | The name of the parent process, or `""` |
+| `parent` | The name of the parent process, as the kernel keeps it (at most 32 bytes) |
 
-Control characters, bidirectional and zero-width characters are written as
-`\u` escapes, and a byte that is not UTF-8 becomes U+FFFD, so nothing raw and
-invisible stands in the file. A JSON parser turns the escapes back into the
+Control characters and characters that show nothing or reorder text (bidi
+marks, zero widths, soft hyphen, fillers, variation selectors, tags and
+Unicode's other default-ignorables) are written as `\u` escapes, above U+FFFF
+as a surrogate pair, and a byte that is not UTF-8 becomes U+FFFD, so nothing
+raw and invisible stands in the file. A JSON parser turns the escapes back into the
 characters, so an app shows them as visible marks, and shows the items of
 `argv` apart from each other.
 
@@ -197,8 +213,8 @@ file exactly as it is, its newline included, in lowercase hex:
 fleet-approve-v1\n<id>\n<hash>\napprove\n
 ```
 
-The module accepts it only from the invoking user's own regular file, with a
-key in `approvers/`, up to `expires`. It deletes the request and the answer
+The module accepts it only from the invoking user's own regular file with one
+name (no hard link), with a key in `approvers/`, up to `expires`. It deletes the request and the answer
 before it returns. A user has at most four requests waiting.
 
 ### For the app
@@ -221,4 +237,5 @@ An app must:
 - check that `id` matches, `host` is the Mac it paired with, `service` is
   `sudo` and `expires` is ahead;
 - ask for Face ID for every signature;
-- say plainly when a request is `truncated`.
+- say plainly when a request is `truncated`;
+- show `env` with the command, and show hidden characters as visible marks.
