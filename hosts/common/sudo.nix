@@ -24,6 +24,7 @@ let
   # rm -rf as root emptied it (reproduced 2026-12-28). Nothing here stops the
   # switch, which activation's set -e would otherwise do.
   approveRemove = names: ''
+    # shellcheck disable=SC2043 # one name with the feature on, more with it off
     for d in ${names}; do
       p=/var/db/fleet-approve/$d
       [ -d "$p" ] || continue

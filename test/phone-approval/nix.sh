@@ -41,6 +41,18 @@ is "on without the Watch" "$(modules noWatch)" "optional:pam_reattach.so suffici
 has "its timeout and the name the phone paired with" "$(v .on.sudoLocal)" "pam_fleet_approve.so timeout=60 host=$REG_ANY"
 has "a module path in the store, which the activation guard load-tests" "$(v .on.sudoLocal)" "/nix/store/"
 
+echo "================ the switch script passes the lint its build runs"
+# nix-darwin lints the whole script when a system is built, which nothing here
+# does: with the feature on, a loop over one name failed there (2026-12-28).
+if command -v shellcheck >/dev/null 2>&1; then
+  for variant in on off noTouch; do
+    { echo 'systemConfig=/run/current-system'; v ".$variant.activation"; } >"$T/activation-$variant.sh"
+    if shellcheck -s bash -S warning "$T/activation-$variant.sh" >"$T/lint" 2>&1; then ok "$variant"; else bad "$variant: $(grep -m 2 'SC[0-9]' "$T/lint")"; fi
+  done
+else
+  printf '  SKIP  shellcheck is not available here\n'
+fi
+
 echo "================ root's copy of the approver commands"
 is "in the system profile only where it is on" "$(v '"\(.on.approver) \(.off.approver) \(.noTouch.approver)"')" "true false false"
 if ! pkg="$(nix build --no-link --print-out-paths "git+file://$W#darwinConfigurations.$REG_ANY.pkgs.fleet-approver" 2>"$T/err")"; then
