@@ -197,10 +197,12 @@ end, on an erased phone or any other.
 
 What has been run against a real phone (iOS 27.4, not erased): `status`,
 `capture`, dry runs, starting WebDriverAgent, the notification settings, and
-`notifications undo` for one app. Never run against a device: signing and
-installing an `.ipa`, writing the Home Screen, sending a profile, changing Mail
-options, backup and restore, the Eider hand-over, `ipatool`, the mark described
-below, and anything on an iPad.
+`notifications undo` for one app; and on an iPad (iPadOS 27.3), the
+[Eider hand-over](#eider-hand-over) to an Eider that already had the
+certificate. Never run against a device: signing and installing an `.ipa`,
+writing the Home Screen, sending a profile, changing Mail options, backup and
+restore, a first certificate import into an empty Eider, `ipatool`, the mark
+described below, and anything else on an iPad.
 
 #### Records of earlier runs
 
@@ -208,20 +210,29 @@ below, and anything on an iPad.
 notification profile, what each was before, and which checklist items you
 answered. An erase keeps the UDID, and no value the device reports is documented
 to change with it, so `ios-setup` leaves an empty file, `ios-setup-mark-...`, in
-the device's media folder. The full run, `notifications apply` and `undo`, and
-`checklist` set the records aside, and say so, when:
+the device's media folder.
 
-- the device no longer has that file; or
-- there is no file to look for (records older than the mark, or the folder
-  cannot be listed) and more than half of the recorded apps, or
-  WebDriverAgent, are not on the device; or
+The records are read by the settings stage of a full run, `notifications apply`
+and `undo`, `checklist` and `status`. Before that they are set aside, and the
+run says so, when:
+
+- they have a mark and the device no longer has that file; or
+- there is no mark to look for (or the folder cannot be listed), at least five
+  apps are recorded and more than half of them are not on the device; or
 - you pass `--fresh`.
 
-Set aside means renamed with a `.before-<time>` ending, never deleted. A device
-restored from a backup may lose the file as well: its apps are then visited
-again, which changes only what differs, and `undo` starts over. If you installed
-WebDriverAgent and most of your apps before the first run after an erase, only
-`--fresh` tells the tool.
+Otherwise they are used, since the usual case is the phone you use every day. A
+missing app or WebDriverAgent alone changes nothing. Records that no mark proves
+are used too, and every such run says so and names `--fresh`. A mark is left
+only when the run could mark everything it had written, so records from before
+the mark existed never get one. If you put your apps back before the first run
+after an erase, or fewer than five apps are recorded, only `--fresh` tells the
+tool.
+
+Set aside means renamed with a `.before-<time>` ending, never deleted; `status`
+and a dry run rename nothing. A device restored from a backup may lose the file
+as well: its apps are then visited again, which changes only what differs, and
+`undo` starts over.
 
 ### Commands
 
@@ -726,9 +737,14 @@ open so that it reads the file, and waits up to two minutes for the answer,
 fetched the sources, so the wait depends on the network. If no answer arrives,
 open Eider yourself.
 
-Eider releases up to 0.2.2 do not read this file. The import is on Eider's main
-branch, which still carries that number, so `ios-setup` says which version it
-saw and hands the file over anyway.
+Eider 0.2.3 reads this file; releases up to 0.2.2 do not. A build of Eider's
+main branch made before 0.2.3 reads it under the number 0.2.2, so for that
+number `ios-setup` says which version it saw and hands the file over anyway.
+
+Run on 29 December 2026 against an iPad (iPadOS 27.3) with Eider 0.2.3:
+`ios-setup --only eider` added 6 sources, found 6 already there and the
+certificate already there, and was answered within 12 seconds. A first
+certificate import into an empty Eider has not been run on a device.
 
 Three things Eider needs for its Updates tab to follow an app: the source's
 address written exactly as in `sources`, the app's bundle identifier unchanged
@@ -909,7 +925,8 @@ downloads its App Store apps. An eSIM is never part of a backup.
 Settings are handled three ways:
 
 1. What the device reports over USB is checked and stated: backup encryption,
-   iCloud Backup and free storage.
+   free storage, and whether it is backed up (iCloud Backup on, or a computer
+   backup under 30 days old).
 2. Per-app notification and background settings are set through
    [WebDriverAgent](#webdriveragent).
 3. Everything else is a checklist.
@@ -1115,8 +1132,8 @@ asks about each in turn: done, skip or later. Answers are remembered per device
 in `~/.local/state/ios-setup/<udid>/checklist.json`. Check the spelling of ids:
 an unknown one is accepted and does nothing.
 
-A few items are answered by the device itself (backup encryption, iCloud Backup,
-free storage). Such an item stays open while the device says it is not set,
+A few items are answered by the device itself (backup encryption, a current
+backup, free storage). Such an item stays open while the device says it is not set,
 whatever you recorded.
 
 The shipped list is [`ios-checklist.json`](../ios-checklist.json), in these
@@ -1175,7 +1192,7 @@ A checklist file looks like this:
 | `where` | Where to find the setting |
 | `why` | Why it matters |
 | `devices` | `iphone` or `ipad`. Device labels do not work here |
-| `probe` | `backup_encrypted`, `icloud_backup` or `storage_headroom`, to let the device answer |
+| `probe` | `backup_encrypted`, `backed_up`, `icloud_backup` or `storage_headroom`, to let the device answer |
 
 A file listed in `checklists` that does not exist is skipped without a message,
 so check its path.

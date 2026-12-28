@@ -13,6 +13,7 @@ from .wda import DEFAULT_RUNNER, INSTALL_HINT
 # The newest Eider release without the setup-file import, which was merged the
 # same day, later (ayush5harma/eider#82, 2026-12-28). A build of Eider's main
 # branch carried the same number and does import, so this is said, not enforced.
+# 0.2.3 reads the file (run against an iPad, 2026-12-29).
 EIDER_LAST_WITHOUT_IMPORT = "0.2.2"
 
 

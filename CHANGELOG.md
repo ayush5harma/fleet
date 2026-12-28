@@ -27,6 +27,9 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 - `ios-setup` renames its records of earlier runs, and says so, when the device
   looks erased since they were made. It also leaves an empty file in the
   device's media folder to tell that by.
+- `ios-setup` no longer warns that nothing backs a device up merely because
+  iCloud Backup is off: a computer backup under 30 days old counts, for the
+  warning and for the checklist.
 
 ### Added
 

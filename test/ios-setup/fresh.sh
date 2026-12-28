@@ -13,34 +13,36 @@ python3 - <<'PY'
 import json
 import os
 from harness import *
+from fake_wda import FakeWda
 from iossetup import cli, records, settings
 
 WDA = "com.facebook.WebDriverAgentRunner.xctrunner"
 folder = W / "state" / UDID
-everything = {WDA: app("WDA"), **{f"com.example.{n}": app(n) for n in "abc"}}
+LETTERS = "abcdef"
+everything = {WDA: app("WDA"), **{f"com.example.{n}": app(n) for n in LETTERS}}
 m = manifest({})
 
 
-def write_records(token=""):
+def write_records(token="", letters=LETTERS):
     for path in folder.glob("*") if folder.is_dir() else []:
         path.unlink()
     folder.mkdir(parents=True, exist_ok=True)
     entry = {"profile": "off", "before": {"allow": True}, "on": "2026-01-01", "want": {"allow": False}}
-    (folder / "notifications.json").write_text(json.dumps({f"com.example.{n}": entry for n in "abc"}))
+    (folder / "notifications.json").write_text(json.dumps({f"com.example.{n}": entry for n in letters}))
     (folder / "checklist.json").write_text(json.dumps({"face-id": {"state": "done", "on": "2026-01-01"}}))
     if token:
         (folder / "mark").write_text(token + "\n")
 
 
-def look(apps=everything, media=None, token="", dry=False, **how):
-    write_records(token)
+def look(apps=everything, media=None, token="", dry=False, letters=LETTERS, **how):
+    write_records(token, letters)
     seed(apps=apps)
     (STUB / "media.json").unlink(missing_ok=True)
     if media is not None:
         put("media.json", media)
     clear_calls()
     dev, out = device(dry_run=dry)
-    records.check(how.pop("m", m), dev, out, **how)
+    records.check(dev, out, **how)
     return dev, out.out.getvalue()
 
 
@@ -55,25 +57,21 @@ def kept():
 BOTH = ["checklist.json", "notifications.json"]
 
 # ── Records made before there was a mark ────────────────────────────────────
+def only(letters):
+    return {f"com.example.{n}": app(n) for n in letters}
+
+
 dev, text = look(media=[])
-check("records nothing contradicts are used, and it says so", used() and "using the records" in text, text)
-equal("the check itself writes nothing to the device", changes(), [])
-records.stamp(dev)
-token = (folder / "mark").read_text().strip()
-equal("a stamp marks the device as theirs", json.loads((STUB / "media.json").read_text()),
-      [records.MARK_PREFIX + token])
-clear_calls()
-records.stamp(dev)
-equal("once", changes(), [])
-_, text = look(apps={WDA: app("WDA"), "com.example.a": app("a")}, media=[])
-check("most recorded apps gone: set aside and kept", not used() and kept() == BOTH
-      and "2 of the 3 apps" in text, (kept(), text))
-_, text = look(apps={k: v for k, v in everything.items() if k != WDA}, media=[])
-check("WebDriverAgent gone: set aside", not used() and "WebDriverAgent, which made them" in text, text)
-os.environ["IOS_SETUP_WDA_URL"] = "http://127.0.0.1:9"
+check("records nothing contradicts are used", used() and "using the records" in text, text)
+check("but are called unproven, naming --fresh", "no mark proves" in text and "--fresh" in text, text)
+equal("the check writes nothing to the device", changes(), [])
+_, text = look(apps=only("ab"), media=[])
+check("most of six recorded apps gone: set aside and kept", not used() and kept() == BOTH
+      and "4 of the 6 apps" in text, (kept(), text))
+_, text = look(apps=only("a"), media=[], letters="abcd")
+check("too few records to say so: kept", used() and kept() == [] and "--fresh" in text, text)
 look(apps={k: v for k, v in everything.items() if k != WDA}, media=[])
-check("unless a WebDriverAgent is named by address", used())
-del os.environ["IOS_SETUP_WDA_URL"]
+check("a missing WebDriverAgent alone is not an erase", used() and kept() == [])
 
 # ── Records with a mark ─────────────────────────────────────────────────────
 _, text = look(media=[], token="1234")
@@ -83,7 +81,56 @@ _, text = look(apps={}, media=[records.MARK_PREFIX + "1234"], token="1234")
 check("a device with the mark keeps its records", used() and "carries their mark" in text, text)
 equal("and is not written again", changes(), [])
 _, text = look(token="1234")  # no media.json: the files cannot be listed
-check("files that cannot be listed leave it to the apps", used() and "nothing on the device contradicts" in text, text)
+check("files that cannot be listed leave it to the apps", used() and "no mark proves" in text, text)
+
+# ── Only records a run wrote itself are ever marked ─────────────────────────
+screen = {"name": "a", "allow": True, "row": True, "by_id": True, "late": 0, "flat": False, "stuck": [],
+          "controls": {"sounds": True}}
+phone = {f"com.example.{n}": dict(screen, name=n, controls={"sounds": True}) for n in "ab"}
+fake = FakeWda(phone)
+os.environ["IOS_SETUP_WDA_URL"] = fake.url
+off = manifest({"settings": {"notifications": {"enabled": True, "default": "off", "profiles": {"off": {"allow": False}}}}})
+
+
+def apply(records_of="", checklist=False, media=()):
+    for path in folder.glob("*") if folder.is_dir() else []:
+        path.unlink()
+    folder.mkdir(parents=True, exist_ok=True)
+    if records_of:
+        entry = {"profile": "off", "before": {"allow": True}, "want": {"allow": False}}
+        (folder / "notifications.json").write_text(json.dumps({f"com.example.{n}": entry for n in records_of}))
+    if checklist:
+        (folder / "checklist.json").write_text(json.dumps({"face-id": {"state": "done", "on": "2026-01-01"}}))
+    for entry in phone.values():
+        entry["allow"] = True
+    seed(apps={f"com.example.{n}": app(n) for n in "ab"})
+    put("media.json", list(media))
+    clear_calls()
+    dev, out = device()
+    settings.apply_plan(off, dev, out)
+    return out.out.getvalue()
+
+
+def marked():
+    return (folder / "mark").is_file()
+
+
+apply()
+check("records a run wrote from nothing are marked", marked() and used())
+apply(records_of="a")
+check("a run that added to unproven records does not mark them", not marked()
+      and len(json.loads((folder / "notifications.json").read_text())) == 2)
+apply(records_of="ab")
+check("nor one that found every app settled", not marked())
+apply(checklist=True)
+check("unproven checklist answers keep new records unmarked", used() and not marked())
+mark_stub("afc-push-fails")
+text = apply()
+check("a mark that could not be left is said, with --fresh", not marked()
+      and "could not leave the mark" in text and "--fresh" in text, text)
+(STUB / "afc-push-fails").unlink()
+fake.close()
+del os.environ["IOS_SETUP_WDA_URL"]
 
 # ── --fresh, and a dry run ──────────────────────────────────────────────────
 _, text = look(media=[records.MARK_PREFIX + "1234"], token="1234", fresh=True)
@@ -163,13 +210,28 @@ out="$(ios_setup --only apps)"; is "an app found nowhere ends a real run unfinis
 says "saying why" "$out" "not everything asked for is done (exit status 1): 1 app(s) of yours have no install file"
 says "and listing it" "$out" "- find an install file for: Ghost"
 
-# A real run leaves the mark once it has read the records.
-mkdir -p "$W/state/00000000-0000000000000001"
-printf '{"com.example.eider": {"profile": "off", "want": {"allow": false}}}' \
-  > "$W/state/00000000-0000000000000001/notifications.json"
-IOS_SETUP_WDA_URL=http://127.0.0.1:9 ios_setup --only settings >/dev/null
-is "a real settings run leaves the mark on the device" \
-  "$(python3 -c 'import json; from harness import *; print(any(n.startswith("ios-setup-mark-") for n in json.loads((STUB/"media.json").read_text())))' 2>&1)" "True"
+# Records that most of the phone contradicts, and an answer to one checklist item.
+records_dir="$W/state/00000000-0000000000000001"
+old_records() {
+  rm -rf "$records_dir"; mkdir -p "$records_dir"
+  printf '{"a.b":{},"a.c":{},"a.d":{},"a.e":{},"a.f":{}}' > "$records_dir/notifications.json"
+  printf '{"face-id":{"state":"done","on":"2026-01-01"}}' > "$records_dir/checklist.json"
+}
+renamed() { find "$records_dir" -name '*.before-*' | grep -c . ; }
+
+world 0.3.0
+old_records
+ios_setup --only apps >/dev/null; is "a run that reads no records leaves them" "$(renamed)" "0"
+ios_setup --only apps --fresh >/dev/null; is "unless --fresh asks" "$(renamed)" "2"
+old_records
+out="$(ios_setup status)"; is "status renames nothing" "$(renamed)" "0"
+says "but says the records are stale" "$out" "a real run would set them aside"
+open_stale="$(printf '%s\n' "$out" | grep -o 'checklist: [0-9]* item')"
+rm -rf "$records_dir"
+open_none="$(ios_setup status | grep -o 'checklist: [0-9]* item')"
+is "and does not count their answers" "$open_stale" "$open_none"
+old_records
+ios_setup --only settings >/dev/null; is "the settings stage sets them aside" "$(renamed)" "2"
 
 world 0.3.0
 out="$(ios_setup --only eider)"; is "a hand-over Eider confirms is a success" "$?" "0"

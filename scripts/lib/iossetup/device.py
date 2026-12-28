@@ -49,7 +49,7 @@ class Device:
         self.runner = runner
         self.tools = tools
         self._apps: Optional[Dict[str, Dict[str, Any]]] = None
-        self.ignore_records = False  # a dry run that found them stale (records.check)
+        self.ignore_records = False  # a dry run or status found them stale (records.check)
 
     def identity(self) -> Dict[str, str]:
         return {"udid": self.udid, "name": self.name, "class": self.klass}

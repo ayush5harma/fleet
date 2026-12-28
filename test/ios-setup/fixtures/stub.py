@@ -82,6 +82,8 @@ def pymobiledevice3():
             print("\n".join(["/"] + ["/" + name for name in files]))
             sys.exit(0)
         if ARGS[1] == "push":
+            if (STUB / "afc-push-fails").exists():
+                sys.exit("stub: the push was refused")
             (STUB / "media.json").write_text(json.dumps(files + [ARGS[3]]))
             sys.exit(0)
     if ARGS[:2] == ["apps", "install"]:
