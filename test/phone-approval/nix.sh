@@ -38,7 +38,7 @@ is "off: as it was" "$(modules off)" "optional:pam_reattach.so sufficient:pam_wa
 is "on: after reattach, before the Watch and Touch ID" "$(modules on)" \
   "optional:pam_reattach.so sufficient:pam_fleet_approve.so sufficient:pam_watchid_local.so sufficient:pam_tid.so "
 is "on without the Watch" "$(modules noWatch)" "optional:pam_reattach.so sufficient:pam_fleet_approve.so sufficient:pam_tid.so "
-has "its timeout and the name the phone paired with" "$(v .on.sudoLocal)" "pam_fleet_approve.so timeout=60 host=$REG_ANY"
+has "its timeout and the name the phone paired with" "$(v .on.sudoLocal)" "pam_fleet_approve.so timeout=120 host=$REG_ANY"
 has "a module path in the store, which the activation guard load-tests" "$(v .on.sudoLocal)" "/nix/store/"
 
 echo "================ the switch script passes the lint its build runs"

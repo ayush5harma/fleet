@@ -66,10 +66,10 @@ typedef int (*pam_get_item_fn)(const pam_handle_t *, int, const void **);
 #define LIBPAM_DYLIB "/usr/lib/libpam.2.dylib"
 
 #define FA_ROOT "/var/db/fleet-approve"
-#define FA_TIMEOUT_DEFAULT 60
+#define FA_TIMEOUT_DEFAULT 120
 #define FA_TIMEOUT_MIN 10
 #define FA_TIMEOUT_MAX 120
-#define FA_MAX_PENDING 4
+#define FA_MAX_PENDING 8
 #define FA_MAX_ARGS 64
 #define FA_MAX_ARG_BYTES 4096
 #define FA_MAX_RESPONSE 4096
@@ -401,6 +401,7 @@ struct fa_facts {
   const char *argv[FA_MAX_ARGS], *envname[FA_NENV], *env[FA_NENV];
   size_t arglen[FA_MAX_ARGS], envlen[FA_NENV];
   int argc, nenv, truncated;
+  long pid;   /* sudo's own, from the kernel: where `watch` starts looking */
 };
 
 /* How much of s goes in when `left` bytes remain: never part of a character. */
@@ -490,7 +491,7 @@ static long fa_build_request(char *out, size_t cap, const char *id, const char *
   fa_json_string(&b, f->host, strlen(f->host));
   fa_puts(&b, ",\"user\":");
   fa_json_string(&b, f->user, strlen(f->user));
-  snprintf(num, sizeof num, ",\"uid\":%u,\"service\":\"sudo\",\"tty\":", (unsigned)uid);
+  snprintf(num, sizeof num, ",\"uid\":%u,\"pid\":%ld,\"service\":\"sudo\",\"tty\":", (unsigned)uid, f->pid);
   fa_puts(&b, num);
   fa_json_string(&b, f->tty, strlen(f->tty));
   fa_puts(&b, ",\"cwd\":");
@@ -889,6 +890,7 @@ static enum fa_gathered fa_gather(struct fa_self *s, const char *host, const cha
   f->cwd = s->cwd;
   f->pane = s->pane;
   f->parent = s->parent;
+  f->pid = (long)getpid();
   return FA_GATHERED;
 }
 

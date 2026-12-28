@@ -59,11 +59,11 @@ is "a service that is not sudo, a null handle, and setcred: PAM_IGNORE" "$("$H" 
 
 echo "================ the PAM line's arguments"
 opt() { "$H" options "$@"; }
-is "default" "$(opt)" "60 -"
+is "default" "$(opt)" "120 -"
 is "held to at least 10" "$(opt timeout=5)" "10 -"
 is "held to at most 120" "$(opt timeout=100000)" "120 -"
-is "not a number" "$(opt timeout=1x)" "60 -"
-is "negative" "$(opt timeout=-4)" "60 -"
+is "not a number" "$(opt timeout=1x)" "120 -"
+is "negative" "$(opt timeout=-4)" "120 -"
 is "a value and a host" "$(opt timeout=30 host=testhost)" "30 testhost"
 
 echo "================ keys"
@@ -132,7 +132,7 @@ is "the request is mode 0400" "$(/usr/bin/stat -f '%Lp %u' "$REQ")" "400 $ME"
 cp "$REQ" "$T/first.req"; first_id="$ID"
 is "one line" "$(wc -l <"$T/first.req" | tr -d ' ')" "1"
 is "keys in the protocol's order" "$(jq -r 'keys_unsorted | join(",")' "$T/first.req")" \
-  "v,id,nonce,created,expires,host,user,uid,service,tty,cwd,argv,env,pane,parent"
+  "v,id,nonce,created,expires,host,user,uid,pid,service,tty,cwd,argv,env,pane,parent"
 is "its id is its name, 32 hex" "$(jq -r .id "$T/first.req")" "$ID"
 is "the nonce is 64 hex" "$(jq -r '.nonce | test("^[0-9a-f]{64}$")' "$T/first.req")" "true"
 is "it lives for the timeout" "$(jq -r '.expires - .created' "$T/first.req")" "8"
@@ -293,11 +293,14 @@ done
 unset HARNESS_SIGNALS
 
 echo "================ pending requests"
-for i in 1 2 3 4; do : >"$R/requests/0000000000000000000000000000000$i.req"; done
+for i in 1 2 3 4 5 6 7 8; do : >"$R/requests/0000000000000000000000000000000$i.req"; done
 OUT="$("$H" ask "$R" 8 2>"$T/log")"
-has "four waiting: no fifth" "$OUT" "result=too-many-pending"
-is "  nothing added" "$(find "$R/requests" -type f | wc -l | tr -d ' ')" "4"
+has "eight waiting: no ninth" "$OUT" "result=too-many-pending"
+is "  nothing added" "$(find "$R/requests" -type f | wc -l | tr -d ' ')" "8"
 has "  and it is logged" "$(cat "$T/log")" "result=too-many-pending"
+rm -f "$R/requests/00000000000000000000000000000008.req"
+OUT="$("$H" ask "$R" 1 2>/dev/null)"
+has "seven waiting: the eighth is asked" "$OUT" "result=expired"
 for f in "$R"/requests/*.req; do touch -t 200001010000 "$f"; done
 : >"$R/responses/old.rsp"; touch -t 200001010000 "$R/responses/old.rsp"
 start 1; finish
@@ -320,12 +323,14 @@ is "the log's command is cut at 200 bytes" "${#cmd}" "200"
 many=(); for i in $(seq 1 100); do many+=("$i"); done
 "$H" request "${many[@]}" >"$T/q.req" 2>/dev/null
 is "64 arguments at most, marked" "$(jq -r '"\(.argv | length) \(.truncated)"' "$T/q.req")" "64 true"
-is "  truncated stands before pane" "$(jq -r 'keys_unsorted[11:15] | join(",")' "$T/q.req")" "argv,env,truncated,pane"
+is "  truncated stands before pane" "$(jq -r 'keys_unsorted[12:16] | join(",")' "$T/q.req")" "argv,env,truncated,pane"
 "$H" request "$(printf '%9000s' '' | tr ' ' b)" tail >"$T/q.req" 2>/dev/null
 is "4096 bytes of arguments at most, marked" "$(jq -r '"\([.argv[] | utf8bytelength] | add) \(.truncated)"' "$T/q.req")" "4096 true"
 TMUX_PANE='%12' "$H" request >"$T/q.req" 2>/dev/null; is "a tmux pane id" "$(jq -r .pane "$T/q.req")" "%12"
 TMUX_PANE='%1;x' "$H" request >"$T/q.req" 2>/dev/null; is "anything else is no pane" "$(jq -r .pane "$T/q.req")" ""
 is "the parent's name" "$(jq -r .parent "$T/q.req")" "bash"
+bash -c 'echo $$ >"$1"; exec "$2" request' -- "$T/pid" "$H" >"$T/q.req" 2>/dev/null
+is "the asking process's own id, from the kernel" "$(jq -r .pid "$T/q.req")" "$(cat "$T/pid")"
 (exec -a '' "$H" request after) >"$T/q.req" 2>/dev/null
 is "an empty argv[0] does not slide the environment into argv" "$(jq -c .argv "$T/q.req")" '["","request","after"]'
 
