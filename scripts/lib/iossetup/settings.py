@@ -436,6 +436,8 @@ def apply_plan(manifest: Manifest, device: Device, ui: Ui, env=None, everything:
         rows = [r for r in rows if r["bundle_id"] in only or r["name"] in only]
     done_path = _state_path(device, "notifications.json", env)
     done = {} if device.ignore_records else _read_done(done_path)
+    # Asked before anything is written here (records.proven).
+    own = not device.runner.dry_run and records.proven(device, env)
 
     def settled(row: Dict[str, Any]) -> bool:
         entry = done.get(row["bundle_id"]) or {}
@@ -446,7 +448,8 @@ def apply_plan(manifest: Manifest, device: Device, ui: Ui, env=None, everything:
     counts = {"apps": len(rows), "changed": 0, "already": 0, "left_off": 0, "no_pane": 0, "problems": 0}
     if not rows:
         ui.ok("every app already has its notification profile")
-        records.stamp(device, env)
+        if own:
+            records.stamp(device, ui, env)
         return counts
     dry_run = device.runner.dry_run
     left: Dict[str, List[str]] = {}
@@ -491,7 +494,8 @@ def apply_plan(manifest: Manifest, device: Device, ui: Ui, env=None, everything:
 
     unvisited = _drive(manifest, device, ui, rows, turn_on, each, env)  # `each` counts too, so not `+=` on one line
     counts["problems"] += unvisited
-    records.stamp(device, env)
+    if own:
+        records.stamp(device, ui, env)
     if counts["no_pane"] and not dry_run:
         ui.todo(f"{counts['no_pane']} app(s) have not asked to notify yet: open them, then run "
                 "`ios-setup notifications apply`",

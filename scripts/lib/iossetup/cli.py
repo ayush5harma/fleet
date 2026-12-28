@@ -77,7 +77,10 @@ def cmd_apply(ctx: Context) -> int:
     if ctx.runner.dry_run:
         ui.info("dry run: the device is read, nothing on it is changed")
     ui.stage("Before anything changes")
-    records.check(manifest, device, ui, ctx.env, fresh=args.fresh)
+    # Only the settings stage reads the person's answers; a run without it
+    # has no business renaming them.
+    if args.fresh or "settings" in chosen:
+        records.check(device, ui, ctx.env, fresh=args.fresh)
     plan, warned = None, len(ui.warnings)
     if "apps" in chosen:
         try:
@@ -262,6 +265,7 @@ def cmd_status(ctx: Context) -> int:
     facts = settings_mod.probes(device)
     ui.info("backup encryption: " + ("on" if facts["backup_encrypted"] else "off")
             + "; iCloud Backup: " + {True: "on", False: "off", None: "unknown"}[facts["icloud_backup"]])
+    records.check(device, ui, ctx.env, look_only=True)
     ui.info(f"checklist: {len(settings_mod.pending(manifest, device, ctx.env))} item(s) open")
     return 1 if ui.failures else 0
 
@@ -344,7 +348,8 @@ def cmd_layout(ctx: Context) -> int:
 
 def cmd_checklist(ctx: Context) -> int:
     device, manifest = ctx.device, ctx.manifest(require_owner=False)
-    records.check(manifest, device, ctx.ui, ctx.env)
+    records.check(device, ctx.ui, ctx.env)
+    own = not ctx.runner.dry_run and records.proven(device, ctx.env)
     for ids, value, verb in ((ctx.args.done, "done", "mark done"), (ctx.args.skip_item, "skipped", "mark skipped"),
                              (ctx.args.reopen, None, "reopen")):
         for item in ids or []:
@@ -353,7 +358,8 @@ def cmd_checklist(ctx: Context) -> int:
             else:
                 settings_mod.mark(device, item, value, ctx.env)
     left = settings_mod.show_checklist(manifest, device, ctx.ui, ctx.env, walk=ctx.args.walk)
-    records.stamp(device, ctx.env)
+    if own:
+        records.stamp(device, ctx.ui, ctx.env)
     if not left:
         ctx.ui.ok("nothing open on the checklist")
     return 0
@@ -365,7 +371,7 @@ def cmd_notifications(ctx: Context) -> int:
         settings_mod.show_plan(settings_mod.plan(manifest, device, ctx.env), ui)
         return 0
     ui.stage("Notifications")
-    records.check(manifest, device, ui, ctx.env, fresh=getattr(ctx.args, "fresh", False))
+    records.check(device, ui, ctx.env, fresh=getattr(ctx.args, "fresh", False))
     if ctx.args.action == "undo":
         counts = settings_mod.undo(manifest, device, ui, ctx.env, only=ctx.args.app)
     else:

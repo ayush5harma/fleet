@@ -208,20 +208,29 @@ below, and anything on an iPad.
 notification profile, what each was before, and which checklist items you
 answered. An erase keeps the UDID, and no value the device reports is documented
 to change with it, so `ios-setup` leaves an empty file, `ios-setup-mark-...`, in
-the device's media folder. The full run, `notifications apply` and `undo`, and
-`checklist` set the records aside, and say so, when:
+the device's media folder.
 
-- the device no longer has that file; or
-- there is no file to look for (records older than the mark, or the folder
-  cannot be listed) and more than half of the recorded apps, or
-  WebDriverAgent, are not on the device; or
+The records are read by the settings stage of a full run, `notifications apply`
+and `undo`, `checklist` and `status`. Before that they are set aside, and the
+run says so, when:
+
+- they have a mark and the device no longer has that file; or
+- there is no mark to look for (or the folder cannot be listed), at least five
+  apps are recorded and more than half of them are not on the device; or
 - you pass `--fresh`.
 
-Set aside means renamed with a `.before-<time>` ending, never deleted. A device
-restored from a backup may lose the file as well: its apps are then visited
-again, which changes only what differs, and `undo` starts over. If you installed
-WebDriverAgent and most of your apps before the first run after an erase, only
-`--fresh` tells the tool.
+Otherwise they are used, since the usual case is the phone you use every day. A
+missing app or WebDriverAgent alone changes nothing. Records that no mark proves
+are used too, and every such run says so and names `--fresh`. A mark is left
+only when the run could mark everything it had written, so records from before
+the mark existed never get one. If you put your apps back before the first run
+after an erase, or fewer than five apps are recorded, only `--fresh` tells the
+tool.
+
+Set aside means renamed with a `.before-<time>` ending, never deleted; `status`
+and a dry run rename nothing. A device restored from a backup may lose the file
+as well: its apps are then visited again, which changes only what differs, and
+`undo` starts over.
 
 ### Commands
 

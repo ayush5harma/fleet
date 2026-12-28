@@ -8,11 +8,15 @@ longer exists. No value the device reports is documented to change at an erase
 device's media folder, which an erase destroys with the rest of the data. The
 mark has not yet been written or read on a real device.
 
-Records that are not used are renamed, never deleted.
+The device is taken to be the one in daily use unless something says
+otherwise: records are set aside only on a mark that is gone, on most of
+several recorded apps being gone, or on --fresh. A mark is left only when
+every answer on record was written by a run that could mark it, so records
+merely not contradicted never come to count as proven. Records that are not
+used are renamed, never deleted.
 """
 from __future__ import annotations
 
-import os
 import shutil
 import tempfile
 import time
@@ -21,12 +25,14 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from .device import Device
-from .manifest import Manifest
 from .util import SetupError, Ui, read_json, state_dir
-from .wda import DEFAULT_RUNNER
 
-RECORDS = ("notifications.json", "checklist.json", "appstore-proven")
+ANSWERS = ("notifications.json", "checklist.json")   # what the person would miss
+RECORDS = ANSWERS + ("appstore-proven",)
 MARK_PREFIX = "ios-setup-mark-"
+# Fewer recorded apps than this and "most of them are gone" is somebody
+# tidying an everyday phone, not an erase.
+MIN_RECORDED = 5
 
 
 Env = Optional[Dict[str, str]]
@@ -51,49 +57,61 @@ def _marked(device: Device, token: str) -> Optional[bool]:
     return MARK_PREFIX + token in names
 
 
-def stamp(device: Device, env: Env = None) -> None:
-    """Mark the device as the one the records are about. The Mac keeps the
-    token only once the device lists the file."""
+def proven(device: Device, env: Env = None) -> bool:
+    """Whether every answer on record is about the device as it is: there is
+    none yet, or the device carries their mark. A run asks before it writes,
+    and marks the device afterwards only if so."""
+    if not any((_folder(device, env) / name).is_file() for name in ANSWERS):
+        return True
+    token = _token(device, env)
+    return bool(token) and _marked(device, token) is True
+
+
+def stamp(device: Device, ui: Ui, env: Env = None) -> None:
+    """Mark the device as the one the records are about. Only for records that
+    were `proven` before this run wrote to them. The Mac keeps the token only
+    once the device lists the file."""
     folder = _folder(device, env)
-    if device.runner.dry_run or not any((folder / name).is_file() for name in RECORDS):
+    if device.runner.dry_run or not any((folder / name).is_file() for name in ANSWERS):
         return
     token = _token(device, env) or uuid.uuid4().hex[:16]
-    if _marked(device, token) is not False:
-        return
-    private = Path(tempfile.mkdtemp(prefix="ios-setup-mark."))
-    try:
-        (private / "mark").touch()
-        device.pmd3_act("mark the device as the one these records are about",
-                        "afc", "push", str(private / "mark"), MARK_PREFIX + token, timeout=60)
-    finally:
-        shutil.rmtree(private, ignore_errors=True)
-    if _marked(device, token):
+    marked = _marked(device, token)
+    if marked is False:
+        private = Path(tempfile.mkdtemp(prefix="ios-setup-mark."))
+        try:
+            (private / "mark").touch()
+            device.pmd3_act("mark the device as the one these records are about",
+                            "afc", "push", str(private / "mark"), MARK_PREFIX + token, timeout=60)
+        finally:
+            shutil.rmtree(private, ignore_errors=True)
+        marked = _marked(device, token)
+    if marked:
         (folder / "mark").write_text(token + "\n")
+    else:
+        ui.warn("could not leave the mark on the device that tells an erase by; after an erase, "
+                "run `ios-setup --fresh`")
 
 
-def _contradiction(manifest: Manifest, device: Device, env: Env = None) -> str:
+def _contradiction(device: Device, env: Env = None) -> str:
     """What the device shows that the notification records say cannot be."""
     path = _folder(device, env) / "notifications.json"
     try:
         recorded = read_json(path) if path.is_file() else {}
     except SetupError:
         return ""
-    if not isinstance(recorded, dict) or not recorded:
+    if not isinstance(recorded, dict) or len(recorded) < MIN_RECORDED:
         return ""
     apps = device.apps()
     gone = [bundle for bundle in recorded if bundle not in apps]
     if len(gone) * 2 > len(recorded):
         return f"{len(gone)} of the {len(recorded)} apps they name are not on the device"
-    runner = manifest["settings"].get("automation", {}).get("wda_bundle_id") or DEFAULT_RUNNER
-    given = (env if env is not None else os.environ).get("IOS_SETUP_WDA_URL")
-    if not given and runner not in apps:
-        return "WebDriverAgent, which made them, is not on the device"
     return ""
 
 
-def check(manifest: Manifest, device: Device, ui: Ui, env: Env = None, fresh: bool = False) -> None:
+def check(device: Device, ui: Ui, env: Env = None, fresh: bool = False, look_only: bool = False) -> None:
     """Before anything reads them: keep the records that are about the device
-    as it is, set the others aside, and say which happened."""
+    as it is, set the others aside, and say which happened. `look_only`, like a
+    dry run, renames nothing and only leaves the stale ones uncounted."""
     folder = _folder(device, env)
     have: List[Path] = [folder / name for name in RECORDS if (folder / name).is_file()]
     if not have:
@@ -110,14 +128,14 @@ def check(manifest: Manifest, device: Device, ui: Ui, env: Env = None, fresh: bo
     elif marked:
         why = ""
     else:
-        why = _contradiction(manifest, device, env)
+        why = _contradiction(device, env)
     if not why:
-        proof = ("the device carries their mark" if marked
-                 else "nothing on the device contradicts them; after an erase, run `ios-setup --fresh`")
+        proof = ("the device carries their mark" if marked else
+                 "no mark proves they are about it as it is now; if it was erased, run `ios-setup --fresh`")
         ui.info(f"using the records of earlier runs (last written {written}): {proof}")
         return
     stale = f"not using the records of earlier runs (last written {written}): {why}"
-    if device.runner.dry_run:
+    if device.runner.dry_run or look_only:
         device.ignore_records = True
         ui.warn(stale + "; a real run would set them aside")
         return
