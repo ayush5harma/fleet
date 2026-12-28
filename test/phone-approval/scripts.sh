@@ -765,10 +765,12 @@ mv "$R/approvers/phone.pub" "$T/held.pub"
 run status; has "none enrolled: said" "$OUT" "no approver is enrolled"
 run doctor; has "  with the command" "$OUT" "approver add NAME --clipboard"
 paths; run status; lacks "the feature off: no line" "$OUT" "approv"; paths on
+# A file, not <(...): bash 3.2 can find a pipe empty when it sources it (CI, 2026-12-29).
+sed -n '/^phone_approval_pending()/,/^}/p' "$W/scripts/pending-setup.sh" >"$T/pending.sh"
 pend() {
   env -i HOME="$H" PATH="$PATH" TMPDIR="$T/tmp" SC_PATHS_ENV="$T/paths.env" PENDING_APPROVE_ROOT="$R" \
     /bin/bash -c '. "$0"; item() { printf "%s | %s\n" "$1" "$2"; }; . "$SC_PATHS_ENV"; phone_approval_pending' \
-    <(sed -n '/^phone_approval_pending()/,/^}/p' "$W/scripts/pending-setup.sh")
+    "$T/pending.sh"
 }
 has "pending: none enrolled" "$(pend 2>&1)" "approver add"
 mv "$T/held.pub" "$R/approvers/phone.pub"
