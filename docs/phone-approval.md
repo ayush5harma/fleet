@@ -58,7 +58,8 @@ shell is your way back (`sc.features.phoneApproval = false;` and `nix-switch`
 from it) if `sudo` misbehaves. Then enrol the phone and, with the app open:
 
 1. **Approve.** `sudo true` shows on the phone with that command; approve it,
-   and `sudo` returns with no password asked.
+   and `sudo` returns with no password asked. If nothing shows, look for
+   `cannot-read` in the log (step 6) and stop there.
 2. **Once only.** `sudo true` again shows a second request.
 3. **Deny.** Deny it: the next method (Touch ID or the password) asks.
 4. **Ctrl+C** while it waits: the wait ends within a second or so.
@@ -158,7 +159,7 @@ only when no phone is listening. While a grant from an earlier dialog lasts,
 | Who | Can | Cannot |
 | --- | --- | --- |
 | Someone holding the phone | Log in as you, if the app lets them ([Security](phone-access.md#security)); deny requests | Approve without passing the app's Face ID check for each signature |
-| A program running as you, in a pane or anywhere | Run its own `sudo` and hope you approve it unread; read your pending requests; deny them; hold the listener lock so that a `sudo` waits out its timeout | Approve anything, or make your approval of one request count for another: the module hashes the bytes it wrote, not the file |
+| A program running as you, in a pane or anywhere | Run its own `sudo` and hope you approve it unread; read your pending requests; deny them; hold the listener lock so that a `sudo` waits out its timeout | Approve anything, or make your approval of one request count for another (unless `sudoRemembers`): the module hashes the bytes it wrote, not the file |
 | A replaced `phone-access` or a rewritten request file | Show the phone something else | Turn that signature into an approval: it matches no request |
 | Someone replaying an answer | Nothing: each `sudo` has a new id and nonce, and an answer is deleted once read | |
 | Another account on the Mac | Stop approvals from working, by creating your lock file or an answer's name before you do | Read your requests, approve them, or make your `sudo` wait for a phone that is not there |
