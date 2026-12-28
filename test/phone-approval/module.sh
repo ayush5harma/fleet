@@ -91,7 +91,7 @@ mkroot() {
 hold() {
   rm -f "$T/held"
   /usr/bin/perl -e 'use Fcntl qw(:DEFAULT :flock); umask 077; sysopen(my $f, $ARGV[0], O_RDWR|O_CREAT, 0600) or die; flock($f, LOCK_EX) or die; open(my $m, ">", $ARGV[1]); close $m; sleep 120' \
-    "$R/listeners/$ME.lock" "$T/held" &
+    "$R/listeners/$ME.lock" "$T/held" >/dev/null 2>&1 &
   HOLDER=$!
   for _ in $(seq 1 100); do [ -e "$T/held" ] && return 0; sleep 0.05; done
   bad "the listener stand-in took its lock"
