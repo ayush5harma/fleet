@@ -58,7 +58,7 @@ agent-arm.sh:ARM_LIB agentic-screens-install.sh agy-profile.sh agy-session.sh
 archive-conversation.sh artifact-url.sh artifacts-reconcile.sh chrome-ua-update.sh
 chrome-web-app-icons.sh claude-auth.sh claude-delegation-guard.sh claude-hive.sh
 claude-launch.sh claude-plugins-ensure.sh claude-resume-compact.sh
-claude-safari-ios-export.sh:_SCRIPTDIR claude-sudo-session.sh claude-task.sh
+claude-safari-ios-export.sh:_SCRIPTDIR claude-sessions.sh claude-sudo-session.sh claude-task.sh
 claude-team.sh clone-repos.sh codex-session.sh downloads-to-drive.sh drive-offload.sh
 drive-viewer-deploy.sh drive-viewer-keys.sh erase-readiness.sh fetch-installers.sh flake-publish.sh
 filing-sweep.sh filing-system.sh fleet-session-end.sh:_libdir fm-task.sh
