@@ -62,6 +62,12 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 
 ### Fixed
 
+- A switch typed in a tmux pane that macOS refuses a folder now says why on
+  screen. The line that names tmux was hidden unless you passed `--verbose`, so
+  the warnings appeared without their cause. `grant-fda` in a pane no longer
+  tells you to allow your terminal, which changes nothing there: it names the
+  tmux app when `sc.features.identities` has installed one, and otherwise the
+  plain shell (prefix, `d`).
 - `ios-setup` takes the newest version from a source that lists each release as
   an entry of its own. It took the last entry, which in such a source is the
   oldest. `listed_as` and `source_url` choose between builds of one app.
