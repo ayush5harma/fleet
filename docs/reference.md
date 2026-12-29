@@ -81,7 +81,7 @@ the [illustrated guide](https://ayush5harma.github.io/fleet/) say what each keep
 | `flake.nix`, host and home modules | The switch | Packages, macOS defaults, launchd agents, generated settings |
 | `flake.lock` inputs | Nix build, then a writable copy for apps | Small menu-bar apps and the Safari extension, built from their own repositories |
 | `app-sources.json`, and `hosts/<name>/app-sources.json` | The installer refresh on every switch | GUI apps and Xcode; only changed builds are installed |
-| `scripts/tools-update.sh` | Every plain switch | Claude Code, Codex, agy, gcloud, the AWS CLI and other tools kept outside Nix. It also moves uv's managed Python 3.13 to its newest patch release (with `cloudClis` or `devToolchains` on), and uv-managed environments of 3.13 move with it |
+| `scripts/tools-update.sh` | Every plain switch | Claude Code, Codex, agy, gcloud, the AWS CLI and other tools kept outside Nix. It also keeps uv's managed Python at the newest patch release (with `cloudClis` or `devToolchains` on): 3.15, and with `cloudClis` also 3.14 for gcloud, whose `gsutil` does not run on 3.15. uv-managed environments of those versions move with it |
 | `secrets.env.age` and the age key | Activation and the secrets helpers | API tokens, kubeconfig, MCP credentials |
 
 A new script referenced by the flake must be staged with `git add` before

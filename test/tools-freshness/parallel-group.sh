@@ -113,7 +113,7 @@ out="$(GC_FAIL=1 bash "$T/harness.sh" 2>&1)"
 says "a failed block fails the script" "$out" "fail=1"
 says "and the failed step is named" "$out" "steps=Google Cloud SDK"
 says "and is named"                    "$out" "[parallel] Google Cloud SDK: FAILED (exit 1)"
-says "with its own message"            "$out" "could not resolve a uv Python 3.13 for gcloud"
+says "with its own message"            "$out" "could not resolve a uv Python 3.14 for gcloud"
 saysnt "the others are not failed"     "$out" "Google Cloud Toolbox: FAILED"
 
 echo "================ 3. a TERM mid-group leaves no installer running ========"

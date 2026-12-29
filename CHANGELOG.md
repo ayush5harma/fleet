@@ -29,6 +29,13 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   that one at its next switch. The app is still named `Xcode_27_beta`, so your
   `sc.apps.skip` keeps working; `"channel": "prerelease"` and `"release"` in
   your own file behave as before.
+- Python is now 3.15, the newest stable release: `python3.15` appears in
+  `~/.local/bin`, `uvx` and `uv run` take it where nothing pins another, and
+  `pymobiledevice3` and the Google Photos server are rebuilt on it at the next
+  switch. 3.13 stays installed but gets no newer patches, and a venv of your own
+  stays on it until you rebuild it (`uv venv --clear --python 3.15`).
+- gcloud moves to Python 3.14, not 3.15, because its `gsutil` does not run on
+  3.15. With `cloudClis` on, `python3.14` appears in `~/.local/bin` too.
 - `ios-setup` (the full run) exits 1, not 0, when Eider does not confirm the
   hand-over or is not on the device, an app of yours has no install file, or an
   app did not get its notification settings. An unattended job that runs it may

@@ -89,7 +89,7 @@ uv() {
       [ "$TU_ONLINE" = 1 ] || {
         printf 'error: Request failed after 3 retries\n  Caused by: error sending request\n  Caused by: dns error: failed to lookup\n' >&2
         return 2; } ;;
-    "python find 3.13") printf '/bin/sh\n' ;;
+    "python find 3.14") printf '/bin/sh\n' ;;
   esac
   return 0
 }

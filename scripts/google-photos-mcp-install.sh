@@ -16,16 +16,21 @@
 #     searched for both afterwards, so an extra that crept in through a changed
 #     default fails the install instead of shipping;
 #   - the dev group (pytest, ruff) is left out.
+# It is built on uv's own CPython, the version named below. The lockfile has a
+# wheel for it for every package but pyyaml 6.0.3, which is built from the
+# locked source archive in seconds, in pure Python (2026-12-29: 36 s for the
+# whole sync, and the server answered initialize and listed its 17 tools).
 # The start-time conditions (stdio only, the account file, a local 0700
 # session, the write budget) are scripts/mcp-google-photos-launcher.sh's.
 #
 # Layout: ~/.local/share/google-photos-mcp/<commit>/ holds the checkout and its
 # .venv, built IN PLACE because a venv's scripts name their own absolute path
-# and cannot be moved; `current` is a link to it, switched only after the build
-# was verified, and `.installed` (written last) is the only thing that makes a
-# tree count as complete. A failed build removes its own tree and leaves
-# `current` where it was. Trees of any other revision are retired after a
-# success.
+# and do not run from anywhere else; `current` is a link to it, switched only
+# after the build was verified, and `.installed` (written last) is the only
+# thing that makes a tree count as complete. A failed build removes its own tree
+# and leaves `current` where it was. Trees of any other revision are retired
+# after a success. A complete tree built on another Python is rebuilt: it is set
+# aside as <commit>.previous and moved back if the build fails.
 #
 # NOT proved offline (test/mcp/google-photos-install.sh drives stubs): that the
 # real `uv sync --frozen` succeeds on this lockfile, and that hatchling builds
@@ -34,6 +39,7 @@
 set -uo pipefail
 
 COMMIT="bd36ca8e1b10bc66a089bbc351acb53677933b99"
+PYTHON="3.15"
 REPO_URL="https://github.com/benjamin-di/google-photos-mcp.git"
 
 _SCRIPTDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")"
@@ -62,10 +68,16 @@ fi
 
 ROOT="$HOME/.local/share/google-photos-mcp"
 TREE="$ROOT/$COMMIT"
+ASIDE="$TREE.previous"
 
-# Already installed: the stamp, the link and the entry point all agree.
+# A run killed during a rebuild leaves the complete tree aside: put it back.
+if [ -f "$ASIDE/.installed" ] && [ ! -f "$TREE/.installed" ]; then
+  rm -rf "$TREE" && mv "$ASIDE" "$TREE"
+fi
+
+# Already installed: the stamp, the link, the entry point and the Python agree.
 if [ -f "$TREE/.installed" ] && [ "$(readlink "$ROOT/current" 2>/dev/null)" = "$COMMIT" ] \
-   && [ -x "$TREE/.venv/bin/google-photos-mcp" ]; then
+   && [ -x "$TREE/.venv/bin/google-photos-mcp" ] && [ -d "$TREE/.venv/lib/python$PYTHON" ]; then
   exit 0
 fi
 
@@ -80,13 +92,16 @@ done
 fail_tree() {
   echo "  WARNING: $1 — leaving the previous install in place"
   rm -rf "$TREE"
+  [ ! -d "$ASIDE" ] || mv "$ASIDE" "$TREE"
   exit 1
 }
 
 mkdir -p "$ROOT" || exit 1
 chmod 700 "$ROOT" 2>/dev/null
+rm -rf "$ASIDE"
+[ ! -f "$TREE/.installed" ] || mv "$TREE" "$ASIDE" || exit 1
 rm -rf "$TREE"
-mkdir -p "$TREE" || exit 1
+mkdir -p "$TREE" || fail_tree "could not create $TREE"
 
 export GIT_TERMINAL_PROMPT=0
 git -C "$TREE" init -q || fail_tree "git init failed"
@@ -97,7 +112,7 @@ HEAD_NOW="$(git -C "$TREE" rev-parse HEAD 2>/dev/null)"
 [ "$HEAD_NOW" = "$COMMIT" ] || fail_tree "the checkout is not the reviewed commit"
 
 uv --directory "$TREE" sync --frozen --no-dev --no-extra login --no-extra session \
-  --python 3.13 --managed-python >/dev/null 2>&1 || fail_tree "uv sync --frozen failed"
+  --python "$PYTHON" --managed-python >/dev/null 2>&1 || fail_tree "uv sync --frozen failed"
 [ -x "$TREE/.venv/bin/google-photos-mcp" ] || fail_tree "the entry point was not built"
 
 # A browser-login package in the venv means an extra was installed.
@@ -106,6 +121,7 @@ if [ -n "$(find "$TREE/.venv" -maxdepth 6 -type d \( -name patchright -o -name p
 fi
 
 : > "$TREE/.installed"
+rm -rf "$ASIDE"
 # ln -sfn, not a rename over the link: -h/-T differ between BSD and GNU mv, and
 # this runs under a PATH where either may come first. A launch in the instant
 # between the unlink and the new link finds no install and refuses, which is

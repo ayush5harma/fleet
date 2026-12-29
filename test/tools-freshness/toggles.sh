@@ -63,7 +63,8 @@ uv() {
     "tool upgrade --all")
       # What the real one does: every tool uv knows, the owner's included.
       printf 'UPGRADED %s\n' pymobiledevice3 caliper-eval mytool >>"$TU_UV" ;;
-    "tool upgrade "*) printf 'UPGRADED %s\n' "$3" >>"$TU_UV" ;;
+    # The tool is the last word: an upgrade may carry a --python before it.
+    "tool upgrade "*) printf 'UPGRADED %s\n' "${@: -1}" >>"$TU_UV" ;;
     "tool list ") printf 'pymobiledevice3 v1.0.0\n- pymobiledevice3\ncaliper-eval v1.0.0\n- caliper\nmytool v2.0.0\n- mytool\n' ;;
   esac
   return 0
@@ -172,7 +173,7 @@ has "argo-rollouts' digest is requested" "$T/b1.calls" "api.github.com/repos/arg
 has "mcp-remote's helper starts" "$T/b1.calls" "RAN mcp-remote-latest"
 has "the MCP package helper starts" "$T/b1.calls" "RAN mcp-pins-latest"
 has "the Google Photos installer starts" "$T/b1.calls" "RAN google-photos-mcp-install"
-has "pymobiledevice3 is upgraded by name" "$T/b1.uv" "uv tool upgrade pymobiledevice3"
+has "pymobiledevice3 is upgraded by name" "$T/b1.uv" "uv tool upgrade --managed-python --python 3.15 pymobiledevice3"
 
 echo "== B2. cloudClis, mcpConfigs and devToolchains off: none of them =="
 run b2 "cloudClis mcpConfigs devToolchains" on
