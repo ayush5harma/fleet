@@ -102,6 +102,10 @@ def cmd_apply(ctx: Context) -> int:
                 origins = report["apps"]["origins"]
             elif stage == "eider":
                 ui.stage("Eider")
+                if "apps" not in chosen:
+                    # On its own this stage still tells Eider which apps to
+                    # follow; it used to hand over an empty list.
+                    origins = apps_mod.present_origins(apps_mod.build_plan(manifest, device, ui, env=ctx.env))
                 report["eider"] = eider_mod.run(manifest, device, ui, origins, ctx.env)
             elif stage == "layout":
                 ui.stage("Home Screen")

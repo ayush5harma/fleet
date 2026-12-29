@@ -141,7 +141,8 @@ def normalise_app(name: str, entry: Any) -> Dict[str, Any]:
         app["source"] = source
     if source not in SOURCES:
         raise SetupError(f"apps.{name}: source `{source}` is not one of {', '.join(SOURCES)}")
-    known = {"source", "bundle_id", "id", "path", "url", "sha256", "devices", "sign", "notify", "note", "name"}
+    known = {"source", "bundle_id", "id", "path", "url", "sha256", "devices", "sign", "notify", "note", "name",
+             "listed_as", "source_url"}
     unknown = sorted(set(app) - known)
     if unknown:
         raise SetupError(f"apps.{name}: unknown field(s) {', '.join(unknown)}")
@@ -155,6 +156,9 @@ def normalise_app(name: str, entry: Any) -> Dict[str, Any]:
             raise SetupError(f"apps.{name}: source `url` needs an https address")
     if source in ("source", "custom") and not app.get("bundle_id"):
         raise SetupError(f"apps.{name}: source `{source}` needs `bundle_id`")
+    for key in ("listed_as", "source_url"):
+        if key in app and (source not in ("source", "custom") or not isinstance(app[key], str) or not app[key].strip()):
+            raise SetupError(f"apps.{name}: `{key}` is text, for an app that comes from `sources`")
     if "id" in app and not isinstance(app["id"], int):
         raise SetupError(f"apps.{name}: `id` is the App Store's number, not text")
     if "sha256" in app and not re.fullmatch(r"[0-9a-fA-F]{64}", str(app["sha256"])):

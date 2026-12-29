@@ -62,6 +62,12 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 
 ### Fixed
 
+- `ios-setup` takes the newest version from a source that lists each release as
+  an entry of its own. It took the last entry, which in such a source is the
+  oldest. `listed_as` and `source_url` choose between builds of one app.
+- `ios-setup` tells Eider about every app one of your sources lists, also those
+  installed from an `.ipa` of your own and when only the Eider stage runs, so
+  Eider's Updates tab follows them.
 - `fleet memory add` no longer replaces a project's whole memory index with one
   line when the index is in a cloud folder that refuses to open it. It stops,
   writes nothing and names the file to download.
