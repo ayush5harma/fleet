@@ -73,7 +73,7 @@ presets it belongs to; `fleet-init` reads the same catalogue.
 | `sc.features.devenvCache` | The devenv binary cache as a substituter. |
 | `sc.features.nixTrustedUser` | Your user as a trusted user of the Nix daemon. Root-equivalent, so off unless a tool you use needs it; the shipped `work` role turns it on. |
 | `sc.features.tailscale` | nixpkgs' `tailscaled` as a root daemon, so a phone reaches the Mac on a fixed tailnet address. |
-| `sc.features.remoteShell` | Remote Login asserted on and hardened to keys only, plus the firewall allowance Mosh needs, and the tmux server started at login so a phone session finds Claude Code signed in, with the [`phone-access`](phone-access.md) command and `qrencode`. Naming a network in `sc.remoteShell.networks` (`tailscale`, `netbird`; none by default) limits where a login may come from, with `sc.remoteShell.allowFrom` for further ranges. Both shipped roles turn it on. |
+| `sc.features.remoteShell` | Remote Login asserted on and hardened to keys only, plus the firewall allowance Mosh needs, and the tmux server started at login so a phone session finds Claude Code signed in, with the [`remote-access`](remote-access.md) command and `qrencode`. Naming a network in `sc.remoteShell.networks` (`tailscale`, `netbird`; none by default) limits where a login may come from, with `sc.remoteShell.allowFrom` for further ranges. Both shipped roles turn it on. |
 | `sc.features.sudoTouchId` | Manage sudo's PAM stack: Touch ID and `pam_reattach` through `/etc/pam.d/sudo_local`, with a load check at every switch. Off by default; both shipped roles turn it on. |
 | `sc.features.watchIdSudo` | Apple Watch as a `sudo` authenticator before Touch ID and the password (after the phone where `phoneApproval` is on). Requires `sudoTouchId`; both shipped roles turn both on. |
 | `sc.features.phoneApproval` | A waiting `sudo` can be approved from an enrolled phone with Face ID, before the Watch, Touch ID and the password, and `sudo` then remembers no authentication (see [Approve sudo from the phone](phone-approval.md)). Requires `sudoTouchId` and `remoteShell`; off unless you turn it on. |
@@ -212,7 +212,7 @@ Without it the build is skipped and `pending` says so.
 
 `claude-session`, `codex-session` and `agy-session` start a session over Mosh
 and tmux from a phone or tablet
-([Terminal and tmux](terminal-and-tmux.md)). `phone-access` reports what can
+([Terminal and tmux](terminal-and-tmux.md)). `remote-access` reports what can
 carry one, pairs a phone and lists every session
-([Phone access](phone-access.md)). `bash
+([Remote access](remote-access.md)). `bash
 test/fleet/run-all.sh` runs fleet's offline suite.

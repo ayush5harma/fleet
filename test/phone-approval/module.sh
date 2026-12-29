@@ -89,7 +89,7 @@ mkroot() {
   chmod 755 "$R" "$R/approvers" "$R/requests"; chmod 1733 "$R/responses"; chmod 1777 "$R/listeners"
   cp "$T/phone.pub" "$R/approvers/phone.pub"; chmod 644 "$R/approvers/phone.pub"
 }
-# hold: what `phone-access approvals watch` does, an exclusive lock held by a
+# hold: what `remote-access approvals watch` does, an exclusive lock held by a
 # process of its own.
 hold() {
   rm -f "$T/held"

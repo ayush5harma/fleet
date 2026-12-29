@@ -1,6 +1,6 @@
 #!/usr/bin/perl
 # The user's side of a sudo approval that has to hold a lock or watch a pipe,
-# which bash 3.2 cannot: `phone-access approvals watch` and `... listening`.
+# which bash 3.2 cannot: `remote-access approvals watch` and `... listening`.
 # Protocol: docs/phone-approval.md.
 #
 #   phone-approve.pl watch ROOT      hold listeners/UID.lock and print each new
@@ -24,7 +24,7 @@ die "usage: phone-approve.pl watch|listening ROOT\n" unless defined $root && $mo
 my $lock = "$root/listeners/$<.lock";
 
 # The status an app tells apart: 4 is another watcher, 1 anything else.
-sub fail { print STDERR "phone-access: $_[0]\n"; exit($_[1] // 1) }
+sub fail { print STDERR "remote-access: $_[0]\n"; exit($_[1] // 1) }
 
 if ($mode eq 'listening') {
     sysopen(my $f, $lock, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or exit 1;

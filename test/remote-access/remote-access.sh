@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# scripts/phone-access.sh, the command the phone's app runs: the JSON and the
+# scripts/remote-access.sh, the command the phone's app runs: the JSON and the
 # pairing URL it promises, which keys it enrols, and what status says.
 #
-#   bash test/phone-access/phone-access.sh
+#   bash test/remote-access/remote-access.sh
 #
 # Scratch HOME, paths.env and key folder; stub tailscale, netbird, nc,
 # qrencode, pbpaste and tmux-gui-server. tmux is a stub for the contract's
@@ -11,9 +11,9 @@
 # server is asked. Needs jq and python3; the last part needs tmux.
 set -uo pipefail
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-PA="$W/scripts/phone-access.sh"
+PA="$W/scripts/remote-access.sh"
 T="$(mktemp -d)"
-SOCK="phone-access-cli-test.$$"
+SOCK="remote-access-cli-test.$$"
 REAL_TMUX="$(command -v tmux 2>/dev/null || true)"
 trap '[ -z "$REAL_TMUX" ] || "$REAL_TMUX" -L "$SOCK" kill-server 2>/dev/null; rm -rf "$T"' EXIT
 PASS=0; FAIL=0
@@ -90,12 +90,12 @@ pa() {
   env -i HOME="$H" USER="$(id -un)" TMPDIR="$T/tmp" PATH="$PATH" LANG=C MESH_TIMEOUT="${PA_WAIT:-5}" \
     SC_PATHS_ENV="$T/paths.env" TMUX_BIN="${PA_TMUX:-$T/tmux}" TAILSCALE_BIN="$T/tailscale" \
     NETBIRD_BIN="$T/netbird" NC_BIN="$T/nc" QRENCODE_BIN="${PA_QR-$T/qrencode}" PBPASTE_BIN="$T/pbpaste" \
-    TMUX_GUI_SERVER_BIN="$T/gui" PHONE_ACCESS_HOSTKEY_DIR="$KEYS" \
+    TMUX_GUI_SERVER_BIN="$T/gui" REMOTE_ACCESS_HOSTKEY_DIR="$KEYS" \
     /bin/bash "$PA" "$@"
 }
 
 echo "================ arguments"
-out="$(pa --help)"; is "--help exits 0" "$?" "0"; has "and prints the use" "$out" "Usage: phone-access"
+out="$(pa --help)"; is "--help exits 0" "$?" "0"; has "and prints the use" "$out" "Usage: remote-access"
 for args in "frobnicate" "sessions --jsn" "status --json" "keys extra" "attach" "remove-key" "add-key ../up" "pair --clipboard"; do
   # shellcheck disable=SC2086  # the words are the point
   out="$(pa $args 2>&1 </dev/null)"; is "refused with 2: $args" "$?" "2"

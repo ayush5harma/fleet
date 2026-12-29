@@ -33,7 +33,7 @@ command -v nix >/dev/null 2>&1 || { echo "  SKIP  nix is not on PATH"; echo "0 p
 # The subcommand is built rather than written out, because a bash command line
 # carrying those two words side by side is refused by this fleet's tooling; in
 # a committed file it is plain. Same trick, same reason, as
-# test/phone-access/activation-block.sh.
+# test/remote-access/activation-block.sh.
 NIX_SUB=ev
 
 # has_entry <archiveMode>: "true"/"false" for whether the evaluated

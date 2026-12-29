@@ -17,7 +17,7 @@
 # whose code-signing identifier is already listed merges into the old entry
 # and the old path stays), so a block that only adds fails here as it did live.
 #
-#   bash test/phone-access/activation-block.sh [<hostname>]
+#   bash test/remote-access/activation-block.sh [<hostname>]
 set -uo pipefail
 # The checkout this suite belongs to, taken from the file's own path, so it
 # runs from any clone or worktree without being edited.

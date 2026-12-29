@@ -58,11 +58,11 @@ helps bash generate-mcp-config Usage testhost personal /dev/null
 helps bash mcp-auth-warm Usage
 helps bash chrome-ua-update Usage
 helps bash grant-fda Usage
-helps bash phone-access Usage
-helps bash phone-access Usage add-key
-helps /bin/bash phone-access Usage sessions
-helps /bin/bash phone-access Usage approvals watch
-helps bash phone-access Usage approver add
+helps bash remote-access Usage
+helps bash remote-access Usage add-key
+helps /bin/bash remote-access Usage sessions
+helps /bin/bash remote-access Usage approvals watch
+helps bash remote-access Usage approver add
 helps bash privacy Usage
 helps bash privacy Usage grant
 helps bash identity-install Usage
@@ -87,12 +87,12 @@ refuses identity-run --detach x y
 refuses tmux-server-start --force
 refuses bootstrap --init --dry-run              # only the first was read, and --init ran
 refuses bootstrap --status extra
-refuses phone-access sessions --jsn
-refuses phone-access pears
-refuses phone-access approvals wtach
-refuses phone-access approver add          # needs a NAME
-refuses phone-access approver add my.phone
-refuses phone-access approvals watch --key=short
+refuses remote-access sessions --jsn
+refuses remote-access pears
+refuses remote-access approvals wtach
+refuses remote-access approver add          # needs a NAME
+refuses remote-access approver add my.phone
+refuses remote-access approvals watch --key=short
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

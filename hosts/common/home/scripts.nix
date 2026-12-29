@@ -41,6 +41,7 @@
     ".local/bin/downloads-to-drive" = on.filing;
     # What the phone's app and its owner run (status, pair, keys, sessions):
     # there is nothing to report where the route is off.
+    ".local/bin/remote-access" = on.remoteShell;
     ".local/bin/phone-access" = on.remoteShell;
     ".local/bin/claude-tab" = on.safariBridge;
     ".local/bin/safari-open" = on.safariBridge;
@@ -124,7 +125,12 @@ in {
     ".local/bin/codex-session"          = { source = "${scriptsDir}/codex-session.sh"; executable = true; };
     ".local/bin/claude-session"         = { source = "${scriptsDir}/claude-session.sh"; executable = true; };
     ".local/bin/tmux-gui-server"        = { source = "${scriptsDir}/tmux-gui-server.sh"; executable = true; };
-    ".local/bin/phone-access"           = { source = "${scriptsDir}/phone-access.sh"; executable = true; };
+    ".local/bin/remote-access"          = { source = "${scriptsDir}/remote-access.sh"; executable = true; };
+    # The command's name until 2026-12-29, kept as the same file: an app
+    # already on a phone runs ~/.local/bin/phone-access by that path
+    # (docs/phone-approval.md, "For the app"), and a rename under it would
+    # cut the phone off at the next switch.
+    ".local/bin/phone-access"           = { source = "${scriptsDir}/remote-access.sh"; executable = true; };
     # sc.features.identities (docs/permissions.md): what the tmux-server agent
     # runs, the shim the scheduled jobs go through, the installer for a run by
     # hand, the `privacy` report and its `pending` item. The apps themselves

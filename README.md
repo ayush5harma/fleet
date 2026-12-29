@@ -46,7 +46,7 @@ Some have guides of their own:
   pane says whether its Claude Code session is working, needs you or is done.
 - [Named privacy apps](docs/permissions.md): macOS permissions that stay with
   one name across updates (`identities`).
-- [Phone access](docs/phone-access.md): attach to those panes from an iPhone or
+- [Remote access](docs/remote-access.md): attach to those panes from an iPhone or
   iPad over Tailscale or NetBird (`remoteShell`).
 - [Phone approval of sudo](docs/phone-approval.md): approve a waiting `sudo`
   with Face ID, with no password stored or typed (`phoneApproval`).

@@ -117,7 +117,7 @@ echo "================ ...and under the ACTIVATION PATH too ==========="
 # So the stale case is re-run under home-manager's real activation PATH, taken
 # from the built generation rather than typed.
 # LIFTED, not typed: the PATH comes out of the BUILT home-manager generation,
-# the same way test/phone-access lifts its activation block, so the proof
+# the same way test/remote-access lifts its activation block, so the proof
 # cannot drift from what ships. Needs a working Nix; skipped without one.
 HM_PATH=""
 HM_HOST="${1:-$(hostname -s)}"

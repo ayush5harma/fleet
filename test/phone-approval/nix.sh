@@ -67,7 +67,7 @@ else
   # The store is what the ownership check must accept, with the real stat.
   printf '#!/bin/sh\necho 0\n' >"$T/id0"; chmod +x "$T/id0"; mkdir -p "$T/state/approvers"; : >"$T/paths.env"
   OUT="$(ID_BIN="$T/id0" PHONE_APPROVE_ROOT="$T/state" SC_PATHS_ENV="$T/paths.env" \
-    /bin/bash "$pkg/libexec/fleet-approver/phone-access.sh" approver list 2>&1)"; RC=$?
+    /bin/bash "$pkg/libexec/fleet-approver/remote-access.sh" approver list 2>&1)"; RC=$?
   is "as root it runs from the store" "$RC" "0"
   has "  and lists" "$OUT" "No approver is enrolled"
 fi

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # `approver add` asks only on a terminal nothing else can type into
-# (private_terminal, scripts/phone-access.sh). Real ptys, ps, lsof, tmux and
+# (private_terminal, scripts/remote-access.sh). Real ptys, ps, lsof, tmux and
 # screen, in the shape real sudo gives the command: sudo 1.9.17 runs it on a
 # second pty of its own (use_pty), which `script` stands in for here. A guard
 # that was proven on one pty let everything through on two (2026-12-28).
@@ -15,7 +15,7 @@
 set -uo pipefail
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # PA_UNDER_TEST names another copy of the script, to show the checks can fail.
-PA="${PA_UNDER_TEST:-$W/scripts/phone-access.sh}"
+PA="${PA_UNDER_TEST:-$W/scripts/remote-access.sh}"
 T="$(mktemp -d)"
 SOCK="fleet-approve-test.$$"
 TMUX_REAL="$(command -v tmux 2>/dev/null || true)"
@@ -193,7 +193,7 @@ mux() {
   clear_keys
   rm -f "$T/typescript" "$T/muxrc"
   eval "$1" >/dev/null 2>&1
-  await "$T/typescript" 'shows them|nothing was enrolled|^phone-access:'
+  await "$T/typescript" 'shows them|nothing was enrolled|^remote-access:'
   ! grep -q 'shows them' "$T/typescript" 2>/dev/null || eval "$2" >/dev/null 2>&1
   await "$T/muxrc" '^RC '
   OUT="$(tr -d '\r' <"$T/typescript" 2>/dev/null)"

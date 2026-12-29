@@ -12,7 +12,7 @@ sudo's stack checks the signature against a public key only root can write.
 
 ## Turn it on
 
-It needs [phone access](phone-access.md) and fleet's sudo stack:
+It needs [remote access](remote-access.md) and fleet's sudo stack:
 
 ```nix
 # hosts/<hostname>/default.nix
@@ -76,7 +76,7 @@ Then enrol the phone, compare its fingerprint from that root shell
 3. **Deny.** Deny it: the next method (Touch ID or the password) asks.
 4. **Ctrl+C** while it waits: the wait ends within a second or so.
 5. **No listener.** Close the app: `sudo true` behaves as before, at once.
-6. **The log.** `phone-access approvals log` names each of the above.
+6. **The log.** `remote-access approvals log` names each of the above.
 
 Only then close the root shell.
 
@@ -89,9 +89,9 @@ line; it is not the key the app logs in with). Then, at the Mac:
 /usr/bin/sudo /run/current-system/sw/bin/fleet-approver add my-phone --clipboard
 ```
 
-Type it as it stands. `fleet-approver` is `phone-access approver` in root's own
+Type it as it stands. `fleet-approver` is `remote-access approver` in root's own
 copy, in the system profile while the feature is on: it starts with an empty
-environment and reads nothing of yours. `~/.local/bin/phone-access` is yours to
+environment and reads nothing of yours. `~/.local/bin/remote-access` is yours to
 write, so any program of yours could put its own script there for `sudo` to
 run; as root it refuses to enrol or remove from there.
 
@@ -113,7 +113,7 @@ use a new Terminal window, and where new windows open into tmux
 The window itself must be held by a terminal it knows, judged by the program's
 real path and not by its name: Terminal, or iTerm or Ghostty in
 `/Applications` with their own signatures (the list is `TERMINAL_APPS` in
-`scripts/phone-access.sh`). Anything else is refused, ssh and editors'
+`scripts/remote-access.sh`). Anything else is refused, ssh and editors'
 terminals included.
 
 It cannot see a program that macOS lets drive Terminal or the keyboard
@@ -140,7 +140,7 @@ refused. `status` and `pending` say when the feature is on and no phone is
 enrolled.
 
 This is the one way to enrol: a key copied into `approvers/` by hand is checked
-by nobody. `phone-access approver list`, without `sudo`, shows what was
+by nobody. `remote-access approver list`, without `sudo`, shows what was
 enrolled, and `ls /var/db/fleet-approve/approvers` shows it without that
 script.
 
@@ -152,7 +152,7 @@ script.
 
 A removed key approves nothing from that moment. For a lost phone also remove
 its login key and take it off the private network
-([A lost phone](phone-access.md#a-lost-phone)). Turning the feature off takes
+([A lost phone](remote-access.md#a-lost-phone)). Turning the feature off takes
 the module out of sudo at the next switch, with the sudoers rule and everything
 in `/var/db/fleet-approve` but `approvers/`. **The enrolled keys stay**: the
 switch that turns it on again names each one, and they approve at once.
@@ -229,9 +229,9 @@ only when no phone is listening. While a grant from an earlier dialog lasts,
 
 | Who | Can | Cannot |
 | --- | --- | --- |
-| Someone holding the phone | Log in as you, if the app lets them ([Security](phone-access.md#security)); deny requests | Approve without passing the app's Face ID check for each signature |
+| Someone holding the phone | Log in as you, if the app lets them ([Security](remote-access.md#security)); deny requests | Approve without passing the app's Face ID check for each signature |
 | A program running as you, in a pane or anywhere | Run its own `sudo` and hope you approve it unread; read your pending requests; deny them; hold the listener lock so that a `sudo` waits out its timeout | Approve anything, or make your approval of one request count for another (unless `sudoRemembers`): the module hashes the bytes it wrote, not the file |
-| A replaced `phone-access` or a rewritten request file | Show the phone something else | Turn that signature into an approval: it matches no request |
+| A replaced `remote-access` or a rewritten request file | Show the phone something else | Turn that signature into an approval: it matches no request |
 | Someone replaying an answer | Nothing: each `sudo` has a new id and nonce, and an answer is deleted once read | |
 | Another account on the Mac | Stop approvals from working, by creating your lock file or an answer's name before you do | Read your requests, approve them, or make your `sudo` wait for a phone that is not there |
 | Root, or anything already running as root | Everything, as before | |
@@ -250,8 +250,8 @@ The phone holds no password, and the Mac stores only public keys.
 ## The audit log
 
 ```sh
-phone-access approvals log     # the last 50, from the last 24 hours
-phone-access approvals list    # the requests waiting now
+remote-access approvals log     # the last 50, from the last 24 hours
+remote-access approvals list    # the requests waiting now
 ```
 
 One line per request: its id (`-` when nothing was written), the user id, the
@@ -265,7 +265,7 @@ limited time.
 
 ## Protocol, version 1
 
-What the module, `phone-access` and the app agree on. A change to any of it
+What the module, `remote-access` and the app agree on. A change to any of it
 raises `v`.
 
 ### The state directory
@@ -337,10 +337,13 @@ before it returns. A user has at most eight requests waiting.
 ### For the app
 
 ```sh
-~/.local/bin/phone-access approvals watch --json [--key=SHA256:...]   # exec, stdin kept open
-~/.local/bin/phone-access approvals respond        # exec, one answer on stdin
-~/.local/bin/phone-access approver list --json     # who can approve
+~/.local/bin/remote-access approvals watch --json [--key=SHA256:...]   # exec, stdin kept open
+~/.local/bin/remote-access approvals respond        # exec, one answer on stdin
+~/.local/bin/remote-access approver list --json     # who can approve
 ```
+
+`~/.local/bin/phone-access`, the command's name until 29 December 2026, is the
+same file and takes the same three.
 
 `approver list --json` prints an array, `[]` when nothing is enrolled, of
 `{"name":"my-phone","fingerprint":"SHA256:...","added":<seconds since 1970>}`.
@@ -356,7 +359,7 @@ ends when its stdin does, which frees the lock. Its exit status:
 | Status | Means |
 | --- | --- |
 | 0 | The input ended |
-| 2 | Not a command this `phone-access` knows |
+| 2 | Not a command this `remote-access` knows |
 | 3 | Phone approval is not on for this Mac |
 | 4 | This user already has a watcher |
 | 5 | The key given with `--key` is not enrolled. Without `--key` the key is not checked |

@@ -1,7 +1,7 @@
-# Phone access
+# Remote access
 
 Attach to this Mac's tmux sessions from an iPhone or iPad: over SSH, with a key,
-and only across a private network you choose. `phone-access` is the one command
+and only across a private network you choose. `remote-access` is the one command
 for it, and what an app on the phone talks to.
 
 It needs `sc.features.remoteShell` (Remote Login, key-only, and the tmux server
@@ -9,7 +9,7 @@ started at login). Without it the command is not installed.
 
 ## Choose a network
 
-Until you do, sshd admits logins from any address, and `phone-access` has no
+Until you do, sshd admits logins from any address, and `remote-access` has no
 network to report or pair over. Set it, with one of these lines:
 
 ```nix
@@ -46,9 +46,9 @@ sc.remoteShell.allowFrom = [ "192.0.2.0/24" ];
 - **A posture check can hide every device.** A server can require something of
   a computer, for example that a named process is running. A Mac that fails the
   check stays connected and is offered no devices (`0/0` peers), and
-  `phone-access status` and `pending` say it is connected with no devices
+  `remote-access status` and `pending` say it is connected with no devices
   offered. fleet never works around such a check.
-- **NetBird's App Store app is invisible to fleet.** `phone-access` reads
+- **NetBird's App Store app is invisible to fleet.** `remote-access` reads
   NetBird's state from the `netbird` command, which that app does not have. So
   fleet reports the client as not installed while the app is connected, and
   `pair` puts no NetBird address in its URL. sshd still admits NetBird's
@@ -60,9 +60,9 @@ sc.remoteShell.allowFrom = [ "192.0.2.0/24" ];
 ## Check, pair, enrol
 
 ```sh
-phone-access status     # exit 0 when a network is up and sshd answers
-phone-access doctor     # the same, with the fix for each problem
-phone-access pair       # a fleet-remote:// URL, and a QR code
+remote-access status     # exit 0 when a network is up and sshd answers
+remote-access doctor     # the same, with the fix for each problem
+remote-access pair       # a fleet-remote:// URL, and a QR code
 ```
 
 `pair` prints this Mac's user, port, each network's address and name, and the
@@ -73,10 +73,10 @@ The phone makes its own key pair and keeps the private half. Copy its public
 key on the phone and, with Universal Clipboard, run on the Mac:
 
 ```sh
-phone-access add-key --clipboard     # or: pbpaste | phone-access add-key NAME
+remote-access add-key --clipboard     # or: pbpaste | remote-access add-key NAME
 sync-ssh-keys                        # puts it in ~/.ssh/authorized_keys
-phone-access keys                    # every key in the folder, with its fingerprint
-phone-access remove-key NAME         # or SHA256:...
+remote-access keys                    # every key in the folder, with its fingerprint
+remote-access remove-key NAME         # or SHA256:...
 ```
 
 Accepted: `ssh-ed25519`, ECDSA (nistp256, 384, 521), the security-key forms
@@ -91,8 +91,8 @@ taking every line of every file. A switch runs that sync only with
 ### A lost phone
 
 ```sh
-phone-access keys                    # find its fingerprint
-phone-access remove-key SHA256:...
+remote-access keys                    # find its fingerprint
+remote-access remove-key SHA256:...
 ```
 
 `remove-key` deletes every file in the folder that holds that key (a conflict
@@ -116,9 +116,9 @@ To pair a phone that is new to this Mac, with a network chosen
 ([above](#choose-a-network)):
 
 1. In the app, tap **+** and **Copy This Device's Key**.
-2. With Universal Clipboard, run on the Mac `phone-access add-key --clipboard`,
+2. With Universal Clipboard, run on the Mac `remote-access add-key --clipboard`,
    then `sync-ssh-keys`.
-3. On the Mac, run `phone-access pair`, and scan the QR code with the app. The
+3. On the Mac, run `remote-access pair`, and scan the QR code with the app. The
    app checks the Mac's host key against the fingerprints in the code, logs in
    with a key held in the phone's Secure Enclave, and attaches to the pane you
    pick.
@@ -143,8 +143,8 @@ password stored or typed: [Approve sudo from the phone](phone-approval.md).
 Over SSH, with the pinned host key:
 
 ```sh
-~/.local/bin/phone-access sessions --json          # exec, no terminal needed
-~/.local/bin/phone-access attach 'TARGET'          # exec WITH a terminal (ssh -t)
+~/.local/bin/remote-access sessions --json          # exec, no terminal needed
+~/.local/bin/remote-access attach 'TARGET'          # exec WITH a terminal (ssh -t)
 ```
 
 `TARGET` is a session's whole name or its id, `@window` or `%pane`; quote it,
@@ -160,8 +160,12 @@ starts one any other way.
 | 127 | The command is not installed (`remoteShell` off) | The same |
 
 The full path works whatever the account's login shell is. With zsh, the macOS
-default, a non-login SSH command also finds `phone-access` by name, because
+default, a non-login SSH command also finds `remote-access` by name, because
 `/etc/zshenv` puts `~/.local/bin` first on its `PATH`.
+
+The command was `phone-access` until 29 December 2026.
+`~/.local/bin/phone-access` is still installed and is the same file, so an app
+that runs that path keeps working. A new app should run `remote-access`.
 
 ### The pairing URL
 

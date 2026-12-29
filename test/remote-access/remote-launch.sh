@@ -6,7 +6,7 @@
 # CLAUDE_CONFIG_DIR, which is what the script reads, so no real profile is
 # touched.
 #
-#   bash test/phone-access/remote-launch.sh
+#   bash test/remote-access/remote-launch.sh
 set -uo pipefail
 # The checkout this suite belongs to, taken from the file's own path, so it
 # runs from any clone or worktree without being edited.

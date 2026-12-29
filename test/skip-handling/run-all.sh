@@ -51,14 +51,14 @@ for s in activation-hardening:secrets.sh archive-backfill:activation-gate.sh cla
          claude-tcc:last-lookup.sh cloud-fetch:secrets.sh credentials:restore.sh drive-viewer:keys.sh \
          host-registry:hosts-helper.sh mcp:registry-signals.sh one-scheme:secrets-parse.sh \
          resilience:unpublished.sh tools-freshness:gh-release-bin.sh agy-profiles:nix.sh \
-         phone-access:activation-block.sh; do
+         remote-access:activation-block.sh; do
   d="${s%%:*}"; skipper="${s##*:}"
   R="$T/runner-$d"; mkdir -p "$R"; cp "$W/test/$d/run-all.sh" "$R/run-all.sh"
   for name in $(grep -o '[A-Za-z0-9_-][A-Za-z0-9_.-]*\.sh' "$R/run-all.sh" | sort -u) "$skipper"; do
     case "$name" in run-all.sh) continue ;; esac
     printf 'echo "  ok"; echo "1 passed, 0 failed"; exit 0\n' > "$R/$name"
   done
-  # A runner that also runs a python file (phone-access) gets a stub of that too.
+  # A runner that also runs a python file (remote-access) gets a stub of that too.
   for name in $(grep -o '[A-Za-z0-9_-][A-Za-z0-9_.-]*\.py' "$R/run-all.sh" | sort -u); do
     printf 'print("1 passed, 0 failed")\n' > "$R/$name"
   done

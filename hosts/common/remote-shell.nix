@@ -1,4 +1,4 @@
-# Phone access to this Mac's coding sessions, the terminal half (2026-09-20).
+# Remote access to this Mac's coding sessions, the terminal half (2026-09-20).
 #
 # Claude Code can use Anthropic's Remote Control and the Claude iOS app; Claude,
 # Codex, Antigravity and raw shells can also be reached over SSH or mosh across

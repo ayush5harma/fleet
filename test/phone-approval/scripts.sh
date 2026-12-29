@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The user's side of a sudo approval: `phone-access approvals` and `approver`
-# (scripts/phone-access.sh, scripts/lib/phone-approve.pl), and `pending`'s line
+# The user's side of a sudo approval: `remote-access approvals` and `approver`
+# (scripts/remote-access.sh, scripts/lib/phone-approve.pl), and `pending`'s line
 # for it. Ends with the whole round: the real watcher, a request from the
 # module's own source (harness.m), a signature, `approvals respond`, approved.
 #
@@ -11,7 +11,7 @@
 # written. The heartbeat check takes 16 s.
 set -uo pipefail
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-PA="$W/scripts/phone-access.sh"
+PA="$W/scripts/remote-access.sh"
 T="$(mktemp -d)"
 cleanup() { exec 7>&- 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT
@@ -136,9 +136,9 @@ for verb in "add phone --clipboard" "list" "remove phone"; do
   has "  naming root's copy" "$OUT" "$APPROVER ${verb%% *}"
 done
 # Before anything beside it is read: what is in lib would run as root.
-mkdir -p "$T/copy" && cp "$PA" "$T/copy/phone-access.sh" && cp -R "$W/scripts/lib" "$T/copy/lib"
+mkdir -p "$T/copy" && cp "$PA" "$T/copy/remote-access.sh" && cp -R "$W/scripts/lib" "$T/copy/lib"
 printf 'touch "%s"\n' "$T/sourced" >>"$T/copy/lib/paths.sh"
-OUT="$("${PA_RUN[@]:0:${#PA_RUN[@]}-2}" STAT_BIN=/usr/bin/stat /bin/bash "$T/copy/phone-access.sh" approver list 2>&1)"; RC=$?
+OUT="$("${PA_RUN[@]:0:${#PA_RUN[@]}-2}" STAT_BIN=/usr/bin/stat /bin/bash "$T/copy/remote-access.sh" approver list 2>&1)"; RC=$?
 is "a copy in a folder of yours is refused" "$RC" "1"
 is "  before anything beside it runs" "$([ -e "$T/sourced" ] && echo sourced)" ""
 refuses() {  # refuses <what> <uid> <mode> <end of the path>
@@ -146,12 +146,12 @@ refuses() {  # refuses <what> <uid> <mode> <end of the path>
   run approver list
   is "refused: $1" "$RC" "1"
 }
-refuses "a script of yours" 501 100755 /phone-access.sh
+refuses "a script of yours" 501 100755 /remote-access.sh
 refuses "a lib of yours" 501 100644 /scripts/lib/fs.sh
 refuses "a folder of yours above them" 501 40755 /scripts
 refuses "a folder anyone may write in" 0 40777 /scripts
 refuses "a folder a group may write in" 0 40775 /scripts
-refuses "a script anyone may write" 0 100666 /phone-access.sh
+refuses "a script anyone may write" 0 100666 /remote-access.sh
 ln -s "$PA" "$T/linked"
 echo "501 120755 /linked" >"$T/stat.bad"
 OUT="$("${PA_RUN[@]:0:${#PA_RUN[@]}-1}" "$T/linked" approver list 2>&1)"; RC=$?
@@ -168,7 +168,7 @@ echo "================ fleet-approver takes nothing of the caller's along"
 L="$T/launcher"; mkdir -p "$L" "$T/evilbin"
 cp "$W/scripts/fleet-approver.sh" "$L/fleet-approver" && chmod 755 "$L/fleet-approver"
 # In place of the script: says what reached it.
-cat >"$L/phone-access.sh" <<'EOF'
+cat >"$L/remote-access.sh" <<'EOF'
 /usr/bin/env | /usr/bin/sed 's/=.*//' | LC_ALL=C sort | tr '\n' ' '; echo
 printf 'PATH=%s\nopts=%s\n' "$PATH" "$-"
 printf 'arg=%s\n' "$@"
@@ -190,7 +190,7 @@ is "it runs" "$RC" "0"
 is "  only what it sets reaches the script" "$(printf '%s\n' "$OUT" | sed -n 1p)" "HOME LANG PATH PWD SHLVL _ "
 has "  the system's PATH" "$OUT" "PATH=/usr/bin:/bin:/usr/sbin:/sbin"
 has "  in privileged mode" "$(printf '%s\n' "$OUT" | grep opts=)" "p"
-has "  as phone-access approver, arguments whole" "$OUT" "$(printf 'arg=approver\narg=add\narg=a b\narg=--clipboard')"
+has "  as remote-access approver, arguments whole" "$OUT" "$(printf 'arg=approver\narg=add\narg=a b\narg=--clipboard')"
 lacks "  no function of the caller's" "$OUT" "declare -f"
 # The launcher's own BASH_ENV is the outer bash -c's to read; clear that one
 # and nothing of the caller's ran after it.
