@@ -103,8 +103,14 @@ act_fda_check() {
   # around it, so the terminal's grant does not reach a switch typed there (21
   # warnings from this one cause, 2026-12-10). Said on every refusal: the root
   # block cannot tell whether a pane started it.
+  # Unindented, like the line after it: nix-switch hides indented detail
+  # without --verbose, and this line was indented, so the one sentence that
+  # names the cause never reached the screen. On 2026-12-29 the owner read
+  # the warnings, gave Terminal the whole grant and typed the switch in a pane
+  # again, to the same 26 lines. What to do in a pane is grant-fda's to say:
+  # it can tell that it is in one, and whether this Mac has a tmux app.
   [ "$refused" -eq 0 ] ||
-    echo "    grant-fda shows what to allow, then re-run nix-switch; in a tmux pane the terminal's grant does not apply (prefix, d, and use the plain shell).$opened"
+    echo "Allow what \`grant-fda\` lists, then re-run nix-switch. In a tmux pane a grant to the terminal does not reach the switch: run grant-fda in the pane and it says what does.$opened"
   # Unindented and without the words the summary counts (nix-switch.sh).
   [ "$held" -eq 0 ] ||
     echo "Protected folders not checked from this switch: $held. \`grant-fda --check\` in a terminal lists them."

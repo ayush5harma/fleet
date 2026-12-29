@@ -83,6 +83,11 @@ says "at the Full Disk Access pane" "$(cat "$T/opened")" "Privacy_AllFiles"
 says "and names what the link is reported to open" "$out" "opened Privacy & Security"
 fda >/dev/null; is "not again" "$(opened)" "1"
 saysnt "nothing held back here" "$out" "not checked"
+# The line that names the cause. It was indented, which nix-switch hides
+# without --verbose: the refusals reached the screen and their reason did not.
+hint="$(printf '%s\n' "$out" | grep 'tmux pane')"
+says "the refusal says a pane is not the terminal" "$hint" "In a tmux pane a grant to the terminal does not reach the switch"
+says "and sends the reader to grant-fda" "$hint" "run grant-fda in the pane"
 world; penv "" 1; chmod 000 "$MSG/chat.db"
 out="$(fda)"
 says "a refused location is named by its label" "$out" "macOS refuses Messages -- skipped: the Messages backup is not made."
@@ -105,6 +110,8 @@ render() {
     render_line "$line" 3>/dev/null )
 }
 is "it is shown and not counted as a warning" "$(render "$out")" "shown"
+is "the line that names a pane is shown too, and not counted" "$(render "$hint")" "shown"
+is "control: an indented line is hidden" "$(render "    $hint")" ""
 mkdir -p "$(dirname "$TCC")"; echo x > "$TCC"
 is "with the whole grant: nothing" "$(fda)" ""
 world; penv "$ASK_ON" 1; mkdir -p "$WDIR"; chmod 000 "$SAFARI"
@@ -221,9 +228,17 @@ says "--status: control, a refused one is not" "$row" "[    ]"
 says "--status: and says Reduce Motion needs the whole grant" "$row" "Reduce Motion needs the whole grant"
 
 echo "================ 4. grant-fda =============================================="
+# -u: the suite may itself be run from a pane, on a Mac with identity apps.
 gf() {
-  env HOME="$H" SC_PATHS_ENV="$ENVF" SC_DA_ROOT="$ROOT" TERM_PROGRAM=Apple_Terminal \
+  env -u TMUX -u SC_IDENTITIES_SRC -u SC_IDENTITY_APP_ROOT \
+    HOME="$H" SC_PATHS_ENV="$ENVF" SC_DA_ROOT="$ROOT" TERM_PROGRAM=Apple_Terminal \
     PATH="$BIN:/usr/bin:/bin" DA_ATTENDED="${DA_ATTENDED-1}" /bin/bash "$S/grant-fda.sh" "$@" 2>&1
+}
+# gfp [VAR=value]...: the guide as a tmux pane gets it.
+gfp() {
+  env -u SC_IDENTITIES_SRC -u SC_IDENTITY_APP_ROOT \
+    HOME="$H" SC_PATHS_ENV="$ENVF" SC_DA_ROOT="$ROOT" TERM_PROGRAM=tmux TMUX="$T/tmux-sock,1,0" \
+    PATH="$BIN:/usr/bin:/bin" DA_ATTENDED=1 "$@" /bin/bash "$S/grant-fda.sh" 2>&1
 }
 world; penv "finderDefaults claudeCode claudeHive filing backups bootstrapCopy sshKeySync safariBridge wblock"
 out="$(gf)"; rc=$?
@@ -242,7 +257,36 @@ says "a folder that is not there is to be skipped" "$(printf '%s\n' "$out" | gre
 saysnt "one that is there is not" "$(printf '%s\n' "$out" | grep com.apple.Safari)" "skip it"
 says "Reduce Motion needs the whole grant" "$out" "Reduce Motion needs the whole grant"
 says "names the terminal" "$out" "Terminal"
+saysnt "outside tmux: no word about a pane" "$out" "tmux"
 says "opens the pane" "$(cat "$T/opened")" "Privacy_AllFiles"
+rm -f "$T/opened"
+# In a pane the terminal is the wrong app to name: macOS holds tmux answerable.
+# The guide used to say "enable the real terminal", which changes nothing there.
+out="$(gfp)"; rc=$?
+is "in a pane: exit 0" "$rc" "0"
+says "in a pane: says the terminal's grant does not reach it" "$out" "a grant to the terminal does not reach a command"
+saysnt "in a pane: no longer sends the reader to the terminal's switch" "$out" "enable the real terminal"
+says "in a pane, no tmux app: the plain shell" "$out" "detach (prefix, d) and run nix-switch from the plain shell"
+says "in a pane, no tmux app: or the toggle that makes one" "$out" "sc.features.identities = true"
+says "in a pane, no tmux app: the folders are still listed" "$out" "~/Library/Containers/com.apple.Safari "
+says "in a pane, no tmux app: the check belongs to the shell of the switch" "$out" "in the shell the switch will be typed in: grant-fda --check"
+out="$(env -u TMUX HOME="$H" SC_PATHS_ENV="$ENVF" SC_DA_ROOT="$ROOT" TERM_PROGRAM=tmux PATH="$BIN:/usr/bin:/bin" DA_ATTENDED=1 /bin/bash "$S/grant-fda.sh" 2>&1)"
+says "TERM_PROGRAM alone says pane (TMUX scrubbed)" "$out" "This shell is a tmux pane."
+# A tmux app declared (sc.features.identities) and not installed, then installed.
+IDS="$T/identities"; APPS="$T/fleet-apps"; mkdir -p "$IDS" "$APPS"
+printf 'tmux\torg.example.tmux\t-\ttmux pane\n' > "$IDS/identities.tsv"
+out="$(gfp SC_IDENTITIES_SRC="$IDS" SC_IDENTITY_APP_ROOT="$APPS")"
+says "declared, not installed: the plain shell meanwhile" "$out" "detach (prefix, d)"
+says "declared, not installed: says the app is coming" "$out" "it is not installed yet"
+saysnt "declared, not installed: does not ask for a toggle that is on" "$out" "sc.features.identities = true"
+saysnt "declared, not installed: the app is not named as the thing to allow" "$out" "Grant the tmux app"
+mkdir -p "$APPS/tmux pane.app"
+out="$(gfp SC_IDENTITIES_SRC="$IDS" SC_IDENTITY_APP_ROOT="$APPS")"
+says "installed: the tmux app is what to allow" "$out" "Grant the tmux app ($APPS/tmux pane.app) access"
+says "installed: points at privacy grant" "$out" "privacy grant tmux --open"
+says "installed: a running server moves only at its next start" "$out" "until it next starts"
+saysnt "installed: no detour through the plain shell" "$out" "detach (prefix, d)"
+saysnt "installed: nothing about quitting the terminal" "$out" "macOS quits the terminal"
 rm -f "$T/opened"
 # 0 proved, 1 refused, 2 could not be told. Reduce Motion (macosDefaults is on
 # here) is the last kind without the whole grant.

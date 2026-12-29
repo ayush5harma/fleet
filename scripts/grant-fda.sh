@@ -39,6 +39,8 @@ _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BAS
 . "$_LIBDIR/paths.sh"
 # shellcheck disable=SC1091
 . "$_LIBDIR/disk-access.sh"
+# shellcheck disable=SC1091
+. "$_LIBDIR/identity.sh"
 unset _LIBDIR
 sc_load_paths
 
@@ -82,9 +84,44 @@ case "$app" in
   vscode)         app="Visual Studio Code (look for 'Code')" ;;
   WarpTerminal)   app="Warp" ;;
   WezTerm)        app="WezTerm" ;;
-  tmux)           app="your terminal app (you're inside tmux — enable the real terminal)" ;;
+  tmux)           app="your terminal app" ;;
   "")             app="the terminal/IDE you run nix-switch from" ;;
 esac
+
+# In a tmux pane macOS holds the tmux server answerable, never the terminal
+# around it (docs/permissions.md), so the terminal is the wrong app to name.
+# This guide used to name it all the same ("you're inside tmux -- enable the
+# real terminal"): on 2026-12-29 the owner did exactly that on a Mac where
+# every Terminal window opens into tmux, typed the switch in a pane again and
+# got the same refusals. What can be granted from a pane is the tmux app of
+# sc.features.identities, where this Mac has it; without it the way is the
+# plain shell.
+pane=0; quits="macOS quits the terminal when its grant changes: reopen it."
+if [ -n "${TMUX:-}" ] || [ "${TERM_PROGRAM:-}" = tmux ]; then
+  pane=1
+  echo "This shell is a tmux pane. macOS holds tmux answerable for what runs in a pane,"
+  echo "never the terminal around it: a grant to the terminal does not reach a command"
+  echo "typed here, a switch included."
+  tmux_app="$(sc_identity_app tmux 2>/dev/null)" || tmux_app=""
+  if [ -n "$tmux_app" ] && [ -d "$tmux_app" ]; then
+    app="the tmux app ($tmux_app)"
+    quits="\`privacy grant tmux --open\` has the steps for the app. \`privacy status\` says whether the running tmux server is inside it: one started before the app answers as before until it next starts."
+    echo "This Mac has an app for tmux, so that is what to allow, once."
+  else
+    echo "tmux itself is a file in the Nix store that the next rebuild replaces, so"
+    echo "nothing granted to it lasts. Either:"
+    echo "  - detach (prefix, d) and run nix-switch from the plain shell, where the"
+    echo "    terminal's grant applies. The rest of this guide is for that terminal;"
+    if [ -n "$tmux_app" ]; then
+      echo "  - or wait for the tmux app this Mac declares: it is not installed yet, the"
+      echo "    next nix-switch installs it and \`privacy status\` says why it has not."
+    else
+      echo "  - or set sc.features.identities = true: tmux then has an app of its own,"
+      echo "    allowed once and kept across rebuilds (docs/permissions.md)."
+    fi
+  fi
+  echo
+fi
 
 rows="$(da_rows)"
 if [ -z "$rows" ]; then
@@ -101,12 +138,13 @@ else
   echo "each folder above. It is then listed under Files & Folders."
   echo "If a folder grant does not work, grant the whole of Full Disk Access (turn $app"
   echo "on); that is also the way on older macOS."
-  echo "macOS quits the terminal when its grant changes: reopen it."
+  echo "$quits"
   case "$rows" in
     *"${TAB}whole${TAB}"*)
       echo "Reduce Motion needs the whole grant: a switch refused it stops at"
       echo "\"Could not write domain com.apple.universalaccess\"." ;;
   esac
-  echo "Then: grant-fda --check"
+  if [ "$pane" -eq 1 ]; then echo "Then, in the shell the switch will be typed in: grant-fda --check"
+  else echo "Then: grant-fda --check"; fi
 fi
 open "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"

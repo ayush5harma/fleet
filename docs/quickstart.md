@@ -412,6 +412,12 @@ ones depends on the features that are on:
 Nothing here reads Mail's folder, and no launchd job is granted anything.
 
 `grant-fda` lists the folders this Mac needs, with why, and opens the pane.
+In a tmux pane it first says that the grant to give is not the terminal's:
+macOS holds tmux answerable for a pane, so a switch typed there is refused
+whatever the terminal holds. It names the tmux app where
+`sc.features.identities` has installed one ([permissions](permissions.md)), and
+otherwise the plain shell (prefix, `d`). A switch that is refused a folder says
+the same in one line.
 `grant-fda --check`, run in a terminal, asks macOS about each one and names it
 by a short label. Its exit status:
 
