@@ -21,9 +21,11 @@
 #   xcodes   latest Xcode via the `xcodes` CLI — the ONLY way through Apple's
 #            sign-in gate. Version discovery is unauthenticated
 #            (xcodereleases.com/data.json); the download itself needs a one-time
-#            interactive `xcodes download --latest-prerelease` to store the
-#            Apple ID session in the Keychain, after which unattended runs work
-#            until the session expires. 'channel': "prerelease" or "release".
+#            interactive sign-in (xcode-signin) to store the Apple ID session in
+#            the Keychain, after which unattended runs work until the session
+#            expires. 'channel': "latest" (the highest version, beta or stable),
+#            "prerelease" (the newest by date, the default) or "release" (the
+#            newest final release by date).
 #   adobe    Adobe's Creative Cloud desktop app, the standalone build. The
 #            version comes from the feature feed the app itself polls
 #            (ccdConfig.xml) and the CDN path is composed from it, the way
@@ -493,15 +495,31 @@ resolve_scrape() {
   esac
 }
 
-# Latest Xcode version per xcodereleases.com (unauthenticated, newest-first).
-# Prints a human version stamp like "27.0 beta 5 (27A5237l)".
+# The Xcode a channel resolves to, from xcodereleases.com (unauthenticated,
+# newest-first by DATE). Prints a version stamp like "27.0 beta 5 (27A5237l)".
+#   latest      the highest version number, beta or stable; for one number a
+#               release beats an rc and an rc a beta. By number, not by date:
+#               an older line's point release is often published after a newer
+#               beta, and would win as the feed's first entry.
+#   prerelease  the feed's first entry, whatever it is
+#   release     the feed's first final release
+# newest-prerelease is xcodes_fetch's own: the newest beta or rc by date.
 xcode_latest() {
   local channel="$1" filter
-  if [ "$channel" = "release" ]; then
-    filter='first(.[] | select(.name == "Xcode" and .version.release.release == true))'
-  else
-    filter='first(.[] | select(.name == "Xcode"))'
-  fi
+  case "$channel" in
+    release) filter='first(.[] | select(.name == "Xcode" and .version.release.release == true))' ;;
+    newest-prerelease)
+      filter='first(.[] | select(.name == "Xcode" and (.version.release | .beta or .rc)))' ;;
+    # 27 and 27.0 are one number, so trailing zeros go; old entries also carry
+    # gm, gmSeed and dp, which rank below a beta. reverse: max_by keeps the last
+    # of equals, and two builds of one version go to the feed's first.
+    latest) filter='[.[] | select(.name == "Xcode")] | reverse | max_by([
+          (.version.number | split(".") | map(tonumber? // 0)
+            | until(length == 0 or .[-1] != 0; .[:-1])),
+          (.version.release | if .release then 3 elif .rc then 2 elif .beta then 1 else 0 end),
+          (.version.release | .rc // .beta // 0)])' ;;
+    *) filter='first(.[] | select(.name == "Xcode"))' ;;
+  esac
   # XCODE_RELEASES_FILE: a local copy of the feed for the offline test
   # (test/xcode-2fa); nothing sets it in production.
   if [ -n "${XCODE_RELEASES_FILE:-}" ]; then cat "$XCODE_RELEASES_FILE"
@@ -724,7 +742,7 @@ detect_download() (
 # xcodereleases feed, so an up-to-date tree costs one small JSON fetch.
 xcodes_fetch() {
   local dest="$1" target="$2" channel="${3:-prerelease}" kind="$4"
-  local latest dlflag tmpdir xip rc dl_rc
+  local latest dlarg tmpdir xip rc dl_rc
   latest=$(xcode_latest "$channel")
   if [ -z "$latest" ]; then
     echo "    ERROR: could not resolve the latest Xcode from xcodereleases.com"; return 1
@@ -775,8 +793,19 @@ xcodes_fetch() {
     mkdir -p "$(dirname "$XCODE_SESSION_MARKER")" 2>/dev/null; : > "$XCODE_SESSION_MARKER"
     XCODE_HINT=1; return 1
   fi
-  dlflag="--latest-prerelease"
-  [ "$channel" = "release" ] && dlflag="--latest"
+  # Ask xcodes for what was resolved above, not for what the channel is called.
+  # --latest is its highest final release. --latest-prerelease is its newest
+  # beta or rc by release DATE, not by number (XcodesKit 1.1.0
+  # latestPrerelease, read 2026-12-29), so where that is another build the
+  # version is named, in the spelling xcodes parses.
+  dlarg="--latest"
+  case "$latest" in
+    *" beta "*|*" rc "*)
+      dlarg="--latest-prerelease"
+      if [ "$latest" != "$(xcode_latest newest-prerelease)" ]; then
+        dlarg=$(printf '%s' "$latest" | sed 's/ (.*//; s/ beta / Beta /; s/ rc / Release Candidate /; s/ 1$//')
+      fi ;;
+  esac
   # The cache's common/ subfolder does not exist on a fresh Mac until another
   # entry has been fetched into it (measured in the VM proof, 2026-09-20:
   # "mkdtemp failed on .../installers/common/.fetch-xcode-...: No such file or
@@ -803,14 +832,14 @@ xcodes_fetch() {
     # everything inside. Diagnosed 2026-08-25 after three wrong guesses.
     if { exec 7<>/dev/tty; } 2>/dev/null; then
       exec 7>&-
-      "${XCODES_BIN:-xcodes}" download "$dlflag" --directory "$tmpdir" </dev/tty; dl_rc=$?
+      "${XCODES_BIN:-xcodes}" download "$dlarg" --directory "$tmpdir" </dev/tty; dl_rc=$?
     else
-      "${XCODES_BIN:-xcodes}" download "$dlflag" --directory "$tmpdir"; dl_rc=$?
+      "${XCODES_BIN:-xcodes}" download "$dlarg" --directory "$tmpdir"; dl_rc=$?
     fi
   else
     # Teed to a log beside the download so a failure can be told apart: Apple
     # asking for a two-factor code needs a person, a network failure does not.
-    "${XCODES_BIN:-xcodes}" download "$dlflag" --directory "$tmpdir" </dev/null 2>&1 | tee "$tmpdir.log"; dl_rc=${PIPESTATUS[0]}
+    "${XCODES_BIN:-xcodes}" download "$dlarg" --directory "$tmpdir" </dev/null 2>&1 | tee "$tmpdir.log"; dl_rc=${PIPESTATUS[0]}
   fi
   if [ "$dl_rc" -ne 0 ]; then
     if xcodes_log_wants_code "$tmpdir.log"; then

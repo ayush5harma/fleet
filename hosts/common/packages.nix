@@ -70,7 +70,7 @@ in {
       # the toggle off got an App Store CLI and an Xcode downloader for nothing.
       xcodes                # authenticated Xcode downloads through Apple's sign-in
                             # gate (fetch-installers' `xcodes` resolver); sign in
-                            # once: xcodes download --latest-prerelease
+                            # once: xcode-signin
       mas                   # Mac App Store CLI: the manifest's `mas` resolver
                             # (Apple Configurator, both hosts).
                             # install-apps runs `mas get` as root (mas 7 needs it;

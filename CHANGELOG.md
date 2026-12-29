@@ -24,6 +24,11 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   every app and installer fleet ships is native. Set `BOOTSTRAP_ROSETTA=1` or
   run `bootstrap.sh --rosetta` if a program of yours is Intel-only. `pending`
   no longer lists it, and a first setup still asks.
+- Xcode is now the very latest, beta or stable: the highest version number,
+  not whatever was published last. A Mac whose Xcode is another build downloads
+  that one at its next switch. The app is still named `Xcode_27_beta`, so your
+  `sc.apps.skip` keeps working; `"channel": "prerelease"` and `"release"` in
+  your own file behave as before.
 - `ios-setup` (the full run) exits 1, not 0, when Eider does not confirm the
   hand-over or is not on the device, an app of yours has no install file, or an
   app did not get its notification settings. An unattended job that runs it may
@@ -53,6 +58,8 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 - `fleet memory add` no longer replaces a project's whole memory index with one
   line when the index is in a cloud folder that refuses to open it. It stops,
   writes nothing and names the file to download.
+- The Xcode download asks `xcodes` for the version that was found. A final
+  release used to be asked for as a prerelease, which fetched an older Xcode.
 
 ## 28 December 2026
 

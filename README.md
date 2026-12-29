@@ -89,7 +89,7 @@ says what you trust with each piece.
 - **Upstream releases.** With `toolsUpdate` or `mcpConfigs` on, a switch
   fetches the newest releases of tools that `flake.lock` does not pin.
 - **Time and space.** A first switch can download and build many gigabytes;
-  the Xcode beta alone adds about 30 GB where `appInstallers` is on.
+  Xcode alone adds about 30 GB where `appInstallers` is on.
 - **Binary caches.** This project's cache is trusted only if you name it.
   nix-community's is trusted by default.
 - **Not tested:** macOS releases before 27, and a Mac that already has a Nix

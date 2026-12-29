@@ -120,7 +120,8 @@ the table.
    in `hosts/<hostname>/app-sources.json` and it is moved to the Trash, with
    its library state beside it, instead; that waits 24 hours after the first
    report, and it skips Apple's apps, App Store and Jamf installs, iOS apps
-   and anything in the `leave` list. The Xcode beta is about 30 GB installed.
+   and anything in the `leave` list. `Xcode_27_beta` installs the latest Xcode,
+   beta or stable, whatever its name says, and is about 30 GB installed.
    The switch does not run Xcode's licence acceptance or first-launch tasks as
    root (root never executes anything from a bundle an administrator can
    replace): when they are not done it prints the one line to run yourself,

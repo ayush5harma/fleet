@@ -363,6 +363,74 @@ ten; echo "Sign in" > "$SCR/answer"
 signin_notty "$SCR/t7"; rc=$?
 [ "$rc" -eq 0 ] && grep -q "Could not open a Terminal window" "$SCR/t7" && ok "an opener that fails: said so, exit 0" || fail "opener-fails case: rc $rc" "$SCR/t7"
 
+echo "11. channel 'latest': the highest version, whatever was published last"
+# The shipped entry asks for "latest". Each feed below is newest-first by date,
+# as xcodereleases.com serves it, and puts a lower or less final build on top.
+is()  { [ "$2" = "$3" ] && ok "$1" || fail "$1 (want '$3', got '$2')"; }
+x()   { printf '{"name":"Xcode","version":{"number":"%s","build":"%s","release":%s}}' "$1" "$2" "$3"; }
+feed() { local IFS=,; printf '[%s]\n' "$*" > "$SCR/releases.json"; }
+# The stub from here on records what it was asked for and downloads nothing.
+cat > "$SCR/bin/xcodes" <<EOF
+#!/bin/sh
+: > "$SCR/xcodes.args"
+while [ "\$#" -gt 0 ]; do
+  case "\$1" in --directory) shift ;; *) printf '%s\n' "\$1" >> "$SCR/xcodes.args" ;; esac
+  shift
+done
+exit 1
+EOF
+chmod +x "$SCR/bin/xcodes"
+cp "$SCR/manifest/app-sources.json" "$SCR/manifest.shipped"
+channel() {   # channel <name>: the shipped entry with another channel
+  jq --arg d "$DEST" --arg c "$1" '.apps[$d].channel = $c' "$SCR/manifest.shipped" > "$SCR/manifest/app-sources.json"
+}
+# picks <case> <resolved> <what xcodes is asked for>
+picks() {
+  reset; : > "$SCR/stored"; rm -f "$SCR/xcodes.args"
+  fetch "$SCR/o11"
+  is "$1: resolves $2" "$(sed -n 's/^ *latest: Xcode //p' "$SCR/o11")" "$2"
+  is "$1: asks xcodes for $3" "$(sed 1d "$SCR/xcodes.args" 2>/dev/null)" "$3"
+}
+is "the shipped entry follows 'latest'" "$(jq -r --arg d "$DEST" '.apps[$d].channel' "$SCR/manifest.shipped")" "latest"
+
+feed "$(x 27.2.1 27B90 '{"release":true}')" "$(x 27.3 27C47 '{"release":true}')"
+picks "an older line's point release on top" "27.3 (27C47)" --latest
+
+feed "$(x 27.2 27B52 '{"release":true}')" "$(x 27.3 27C5035i '{"beta":2}')" "$(x 27.3 27C5020n '{"beta":1}')"
+picks "a newer beta under an older stable" "27.3 beta 2 (27C5035i)" --latest-prerelease
+
+feed "$(x 27.3 27C40 '{"rc":1}')" "$(x 27.3 27C47 '{"release":true}')"
+picks "rc and release of one number" "27.3 (27C47)" --latest
+
+feed "$(x 27.3 27C5099 '{"beta":9}')" "$(x 27.3 27C40 '{"rc":1}')" "$(x 27.3 27C41 '{"rc":2}')"
+picks "beta, rc 1 and rc 2 of one number" "27.3 rc 2 (27C41)" "27.3 Release Candidate 2"
+
+feed "$(x 9.4.1 9F2000 '{"release":true}')" "$(x 9.4 9F1027a '{"gm":true}')" "$(x 9.3 9E1 '{"gmSeed":1}')" \
+  "$(x 8.0 8S1 '{"dp":6}')" "$(x 27.0 27A1 '{"beta":1}')"
+picks "old kinds in the feed, numbers compared as numbers" "27.0 beta 1 (27A1)" --latest-prerelease
+
+feed "$(x 27.9 27J1 '{"release":true}')" "$(x 27.10 27K1 '{"release":true}')"
+picks "27.10 is past 27.9" "27.10 (27K1)" --latest
+
+feed "$(x 27.3 27C47 '{"release":true}')" "$(x 27.3 27C46 '{"release":true}')"
+picks "two builds of one release: the feed's first" "27.3 (27C47)" --latest
+
+# xcodes' own --latest-prerelease takes the newest by DATE (XcodesKit
+# latestPrerelease), so where that is another build the version is named.
+feed "$(x 27.2.1 27B91 '{"rc":1}')" "$(x 27.3 27C5035i '{"beta":2}')"
+picks "an older line's rc dated after the newest beta" "27.3 beta 2 (27C5035i)" "27.3 Beta 2"
+feed "$(x 27.2.1 27B91 '{"beta":2}')" "$(x 27.3 27C5020n '{"beta":1}')"
+picks "the same, at beta 1" "27.3 beta 1 (27C5020n)" "27.3 Beta"
+feed "$(x 27.2.1 27B91 '{"beta":2}')" "$(x 27.3 27C47 '{"rc":1}')"
+picks "the same, at rc 1" "27.3 rc 1 (27C47)" "27.3 Release Candidate"
+
+echo "12. the two older channels resolve as they did"
+feed "$(x 27.2 27B5 '{"beta":3}')" "$(x 27.3 27C5 '{"beta":1}')" "$(x 27.1 27A9 '{"release":true}')" "$(x 27.2 27B52 '{"release":true}')"
+channel prerelease
+picks "prerelease takes the feed's first" "27.2 beta 3 (27B5)" --latest-prerelease
+channel release
+picks "release takes the first release" "27.1 (27A9)" --latest
+
 echo
 echo "$passes passed, $fails failed"
 [ "$fails" -eq 0 ]
