@@ -84,12 +84,12 @@ in
     # never nagged about an sshd it does not want.
     SC_REMOTE_SHELL='${if config.sc.features.remoteShell then "1" else "0"}'${
       # The private networks sshd admits logins from, and the further ranges
-      # (sc.remoteShell): `phone-access` and `pending` read them. No line, and
+      # (sc.remoteShell): `remote-access` and `pending` read them. No line, and
       # no blank one, where none is chosen.
       lib.optionalString (config.sc.features.remoteShell && config.sc.remoteShell.networks != [ ]) (
         "\nSC_REMOTE_NETWORKS='${lib.concatStringsSep " " config.sc.remoteShell.networks}'"
         + "\nSC_REMOTE_ALLOW_FROM='${lib.concatStringsSep " " config.sc.remoteShell.allowFrom}'")}${
-      # A sudo the phone may approve (sc.features.phoneApproval): `phone-access`
+      # A sudo the phone may approve (sc.features.phoneApproval): `remote-access`
       # and `pending` read it. No line where it is off.
       lib.optionalString config.sc.features.phoneApproval "\nSC_PHONE_APPROVAL='1'"}
     # Whether this host declares the Messages backup (sc.features.messagesBackup,

@@ -8,7 +8,7 @@
 #               (harness.m) over scratch state directories: a signature by an
 #               openssl P-256 key passes, and each forgery, replay, bad file
 #               and missing phone is refused
-#   scripts.sh  `phone-access approvals` and `approver`, `pending`'s line, and
+#   scripts.sh  `remote-access approvals` and `approver`, `pending`'s line, and
 #               one whole round from the watcher to an approval
 #   terminal.sh enrolment refuses a terminal something else could type into,
 #               on the two ptys real sudo gives it, and whatever it cannot see

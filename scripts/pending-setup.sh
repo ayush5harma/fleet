@@ -1398,7 +1398,7 @@ fi
 # The other steps this route needs cannot be checked from here at all and are
 # documented instead of nagged about: the PHONE has to be on the same private
 # network (nothing on the Mac can see whether it is), and a phone client's mosh
-# support may be behind a paid tier. docs/phone-access.md has
+# support may be behind a paid tier. docs/remote-access.md has
 # the Mac's side of the route. A stamped once-per-host notice was considered
 # and dropped: `pending` has no
 # acknowledge mechanism, and a reminder that cannot be dismissed would print on
@@ -1428,7 +1428,7 @@ if [ "${SC_REMOTE_SHELL:-0}" = 1 ]; then
         # Only while that folder holds nothing: the phone's key is the last
         # step of the route and the only one a Mac can see is still undone.
         item "No phone key yet: $SC_SSH_DIR/authorized_keys.d holds no *.pub, so only this fleet's own keys can log in" \
-             "copy the public key from the SSH client on the iPhone, then: phone-access add-key --clipboard && sync-ssh-keys"
+             "copy the public key from the SSH client on the iPhone, then: remote-access add-key --clipboard && sync-ssh-keys"
       fi
       ;;
     *)
@@ -1719,7 +1719,7 @@ if [ -f "$ts_plist" ] && [ -x "$ts_bin" ]; then
 fi
 unset ts_plist ts_bin ts_out ts_state
 
-# ── The private networks phone access comes in over ──────────────────────────
+# ── The private networks remote access comes in over ──────────────────────────
 # sc.remoteShell.networks, where sshd admits logins from those only
 # (hosts/common/remote-shell.nix): a network that cannot carry the phone leaves
 # a Mac that looks reachable and is not. Named here are the states a person has
@@ -1733,20 +1733,20 @@ for pa_net in $pa_nets; do
   mesh_load "$pa_net" || continue
   case "$pa_net:$(mesh_state "$pa_net")" in
     tailscale:absent)
-      item "Tailscale is a chosen network for phone access but is not installed here" \
+      item "Tailscale is a chosen network for remote access but is not installed here" \
            "sc.features.tailscale = true; in this host's default.nix, then nix-switch" ;;
     tailscale:signed-out)
       item "Tailscale is not signed in -- the phone cannot reach this Mac over it" \
-           "tailscale up    # then: phone-access doctor" ;;
+           "tailscale up    # then: remote-access doctor" ;;
     netbird:absent)
-      item "NetBird is a chosen network for phone access but its client is not installed here" \
-           "install your organisation's NetBird client (fleet does not set it up), then: phone-access doctor" ;;
+      item "NetBird is a chosen network for remote access but its client is not installed here" \
+           "install your organisation's NetBird client (fleet does not set it up), then: remote-access doctor" ;;
     netbird:signed-out)
       item "NetBird is not signed in -- the phone cannot reach this Mac over it" \
            "netbird up    # sign in with your organisation's login" ;;
     netbird:no-peers)
       item "NetBird is connected, but the server offers this Mac no devices: its access rules decide that, so the phone cannot reach it" \
-           "ask whoever runs the NetBird server to let your phone reach this Mac, then: phone-access status" ;;
+           "ask whoever runs the NetBird server to let your phone reach this Mac, then: remote-access status" ;;
   esac
 done
 unset pa_nets pa_net ts_covered

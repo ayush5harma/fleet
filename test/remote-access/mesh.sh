@@ -4,7 +4,7 @@
 # 2026-12-27), with invented names and addresses. Nothing asks the real
 # clients: TAILSCALE_BIN and NETBIRD_BIN name the stubs.
 #
-#   bash test/phone-access/mesh.sh
+#   bash test/remote-access/mesh.sh
 set -uo pipefail
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT

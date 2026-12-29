@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """codex-session / agy-session / claude-session are attach-or-create.
 
-    bash/python3 test/phone-access/tmux-sessions.py
+    bash/python3 test/remote-access/tmux-sessions.py
 
 tmux new-session -A needs a terminal, so each run happens inside a pty. The
-tmux shim on PATH forces a scratch socket (-L phone-access-test), so nothing touches the
+tmux shim on PATH forces a scratch socket (-L remote-access-test), so nothing touches the
 user's own tmux server. The fake agent appends to a marker file, so "the
 command ran on create and NOT on attach" is provable by counting lines.
 """
@@ -19,9 +19,9 @@ import time
 # The checkout this suite belongs to, taken from the file's own path, so it
 # runs from any clone or worktree without being edited.
 WT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-BASE = tempfile.mkdtemp(prefix="phone-access-tmux.")
+BASE = tempfile.mkdtemp(prefix="remote-access-tmux.")
 REAL_TMUX = shutil.which("tmux") or "/run/current-system/sw/bin/tmux"
-SOCKET = "phone-access-test"
+SOCKET = "remote-access-test"
 BIN = os.path.join(BASE, "bin")
 DIR_A = os.path.join(BASE, "a")
 DIR_B = os.path.join(BASE, "b")

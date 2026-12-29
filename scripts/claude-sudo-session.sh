@@ -131,7 +131,7 @@
 # module in sudo's PAM stack (docs/phone-approval.md), which a Bash tool call
 # reaches although it has no tty; only `sudo -n` skips PAM. The dialog is for
 # someone at the Mac and would hold the command for two minutes first, so when
-# `phone-access approvals listening` answers yes the hook does nothing: sudo
+# `remote-access approvals listening` answers yes the hook does nothing: sudo
 # runs, asks the phone, and one approval covers that one command: the feature
 # also tells sudo to remember nothing (sc.phoneApproval.sudoRemembers gives it
 # its five minutes back, and an approval then covers them too).
@@ -173,7 +173,7 @@ DIALOG_BOUND="${CLAUDE_SUDO_DIALOG_BOUND:-120}"
 # need a real dialog and real root; both default to the system binaries.
 SUDO="${CLAUDE_SUDO_SUDO:-/usr/bin/sudo}"
 OSASCRIPT="${CLAUDE_SUDO_OSASCRIPT:-/usr/bin/osascript}"
-PHONE="${CLAUDE_SUDO_PHONE:-$HOME/.local/bin/phone-access}"
+PHONE="${CLAUDE_SUDO_PHONE:-$HOME/.local/bin/remote-access}"
 
 # The path root writes is a constant. CLAUDE_SUDO_GRANT moves only the paths
 # THIS (unprivileged) half looks at, and only for the offline suite: it takes

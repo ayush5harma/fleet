@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# phone-access's handling of keys, where a mistake is a security fault: a
+# remote-access's handling of keys, where a mistake is a security fault: a
 # private key pasted at the prompt, a key that is said to be removed and is
 # not, a key hiding in a second file or a second line, and a key sshd should
 # not be given.
 #
-#   bash test/phone-access/keys.sh
+#   bash test/remote-access/keys.sh
 #
 # Scratch HOME and key folder; keys made here; the composition is the real
 # scripts/sync-ssh-keys.sh run against them. A file iCloud has evicted is a
@@ -12,7 +12,7 @@
 # jq and python3.
 set -uo pipefail
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-PA="$W/scripts/phone-access.sh"
+PA="$W/scripts/remote-access.sh"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); printf '  PASS  %s\n' "$1"; }
@@ -42,7 +42,7 @@ fresh() {
 }
 pa() {
   env -i HOME="$T/home" USER="$(id -un)" TMPDIR="$T/tmp" PATH="$PATH" \
-    SC_PATHS_ENV="$T/paths.env" PBPASTE_BIN="$T/pbpaste" PHONE_ACCESS_FETCH_WAIT=1 \
+    SC_PATHS_ENV="$T/paths.env" PBPASTE_BIN="$T/pbpaste" REMOTE_ACCESS_FETCH_WAIT=1 \
     CLOUD_FETCH_REQUEST_CMD=/usr/bin/false SSH_SYNC_WAIT=1 TMUX_BIN=/usr/bin/false NC_BIN=/usr/bin/false \
     /bin/bash "$PA" "$@"
 }
@@ -257,11 +257,11 @@ has "a private key on the clipboard: refused the same way" "$(pa add-key --clipb
 
 # The installed layout: no `.sh` on any name, `lib` beside the commands.
 I="$T/installed"; mkdir -p "$I"
-cp "$W/scripts/phone-access.sh" "$I/phone-access"; ln -s "$W/scripts/lib" "$I/lib"
-printf '#!/bin/bash\nprintf "%%s\\n" "$1" >"%s/sync.called"\n' "$T" >"$I/sync-ssh-keys"; chmod 755 "$I/phone-access" "$I/sync-ssh-keys"
+cp "$W/scripts/remote-access.sh" "$I/remote-access"; ln -s "$W/scripts/lib" "$I/lib"
+printf '#!/bin/bash\nprintf "%%s\\n" "$1" >"%s/sync.called"\n' "$T" >"$I/sync-ssh-keys"; chmod 755 "$I/remote-access" "$I/sync-ssh-keys"
 printf 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIInstalledLayoutKeyForTheSyncTestOnly0000000 t\n' >"$T/icloud/SSH/authorized_keys.d/installed-layout.pub"
 rm -f "$T/sync.called"
-out="$(PA="$I/phone-access" pa remove-key installed-layout 2>&1)"
+out="$(PA="$I/remote-access" pa remove-key installed-layout 2>&1)"
 is "installed, remove-key finds the sync beside it" "$(cat "$T/sync.called" 2>/dev/null)" "$T/icloud/SSH"
 case "$out" in *"No such file"*) is "and prints no missing-file error" "printed" "silent" ;; *) is "and prints no missing-file error" ok ok ;; esac
 

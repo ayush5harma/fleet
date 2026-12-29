@@ -2,7 +2,7 @@
 # scripts/claude-sudo-session.sh with a phone listening: no administrator
 # dialog at the Mac, so the sudo goes on to reach PAM and the phone is asked
 # (docs/phone-approval.md). With no phone, the dialog is what it was. sudo,
-# osascript and phone-access are stubs; nothing raises a dialog or asks sudo.
+# osascript and remote-access are stubs; nothing raises a dialog or asks sudo.
 #
 #   bash test/phone-approval/hook.sh
 set -u
@@ -48,7 +48,7 @@ touch "$T/listening"
 fire 'sudo launchctl list'
 is "a phone listening: no dialog" "$(dialogs)" "0"
 is "  the hook decides nothing and prints nothing" "$RC [$OUT]" "0 []"
-is "  it asked phone-access" "$(calls)" "approvals listening"
+is "  it asked remote-access" "$(calls)" "approvals listening"
 is "  and did not count it as a refused dialog" "$(find "$T/state" -name '*.declined' 2>/dev/null | wc -l | tr -d ' ')" "0"
 is "  the log says why" "$(grep -c 'a phone is listening' "$T/log")" "1"
 
@@ -56,13 +56,13 @@ rm "$T/listening"
 fire 'sudo launchctl list'
 is "nobody listening: the dialog, as before" "$(dialogs)" "1"
 fire 'sudo launchctl list' "$T/no-such"
-is "no phone-access installed: the dialog" "$(dialogs)" "1"
+is "no remote-access installed: the dialog" "$(dialogs)" "1"
 # The default path is the installed command: nothing there in this HOME.
 fire 'sudo launchctl list' ""
 is "the default path, absent: the dialog" "$(dialogs)" "1"
 touch "$T/hang"
 t0="$(date +%s)"; fire 'sudo launchctl list'
-is "a phone-access that hangs: the dialog" "$(dialogs)" "1"
+is "a remote-access that hangs: the dialog" "$(dialogs)" "1"
 is "  after a bounded wait" "$([ $(($(date +%s) - t0)) -le 15 ] && echo yes)" "yes"
 rm "$T/hang"
 

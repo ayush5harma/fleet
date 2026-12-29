@@ -3,7 +3,7 @@
 # ssh with no server, kickstarts the login-session agent, waits for the
 # server, and never fails its caller.
 #
-#   bash test/phone-access/tmux-gui-server.sh
+#   bash test/remote-access/tmux-gui-server.sh
 set -uo pipefail
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT

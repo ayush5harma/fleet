@@ -64,7 +64,7 @@ drive-viewer-deploy.sh drive-viewer-keys.sh erase-readiness.sh fetch-installers.
 filing-sweep.sh filing-system.sh fleet-session-end.sh:_libdir fm-task.sh
 fresh-mac-vm.sh generate-mcp-config.sh git-wip-backup.sh google-photos-mcp-install.sh grant-fda.sh
 html-sidecars.sh icloud-drive-mirror.sh identity-install.sh install-apps.sh mail-quick-actions.sh
-mcp-auth-warm.sh messages-backup.sh model-brain.sh pending-setup.sh phone-access.sh privacy.sh
+mcp-auth-warm.sh messages-backup.sh model-brain.sh pending-setup.sh remote-access.sh privacy.sh
 relock-commit.sh resilience-backup.sh
 secrets-doctor.sh secrets-edit.sh secrets-init.sh selective-vpn.sh self-sync.sh
 signing-import.sh:_SCRIPTDIR src-inputs-stamp.sh switch-drive-jobs.sh switch-warm.sh

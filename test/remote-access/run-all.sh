@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
-# The offline suites for the phone-access change (PR #28): Remote Login, the
+# The offline suites for the remote-access change (PR #28): Remote Login, the
 # hardened sshd, the composed authorized_keys, the tmux session helpers and
 # `claude-launch --remote`.
 #
-#   bash test/phone-access/run-all.sh
+#   bash test/remote-access/run-all.sh
 #
 # Every suite builds its own world under `mktemp -d` and points the script it
 # exercises at it through that script's own environment overrides, so nothing
@@ -44,7 +44,7 @@
 #                          on loopback: in range admitted, outside refused
 #   mesh.sh                lib/mesh.sh against stub tailscale and netbird,
 #                          including one that hangs
-#   phone-access.sh        the command the app runs: the `sessions --json`
+#   remote-access.sh        the command the app runs: the `sessions --json`
 #                          contract, the pairing URL, the keys it enrols and
 #                          what status says (and one scratch tmux socket)
 #   keys.sh                the faults a key command must not have: a private key
@@ -71,7 +71,7 @@ export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/${USER:-$(id -un)
 LOGDIR="$(mktemp -d)"
 rc=0 skipped=0
 
-for s in authorized-keys.sh authorized-keys-lines.sh activation-block.sh remote-launch.sh tmux-gui-server.sh sshd-networks.sh mesh.sh phone-access.sh keys.sh pending.sh; do
+for s in authorized-keys.sh authorized-keys-lines.sh activation-block.sh remote-launch.sh tmux-gui-server.sh sshd-networks.sh mesh.sh remote-access.sh keys.sh pending.sh; do
   printf '=== %-22s ' "$s"
   bash "$s" > "$LOGDIR/$s.out" 2>&1; st=$?
   if [ "$st" -eq 0 ]; then

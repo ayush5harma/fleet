@@ -300,7 +300,7 @@ if [ "$MODE" = check ]; then
   # A LOOP, not `ls <glob>`: `shopt -s nullglob` is set above, so an unmatched
   # glob vanishes from the command line and a bare `ls` lists the working
   # directory and succeeds -- the check would then never fire (caught by
-  # test/phone-access/authorized-keys.sh).
+  # test/remote-access/authorized-keys.sh).
   akd_keys=0
   for f in "$SRC"/authorized_keys.d/*.pub; do [ -f "$f" ] && { akd_keys=1; break; }; done
   if [ "$akd_keys" -eq 0 ]; then

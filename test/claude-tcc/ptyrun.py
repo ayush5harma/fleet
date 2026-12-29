@@ -7,7 +7,7 @@ two paths that were writing version-named TCC rows -- the interactive
 exercised from a plain pipe at all. script(1) is not an option here either:
 it fails on the socket stdin a tool shell hands a test (measured for the
 resume harness, 2026-09-07), so this is python's own pty.fork, the same
-mechanism test/phone-access/tmux-sessions.py uses.
+mechanism test/remote-access/tmux-sessions.py uses.
 
     python3 ptyrun.py <command> [args...]
 """

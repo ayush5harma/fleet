@@ -2,7 +2,7 @@
 # sc.remoteShell.networks / .allowFrom: what sshd is told, and what sshd then
 # does with it.
 #
-#   bash test/phone-access/sshd-networks.sh
+#   bash test/remote-access/sshd-networks.sh
 #
 #   1. by EVALUATING the real flake (nothing is built or switched): the drop-in
 #      and paths.env for each setting, and the two assertions;
@@ -28,7 +28,7 @@ trap '[ -z "$SSHD_PID" ] || kill "$SSHD_PID" 2>/dev/null; rm -rf "$T"' EXIT
 # shellcheck source=test/lib/hosts.sh
 . "$W/test/lib/hosts.sh" || { echo "SKIP the host registry cannot be read here"; exit 77; }
 
-if ! FLAKE="git+file://$W" HOST="$REG_ANY" nix eval --impure --json --file "$W/test/phone-access/sshd-networks.nix" >"$T/v.json" 2>"$T/err"; then
+if ! FLAKE="git+file://$W" HOST="$REG_ANY" nix eval --impure --json --file "$W/test/remote-access/sshd-networks.nix" >"$T/v.json" 2>"$T/err"; then
   printf '  FAIL  evaluation: %s\n' "$(grep -E 'error' "$T/err" | tail -3)"; exit 1
 fi
 v() { jq -r "$1" "$T/v.json"; }

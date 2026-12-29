@@ -20,6 +20,10 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 
 ### Changed: look at these before you update
 
+- `phone-access` is now `remote-access`: the same commands and output, and the
+  guide is [Remote access](docs/remote-access.md). `~/.local/bin/phone-access`
+  stays installed as the same file, so the app on a phone and a script of yours
+  that runs the old name keep working; messages now begin `remote-access:`.
 - `bootstrap.sh` no longer installs Rosetta on a Mac that already has settings:
   every app and installer fleet ships is native. Set `BOOTSTRAP_ROSETTA=1` or
   run `bootstrap.sh --rosetta` if a program of yours is Intel-only. `pending`
@@ -119,12 +123,12 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   ([Terminal and tmux](docs/terminal-and-tmux.md)).
 - `sc.agenticScreens.repo` names the GitHub repository Agentic Screens is
   built from. [How](docs/features.md#agent-tooling).
-- [`phone-access`](docs/phone-access.md), with `remoteShell`: what can carry a
+- [`phone-access`](docs/remote-access.md), with `remoteShell`: what can carry a
   session from a phone, a pairing URL and QR code, enrolment of the phone's
   public key, and every tmux session as JSON.
 - Phone access was tested end to end from an iPhone over Tailscale with
   [Fleet Remote](https://github.com/ayush5harma/fleet-remote)
-  ([Phone access](docs/phone-access.md#the-app)).
+  ([Phone access](docs/remote-access.md#the-app)).
 - `sc.remoteShell.networks`: name Tailscale, NetBird or both, and sshd admits
   logins only from them, the Mac itself and `sc.remoteShell.allowFrom`. Empty
   unless you set it, which leaves sshd as it was. fleet does not install or set

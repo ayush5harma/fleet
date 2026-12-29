@@ -325,7 +325,7 @@ in {
         and Watch, Touch ID and the password are asked every time too
         (`sc.phoneApproval.sudoRemembers` gives sudo its five minutes back). It
         needs `sudoTouchId`, which owns the file, and `remoteShell`, which
-        brings `phone-access`. Off unless a host turns it on; no shipped role
+        brings `remote-access`. Off unless a host turns it on; no shipped role
         does.
       '';
       watchIdSudo = toggle false ''

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# phone-access: the phone's terminal route into this Mac, in one command --
+# remote-access: the phone's terminal route into this Mac, in one command --
 # what can carry a session, what the app needs to add this Mac, which phone
 # keys are enrolled, and every tmux session.
 #
@@ -8,7 +8,7 @@
 # it only), sshd, a key in ~/.ssh/authorized_keys and the tmux server. And an
 # app on the phone talks to this Mac through this command alone, so it never
 # hardcodes a path, a tmux format or a network client. `sessions --json` and
-# the `pair` URL are therefore a CONTRACT (docs/phone-access.md): add fields,
+# the `pair` URL are therefore a CONTRACT (docs/remote-access.md): add fields,
 # never rename or retype one without raising `version`.
 #
 # It changes nothing but the phone's own public key files (add-key,
@@ -24,14 +24,14 @@
 #
 # The variables TMUX_BIN, TAILSCALE_BIN, NETBIRD_BIN, NC_BIN, PBPASTE_BIN,
 # QRENCODE_BIN, TMUX_GUI_SERVER_BIN, SYNC_SSH_KEYS_BIN, STAT_BIN,
-# PHONE_ACCESS_HOSTKEY_DIR, PHONE_APPROVE_ROOT, PHONE_APPROVE_SUDO_LOCAL,
+# REMOTE_ACCESS_HOSTKEY_DIR, PHONE_APPROVE_ROOT, PHONE_APPROVE_SUDO_LOCAL,
 # LOG_BIN, ID_BIN, PS_BIN, LSOF_BIN, AWK_BIN, JQ_BIN and CODESIGN_BIN name other tools and files, for the tests. None of them
 # reaches the module, whose paths are built in.
 set -uo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: phone-access <command>
+Usage: remote-access <command>
 
   status                        what can carry a session now (exit 0), or not (exit 1)
   doctor                        status, with the fix for each failure
@@ -64,8 +64,8 @@ With sudo, the approver commands run only from root's copy:
   /usr/bin/sudo /run/current-system/sw/bin/fleet-approver add|list|remove ...
 USAGE
 }
-usage_error() { printf 'phone-access: %s\n' "$1" >&2; usage >&2; exit 2; }
-die() { printf 'phone-access: %s\n' "$1" >&2; exit "${2:-1}"; }
+usage_error() { printf 'remote-access: %s\n' "$1" >&2; usage >&2; exit 2; }
+die() { printf 'remote-access: %s\n' "$1" >&2; exit "${2:-1}"; }
 # A new key's name becomes a file name in a synced folder. remove-key takes any
 # name `keys` lists, a conflict copy such as "phone 2" included.
 valid_name() {
@@ -198,7 +198,7 @@ _LIBDIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BAS
 # shellcheck disable=SC1091
 . "$_LIBDIR/mesh.sh"
 
-# An `ssh mac phone-access ...` from the app is a non-login shell.
+# An `ssh mac remote-access ...` from the app is a non-login shell.
 [ "$seed" = 0 ] || sc_seed_path
 sc_load_paths
 TMUX_BIN="${TMUX_BIN:-tmux}"
@@ -226,7 +226,7 @@ trap 'exit 130' INT TERM HUP
 # one no caller uses: printf -v would otherwise write here and not to theirs.
 tmpfile() {
   local _tf
-  _tf="$(mktemp "${TMPDIR:-/tmp}/phone-access.XXXXXX")" || die "cannot make a temporary file"
+  _tf="$(mktemp "${TMPDIR:-/tmp}/remote-access.XXXXXX")" || die "cannot make a temporary file"
   TMPFILES="$TMPFILES $_tf"
   printf -v "$1" '%s' "$_tf"
 }
@@ -376,9 +376,9 @@ cmd_attach() {
   # leave it be. So none is attached to, and -N forbids starting one.
   tmux_probe
   [ "$TMUX_HUNG" = 0 ] || die "the tmux server did not answer"
-  [ "$TMUX_UP" = 1 ] || die "no tmux server is running and the login-session one did not start: log in at the Mac, or see phone-access doctor"
+  [ "$TMUX_UP" = 1 ] || die "no tmux server is running and the login-session one did not start: log in at the Mac, or see remote-access doctor"
   if ! is_id "$operand"; then
-    session_id_of "$operand" || die "no session is called $operand (phone-access sessions)"
+    session_id_of "$operand" || die "no session is called $operand (remote-access sessions)"
     target="$SESSION_ID"
   fi
   # A window or pane id names a session too, but attaching by it leaves the
@@ -396,7 +396,7 @@ cmd_attach() {
 # have_bytes <file>: it can be read without blocking. An iCloud placeholder is
 # asked for first and waited on, bounded (reading one blocks with no bound).
 have_bytes() {
-  has_local_bytes "$1" || cloud_fetch_bytes "$1" "${PHONE_ACCESS_FETCH_WAIT:-10}" >&2 || return 1
+  has_local_bytes "$1" || cloud_fetch_bytes "$1" "${REMOTE_ACCESS_FETCH_WAIT:-10}" >&2 || return 1
   [ -r "$1" ]
 }
 # file_lines <file>: every line that is neither blank nor a comment.
@@ -572,7 +572,7 @@ cmd_keys() {
       printf '%s  %s  (%s)%s\n' "$name" "$fp" "$kind" "$note"
     done <<<"$lines"
   done < <(key_names)
-  [ "$found" = 1 ] || printf 'No phone key is enrolled. Copy the public key on the phone, then: phone-access add-key --clipboard\n'
+  [ "$found" = 1 ] || printf 'No phone key is enrolled. Copy the public key on the phone, then: remote-access add-key --clipboard\n'
 }
 
 # live_has <base64> <fingerprint>: is that key in what sshd reads here: 0 yes,
@@ -607,7 +607,7 @@ cmd_remove_key() {
   case "$operand" in
     SHA256:*) want="$operand" ;;
     *) file="$dir/$operand.pub"
-       [ -f "$file" ] || die "no enrolled key is called $operand (phone-access keys)"
+       [ -f "$file" ] || die "no enrolled key is called $operand (remote-access keys)"
        have_bytes "$file" || die "cannot read $operand.pub (still in the cloud?), so its key cannot be checked: nothing was removed and it may still be accepted. Try again once it has downloaded"
        while read -r b64 fp _; do
          [ "$b64" = - ] || targets="$targets$b64 $fp"$'\n'
@@ -639,7 +639,7 @@ cmd_remove_key() {
         printf 'Not accepted on this Mac: no file here holds %s, and ~/.ssh/authorized_keys does not list it.\n' "$want"
         return 0
       fi
-      die "not a fingerprint as phone-access keys prints it: $want"
+      die "not a fingerprint as remote-access keys prints it: $want"
     fi
     die "$operand.pub holds no plain key line, so there is nothing to check: delete the file yourself"
   fi
@@ -697,7 +697,7 @@ cmd_remove_key() {
         printf '  The sync did not rewrite the file (it never writes an empty one, nor through a\n'
         printf '  symlink): delete its line from ~/.ssh/authorized_keys.\n'
       fi
-      printf '  Then check: phone-access remove-key %s\n' "$fp"
+      printf '  Then check: remote-access remove-key %s\n' "$fp"
       failed=1
     elif [ "$state" = 2 ]; then
       printf 'CANNOT TELL whether %s is still accepted: ~/.ssh/authorized_keys cannot be read.\n' "$fp"
@@ -719,7 +719,7 @@ uri() { jq -rn --arg v "$1" '$v | @uri'; }
 cmd_pair() {
   local url n address dns state reachable=0 keys=0 f pub qr
   command -v jq >/dev/null 2>&1 || die "jq is not on PATH"
-  [ -n "$NETWORKS" ] || die "no private network is chosen for this Mac (sc.remoteShell.networks); phone-access doctor"
+  [ -n "$NETWORKS" ] || die "no private network is chosen for this Mac (sc.remoteShell.networks); remote-access doctor"
   load_networks
   url="fleet-remote://pair?v=1&host=$(uri "$(sc_host)")&user=$(uri "$(id -un)")&port=$SSH_PORT"
   for n in $NETWORKS; do
@@ -729,11 +729,11 @@ cmd_pair() {
     [ -n "$address$dns" ] && reachable=1
     [ "$state" = up ] || printf 'note: %s: %s\n' "$n" "$(mesh_state_text "$state")" >&2
   done
-  [ "$reachable" = 1 ] || die "no chosen network gives this Mac an address yet; phone-access doctor"
+  [ "$reachable" = 1 ] || die "no chosen network gives this Mac an address yet; remote-access doctor"
   # The PUBLIC host key files: the app pins these, so the first connection is
   # not taken on trust.
   for f in ed25519 ecdsa rsa; do
-    pub="${PHONE_ACCESS_HOSTKEY_DIR:-/etc/ssh}/ssh_host_${f}_key.pub"
+    pub="${REMOTE_ACCESS_HOSTKEY_DIR:-/etc/ssh}/ssh_host_${f}_key.pub"
     [ -r "$pub" ] && key_info "$(head -n 1 "$pub")" || continue
     url="$url&hostkey=$(uri "$KEY_FP")"
     keys=$((keys + 1))
@@ -744,7 +744,7 @@ cmd_pair() {
   if [ -n "$qr" ] && [ -x "$qr" ]; then
     printf '%s' "$url" | "$qr" -t ANSIUTF8 || printf '(the QR code could not be drawn; use the URL)\n'
   fi
-  printf 'It holds no secret. The phone'\''s own public key is enrolled separately: phone-access add-key\n'
+  printf 'It holds no secret. The phone'\''s own public key is enrolled separately: remote-access add-key\n'
 }
 
 # ── Sudo approvals ──────────────────────────────────────────────────────────
@@ -1087,7 +1087,7 @@ cmd_approver_add() {
   local unread=0
   held="$(enrolled_as "$fp")" || unread=1
   [ -z "$held" ] || die "that key is already enrolled as ${held//$'\n'/ and }: nothing was added"
-  [ "$unread" = 0 ] || die "cannot read every enrolled key, so cannot tell whether this one is among them: nothing was added (phone-access approver list shows which)"
+  [ "$unread" = 0 ] || die "cannot read every enrolled key, so cannot tell whether this one is among them: nothing was added (remote-access approver list shows which)"
   confirm_fingerprint "$fp"
   # mv -n leaves an existing name alone and still exits 0.
   mv -n "$tmp" "$dir/$operand.pub" && [ ! -e "$tmp" ] || die "could not save the key in $dir: nothing was enrolled"
@@ -1133,7 +1133,7 @@ cmd_approver_remove() {
   local file fp="" held="" unread=0
   need_root
   file="$APPROVE_ROOT/approvers/$operand.pub"
-  [ -e "$file" ] || die "no approver is called $operand (phone-access approver list)"
+  [ -e "$file" ] || die "no approver is called $operand (remote-access approver list)"
   ! key_info "$(head -n 1 "$file" 2>/dev/null)" || fp="$KEY_FP"
   rm -f "$file" && [ ! -e "$file" ] || die "could not remove $file: it can still approve"
   held="$(enrolled_as "$fp")" || unread=1
@@ -1203,7 +1203,7 @@ cmd_status() {
   done < <(key_names)
   if [ "$enrolled" = 0 ]; then
     line "phone key" "none enrolled"
-    fix "copy the public key on the phone, then: phone-access add-key --clipboard"
+    fix "copy the public key on the phone, then: remote-access add-key --clipboard"
   elif [ "$waiting" -gt 0 ]; then
     line "phone key" "$joined; $waiting not in ~/.ssh/authorized_keys yet"
     fix "sync-ssh-keys"
@@ -1220,7 +1220,7 @@ cmd_status() {
     fix "close what hangs it, or at the Mac: tmux kill-server (ends every session)"
   else
     line tmux "server not running"
-    fix "phone-access attach starts it; at the Mac, open a terminal and run: tm"
+    fix "remote-access attach starts it; at the Mac, open a terminal and run: tm"
   fi
 
   if [ "${SC_PHONE_APPROVAL:-0}" = 1 ]; then

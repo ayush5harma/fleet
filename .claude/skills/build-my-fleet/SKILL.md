@@ -55,7 +55,7 @@ Say first that a switch renames the Mac and changes some things
    feature that uses Drive.
 4. Which features and apps (below).
 5. Should a phone reach this Mac
-   ([Phone access](../../../docs/phone-access.md))? Offer approving `sudo` from
+   ([Remote access](../../../docs/remote-access.md))? Offer approving `sudo` from
    the phone only if the catalogue has a feature for it.
 6. Set up an iPhone or iPad from this Mac
    ([ios-setup](../../../docs/ios-setup.md))?
@@ -106,7 +106,7 @@ Without a Drive feature leave `--account` out.
 - Read its "Review before the first switch" list to the person, and correct
   `owner.nix` and `registry.nix`. In a git folder set `repoUrl` to their private
   remote, or delete the line.
-- For phone access add `sc.remoteShell.networks = [ "tailscale" ];` to
+- For remote access add `sc.remoteShell.networks = [ "tailscale" ];` to
   `hosts/<name>/default.nix`, below `# END fleet-init choices`.
 
 ## 5. Check

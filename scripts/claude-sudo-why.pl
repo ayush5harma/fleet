@@ -1,7 +1,7 @@
 #!/usr/bin/perl
 # Claude Code hook (PreToolUse, PostToolUse and PostToolUseFailure on Bash,
 # where sc.features.phoneApproval is on): keeps what a session says a sudo is
-# for, so that `phone-access approvals watch` can show it beside the request
+# for, so that `remote-access approvals watch` can show it beside the request
 # (docs/phone-approval.md).
 #
 # For a command with sudo in it: the session's id, the call's description

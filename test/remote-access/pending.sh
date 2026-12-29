@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# `pending`'s items for the private networks phone access comes in over: the
+# `pending`'s items for the private networks remote access comes in over: the
 # REAL pending-setup.sh with a scratch HOME and paths.env, stub `tailscale` and
 # `netbird` clients, and the tailscaled plist pointed at a scratch path. Only
 # the items about a network are looked at; no real client is asked.
 #
-#   bash test/phone-access/pending.sh
+#   bash test/remote-access/pending.sh
 set -uo pipefail
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
