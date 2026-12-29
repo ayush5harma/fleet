@@ -782,6 +782,22 @@ in {
       '';
     };
 
+    # iPhone and iPad apps this Mac should have from the App Store. `mas`
+    # installs Mac apps only (mas-cli issue 321, read 2026-12-29), so nothing
+    # here can install them: `pending` names a missing one and opens its page.
+    apps.iosFromAppStore = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.strMatching "[0-9]+");
+      default = { };
+      example = { "NetBird P2P VPN" = "6469329339"; };
+      description = ''
+        iPhone and iPad apps to have on this Mac, as App Store name = App
+        Store id (the digits after `id` in the app's page address). fleet
+        cannot install these: `pending` lists each one until it is in
+        /Applications, with the command that opens its page. A Mac app belongs
+        in app-sources.json with the `mas` resolver instead.
+      '';
+    };
+
     # The identity apps of sc.features.identities (hosts/common/
     # identity-apps.nix builds them, scripts/identity-install.sh installs and
     # signs them). Declared here and not beside that code, because the home
@@ -1333,7 +1349,12 @@ in {
     # macOS compares both without regard to case on the default file system.
     identityNamesTwice = twice (map (i: lib.toLower i.name) identityList);
     identityIdsTwice = twice (map (i: lib.toLower i.bundleId) identityList);
-  in [
+    # Rendered between single quotes in paths.env, with = and | as separators.
+    iosNamesBad = lib.filter (n: builtins.match "[^'=|\n]+" n == null) (lib.attrNames cfg.apps.iosFromAppStore);
+  in [ {
+    assertion = iosNamesBad == [ ];
+    message = "sc.apps.iosFromAppStore: a name cannot hold ', =, | or a line break: ${lib.concatStringsSep ", " iosNamesBad}";
+  }
     {
       assertion = identityKeysBad == [ ];
       message = "sc.identities: ${lib.concatStringsSep ", " identityKeysBad} cannot be a key (lowercase letters, digits and hyphens, starting with a letter)";

@@ -111,7 +111,10 @@ the table.
    can add an app, change a field or, with `null`, remove one. To skip a
    shipped app by name, set `sc.apps.skip = [ "Zoom" ];` (the file stem, the
    file name or the full key): a skipped app is never fetched, installed,
-   updated or uninstalled, and a copy already on the Mac is left alone. An app
+   updated or uninstalled, and a copy already on the Mac is left alone. An iPhone
+   or iPad app from the App Store cannot be installed by a tool: name it in
+   `sc.apps.iosFromAppStore = { "NetBird P2P VPN" = "6469329339"; };` and
+   `pending` opens its page until it is there. An app
    in `/Applications` that the flake did not install is only reported at every
    switch, by default. Set `"mode": "uninstall"` under `unmanaged.<hostname>`
    in `hosts/<hostname>/app-sources.json` and it is moved to the Trash, with

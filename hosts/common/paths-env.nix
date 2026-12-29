@@ -338,6 +338,11 @@ in
   + lib.optionalString (config.sc.apps.skip != [ ]) ''
     SC_APPS_SKIP='${lib.concatStringsSep " " config.sc.apps.skip}'
   ''
+  # sc.apps.iosFromAppStore, for pending-setup.sh: id=name, separated by |.
+  # The assertion beside sc.apps.iosFromAppStore keeps quotes and | out of a name.
+  + lib.optionalString (config.sc.apps.iosFromAppStore != { }) ''
+    SC_APPS_IOS_STORE='${lib.concatStringsSep "|" (lib.mapAttrsToList (name: id: "${id}=${name}") config.sc.apps.iosFromAppStore)}'
+  ''
   # sc.agenticScreens.repo, for scripts/agentic-screens-install.sh. The
   # option's type allows no quote or space, so the value needs no escaping.
   + lib.optionalString (config.sc.agenticScreens.repo != null) ''

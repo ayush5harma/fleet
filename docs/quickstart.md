@@ -327,8 +327,8 @@ or Determinate Nix has a newer release.
 
 `scripts/bootstrap.sh` takes a fresh Mac from "signed in to iCloud" to a
 configured system in one resumable run: it waits for Full Disk Access and the
-Google Drive accounts the host declares, installs the Command Line Tools,
-Rosetta and Determinate Nix, restores `~/.ssh` from iCloud, clones your fork,
+Google Drive accounts the host declares, installs the Command Line Tools
+and Determinate Nix, restores `~/.ssh` from iCloud, clones your fork,
 offers the Xcode sign-in, runs the first switch, and then walks the one-time
 sign-ins. Re-run the same command after any interruption; it skips what it
 can prove is done.
@@ -373,8 +373,9 @@ secrets-doctor
 pending
 ```
 
-`bootstrap.sh --switch` runs one more lock-pinned switch, `--rosetta` retries
-Rosetta alone, and `--help` prints the full description. Exit status 75 means
+`bootstrap.sh --switch` runs one more lock-pinned switch, `--rosetta`
+installs Rosetta (nothing fleet ships needs it, so no other run does unless
+`BOOTSTRAP_ROSETTA=1` is set), and `--help` prints the full description. Exit status 75 means
 "restart this Mac, then run me again": macOS could not create `/nix` on this
 boot.
 

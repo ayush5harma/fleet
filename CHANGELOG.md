@@ -20,6 +20,10 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 
 ### Changed: look at these before you update
 
+- `bootstrap.sh` no longer installs Rosetta on a Mac that already has settings:
+  every app and installer fleet ships is native. Set `BOOTSTRAP_ROSETTA=1` or
+  run `bootstrap.sh --rosetta` if a program of yours is Intel-only. `pending`
+  no longer lists it, and a first setup still asks.
 - `ios-setup` (the full run) exits 1, not 0, when Eider does not confirm the
   hand-over or is not on the device, an app of yours has no install file, or an
   app did not get its notification settings. An unattended job that runs it may
@@ -33,6 +37,10 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 
 ### Added
 
+- `sc.apps.iosFromAppStore` names iPhone and iPad apps this Mac should have from
+  the App Store. No tool can install those, so `pending` opens the page of each
+  one that is missing. A Mac that skips the NetBird package is no longer asked
+  to run `netbird up`.
 - `ios-setup --fresh` for an erased iPhone or iPad. A full run now begins with
   what is missing and ends with what is still yours to do. See "On a freshly
   erased iPhone" in `docs/ios-setup.md`.

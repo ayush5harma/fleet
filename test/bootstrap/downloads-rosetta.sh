@@ -31,9 +31,10 @@ lacks(){ case "$2" in *"$3"*) bad "$1 (found '$3' in: $2)" ;; *) ok "$1" ;; esac
 
 echo "== static: the unverified paths are gone =="
 if grep -nE 'curl[^|]*\|[[:space:]]*(ba)?sh' "$BS" | grep -v '^[0-9]*:[[:space:]]*#' >/dev/null; then bad "no curl | sh remains"; else ok "no curl | sh remains"; fi
-nix_l=$(grep -n '^step_nix$' "$BS" | cut -d: -f1); ros_l=$(grep -n '^step_rosetta$' "$BS" | cut -d: -f1)
+nix_l=$(grep -n '^step_nix$' "$BS" | cut -d: -f1); ros_l=$(grep -n '^if \[ -n "${BOOTSTRAP_ROSETTA:-}" \]; then step_rosetta; fi$' "$BS" | cut -d: -f1)
 clt_l=$(grep -n '^step_clt$' "$BS" | cut -d: -f1)
-if [ -n "$ros_l" ] && [ "$clt_l" -lt "$ros_l" ] && [ "$ros_l" -lt "$nix_l" ]; then ok "step_rosetta runs after the CLT and before Nix"; else bad "step_rosetta runs after the CLT and before Nix"; fi
+if [ -n "$ros_l" ] && [ "$clt_l" -lt "$ros_l" ] && [ "$ros_l" -lt "$nix_l" ]; then ok "Rosetta only when asked for, after the CLT and before Nix"; else bad "Rosetta only when asked for, after the CLT and before Nix"; fi
+if grep -q '^step_rosetta$' "$BS"; then bad "nothing installs Rosetta unasked"; else ok "nothing installs Rosetta unasked"; fi
 v_l=$(grep -n 'verify_pkg_signature "\$pkg"' "$BS" | cut -d: -f1); i_l=$(grep -n 'sudo installer -pkg' "$BS" | cut -d: -f1)
 if [ -n "$v_l" ] && [ "$v_l" -lt "$i_l" ]; then ok "the Drive pkg is verified before installer runs"; else bad "the Drive pkg is verified before installer runs"; fi
 if grep -q 'BOOTSTRAP_NIX_INSTALLER' "$BS"; then bad "the environment cannot replace the Nix pin or its hash"; else ok "the environment cannot replace the Nix pin or its hash"; fi
@@ -207,7 +208,7 @@ out="$(env HOME="$H" STUB_PGREP=1 STUB_ARCH=1 bash "$BS" --rosetta 2>&1)"
 says "--rosetta runs the step" "$out" "== Rosetta 2 =="
 says "and calls softwareupdate" "$(cat "$CALLS")" "softwareupdate --install-rosetta --agree-to-license"
 out="$(env HOME="$H" STUB_PGREP=0 bash "$BS" --status 2>&1)"; says "--status reports Rosetta done" "$out" "[done] Rosetta 2"
-out="$(env HOME="$H" STUB_PGREP=1 STUB_ARCH=1 bash "$BS" --status 2>&1)"; says "--status names the retry command" "$out" "--rosetta"
+out="$(env HOME="$H" STUB_PGREP=1 STUB_ARCH=1 bash "$BS" --status 2>&1)"; says "--status names the command that installs it" "$out" "--rosetta"; lacks "and a Mac without it has nothing left to do for it" "$out" "[todo] Rosetta"
 
 w profiles 'echo "MDM enrollment: ${STUB_MDM:-No}"'
 cp "$STUBS/profiles" "$H/.local/bin/profiles"

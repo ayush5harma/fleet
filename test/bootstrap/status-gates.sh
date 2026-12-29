@@ -77,6 +77,12 @@ shown  "appInstallers off but NetBird.app is there: NetBird" "$L_netbird"
 st "SC_APPS_SKIP='NetBird Zoom'"
 hidden "sc.apps.skip names NetBird: NetBird" "$L_netbird"
 shown  "and the Xcode sign-in stays" "$L_xcode"
+mkdir -p "$T/NetBird.app/Wrapper"
+st "SC_APPS_SKIP='NetBird'" 1
+hidden "skipped, and NetBird.app is the App Store's iPhone app: NetBird" "$L_netbird"
+rmdir "$T/NetBird.app/Wrapper"
+st "SC_APPS_SKIP='NetBird'" 1
+shown  "skipped, but the client itself is installed: NetBird" "$L_netbird"
 st "SC_APPS_SKIP='common/NetBird.pkg'"
 hidden "skipped by its full key: NetBird" "$L_netbird"
 st "SC_APPS_SKIP='common/Xcode_27_beta.xip'"
