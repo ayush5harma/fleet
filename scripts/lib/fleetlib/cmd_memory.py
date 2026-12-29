@@ -78,11 +78,31 @@ def read_text(path, limit=None):
         return None
 
 
+def index_text_for_writing(store):
+    """The index as it stands, "" when there is none; stops when it exists and cannot be read.
+
+    A cloud folder keeps the name of a file whose contents it has moved off the Mac, and
+    opening one can fail (EDEADLK, measured on Google Drive 2026-12-29). Read as "no index",
+    that failure made `add` replace 105 entries with its own line.
+    """
+    path = os.path.join(store, "MEMORY.md")
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.read()
+    except FileNotFoundError:
+        return ""
+    except OSError as error:
+        common.die("%s exists but cannot be read (%s), so nothing was added; if it is in a cloud folder, "
+                   "download it first and try again" % (path, error.strerror or error), 1)
+
+
 def read_index(store):
     """[(line_number, entry-or-None, raw)] for every non-blank line, or None when there is no index."""
     text = read_text(os.path.join(store, "MEMORY.md"))
-    if text is None:
-        return None
+    return None if text is None else parse_index(text)
+
+
+def parse_index(text):
     lines = []
     for number, raw in enumerate(text.splitlines(), 1):
         if raw.strip():
@@ -195,7 +215,8 @@ def cmd_add(key, name, kind, description, body, as_json):
     os.makedirs(store, exist_ok=True)
     with open(os.path.join(common.ensure_dir(common.state_dir()), "memory-%s.lock" % key[-60:]), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        index = read_index(store) or []
+        old = index_text_for_writing(store)
+        index = parse_index(old)
         entries = [e for _, e, _ in index if e]
         file = name + ".md"
         path = os.path.join(store, file)
@@ -214,7 +235,6 @@ def cmd_add(key, name, kind, description, body, as_json):
         note = "---\nname: %s\ndescription: %s\nmetadata:\n  node_type: memory\n  type: %s\n  modified: %s\n---\n\n%s\n" % (
             name, json.dumps(description, ensure_ascii=False), kind, stamp, body)
         line = "- [%s](%s) - %s\n" % (name, file, description)
-        old = read_text(os.path.join(store, "MEMORY.md")) or ""
         common.atomic_write_text(path, note)
         try:
             common.atomic_write_text(os.path.join(store, "MEMORY.md"), old + ("" if not old or old.endswith("\n") else "\n") + line)
