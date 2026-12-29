@@ -67,7 +67,7 @@ printf '{}\n' > "$T/repo/app-sources.json"
 # penv <features off>: the declared lines of a Mac that has them all, plus
 # SC_FEATURES_OFF. DRIVE=1 mounts the Drive, FT=0 declares no Finder tree,
 # BRIDGE=0 no iOS export, SKIP names a skipped app, REPO the checkout.
-DRIVE=0; FT=1; BRIDGE=1; SKIP=""; REPO="$T/repo"
+DRIVE=0; FT=1; BRIDGE=1; SKIP=""; IOS=""; REPO="$T/repo"
 penv() {
   {
     [ -n "$1" ] && printf "SC_FEATURES_OFF='%s'\n" "$1"
@@ -85,6 +85,7 @@ penv() {
     fi
     [ "$BRIDGE" = 1 ] && printf "SC_SAFARI_EXTENSIONS_DIR='%s'\n" "$T/ext"
     [ -n "$SKIP" ] && printf "SC_APPS_SKIP='%s'\n" "$SKIP"
+    [ -n "$IOS" ] && printf "SC_APPS_IOS_STORE='%s'\n" "$IOS"
     return 0
   } > "$ENVF"
 }
@@ -232,6 +233,17 @@ check "another entry whose name starts the same is no skip: named" 'has "$out" "
 SKIP=""
 out=$(pend "appInstallers")
 check "appInstallers off: no vendor app is installed, so not named" '! has "$out" "Xcode installer needs an Apple sign-in"'
+
+# iPhone apps the App Store alone can install, known by id and not by name.
+IOS="111=First Store App|222=Second App"
+mkdir -p "$APPS/Renamed 2.app/Wrapper"
+printf '<?xml version="1.0"?><plist version="1.0"><dict><key>itemId</key><integer>111</integer></dict></plist>' > "$APPS/Renamed 2.app/Wrapper/iTunesMetadata.plist"
+out=$(pend "")
+check "an iPhone app that is missing is named, with its page" 'has "$out" "Second App is not installed" && has "$out" "apps.apple.com/app/id222"'
+check "one that is there under another name is not" '! has "$out" "First Store App is not installed"'
+IOS=""; rm -rf "$APPS/Renamed 2.app"
+out=$(pend "")
+check "none declared: none named" '! has "$out" "which only the App Store itself can install"'
 
 echo "5. the minimal Mac"
 # Every toggle the rows name is off by default (hosts/common/sc.nix); a Mac on

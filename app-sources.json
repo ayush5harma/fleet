@@ -29,11 +29,13 @@
     "                     the bundle inside is named <zip_app>.app",
     "          appcast -> newest enclosure in Sparkle 'appcast' matching the",
     "                     dest's extension (optional 'asset' regex narrows first)",
-    "          xcodes  -> latest Xcode ('channel': prerelease|release) through",
-    "                     Apple's sign-in gate via the `xcodes` CLI. Sign in",
-    "                     ONCE interactively (`xcodes download",
-    "                     --latest-prerelease`) to store the Apple ID session",
-    "                     in Keychain; unattended runs reuse it.",
+    "          xcodes  -> latest Xcode through Apple's sign-in gate via the",
+    "                     `xcodes` CLI. 'channel': latest (the highest version,",
+    "                     beta or stable; release over rc over beta) |",
+    "                     prerelease (newest by date, the default) | release",
+    "                     (newest final release by date). Sign in ONCE",
+    "                     interactively (xcode-signin) to store the Apple ID",
+    "                     session in Keychain; unattended runs reuse it.",
     "          scrape  -> fetch 'url' as a PAGE, take the first link matching the",
     "                     'asset' regex (relative hrefs resolved against 'url').",
     "                     For sources with no appcast and no stable latest URL —",
@@ -95,7 +97,7 @@
     "POLICY: the allowed third-party app set on every Mac is exactly Gemini, Google Drive,",
     "NetBird, IINA, Jump Desktop Connect (2026-09-22), TablePro, Reveal (2026-09-07),",
     "wBlock (built from the newest stable source tag by tools-update, 2026-09-22), Zoom (ensured), Claude Duet (ensured, 2026-12-21), Apple",
-    "Configurator (App Store, through mas), plus Xcode 27 beta. What one Mac",
+    "Configurator (App Store, through mas), plus the latest Xcode. What one Mac",
     "adds to that set is listed, with its reasons, in that Mac's own file.",
     "BetterTouchTool was dropped 2026-09-04 (trial expired; the",
     "Mail filing keys are native Quick Actions — scripts/mail-quick-actions.sh).",
@@ -209,9 +211,9 @@
         "Xcode.app"
       ],
       "resolver": "xcodes",
-      "channel": "prerelease",
+      "channel": "latest",
       "url": "https://xcodereleases.com/",
-      "_note": "Xcode 27 beta on BOTH hosts. Apple's download is behind the idmsa sign-in gate; the xcodes CLI carries your own Apple ID session through it (sign in once: `xcodes download --latest-prerelease`). Version discovery is unauthenticated via xcodereleases.com/data.json, so unattended runs skip cleanly when already current. Keep exactly ONE Xcode installer in the whole tree: every xip expands to the same /Applications/Xcode.app. 'url' is the manual fallback page."
+      "_note": "The very latest Xcode, beta or stable: the highest version number, and for one number the release over an rc over a beta. The key still says 27_beta on purpose: sc.apps.skip lists name it, and a renamed entry would make the next switch uninstall Xcode as an app whose entry is gone. Apple's download is behind the idmsa sign-in gate; the xcodes CLI carries your own Apple ID session through it (sign in once: xcode-signin). Version discovery is unauthenticated via xcodereleases.com/data.json, so unattended runs skip cleanly when already current. Keep exactly ONE Xcode installer in the whole tree: every xip expands to the same /Applications/Xcode.app. 'url' is the manual fallback page."
     }
   },
   "unmanaged": {

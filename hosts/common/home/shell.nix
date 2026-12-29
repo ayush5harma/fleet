@@ -257,10 +257,10 @@ in {
 
       # gcloud is installed outside Nix (tools-update.sh) because the nixpkgs
       # build is broken on macOS 27 (Apple libffi; NixOS/nixpkgs#541367). It
-      # needs Python 3.10-3.14 with a working libffi — the system python is
-      # 3.9 and the nixpkgs one carries the broken libffi — so tools-update.sh
-      # provisions a uv-managed standalone CPython and points this stable
-      # symlink at it.
+      # needs Python 3.11-3.14 (3.15 is refused by its gsutil) with a working
+      # libffi — the system python is 3.9 and the nixpkgs one carries the
+      # broken libffi — so tools-update.sh provisions a uv-managed standalone
+      # CPython and points this stable symlink at it.
       CLOUDSDK_PYTHON = lib.mkOverride 900 "${userHome}/.local/share/gcloud-python";
     } // lib.optionalAttrs osConfig.sc.features.antigravityCli {
       # The Antigravity CLI self-updates in the background on every run, from

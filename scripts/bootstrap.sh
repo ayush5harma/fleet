@@ -327,6 +327,14 @@ declared()    { sed -n "s/^$1='\(.*\)'\$/\1/p" "$STATUS_PATHS_ENV" 2>/dev/null; 
 feat_off()    { case " $(declared SC_FEATURES_OFF) " in *" $1 "*) return 0 ;; esac; return 1; }
 # app_skipped <stem> <file>: sc.apps.skip takes a stem, a file or a full key.
 app_skipped() { case " $(declared SC_APPS_SKIP) " in *" $1 "*|*" $2 "*|*" common/$2 "*) return 0 ;; esac; return 1; }
+# NetBird is a manifest entry, not a toggle: wanted where its client is
+# installed, or where the Mac installs vendor apps and does not skip it. The
+# App Store copy is an iPhone app (a Wrapper folder inside the bundle) with no
+# `netbird` command and its own sign-in, so it does not count as the client.
+netbird_wanted() {
+  if [ -d "$NETBIRD_APP" ] && [ ! -d "$NETBIRD_APP/Wrapper" ]; then return 0; fi
+  ! feat_off appInstallers && ! app_skipped NetBird NetBird.pkg
+}
 # The Drive mount is asked for only where something this Mac turned on writes
 # to it; the registry names an account on every Mac, so that alone says nothing.
 drive_wanted() {
@@ -613,8 +621,8 @@ install_nix() {
   return "$rc"
 }
 # Rosetta 2: an Apple Silicon Mac does not have it until something installs it,
-# and an x86_64-only app (packages.nix names one) then fails to open with no
-# explanation. `oahd` is the translation daemon, running once Rosetta is in;
+# and an x86_64-only command then fails with "Bad CPU type" (macOS offers to
+# install it for an app). Asked for with BOOTSTRAP_ROSETTA=1 or --rosetta. `oahd` is the translation daemon, running once Rosetta is in;
 # an x86_64 `true` is the direct test for the case the daemon is idle.
 rosetta_ok() {
   apple_silicon || return 0
@@ -1770,7 +1778,9 @@ run_auths() {
   auth_step "Claude Code — personal identity"        claude_p_ok act_claude_p
   auth_step "Claude Code — work identity"            claude_w_ok act_claude_w
   auth_step "Google Cloud SDK (gcloud init + ADC)"   gcloud_ok   act_gcloud
-  auth_step "NetBird VPN (netbird up)"               netbird_ok  act_netbird
+  if netbird_wanted; then
+    auth_step "NetBird VPN (netbird up)"             netbird_ok  act_netbird
+  fi
   auth_step "Microsoft 365 (sign in to Word; OneDrive)" office_ok act_office
   auth_step "Adobe Creative Cloud (sign in; install the apps from it)" adobe_ok act_adobe
   auth_step "Apple ID session for Xcode fetches"     xcodes_ok   act_xcode
@@ -2162,9 +2172,7 @@ print_status() {
   if ! feat_off cloudClis; then
     gcloud_ok && ok "gcloud account"              || todo "gcloud-setup"
   fi
-  # NetBird is a manifest entry, not a toggle: asked for where the app is, or
-  # where the Mac installs vendor apps and does not skip it.
-  if [ -d "$NETBIRD_APP" ] || { ! feat_off appInstallers && ! app_skipped NetBird NetBird.pkg; }; then
+  if netbird_wanted; then
     netbird_ok && ok "NetBird connected"          || todo "netbird up"
   fi
   if [ -d "/Applications/Microsoft Word.app" ]; then
@@ -2174,7 +2182,8 @@ print_status() {
     adobe_ok  && ok "Adobe Creative Cloud signed in" || todo "open Creative Cloud and sign in"
   fi
   clt_ok      && ok "Xcode Command Line Tools"    || todo "xcode-select --install"
-  rosetta_ok  && ok "Rosetta 2"                   || todo "Rosetta 2: $(self_cmd) --rosetta"
+  if rosetta_ok; then ok "Rosetta 2"
+  else say "  Rosetta 2 is not installed; only Intel-only programs need it ($(self_cmd) --rosetta)"; fi
   if host_has mdm; then
     if mdm_ok; then ok "MDM enrollment profile"
     elif [ -f "$(mdm_profile_path)" ]; then todo "MDM enrollment profile: open \"$(mdm_profile_path)\", then System Settings > General > Device Management"
@@ -2246,7 +2255,9 @@ step_icloud
 step_fda
 step_drive start
 step_clt
-step_rosetta
+# Only when asked for: every app and installer of the shipped list is native
+# (each pkg's hostArchitectures and each app's binary, read 2026-12-29).
+if [ -n "${BOOTSTRAP_ROSETTA:-}" ]; then step_rosetta; fi
 step_nix
 step_ssh
 step_clone

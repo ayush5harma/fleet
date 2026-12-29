@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 import plistlib
+import re
 import ssl
 import urllib.error
 import urllib.parse
@@ -75,9 +76,23 @@ def open_url(url: str, timeout: float = 60):
 
 
 # ── Sources (AltStore format) ───────────────────────────────────────────────
-def parse_source(data: Any, source_url: str) -> Dict[str, Dict[str, Any]]:
-    """bundle id -> newest listed version, from an AltStore-format source."""
-    found: Dict[str, Dict[str, Any]] = {}
+def listed_family(name: str) -> str:
+    """The name an app is listed under, without the dotted versions in it:
+    "Facebook (Plus 1.1.6)" and "Facebook (Plus 1.1.5)" are one app, while
+    "RyukGram (iOS 15)" and "RyukGram (iOS 16)" are two. Eider's rule for its
+    updates is the same one."""
+    bare = re.sub(r"\bv?\d+(?:\.\d+)+", " ", name)
+    bare = re.sub(r"\(\s*\)", " ", bare)
+    return re.sub(r"\s+(?=\))|(?<=\()\s+", "", " ".join(bare.split())).casefold()
+
+
+def parse_source(data: Any, source_url: str) -> Dict[str, List[Dict[str, Any]]]:
+    """bundle id -> its entries in the source's order, each at its newest
+    version, from an AltStore-format source. A list, because large sources
+    give one id many entries: a release each, and different builds of one app
+    (fastsign.dev lists over a hundred for YouTube). Keeping one per id kept
+    the LAST, which there is the oldest: YouTube 13 for 21.51 (2026-12-29)."""
+    found: Dict[str, List[Dict[str, Any]]] = {}
     if not isinstance(data, dict) or not isinstance(data.get("apps"), list):
         raise SetupError(f"{source_url} is not a source: it has no `apps` list")
     for app in data["apps"]:
@@ -90,15 +105,25 @@ def parse_source(data: Any, source_url: str) -> Dict[str, Dict[str, Any]]:
         if not versions:
             continue
         newest = max(versions, key=lambda v: version_key(str(v["version"])))
-        found[app["bundleIdentifier"]] = {
+        found.setdefault(app["bundleIdentifier"], []).append({
             "bundle_id": app["bundleIdentifier"], "name": app.get("name") or app["bundleIdentifier"],
             "version": str(newest["version"]), "url": newest["downloadURL"],
             "sha256": (newest.get("sha256") or "").lower() or None, "source_url": source_url,
-        }
+        })
     return found
 
 
-def fetch_source(url: str) -> Dict[str, Dict[str, Any]]:
+def choose_listed(entries: List[Dict[str, Any]], app: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The entry to install: the highest version, the first listed on a tie,
+    among those the manifest's `source_url` and `listed_as` allow."""
+    if app.get("source_url"):
+        entries = [e for e in entries if e["source_url"] == app["source_url"]]
+    if app.get("listed_as"):
+        entries = [e for e in entries if listed_family(e["name"]) == listed_family(app["listed_as"])]
+    return max(entries, key=lambda e: version_key(e["version"])) if entries else None
+
+
+def fetch_source(url: str) -> Dict[str, List[Dict[str, Any]]]:
     try:
         with open_url(url) as response:
             body = response.read(SOURCE_CAP + 1)
@@ -268,14 +293,12 @@ def build_plan(manifest: Manifest, device: Device, ui: Ui, update: bool = False,
     installed = device.apps()
     plan = AppPlan()
     needs_sources = any(a["source"] in ("source", "custom") for a in wanted.values())
-    source_index: Dict[str, Dict[str, Any]] = {}
+    source_index: Dict[str, List[Dict[str, Any]]] = {}
     if needs_sources and not offline(env):
         for url in manifest.get("sources", []):
             try:
-                for bundle, entry in fetch_source(url).items():
-                    have = source_index.get(bundle)
-                    if not have or version_key(entry["version"]) > version_key(have["version"]):
-                        source_index[bundle] = entry
+                for bundle, entries in fetch_source(url).items():
+                    source_index.setdefault(bundle, []).extend(entries)
             except SetupError as exc:
                 ui.warn(str(exc))
     folders = [expand(d, variables_, manifest.folder) for d in manifest.get("ipa_dirs", [])]
@@ -305,17 +328,22 @@ def build_plan(manifest: Manifest, device: Device, ui: Ui, update: bool = False,
             elif source == "url":
                 item.url = app["url"]
             elif source in ("source", "custom"):
-                entry = source_index.get(item.bundle_id)
+                entry = choose_listed(source_index.get(item.bundle_id, []), app)
                 local = local_index.get(item.bundle_id) if source == "custom" else None
                 if entry and (not local or version_key(entry["version"]) >= version_key(local["version"])):
                     item.url, item.sha256 = entry["url"], entry["sha256"] or item.sha256
-                    item.available, item.source_url = entry["version"], entry["source_url"]
-                    item.source_name = entry["name"]
+                    item.available = entry["version"]
                 elif local:
                     item.ipa, item.available = local["path"], local["version"]
                 else:
                     item.reason = ("not listed by any of your sources" if source == "source"
                                    else "no source lists it and no .ipa for it is in ipa_dirs")
+                    if app.get("listed_as") or app.get("source_url"):
+                        item.reason += " (as its `listed_as` and `source_url` want it)"
+                if entry:
+                    # Also for an .ipa newer than the source: Eider follows the
+                    # source from there on.
+                    item.source_url, item.source_name = entry["source_url"], entry["name"]
             elif source == "manual":
                 item.reason = app.get("note") or "installed by hand"
         except SetupError as exc:
@@ -420,6 +448,13 @@ class AppStore:
         return out
 
 
+def present_origins(plan: AppPlan) -> List[Dict[str, str]]:
+    """What Eider is told about the apps that are already on the device and
+    that a source lists, so its Updates tab follows them."""
+    return [{"bundleIdentifier": i.bundle_id, "name": i.source_name or i.name, "sourceURL": i.source_url,
+             "version": i.installed or ""} for i in plan.by_action("present") if i.source_url]
+
+
 def run(manifest: Manifest, device: Device, ui: Ui, update: bool = False, assume_yes: bool = False,
         env: Optional[Dict[str, str]] = None, plan: Optional[AppPlan] = None) -> Dict[str, Any]:
     """The apps stage. Returns what happened, for the report and for Eider."""
@@ -508,10 +543,7 @@ def run(manifest: Manifest, device: Device, ui: Ui, update: bool = False, assume
 
     # Apps from a source that were already present still belong to Eider's
     # hand-over, so its Updates tab follows them too.
-    for item in plan.by_action("present"):
-        if item.source_url:
-            report["origins"].append({"bundleIdentifier": item.bundle_id, "name": item.source_name or item.name,
-                                      "sourceURL": item.source_url, "version": item.installed or ""})
+    report["origins"] += present_origins(plan)
 
     # ── App Store apps ──
     if store_items:

@@ -902,16 +902,6 @@ elif [ ! -d "${PENDING_APPS_ROOT:-/Applications}/Usage Meter.app" ] || [ ! -d "$
   item "A menubar app is missing (Usage Meter / Stay Awake) although the compiler is present" "tools-update"
 fi
 
-# ── Rosetta 2 ───────────────────────────────────────────────────────────────
-# Bootstrap installs it (#202), so only a Mac bootstrapped before then can lack
-# it, and an x86_64-only app then fails to open with no explanation. The x86_64
-# `true` is the direct test; hw.optional.arm64 holds in a translated shell too.
-if [ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] \
-   && ! /usr/bin/pgrep -q oahd 2>/dev/null && ! /usr/bin/arch -x86_64 /usr/bin/true >/dev/null 2>&1; then
-  item "Rosetta 2 is not installed -- x86_64-only apps will not open" \
-       "softwareupdate --install-rosetta --agree-to-license"
-fi
-
 # ── ~/.ssh restored from iCloud ─────────────────────────────────────────────
 # sync-ssh-keys runs every switch; a file it could not restore (still an
 # evicted stub, or the copy failed) stays a human step. Metadata-only
@@ -2097,6 +2087,26 @@ if [ -f "$appstore_missing" ]; then
   unset as_names as_all_present _n
 fi
 unset appstore_missing
+
+# ── iPhone and iPad apps from the App Store (sc.apps.iosFromAppStore) ────────
+# `mas` cannot install these, so each stays here until somebody has. macOS keeps
+# such an app under any bundle name ("NetBird 2.app" beside another NetBird.app),
+# so it is known by the App Store id in its Wrapper, not by its name.
+if [ -n "${SC_APPS_IOS_STORE:-}" ]; then
+  ios_have=" "
+  for ios_meta in "${PENDING_APPS_ROOT:-/Applications}"/*.app/Wrapper/iTunesMetadata.plist; do
+    [ -f "$ios_meta" ] || continue
+    ios_have="$ios_have$(/usr/bin/plutil -extract itemId raw -o - "$ios_meta" 2>/dev/null) "
+  done
+  ios_rest="$SC_APPS_IOS_STORE|"
+  while [ -n "$ios_rest" ]; do
+    ios_one=${ios_rest%%|*}; ios_rest=${ios_rest#*|}
+    case "$ios_have" in *" ${ios_one%%=*} "*) continue ;; esac
+    item "${ios_one#*=} is not installed -- it is an iPhone app, which only the App Store itself can install" \
+         "open 'macappstore://apps.apple.com/app/id${ios_one%%=*}'    # then: Get"
+  done
+  unset ios_have ios_meta ios_rest ios_one
+fi
 
 # ── Selective VPN (sc.selectiveVpn) ──────────────────────────────────────────
 # /etc/selective-vpn/base.json exists only where the module is enabled. The

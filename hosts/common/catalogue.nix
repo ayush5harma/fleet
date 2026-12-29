@@ -168,7 +168,7 @@
     JumpDesktopConnect = { group = "remote"; description = "Jump Desktop Connect, the unattended-access companion for Jump Desktop."; };
     TablePro = { group = "developer"; description = "TablePro, a database client."; };
     AppleConfigurator = { group = "developer"; description = "Apple Configurator, from the App Store (needs an App Store sign-in)."; };
-    Xcode_27_beta = { group = "developer"; description = "Xcode (the current beta), through Apple's developer sign-in; about 30 GB installed."; };
+    Xcode_27_beta = { group = "developer"; description = "The latest Xcode, beta or stable, through Apple's developer sign-in; about 30 GB installed."; };
   };
   stem = key: lib.head (lib.splitString "." (lib.last (lib.splitString "/" key)));
   commonKeys = lib.filter (k: lib.hasPrefix "common/" k) (lib.attrNames (appSources.apps or { }));

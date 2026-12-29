@@ -672,14 +672,22 @@ fi
 # carries the 2026-08-30 reason. Two removal sites for one binary is how the
 # install and the retirement came to fight each other in the first place.
 
-# ── uv's managed Python: the newest 3.13 patch ──────────────────────────────
-# `uv python install 3.13`, what the steps below run, keeps whatever patch is
-# there. -U takes the newest (in the help of uv 0.13.13, the one this flake
-# ships, 2026-12-22); uv-managed environments of 3.13 move with it. Once, before
-# those steps and in this shell, so a TERM reaches the child. Bounded, and a
-# failure does not fail the run: they then use the patch already there.
+# ── uv's managed Python: the newest release, and gcloud's ───────────────────
+# 3.15 is the newest stable CPython (2026-12-29) and the one fleet installs:
+# pymobiledevice3 and the Google Photos server are built on it, and uvx and
+# `uv run` take it where nothing pins another. gcloud alone stays on 3.14:
+# gcloud 596.0.2 takes 3.11 to 3.15 and its bq runs on 3.15, but the gsutil
+# 5.39 it ships stops with "gsutil requires Python version 3.9-3.14" (run that
+# day). An older minor uv installed before is left in place.
+# `uv python install X.Y`, what the steps below run, keeps whatever patch is
+# there. -U takes the newest, and installs a minor that is missing (uv 0.13.13,
+# the one this flake ships); uv-managed environments of that minor move with it.
+# Once, before those steps and in this shell, so a TERM reaches the child.
+# Bounded, and a failure does not fail the run: they then use what is there.
 if command -v uv >/dev/null 2>&1 && { ! sc_feature_off cloudClis || ! sc_feature_off devToolchains; }; then
-  echo "==> uv Python 3.13"
+  echo "==> uv Python"
+  _uvp_want=(3.15)
+  sc_feature_off cloudClis || _uvp_want+=(3.14)
   command -v bounded_capture >/dev/null 2>&1 || . "$_SCRIPTDIR/lib/proc.sh"
   _uvp_log="$(mktemp "${TMPDIR:-/tmp}/tu-uv-python.XXXXXX")" || _uvp_log=""
   _uvp_stop() { [ -z "${BOUNDED_PID:-}" ] || _bounded_stop "$BOUNDED_PID"; rm -f "$_uvp_log" ${TU_BEHIND_FILE:+"$TU_BEHIND_FILE"}; }
@@ -687,13 +695,13 @@ if command -v uv >/dev/null 2>&1 && { ! sc_feature_off cloudClis || ! sc_feature
   trap '_uvp_stop; exit 131' QUIT
   trap '_uvp_stop; exit 143' TERM HUP
   _uvp_rc=0
-  [ -z "$_uvp_log" ] || bounded_capture "${UV_PYTHON_PATCH_TIMEOUT:-180}" 1 "$_uvp_log" uv python install -U 3.13 || _uvp_rc=$?
+  [ -z "$_uvp_log" ] || bounded_capture "${UV_PYTHON_PATCH_TIMEOUT:-180}" 1 "$_uvp_log" uv python install -U "${_uvp_want[@]}" || _uvp_rc=$?
   trap - INT QUIT TERM HUP
   _uvp_said="$(grep -v '^[[:space:]]*$' "${_uvp_log:-/dev/null}" | tail -n 1)"
   case "$_uvp_rc" in
-    0)   echo "  uv Python 3.13: ${_uvp_said:-not checked}" ;;
-    124) tu_behind "uv Python" "uv Python 3.13: newest patch not taken (did not finish in ${UV_PYTHON_PATCH_TIMEOUT:-180} s)" ;;
-    *)   tu_behind "uv Python" "uv Python 3.13: newest patch not taken (exit $_uvp_rc): $_uvp_said" ;;
+    0)   echo "  uv Python: ${_uvp_said:-not checked}" ;;
+    124) tu_behind "uv Python" "uv Python: newest patch not taken (did not finish in ${UV_PYTHON_PATCH_TIMEOUT:-180} s)" ;;
+    *)   tu_behind "uv Python" "uv Python: newest patch not taken (exit $_uvp_rc): $_uvp_said" ;;
   esac
   rm -f ${_uvp_log:+"$_uvp_log"}
 fi
@@ -778,16 +786,18 @@ local fail=0
 GCLOUD_DIR="$HOME/google-cloud-sdk"
 GCLOUD_PYLINK="$HOME/.local/share/gcloud-python"
 if command -v uv >/dev/null 2>&1; then
-  uv python install 3.13 >/dev/null 2>&1 || fail=1
-  GCLOUD_PY=$(uv python find 3.13 2>/dev/null || true)
+  # 3.14, not the newest: gsutil refuses 3.15 (see the block above).
+  # --managed-python: a python.org 3.14 on this Mac is not the one meant.
+  uv python install 3.14 >/dev/null 2>&1 || fail=1
+  GCLOUD_PY=$(uv python find 3.14 --managed-python 2>/dev/null || true)
   if [ -n "$GCLOUD_PY" ] && [ -x "$GCLOUD_PY" ]; then
     mkdir -p "$(dirname "$GCLOUD_PYLINK")"
     ln -sf "$GCLOUD_PY" "$GCLOUD_PYLINK"
   else
-    echo "  WARNING: could not resolve a uv Python 3.13 for gcloud"; fail=1
+    echo "  WARNING: could not resolve a uv Python 3.14 for gcloud"; fail=1
   fi
 else
-  echo "  WARNING: uv not found — gcloud needs Python 3.10-3.14 via CLOUDSDK_PYTHON"; fail=1
+  echo "  WARNING: uv not found — gcloud needs Python 3.11-3.14 via CLOUDSDK_PYTHON"; fail=1
 fi
 # Use that interpreter for the install/update below (and home.nix exports it for
 # interactive shells), so gcloud never falls back to the unsupported system 3.9.
@@ -1339,13 +1349,17 @@ fi
 # hexdump, which is pure Python. Upstream's own `qh3<2` bound is honoured by
 # the resolver, which is the bound the overlay used to pin by hand.
 #
-# `--managed-python --python 3.13`: a uv-managed CPython, never a Nix one --
+# `--managed-python --python 3.15`: a uv-managed CPython, never a Nix one --
 # nixpkgs' darwin Python has the libffi trampoline abort recorded for gcloud
 # above. The executable lands on ~/.local/bin/pymobiledevice3,
 # the same command name the system profile carried. An installed tool costs
 # one `uv tool upgrade`, 3.7 s with nothing to do; a failed upgrade (a broken
 # tool environment, a Python uv no longer has) falls back to a clean
 # `uv tool install --force`.
+# --python on the upgrade too: without it an environment keeps the interpreter
+# it was built on. uv 0.13.13 moves it, and answers "Nothing to upgrade" in 1 s
+# once it is there; offline the move fails and leaves the old environment
+# working (all measured 2026-12-29).
 # Behaviour note for the iPhone path: 10.x+ made a macOS-native RSD tunnel
 # the default (no root), the swap flake.nix's pmd3 comment warns about.
 echo "==> pymobiledevice3"
@@ -1362,14 +1376,14 @@ elif command -v uv >/dev/null 2>&1; then
   _pmd3_ver() { uv tool list 2>/dev/null | sed -nE 's/^pymobiledevice3 v?(.*)$/\1/p'; }
   PMD3_CUR="$(_pmd3_ver)"
   if [ -x "$HOME/.local/bin/pymobiledevice3" ] && [ -n "$PMD3_CUR" ]; then
-    if uv tool upgrade pymobiledevice3 >/dev/null 2>&1; then
+    if uv tool upgrade --managed-python --python 3.15 pymobiledevice3 >/dev/null 2>&1; then
       PMD3_NEW="$(_pmd3_ver)"
       if [ "$PMD3_NEW" != "$PMD3_CUR" ]; then
         echo "  upgraded pymobiledevice3 $PMD3_CUR -> $PMD3_NEW"
       else
         echo "  pymobiledevice3 $PMD3_CUR current"
       fi
-    elif _pmd3_out="$(uv tool install --force --managed-python --python 3.13 pymobiledevice3 2>&1)"; then
+    elif _pmd3_out="$(uv tool install --force --managed-python --python 3.15 pymobiledevice3 2>&1)"; then
       echo "  pymobiledevice3 upgrade failed; reinstalled $(_pmd3_ver)"
     else
       echo "  WARNING: pymobiledevice3 upgrade and reinstall both failed (still $PMD3_CUR):"
@@ -1378,7 +1392,7 @@ elif command -v uv >/dev/null 2>&1; then
   else
     # uv's own reason is printed on failure: until 2026-11-04 this line was
     # all a switch said while a root-owned file blocked every reinstall.
-    if _pmd3_out="$(uv tool install --force --managed-python --python 3.13 pymobiledevice3 2>&1)"; then
+    if _pmd3_out="$(uv tool install --force --managed-python --python 3.15 pymobiledevice3 2>&1)"; then
       echo "  installed pymobiledevice3 $(_pmd3_ver)"
     else
       echo "  WARNING: pymobiledevice3 install failed:"; uv_last_error "$_pmd3_out"; tu_fail "pymobiledevice3"

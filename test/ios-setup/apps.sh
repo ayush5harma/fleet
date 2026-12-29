@@ -30,12 +30,25 @@ source = {"apps": [
     {"name": "no identifier"},
 ]}
 found = apps.parse_source(source, "https://example.com/source.json")
-equal("the newest listed version is picked", (found["com.example.many"]["version"], found["com.example.many"]["url"]),
+equal("the newest listed version is picked", (found["com.example.many"][0]["version"], found["com.example.many"][0]["url"]),
       ("1.10", "https://example.com/1.10.ipa"))
-equal("a release beats its own beta", found["com.example.beta"]["version"], "2.0")
-equal("the digest is compared in lower case", found["com.example.many"]["sha256"], "ab" * 32)
-equal("the old one-version form is read", found["com.example.old"]["version"], "3")
+equal("a release beats its own beta", found["com.example.beta"][0]["version"], "2.0")
+equal("the digest is compared in lower case", found["com.example.many"][0]["sha256"], "ab" * 32)
+equal("the old one-version form is read", found["com.example.old"][0]["version"], "3")
 equal("entries with nothing to fetch are dropped", sorted(found), ["com.example.beta", "com.example.many", "com.example.old"])
+# A source that lists every release on its own, newest first, and several
+# builds of one app under one id.
+def entry(name, version, bundle="com.example.tube"):
+    return {"bundleIdentifier": bundle, "name": name, "version": version, "downloadURL": f"https://example.com/{name}-{version}.ipa"}
+tube = apps.parse_source({"apps": [entry("Tube (Plus 1.1.6)", "21.51"), entry("Tube (Plus 1.1.5)", "21.51"),
+                                   entry("Tube (iOS 15)", "21.50"), entry("Tube (iOS 16)", "21.50"), entry("Tube (iOS 16)", "21.40"),
+                                   entry("Tube++", "13.02")]}, "https://example.com/a.json")["com.example.tube"]
+picked = lambda **app: (lambda e: e and (e["name"], e["version"]))(apps.choose_listed(tube, app))
+equal("the newest entry is taken, not the last; the first on a tie", picked(), ("Tube (Plus 1.1.6)", "21.51"))
+equal("`listed_as` holds to one build, whatever version its name carries", picked(listed_as="Tube (Plus 1.0.2)"), ("Tube (Plus 1.1.6)", "21.51"))
+equal("a whole number in the name tells builds apart", picked(listed_as="tube (ios 16)"), ("Tube (iOS 16)", "21.50"))
+equal("a build no source lists is not replaced by another", picked(listed_as="Tube Lite"), None)
+equal("`source_url` holds to one source", picked(source_url="https://example.com/b.json"), None)
 refuses("a document that is not a source", lambda: apps.parse_source({}, "https://example.com/x"), "no `apps` list")
 
 # ── Downloading ─────────────────────────────────────────────────────────────
@@ -98,6 +111,21 @@ equal("--update takes the newer file",
       {i.name: i.action for i in apps.build_plan(m, dev, out, update=True).items if i.name in ("Here", "Newer")},
       {"Here": "present", "Newer": "update"})
 equal("planning changes nothing on the device", changes(), [])
+
+# What Eider is told to follow: apps on the device that a source lists, also
+# where the .ipa here is newer than the source's.
+real_fetch, apps.fetch_source = apps.fetch_source, lambda url: apps.parse_source({"apps": [
+    entry("Here (Plus 1.1)", "2.1", "com.example.here"), entry("Mine", "1.2", "com.example.mine")]}, url)
+seed(apps={"com.example.here": app("Here", "2.0"), "com.example.mine": app("Mine", "1.4"), "com.example.other": app("Other", "1.0")})
+dev, out = device()
+plan = apps.build_plan(manifest({"sources": ["https://example.com/s.json"], "ipa_dirs": ["ipas"], "apps": {
+    "Here": "com.example.here", "Mine": "com.example.mine", "Other": "com.example.other",
+    "Pinned": {"bundle_id": "com.example.here", "listed_as": "Here Lite"}}}, dev), dev, out,
+    env=dict(os.environ, IOS_SETUP_OFFLINE="0"))
+apps.fetch_source = real_fetch
+equal("Eider is told of every app a source lists, by its listed name and installed version",
+      [(o["bundleIdentifier"], o["name"], o["version"]) for o in apps.present_origins(plan)],
+      [("com.example.here", "Here (Plus 1.1)", "2.0"), ("com.example.mine", "Mine", "1.4")])
 
 # ── Installing ──────────────────────────────────────────────────────────────
 target = ipa(W / "install" / "x.ipa", "com.example.x", "1.0")

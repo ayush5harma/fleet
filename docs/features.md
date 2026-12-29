@@ -111,13 +111,17 @@ the table.
    can add an app, change a field or, with `null`, remove one. To skip a
    shipped app by name, set `sc.apps.skip = [ "Zoom" ];` (the file stem, the
    file name or the full key): a skipped app is never fetched, installed,
-   updated or uninstalled, and a copy already on the Mac is left alone. An app
+   updated or uninstalled, and a copy already on the Mac is left alone. An iPhone
+   or iPad app from the App Store cannot be installed by a tool: name it in
+   `sc.apps.iosFromAppStore = { "NetBird P2P VPN" = "6469329339"; };` and
+   `pending` opens its page until it is there. An app
    in `/Applications` that the flake did not install is only reported at every
    switch, by default. Set `"mode": "uninstall"` under `unmanaged.<hostname>`
    in `hosts/<hostname>/app-sources.json` and it is moved to the Trash, with
    its library state beside it, instead; that waits 24 hours after the first
    report, and it skips Apple's apps, App Store and Jamf installs, iOS apps
-   and anything in the `leave` list. The Xcode beta is about 30 GB installed.
+   and anything in the `leave` list. `Xcode_27_beta` installs the latest Xcode,
+   beta or stable, whatever its name says, and is about 30 GB installed.
    The switch does not run Xcode's licence acceptance or first-launch tasks as
    root (root never executes anything from a bundle an administrator can
    replace): when they are not done it prints the one line to run yourself,

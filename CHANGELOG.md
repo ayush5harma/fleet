@@ -20,6 +20,22 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 
 ### Changed: look at these before you update
 
+- `bootstrap.sh` no longer installs Rosetta on a Mac that already has settings:
+  every app and installer fleet ships is native. Set `BOOTSTRAP_ROSETTA=1` or
+  run `bootstrap.sh --rosetta` if a program of yours is Intel-only. `pending`
+  no longer lists it, and a first setup still asks.
+- Xcode is now the very latest, beta or stable: the highest version number,
+  not whatever was published last. A Mac whose Xcode is another build downloads
+  that one at its next switch. The app is still named `Xcode_27_beta`, so your
+  `sc.apps.skip` keeps working; `"channel": "prerelease"` and `"release"` in
+  your own file behave as before.
+- Python is now 3.15, the newest stable release: `python3.15` appears in
+  `~/.local/bin`, `uvx` and `uv run` take it where nothing pins another, and
+  `pymobiledevice3` and the Google Photos server are rebuilt on it at the next
+  switch. 3.13 stays installed but gets no newer patches, and a venv of your own
+  stays on it until you rebuild it (`uv venv --clear --python 3.15`).
+- gcloud moves to Python 3.14, not 3.15, because its `gsutil` does not run on
+  3.15. With `cloudClis` on, `python3.14` appears in `~/.local/bin` too.
 - `ios-setup` (the full run) exits 1, not 0, when Eider does not confirm the
   hand-over or is not on the device, an app of yours has no install file, or an
   app did not get its notification settings. An unattended job that runs it may
@@ -33,6 +49,10 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 
 ### Added
 
+- `sc.apps.iosFromAppStore` names iPhone and iPad apps this Mac should have from
+  the App Store. No tool can install those, so `pending` opens the page of each
+  one that is missing. A Mac that skips the NetBird package is no longer asked
+  to run `netbird up`.
 - `ios-setup --fresh` for an erased iPhone or iPad. A full run now begins with
   what is missing and ends with what is still yours to do. See "On a freshly
   erased iPhone" in `docs/ios-setup.md`.
@@ -42,9 +62,17 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 
 ### Fixed
 
+- `ios-setup` takes the newest version from a source that lists each release as
+  an entry of its own. It took the last entry, which in such a source is the
+  oldest. `listed_as` and `source_url` choose between builds of one app.
+- `ios-setup` tells Eider about every app one of your sources lists, also those
+  installed from an `.ipa` of your own and when only the Eider stage runs, so
+  Eider's Updates tab follows them.
 - `fleet memory add` no longer replaces a project's whole memory index with one
   line when the index is in a cloud folder that refuses to open it. It stops,
   writes nothing and names the file to download.
+- The Xcode download asks `xcodes` for the version that was found. A final
+  release used to be asked for as a prerelease, which fetched an older Xcode.
 
 ## 28 December 2026
 

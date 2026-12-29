@@ -53,9 +53,9 @@ while [ "$#" -gt 0 ]; do
   [ "$1" = "--directory" ] && dir="$2"
   shift
 done
-mkdir -p "$dir/.venv/bin" "$dir/.venv/lib/python3.13/site-packages"
+mkdir -p "$dir/.venv/bin" "$dir/.venv/lib/python3.15/site-packages"
 printf '#!/bin/sh\nexit 0\n' > "$dir/.venv/bin/google-photos-mcp"; chmod +x "$dir/.venv/bin/google-photos-mcp"
-[ -n "${STUB_UV_PATCHRIGHT:-}" ] && mkdir -p "$dir/.venv/lib/python3.13/site-packages/patchright"
+[ -n "${STUB_UV_PATCHRIGHT:-}" ] && mkdir -p "$dir/.venv/lib/python3.15/site-packages/patchright"
 exit 0
 STUB
 chmod +x "$T/bin/git" "$T/bin/uv"
@@ -132,6 +132,7 @@ sync_line="$(grep '^uv ' "$T/log")"
 case "$sync_line" in *" sync "*"--frozen"*) ok "uv sync --frozen" ;; *) bad "not a frozen sync: $sync_line" ;; esac
 case "$sync_line" in *--extra*|*--all-extras*|*--all-groups*) bad "an extra was asked for: $sync_line" ;; *) ok "no extra is installed (login and session stay out)" ;; esac
 case "$sync_line" in *"--no-dev"*) ok "the dev group is left out" ;; *) bad "dev dependencies are installed" ;; esac
+case "$sync_line" in *"--python 3.15 --managed-python"*) ok "on uv's own CPython 3.15" ;; *) bad "not on the newest Python: $sync_line" ;; esac
 [ "$(grep -c '^uv ' "$T/log")" = "1" ] && ok "one uv call" || bad "more than one uv call"
 is "current points at the pinned commit" "$(readlink "$(ROOT)/current")" "$COMMIT"
 [ -x "$(ROOT)/current/.venv/bin/google-photos-mcp" ] && ok "the entry point the launcher runs exists" || bad "no entry point"
@@ -148,6 +149,29 @@ echo "---- a partial install is redone ----"
 rm -f "$(ROOT)/$COMMIT/.installed"; : > "$T/log"; run "$PERSONAL_HOST"; rc=$?
 is "exit 0" "$rc" "0"
 grep -q '^uv ' "$T/log" && ok "no stamp means the tree is rebuilt, never trusted" || bad "a stampless tree was trusted"
+
+echo "---- a tree built on an older Python is rebuilt ----"
+# older: the installed tree as a run of the previous script left it.
+older() {
+  fresh; run "$PERSONAL_HOST"
+  mv "$(ROOT)/$COMMIT/.venv/lib/python3.15" "$(ROOT)/$COMMIT/.venv/lib/python3.13"
+  : > "$(ROOT)/$COMMIT/old-build"; : > "$T/log"
+}
+kept() {   # kept <case>: the older tree is the current one again, complete
+  [ -f "$(ROOT)/current/old-build" ] && [ -f "$(ROOT)/current/.installed" ] && [ -x "$(ROOT)/current/.venv/bin/google-photos-mcp" ] \
+    && ok "... $1: the working install is still there" || bad "... $1: the working install is gone"
+  [ "$(find "$(ROOT)" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" = 2 ] && ok "... and nothing else beside it" || bad "... left over: $(ls "$(ROOT)")"
+}
+older; run "$PERSONAL_HOST"; rc=$?
+is "exit 0" "$rc" "0"
+[ -d "$(ROOT)/current/.venv/lib/python3.15" ] && [ ! -e "$(ROOT)/current/old-build" ] && ok "current is a new build on 3.15" || bad "the old build is still current"
+[ "$(find "$(ROOT)" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" = 2 ] && ok "and the old one is gone" || bad "left over: $(ls "$(ROOT)")"
+older; run "$PERSONAL_HOST" STUB_UV_FAIL=1; rc=$?
+is "a rebuild that fails: exit 1" "$rc" "1"
+kept "a failed uv sync"
+older; mv "$(ROOT)/$COMMIT" "$(ROOT)/$COMMIT.previous"; mkdir -p "$(ROOT)/$COMMIT/half"
+run "$PERSONAL_HOST" STUB_UV_FAIL=1
+kept "a rebuild killed halfway, then offline"
 
 echo "---- failures leave the working install alone ----"
 fresh; mkdir -p "$(ROOT)/0123456789abcdef0123456789abcdef01234567/.venv/bin"; ln -s 0123456789abcdef0123456789abcdef01234567 "$(ROOT)/current"

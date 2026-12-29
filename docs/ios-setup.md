@@ -353,6 +353,8 @@ finds the app installed downloads nothing.
 | `sha256` | 64 hexadecimal characters, checked against a download. A local file is not checked | None |
 | `devices` | List of `iphone`, `ipad` or device labels | Every device |
 | `sign` | `"auto"`, `true` (always sign) or `false` (never) | `"auto"` |
+| `listed_as` | For `source` and `custom`: which build to take when a source lists several under one identifier. Dotted versions in the name are ignored, so `"Tube (Plus 1.1)"` also takes `Tube (Plus 1.2)` | Any name |
+| `source_url` | For `source` and `custom`: take it from this one of your `sources` only | Any source |
 | `notify` | A notification profile name. Needs `bundle_id` in the same entry, or it is ignored | None |
 | `note` | Shown for a `manual` app | `installed by hand` |
 | `name` | Name used in messages | The entry's key |
@@ -364,7 +366,7 @@ What each source means:
 | `appstore` | The App Store (see [App Store apps](#app-store-apps)) |
 | `ipa` | The file at `path` |
 | `url` | The file at `url` |
-| `source` | The newest version listed in `sources` |
+| `source` | The newest version listed in `sources`; the first listed where several have it |
 | `custom` | The newest of what `sources` list and what `ipa_dirs` hold. A source wins a tie |
 | `manual` | Nowhere. It is listed for you to install |
 
@@ -754,8 +756,9 @@ want Eider to update itself. Handing over a pairing file does not change
 Eider's install method: choose Pairing in Eider's settings if you want updates
 to install that way.
 
-The record of which app came from which source is collected by the `apps`
-stage, so run the two together: `ios-setup --only apps --only eider`.
+Every app on the device that one of your `sources` lists is handed over, also
+when it was installed from an `.ipa` of your own. `ios-setup --only eider` does
+the same for apps that are already there, so it can be run again at any time.
 
 ## Home Screen layout
 
