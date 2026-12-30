@@ -754,18 +754,23 @@ run_with_app_diff() {
 # install has no reason to be polled more often than every 2 s.
 # A run that is cancelled takes the command with it: started in the
 # background, the command never sees the terminal's interrupt (measured
-# 2026-12-31: three cancelled switches left three `mas get` behind).
+# 2026-12-31: three cancelled switches left three `mas get` behind). The
+# handler then sends itself the same signal with the default action back, so
+# this shell still DIES of it: an `exit` would be a plain failure to the
+# caller, and activation would warn and carry on past a Ctrl-C.
 # BOUNDED_BEAT=<what is awaited>, set for one call, prints a line a minute, so
 # a long silent wait is not read as a hang.
 bounded_capture() {
   local secs="$1" poll="${2:-1}" out="$3"; shift 3
-  local pid n=0 max beat=0
+  local pid n=0 max beat=0 sig
   max="$(awk -v s="$secs" -v p="$poll" 'BEGIN { printf "%d", (p > 0 ? s / p : s) }')"
   [ -z "${BOUNDED_BEAT:-}" ] || beat="$(awk -v p="$poll" 'BEGIN { printf "%d", (p > 0 ? 60 / p : 60) }')"
   "$@" >"$out" 2>&1 </dev/null &
   pid=$!
-  # shellcheck disable=SC2064  # the pid is this call's, fixed when the trap is set
-  trap "kill -9 $pid 2>/dev/null; exit 130" INT TERM HUP
+  for sig in INT TERM HUP; do
+    # shellcheck disable=SC2064  # the pid is this call's, fixed when the trap is set
+    trap "kill -9 $pid 2>/dev/null; trap - $sig; kill -$sig \$BASHPID" "$sig"
+  done
   while kill -0 "$pid" 2>/dev/null; do
     if [ "$n" -ge "$max" ]; then
       kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; trap - INT TERM HUP; return 124
@@ -1917,6 +1922,10 @@ install_zip() {
 # A run with no session returns non-zero on purpose: Phase 1 then keeps the
 # marker in the cache, so the next switch retries once the user has signed in.
 APPSTORE_SESSION_MARKER="$HOME/.cache/system-config/appstore-session.missing"
+# <this>.<mas id>: the Store gave that app no answer inside the wait. Kept
+# apart from the marker above, which a missing sign-in writes too: only an
+# app the Store already left unanswered gets the short wait.
+APPSTORE_NOANSWER_MARKER="$HOME/.cache/system-config/appstore-noanswer"
 install_mas() {
   local marker="$1" id mas out rc bundles
   id=$(sed -n 's/^mas_id=//p' "$marker" 2>/dev/null | head -1 | tr -d '[:space:]')
@@ -1952,10 +1961,11 @@ install_mas() {
   # not at all, and `mas` prints nothing while it waits: on 2026-12-31 every
   # switch sat here for the whole 900 s, which read as a hang at the sudo
   # prompt. So the wait is announced and counted aloud, a switch after one
-  # that waited in vain (the marker) waits a short time only, and a `mas get`
-  # an interrupted switch left behind (its parent gone) is stopped first.
-  local wait="${MAS_WAIT_SECS:-900}" stale waiting=0
-  [ ! -e "$APPSTORE_SESSION_MARKER" ] || wait="${MAS_RETRY_WAIT_SECS:-180}"
+  # that waited in vain for this app (its no-answer marker) waits a short
+  # time only, and a `mas get` an interrupted switch left behind (its parent
+  # gone) is stopped first.
+  local wait="${MAS_WAIT_SECS:-900}" stale waiting=0 quiet="$APPSTORE_NOANSWER_MARKER.$id"
+  [ ! -e "$quiet" ] || wait="${MAS_RETRY_WAIT_SECS:-180}"
   for stale in $(/usr/bin/pgrep -P 1 -f "mas get ${id}\$" 2>/dev/null); do
     kill -9 "$stale" 2>/dev/null && echo "    stopped a 'mas get $id' that an interrupted run left behind"
   done
@@ -1988,13 +1998,13 @@ install_mas() {
   fi
   if [ "$rc" -eq 124 ]; then
     echo "    ERROR: the App Store did not answer in $wait s. Open the App Store and get the app there once, then nix-switch (pending names this); until then a switch waits ${MAS_RETRY_WAIT_SECS:-180} s for it"
-    waiting=1
+    waiting=2
   # The Store's refusals in every spelling mas 7 has used for them.
   elif [ "$rc" -ne 0 ] && grep -qiE 'not signed in|no apple account|apple account|sign in|no account|not logged in' "$out"; then
     echo "    App Store sign-in needed: open the App Store, sign in, then nix-switch (pending names this)"
     waiting=1
   fi
-  if [ "$waiting" -eq 1 ]; then
+  if [ "$waiting" -ne 0 ]; then
     # Record WHICH apps are waiting on the owner, for pending-setup.
     bundles=$(manifest_field "$CURRENT_DEST" '.produces[]?')
     # Activation runs us as root with HOME=userHome, and the directory and the
@@ -2005,11 +2015,12 @@ install_mas() {
     # is what `pending` (a user shell) needs to clear it.
     user_run /bin/sh -c 'mkdir -p "$(dirname "$2")" && printf "%s\n" "$1" > "$2"' \
       sh "$bundles" "$APPSTORE_SESSION_MARKER" 2>/dev/null || true
+    [ "$waiting" -ne 2 ] || user_run /bin/sh -c ': > "$1"' sh "$quiet" 2>/dev/null || true
     rm -f "$out"
     return 1
   fi
   rm -f "$out"
-  [ "$rc" -eq 0 ] && { user_run /bin/rm -f -- "$APPSTORE_SESSION_MARKER" 2>/dev/null || true; }
+  [ "$rc" -eq 0 ] && { user_run /bin/rm -f -- "$APPSTORE_SESSION_MARKER" "$quiet" 2>/dev/null || true; }
   return "$rc"
 }
 

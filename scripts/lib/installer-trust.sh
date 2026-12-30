@@ -292,7 +292,7 @@ trust_app_ok() {
       -R="anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$app"
     case $? in
       0) rc=0; TRUST_SIDEBAND=1
-         echo "    $name carries Finder info outside its signature; it is removed from the installed copy" ;;
+         echo "    $name carries data outside its signature; Finder info is removed from the copy, which must then pass the full check" ;;
       124) rc=124 ;;
     esac
   fi

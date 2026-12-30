@@ -209,7 +209,7 @@ sreset() { rm -rf "$A" "$T/src"; mkdir -p "$A" "$T/src"; mkapp "$A" Foo 1.0; mks
 sreset
 out="$(copy_apps "$T/src" 1 2>&1)"; rc=$?
 is   "a clean signed bundle: rc 0"       "$rc" "0"
-saysnt "  with nothing said about Finder info" "$out" "Finder info"
+saysnt "  with nothing said about Finder info" "$out" "outside its signature"
 is   "  the new version is in place"     "$(ver "$A/Foo.app")" "2.0"
 
 sreset
@@ -217,7 +217,7 @@ find "$T/src/Foo.app" -exec /usr/bin/xattr -wx com.apple.FinderInfo "$FINFO" {} 
 is   "Finder info on every file: the source fails the strict check" "$(strict "$T/src/Foo.app")" "1"
 out="$(copy_apps "$T/src" 1 2>&1)"; rc=$?
 is   "  it is installed all the same"    "$rc" "0"
-says "  it says what it found"           "$out" "Finder info outside its signature"
+says "  it says what it found"           "$out" "carries data outside its signature"
 is   "  the new version is in place"     "$(ver "$A/Foo.app")" "2.0"
 is   "  the installed copy carries none" "$(finfo "$A/Foo.app")" "0"
 is   "  and passes the strict check"     "$(strict "$A/Foo.app")" "0"

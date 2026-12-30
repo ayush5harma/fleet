@@ -278,7 +278,7 @@ echo 1 >"$T/ctl/verify_rc"; echo 0 >"$T/ctl/verify_lax_rc"
 trust_app_gate "$T/src/Vendor.app" >"$T/out" 2>&1; rc=$?; out=$(cat "$T/out")
 is   "strict fails on sideband data alone: passes" "$rc" 0
 is   "  and the copy step is told"           "$TRUST_SIDEBAND" 1
-says "  it says what it found"               "$out" "Finder info outside its signature"
+says "  it says what it found"               "$out" "carries data outside its signature"
 says "  the second check is strict in everything else and names the team" "$(cat "$T/calls")" "--verify --deep --strict=symlinks -R=anchor apple generic and certificate leaf[subject.OU] = \"$TEAM\""
 says "  Gatekeeper is still asked"           "$(cat "$T/calls")" "spctl --assess --type execute"
 mkdir -p "$T/apps/.Vendor.app.incoming.1"; : >"$T/calls"; echo 0 >"$T/ctl/verify_rc"
