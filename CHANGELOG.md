@@ -16,6 +16,18 @@ inputs.fleet.url = "github:ayush5harma/fleet/<commit>";
 switching and `nvd diff /run/current-system ./result` lists the difference.
 `git log <old>..<new>` in a clone of fleet has the reason for each change.
 
+## 31 December 2026
+
+### Fixed
+
+- Google Chrome installs again from Google's own disk image. Its current build
+  carries Finder info on every file, which the strict signature check refused:
+  "Google Chrome.app is not validly signed by Developer ID team EQHXZ8M8AV",
+  on every switch until Chrome was there some other way. An app whose only
+  fault is Finder info is now installed with it removed, and the installed
+  copy must pass the full check; a resource fork or a broken seal is refused
+  as before.
+
 ## 29 December 2026
 
 ### Changed: look at these before you update

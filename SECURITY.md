@@ -37,7 +37,10 @@ check failed (`scripts/lib/installer-trust.sh` has the detail):
   or a `sha256`, and is refused otherwise; with a team, every app is checked
   with `codesign --verify --deep --strict` against an Apple-anchored
   requirement naming it, `spctl`, and its TeamIdentifier, and every pkg with
-  `pkgutil --check-signature` and `spctl -t install`;
+  `pkgutil --check-signature` and `spctl -t install`. Finder info on an
+  app's files is the one thing `--strict` refuses that is let through: the
+  app must pass with only that test left out, and the installed copy, its
+  Finder info removed, must pass the full check;
 - a GitHub release with no Developer ID may instead declare
   `"trust": "github-digest"`: root reads the asset's sha256 `digest` from
   GitHub's releases API itself and installs only bytes that match it. That

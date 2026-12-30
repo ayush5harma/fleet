@@ -51,11 +51,15 @@ TEAM=ABCDE12345; OTHER=ZYXWV98765
 
 # ── stubs ─────────────────────────────────────────────────────────────────
 # codesign: --verify exits ctl/verify_rc; -dv prints ctl/team as the team.
+# A verify with --strict=symlinks (everything but the sideband check) exits
+# ctl/verify_lax_rc when that file exists.
 cat >"$T/bin/codesign" <<EOF
 #!/bin/sh
 echo "codesign \$*" >>"$T/calls"
 case "\$1" in
-  --verify) exit "\$(cat "$T/ctl/verify_rc" 2>/dev/null || echo 0)" ;;
+  --verify)
+    case " \$* " in *" --strict=symlinks "*) [ -f "$T/ctl/verify_lax_rc" ] && exit "\$(cat "$T/ctl/verify_lax_rc")" ;; esac
+    exit "\$(cat "$T/ctl/verify_rc" 2>/dev/null || echo 0)" ;;
   -dv) echo "Identifier=test.app"; echo "TeamIdentifier=\$(cat "$T/ctl/team")" ;;
 esac
 exit 0
@@ -93,14 +97,18 @@ rc=\$(cat "$T/ctl/curl_rc" 2>/dev/null || echo 0)
 [ "\$rc" -eq 0 ] && cat "$T/ctl/gh_json"
 exit "\$rc"
 EOF
+cat >"$T/bin/xattr" <<EOF
+#!/bin/sh
+echo "xattr \$*" >>"$T/calls"
+EOF
 chmod +x "$T/bin/"*
-export IT_CODESIGN="$T/bin/codesign" IT_SPCTL="$T/bin/spctl" IT_PKGUTIL="$T/bin/pkgutil" IT_STAGE_PARENT="$T/stage" IT_CURL="$T/bin/curl"
+export IT_CODESIGN="$T/bin/codesign" IT_SPCTL="$T/bin/spctl" IT_PKGUTIL="$T/bin/pkgutil" IT_STAGE_PARENT="$T/stage" IT_CURL="$T/bin/curl" IT_XATTR="$T/bin/xattr"
 
 good_pkg() {   # good_pkg <team>: pkgutil's answer for a Developer ID Installer pkg
   printf 'Package "x.pkg":\n   Status: signed by a developer certificate issued by Apple for distribution\n   Notarization: trusted by the Apple notary service\n   Certificate Chain:\n    1. Developer ID Installer: Vendor Inc (%s)\n       Expires: 2030-01-01\n    2. Developer ID Certification Authority\n    3. Apple Root CA\n' "$1" >"$T/ctl/pkg_out"
   echo 0 >"$T/ctl/pkg_rc"
 }
-reset_ctl() { echo 0 >"$T/ctl/verify_rc"; echo 0 >"$T/ctl/spctl_rc"; echo "$TEAM" >"$T/ctl/team"; good_pkg "$TEAM"; : >"$T/calls"; }
+reset_ctl() { echo 0 >"$T/ctl/verify_rc"; rm -f "$T/ctl/verify_lax_rc"; echo 0 >"$T/ctl/spctl_rc"; echo "$TEAM" >"$T/ctl/team"; good_pkg "$TEAM"; : >"$T/calls"; }
 stages() { find "$T/stage" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' '; }
 
 # ── the functions under test ──────────────────────────────────────────────
@@ -260,6 +268,38 @@ says "  and it names both"                   "$out" "signed by team '$OTHER', ex
 CURRENT_TEAM=""; CURRENT_PINNED=0
 out=$(trust_app_gate "$T/src/Vendor.app"); rc=$?
 is   "no team and no pin: refused"           "$rc" 1
+
+echo "================ 5b. Finder info outside the seal: passed, then removed from the copy"
+# Google Chrome's own image, 2026-12-31: every file carries com.apple.FinderInfo,
+# which only the sideband half of --strict objects to. No $(...) around the
+# gate here: TRUST_SIDEBAND is a global the copy step reads.
+reset_ctl; CURRENT_TEAM="$TEAM"; CURRENT_PINNED=0
+echo 1 >"$T/ctl/verify_rc"; echo 0 >"$T/ctl/verify_lax_rc"
+trust_app_gate "$T/src/Vendor.app" >"$T/out" 2>&1; rc=$?; out=$(cat "$T/out")
+is   "strict fails on sideband data alone: passes" "$rc" 0
+is   "  and the copy step is told"           "$TRUST_SIDEBAND" 1
+says "  it says what it found"               "$out" "Finder info outside its signature"
+says "  the second check is strict in everything else and names the team" "$(cat "$T/calls")" "--verify --deep --strict=symlinks -R=anchor apple generic and certificate leaf[subject.OU] = \"$TEAM\""
+says "  Gatekeeper is still asked"           "$(cat "$T/calls")" "spctl --assess --type execute"
+mkdir -p "$T/apps/.Vendor.app.incoming.1"; : >"$T/calls"; echo 0 >"$T/ctl/verify_rc"
+out=$(trust_app_strip_sideband "$T/apps/.Vendor.app.incoming.1"); rc=$?
+is   "the copy, Finder info removed, passes the full check" "$rc" 0
+says "  Finder info is removed from the copy, links not followed" "$(cat "$T/calls")" "xattr -rsd com.apple.FinderInfo $T/apps/.Vendor.app.incoming.1"
+says "  and the copy is checked deep and strict against the team" "$(cat "$T/calls")" "--verify --deep --strict -R=anchor apple generic and certificate leaf[subject.OU] = \"$TEAM\" $T/apps/.Vendor.app.incoming.1"
+echo 1 >"$T/ctl/verify_rc"
+out=$(trust_app_strip_sideband "$T/apps/.Vendor.app.incoming.1"); rc=$?
+is   "something else is outside the seal (a resource fork): refused" "$rc" 1
+says "  and it says so"                      "$out" "not installed"
+reset_ctl
+trust_app_gate "$T/src/Vendor.app" >/dev/null 2>&1
+is   "a clean app after it clears the flag"  "$TRUST_SIDEBAND" 0
+: >"$T/calls"
+out=$(trust_app_strip_sideband "$T/apps/.Vendor.app.incoming.1"); rc=$?
+is   "  and its copy is left as it is"       "$rc:$(cat "$T/calls")" "0:"
+echo 1 >"$T/ctl/verify_rc"; echo 1 >"$T/ctl/verify_lax_rc"
+trust_app_gate "$T/src/Vendor.app" >"$T/out" 2>&1; rc=$?
+is   "a broken seal fails both checks: refused" "$rc:$TRUST_SIDEBAND" "1:0"
+says "  and it says so"                      "$(cat "$T/out")" "is not validly signed by Developer ID team $TEAM"
 
 echo "================ 6. a pkg inside an image"
 reset_ctl; CURRENT_DEST=common/Pick.dmg; CURRENT_PINNED=0

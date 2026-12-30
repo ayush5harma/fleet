@@ -844,7 +844,8 @@ copy_apps() {
     stage="$APPS_ROOT/.${app_name}.incoming.$$"
     rm -rf "$stage"
     STAGED_VERIFIED=0
-    if ! cp -R "$app" "$stage" || ! staged_bundle_ok "$app" "$stage"; then
+    if ! cp -R "$app" "$stage" || ! staged_bundle_ok "$app" "$stage" \
+       || ! trust_app_strip_sideband "$stage"; then
       echo "    ERROR: could not install $app_name; the previous copy (if any) is untouched"
       rm -rf "$stage"
       return 2

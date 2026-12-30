@@ -13,7 +13,13 @@
 #          (always-latest URLs): every app copied out of a dmg/zip must pass
 #          `codesign --verify --deep --strict` against an Apple-anchored
 #          requirement naming that team, `spctl --assess --type execute`
-#          (notarised Developer ID), and report that TeamIdentifier; every
+#          (notarised Developer ID), and report that TeamIdentifier. One
+#          thing --strict objects to is let through: Finder info on the
+#          bundle's files (Google Chrome's own image carries it on every
+#          file, 2026-12-31). It is outside the seal and no part of the
+#          code, so such a bundle must pass the same check with only the
+#          sideband test left out, and its copy must pass the full one once
+#          the Finder info is removed (trust_app_strip_sideband); every
 #          pkg (top-level or inside a dmg) must pass `pkgutil
 #          --check-signature` as a Developer ID Installer of that team and
 #          `spctl --assess --type install`.
@@ -60,6 +66,7 @@ IT_SPCTL="${IT_SPCTL:-/usr/sbin/spctl}"
 IT_PKGUTIL="${IT_PKGUTIL:-/usr/sbin/pkgutil}"
 IT_STAGE_PARENT="${IT_STAGE_PARENT:-/private/var/tmp}"
 IT_CURL="${IT_CURL:-/usr/bin/curl}"
+IT_XATTR="${IT_XATTR:-/usr/bin/xattr}"
 
 TEAM_ID_RE='^[A-Z0-9]{10}$'
 SHA256_RE='^[0-9a-fA-F]{64}$'
@@ -70,6 +77,7 @@ TRUST_FILE=""        # the path the installer functions are given
 TRUST_STAGE_DIR=""   # the root-owned directory holding it, when staged
 CURRENT_TEAM=""      # the entry's validated team, empty when none
 CURRENT_PINNED=0     # 1 = the entry's sha256 matched the staged bytes
+TRUST_SIDEBAND=0     # 1 = the app last gated passed only without the sideband test
 
 # trust_entry_team <dest>: the entry's team (team_id, else the first per-role
 # key), printed only when well formed.
@@ -268,7 +276,10 @@ _trust_run() {
 # trust_app_ok <bundle> <team>: rule 1 for an app. The designated
 # requirement, not a bare verify: a self-signed certificate NAMED like the
 # vendor's passes `codesign --verify` (test/installer-run-zip forges one).
-# A verify that does not finish is a refusal.
+# A verify that does not finish is a refusal. A bundle the full check refuses
+# gets one more, with only the sideband test left out (--strict=symlinks):
+# passing that means the seal and the team are right and what --strict found
+# is data beside the files, which trust_app_strip_sideband settles on the copy.
 trust_app_ok() {
   local app="$1" team="$2" out rc got name
   name=$(basename "$app")
@@ -276,6 +287,15 @@ trust_app_ok() {
   _trust_run 300 "$out" "$IT_CODESIGN" --verify --deep --strict \
     -R="anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$app"
   rc=$?
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ]; then
+    _trust_run 300 "$out" "$IT_CODESIGN" --verify --deep --strict=symlinks \
+      -R="anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$app"
+    case $? in
+      0) rc=0; TRUST_SIDEBAND=1
+         echo "    $name carries Finder info outside its signature; it is removed from the installed copy" ;;
+      124) rc=124 ;;
+    esac
+  fi
   if [ "$rc" -ne 0 ]; then
     if [ "$rc" -eq 124 ]; then echo "    ERROR: $name: signature check did not finish in 300 s; not installed"
     else echo "    ERROR: $name is not validly signed by Developer ID team $team (Apple-anchored, deep, strict); not installed"; fi
@@ -377,10 +397,37 @@ trust_prepare() {
 # /Applications. Pinned bytes need no signature; a team is checked; anything
 # else never reaches here (trust_prepare refused it).
 trust_app_gate() {
+  TRUST_SIDEBAND=0
   if [ -n "$CURRENT_TEAM" ]; then trust_app_ok "$1" "$CURRENT_TEAM"; return; fi
   [ "$CURRENT_PINNED" -eq 1 ] && return 0
   echo "    ERROR: $(basename "$1"): no team and no pinned sha256 for $CURRENT_DEST; not installed"
   return 1
+}
+
+# trust_app_strip_sideband <staged copy>: the other half of the Finder-info
+# allowance in trust_app_ok, for the copy about to be moved into place.
+# Finder info is removed from every file (-s: from a link itself, never from
+# what it points to), then the copy must pass the full strict check. So a
+# resource fork, or anything else --strict refuses, still stops the install.
+trust_app_strip_sideband() {
+  local app="$1" out rc name
+  [ "$TRUST_SIDEBAND" -eq 1 ] || return 0
+  name=$(basename "$CURRENT_DEST")
+  "$IT_XATTR" -rsd com.apple.FinderInfo "$app" 2>/dev/null || true
+  out=$(mktemp) || return 1
+  _trust_run 300 "$out" "$IT_CODESIGN" --verify --deep --strict \
+    -R="anchor apple generic and certificate leaf[subject.OU] = \"$CURRENT_TEAM\"" "$app"
+  rc=$?
+  rm -f "$out"
+  if [ "$rc" -eq 124 ]; then
+    echo "    ERROR: $name: signature check of the copy did not finish in 300 s; not installed"
+    return 1
+  fi
+  if [ "$rc" -ne 0 ]; then
+    echo "    ERROR: the app from $name still carries data outside its signature with its Finder info removed; not installed"
+    return 1
+  fi
+  return 0
 }
 
 # trust_embedded_pkg <pkg> <image is root-staged: 0|1>: rule 1 and 2 for a

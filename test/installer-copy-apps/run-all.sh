@@ -10,7 +10,11 @@
 #   copied once, not again a level down; a lost restore leaves the .old
 #   whole and the next run's sweep puts it back; the sweep removes only a
 #   dead, older run's exact leftovers; a declared bundle missing after the
-#   install fails the run (exit 1) and keeps the installer cached.
+#   install fails the run (exit 1) and keeps the installer cached; a signed
+#   bundle whose files carry Finder info (Google Chrome's own image) is
+#   installed with that removed, while a resource fork or a changed sealed
+#   file is still refused -- that case alone runs the real authenticity gate,
+#   against the real codesign.
 #
 # No root, no /Applications, no network: APPS_ROOT, HOME and the cache are
 # under mktemp -d, and the functions are sourced from the script one by one
@@ -32,8 +36,10 @@ fn() { awk -v f="$1" '$0 ~ "^"f"\\(\\) \\{" {p=1} p{print} /^\}/{if(p)exit}' "$I
 for f in bounded_capture seal_check copy_apps staged_bundle_ok swap_into_place sweep_staging_leftovers install_zip; do fn "$f"; done
 manifest_field() { echo ""; }   # no "run" entry: install_zip copies
 # The authenticity gate copy_apps calls first is test/installer-trust's
-# subject; here every bundle passes it, so these cases see only the copy.
+# subject; here every bundle passes it, so these cases see only the copy
+# (case 9 puts the real one back).
 trust_app_gate() { return 0; }
+trust_app_strip_sideband() { return 0; }
 # shellcheck disable=SC2034  # read by the sourced install_zip / copy_apps
 CURRENT_DEST=common/Foo.zip STAGED_VERIFIED=0
 
@@ -163,6 +169,77 @@ says "it keeps the installer"            "$out" "installer remains cached for a 
 [ -f "$T/cache/common/Foo.zip" ] && ok "the zip is still cached" || bad "the zip is still cached"
 is   "the bundle it did ship is in place" "$(ver "$A/Foo.app")" "3.0"
 says "the summary counts the failure"    "$out" "1 failed"
+
+echo "================ 9. Finder info on a signed bundle: installed, the copy clean"
+# The real gate and the real codesign, on bundles signed ad hoc here. An ad
+# hoc signature cannot name a Developer ID team, so the wrapper drops the
+# requirement and answers the team question itself; Gatekeeper is a stub.
+# What is under test is what --strict objects to and what the copy keeps.
+TL="$ROOT/scripts/lib/installer-trust.sh"
+# shellcheck disable=SC1090  # the file is written on the same line
+fnt() { awk -v f="$1" '$0 ~ "^"f"\\(\\) \\{" {p=1} p{print} /^\}/{if(p)exit}' "$TL" >"$T/fnt.$1.sh"; . "$T/fnt.$1.sh"; }
+unset -f trust_app_gate trust_app_strip_sideband
+for f in _trust_run trust_app_ok trust_app_gate trust_app_strip_sideband; do fnt "$f"; done
+mkdir -p "$T/bin"
+cat >"$T/bin/codesign" <<'EOF'
+#!/bin/sh
+if [ "$1" = -dv ]; then echo "TeamIdentifier=ABCDE12345" >&2; exit 0; fi
+n=$#; i=0
+while [ "$i" -lt "$n" ]; do
+  a=$1; shift; i=$((i + 1))
+  case "$a" in -R=*) ;; *) set -- "$@" "$a" ;; esac
+done
+exec /usr/bin/codesign "$@"
+EOF
+printf '#!/bin/sh\necho "$5: accepted"\n' >"$T/bin/spctl"
+chmod +x "$T/bin/codesign" "$T/bin/spctl"
+# shellcheck disable=SC2034  # read by the sourced trust functions
+IT_CODESIGN="$T/bin/codesign" IT_SPCTL="$T/bin/spctl" IT_XATTR=/usr/bin/xattr CURRENT_TEAM=ABCDE12345 CURRENT_PINNED=0 TRUST_SIDEBAND=0
+FINFO="00 00 00 00 00 00 00 00 00 00 FF FF FF FF 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+mksigned() {   # mksigned <dir> <name> <version>: a Mach-O bundle, signed ad hoc
+  mkapp "$1" "$2" "$3"; mkdir -p "$1/$2.app/Contents/Resources"
+  command cp /usr/bin/true "$1/$2.app/Contents/MacOS/$2"
+  echo data >"$1/$2.app/Contents/Resources/r.txt"
+  /usr/bin/codesign -s - --force "$1/$2.app" >/dev/null 2>&1
+}
+finfo() { find "$1" -xattrname com.apple.FinderInfo | wc -l | tr -d ' '; }
+strict() { /usr/bin/codesign --verify --deep --strict "$1" >/dev/null 2>&1; echo $?; }
+sreset() { rm -rf "$A" "$T/src"; mkdir -p "$A" "$T/src"; mkapp "$A" Foo 1.0; mksigned "$T/src" Foo 2.0; }
+
+sreset
+out="$(copy_apps "$T/src" 1 2>&1)"; rc=$?
+is   "a clean signed bundle: rc 0"       "$rc" "0"
+saysnt "  with nothing said about Finder info" "$out" "Finder info"
+is   "  the new version is in place"     "$(ver "$A/Foo.app")" "2.0"
+
+sreset
+find "$T/src/Foo.app" -exec /usr/bin/xattr -wx com.apple.FinderInfo "$FINFO" {} +
+is   "Finder info on every file: the source fails the strict check" "$(strict "$T/src/Foo.app")" "1"
+out="$(copy_apps "$T/src" 1 2>&1)"; rc=$?
+is   "  it is installed all the same"    "$rc" "0"
+says "  it says what it found"           "$out" "Finder info outside its signature"
+is   "  the new version is in place"     "$(ver "$A/Foo.app")" "2.0"
+is   "  the installed copy carries none" "$(finfo "$A/Foo.app")" "0"
+is   "  and passes the strict check"     "$(strict "$A/Foo.app")" "0"
+is   "  no staging or .old left"         "$(leftovers)" "0"
+
+sreset
+find "$T/src/Foo.app" -exec /usr/bin/xattr -wx com.apple.FinderInfo "$FINFO" {} +
+printf x >"$T/src/Foo.app/Contents/Resources/r.txt/..namedfork/rsrc"
+out="$(copy_apps "$T/src" 1 2>&1)"; rc=$?
+is   "a resource fork beside it: rc 2"   "$rc" "2"
+says "  it says why"                     "$out" "still carries data outside its signature"
+is   "  the old version is untouched"    "$(ver "$A/Foo.app")" "1.0"
+is   "  no staging left"                 "$(leftovers)" "0"
+
+sreset
+find "$T/src/Foo.app" -exec /usr/bin/xattr -wx com.apple.FinderInfo "$FINFO" {} +
+echo changed >"$T/src/Foo.app/Contents/Resources/r.txt"
+out="$(copy_apps "$T/src" 1 2>&1)"; rc=$?
+is   "a changed sealed file: rc 2"       "$rc" "2"
+says "  refused at the gate"             "$out" "is not validly signed by Developer ID team"
+is   "  the old version is untouched"    "$(ver "$A/Foo.app")" "1.0"
+is   "  no staging left"                 "$(leftovers)" "0"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
