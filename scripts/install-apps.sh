@@ -1922,6 +1922,27 @@ install_zip() {
 # A run with no session returns non-zero on purpose: Phase 1 then keeps the
 # marker in the cache, so the next switch retries once the user has signed in.
 APPSTORE_SESSION_MARKER="$HOME/.cache/system-config/appstore-session.missing"
+# The marker names the bundles an App Store entry is waiting to install. An
+# entry that has left the manifest since (removed, or skipped with
+# sc.apps.skip) can never clear it by installing, so `pending` would name it
+# for good: the names no App Store entry of this Mac produces any more are
+# dropped, and the marker with the last of them. Read and written as the
+# user, whose file it is (see install_mas). A manifest that cannot be read
+# changes nothing.
+appstore_marker_prune() {
+  local wanted had keep
+  had=$(user_run /bin/cat -- "$APPSTORE_SESSION_MARKER" 2>/dev/null) || return 0
+  wanted=$(jq -r --arg h "$HOST" '.apps | to_entries[]
+      | select((.key | startswith("common/")) or (.key | startswith($h + "/")))
+      | select(.value.resolver == "mas") | .value.produces[]?' "$MANIFEST" 2>/dev/null) || return 0
+  keep=$(printf '%s\n' "$had" | grep -Fx -f <(printf '%s\n' "$wanted") 2>/dev/null || true)
+  [ -n "$wanted" ] || keep=""
+  if [ -z "$keep" ]; then
+    user_run /bin/rm -f -- "$APPSTORE_SESSION_MARKER" 2>/dev/null || true
+  elif [ "$keep" != "$had" ]; then
+    user_run /bin/sh -c 'printf "%s\n" "$1" > "$2"' sh "$keep" "$APPSTORE_SESSION_MARKER" 2>/dev/null || true
+  fi
+}
 install_mas() {
   local marker="$1" id mas out rc bundles
   id=$(sed -n 's/^mas_id=//p' "$marker" 2>/dev/null | head -1 | tr -d '[:space:]')
@@ -2748,11 +2769,15 @@ for dir in "${INSTALLER_DIRS[@]}"; do
     [ -f "$file" ] || continue
     dest="$(basename "$dir")/$(basename "$file")"
     if [ -n "${SKIPPED_DEST[$dest]:-}" ]; then
+      # --keep and --adopt delete nothing, here as everywhere else.
       if [ "$DRY_RUN" -eq 1 ]; then
         echo "  NOTE: $(basename "$file"): its app is skipped (sc.apps.skip); would be removed from the cache"
-      else
+      elif [ "$KEEP" -eq 1 ] || [ "$ADOPT" -eq 1 ]; then
+        echo "  NOTE: $(basename "$file"): its app is skipped (sc.apps.skip); left in the cache"
+      elif user_run /bin/rm -f -- "$file" "$(dirname "$dir")/.stamps/${dest//\//__}" 2>/dev/null; then
         echo "  NOTE: $(basename "$file"): its app is skipped (sc.apps.skip); removed from the cache"
-        user_run /bin/rm -f -- "$file" "$(dirname "$dir")/.stamps/${dest//\//__}" 2>/dev/null || true
+      else
+        echo "  NOTE: $(basename "$file"): its app is skipped (sc.apps.skip); could not be removed from the cache"
       fi
       continue
     fi
@@ -2850,6 +2875,8 @@ finish_installed() {
     echo "    recorded $dest; installer removed from the cache"
   fi
 }
+
+[ "$DRY_RUN" -eq 1 ] || appstore_marker_prune
 
 for sha in "${!EXPECTED_SHA[@]}"; do
   file="${EXPECTED_SHA[$sha]}"

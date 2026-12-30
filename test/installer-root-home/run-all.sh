@@ -128,7 +128,8 @@ is "  without a beat it says nothing" "$out" ""
 # A cancelled run takes the bounded command with it, and dies of the signal.
 bash -c "$(declare -f bounded_capture); bounded_capture 60 1 '$T/cancel.out' /bin/sh -c 'echo \$\$ > \"$T/cancel.pid\"; exec sleep 60'" &
 runner=$!
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$T/cancel.pid" ] && break; sleep 0.3; done
+for _ in $(seq 1 50); do [ -s "$T/cancel.pid" ] && break; sleep 0.3; done
+is "the bounded command started" "$([ -s "$T/cancel.pid" ] && echo yes || echo no)" "yes"
 kill -TERM "$runner"; wait "$runner" 2>/dev/null; rc=$?
 is "a terminated run dies of the signal, not of an exit" "$rc" "143"
 sleep 0.3
@@ -145,7 +146,8 @@ EOF
 printf 'bash "%s/inner.sh" || echo "step failed rc=$?" >> "%s/outer.said"\necho "carried on" >> "%s/outer.said"\n' "$T" "$T" "$T" > "$T/outer.sh"
 perl -e '$SIG{INT} = "DEFAULT"; setpgrp(0, 0); exec @ARGV' bash "$T/outer.sh" &
 group=$!
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$T/group.pid" ] && break; sleep 0.3; done
+for _ in $(seq 1 50); do [ -s "$T/group.pid" ] && break; sleep 0.3; done
+is "the bounded command started" "$([ -s "$T/group.pid" ] && echo yes || echo no)" "yes"
 kill -INT -- "-$group"; wait "$group" 2>/dev/null; rc=$?
 sleep 0.3
 is "Ctrl-C: the caller dies of the interrupt too" "$rc" "130"
@@ -153,6 +155,42 @@ is "  and never carries on" "$(cat "$T/outer.said" 2>/dev/null)" ""
 is "  and the bounded command is stopped" "$(kill -0 "$(cat "$T/group.pid")" 2>/dev/null && echo running || echo stopped)" "stopped"
 kill -9 "$(cat "$T/group.pid")" 2>/dev/null
 
+echo "== the App Store reminder follows the manifest"
+# The marker names bundles an App Store entry waits to install. An entry that
+# left the manifest (removed, or skipped) can never clear it by installing.
+lift appstore_marker_prune
+HOST=testhost
+cat > "$T/prune.json" <<'EOF'
+{ "apps": {
+    "common/Tool.mas":    { "resolver": "mas", "produces": ["Tool.app"] },
+    "testhost/Own.mas":   { "resolver": "mas", "produces": ["Own.app"] },
+    "otherhost/Far.mas":  { "resolver": "mas", "produces": ["Far.app"] },
+    "common/Plain.dmg":   { "url": "https://example.com/p.dmg", "produces": ["Plain.app"] } } }
+EOF
+MANIFEST="$T/prune.json"
+mkdir -p "$(dirname "$APPSTORE_SESSION_MARKER")"
+printf 'Tool.app\nOwn.app\n' > "$APPSTORE_SESSION_MARKER"; : > "$T/user_run.calls"
+appstore_marker_prune
+is "every name still has its entry: the marker is untouched" "$(tr '\n' '|' < "$APPSTORE_SESSION_MARKER")" "Tool.app|Own.app|"
+saysnt "  and nothing is written" "$(cat "$T/user_run.calls")" "printf"
+printf 'Tool.app\nGone.app\nFar.app\nPlain.app\n' > "$APPSTORE_SESSION_MARKER"; : > "$T/user_run.calls"
+appstore_marker_prune
+is "names no App Store entry of this Mac produces are dropped" "$(tr '\n' '|' < "$APPSTORE_SESSION_MARKER")" "Tool.app|"
+says "  written through the user" "$(cat "$T/user_run.calls")" "$APPSTORE_SESSION_MARKER"
+printf 'Gone.app\n' > "$APPSTORE_SESSION_MARKER"
+appstore_marker_prune
+is "the last name gone: the marker goes too" "$(test -e "$APPSTORE_SESSION_MARKER" && echo there || echo gone)" "gone"
+printf 'Tool.app\n' > "$APPSTORE_SESSION_MARKER"
+MANIFEST="$T/no-such.json" appstore_marker_prune
+is "a manifest that cannot be read changes nothing" "$(tr '\n' '|' < "$APPSTORE_SESSION_MARKER")" "Tool.app|"
+printf '{ "apps": { "common/Plain.dmg": { "url": "https://example.com/p.dmg" } } }' > "$T/nomas.json"
+MANIFEST="$T/nomas.json" appstore_marker_prune
+is "no App Store entry left at all: the marker goes" "$(test -e "$APPSTORE_SESSION_MARKER" && echo there || echo gone)" "gone"
+rm -f "$APPSTORE_SESSION_MARKER"; : > "$T/user_run.calls"
+appstore_marker_prune; rc=$?
+is "no marker: nothing to do" "$rc" "0"
+
+# ── H3 + M1: root never runs xcodebuild or xcode-select -s ──────────────────
 echo "== H3 xcode"
 mkdir -p "$T/xbin" "$T/xapps/Xcode.app/Contents/Developer" "$T/xhome"
 DEV="$T/xapps/Xcode.app/Contents/Developer"

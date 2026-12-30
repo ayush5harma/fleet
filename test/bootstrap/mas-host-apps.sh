@@ -22,6 +22,8 @@ for f in jq_c own_flake manifest_host shared_manifest user_layer manifest_part m
   awk -v f="$f() {" 'index($0, f) == 1 { p = 1; print; if ($0 !~ /\{[[:space:]]*(#.*)?$/) exit; next }
                      p { print } p && /^}/ { exit }' "$W/scripts/bootstrap.sh"
 done > "$T/fn.sh"
+# The two one-line helpers the skip list is read through.
+grep -E '^(declared|app_skipped)\(\)' "$W/scripts/bootstrap.sh" >> "$T/fn.sh"
 grep -q '^mas_apps_missing() {' "$T/fn.sh" || { bad "mas_apps_missing is no longer a function of bootstrap.sh"; exit 1; }
 mkdir -p "$T/bin" "$T/repo/hosts/alpha" "$T/repo/hosts/beta"
 printf '#!/bin/sh\necho "${STUB_HOST:-alpha}"\n' > "$T/bin/scutil"; chmod +x "$T/bin/scutil"
@@ -39,11 +41,20 @@ JSON
 cat > "$T/repo/hosts/beta/app-sources.json" <<'JSON'
 { "apps": { "Other.mas": { "resolver": "mas", "produces": ["Zz Other Fixture.app"] } } }
 JSON
-missing() { PATH="$T/bin:$PATH" REPO="$T/repo" STUB_HOST="$1" bash -c '. "$0"; mas_apps_missing | LC_ALL=C sort | tr "\n" "|"' "$T/fn.sh"; }
+: > "$T/paths.env"
+missing() { PATH="$T/bin:$PATH" REPO="$T/repo" STUB_HOST="$1" STATUS_PATHS_ENV="$T/paths.env" bash -c '. "$0"; mas_apps_missing | LC_ALL=C sort | tr "\n" "|"' "$T/fn.sh"; }
 
 is "the shared App Store app and this Mac's own" "$(missing alpha)" "Zz Own Fixture.app|Zz Shared Fixture.app|"
 is "another Mac gets its own, not this one's" "$(missing beta)" "Zz Other Fixture.app|Zz Shared Fixture.app|"
 is "a Mac with no file of its own: the shared one" "$(missing gamma)" "Zz Shared Fixture.app|"
+# An entry the Mac skips (sc.apps.skip, as paths.env records it) is not asked
+# for: no switch installs it, so the step could never be done.
+printf "SC_APPS_SKIP='Shared'\n" > "$T/paths.env"
+is "a skipped App Store app is not asked for (by stem)" "$(missing alpha)" "Zz Own Fixture.app|"
+printf "SC_APPS_SKIP='Other Own.mas'\n" > "$T/paths.env"
+is "  nor one skipped by its file name" "$(missing alpha)" "Zz Shared Fixture.app|"
+: > "$T/paths.env"
+is "  and with nothing skipped both are asked for again" "$(missing alpha)" "Zz Own Fixture.app|Zz Shared Fixture.app|"
 jq '.apps["gamma/Legacy.mas"] = { "resolver": "mas", "produces": ["Zz Legacy Fixture.app"] }' "$T/repo/app-sources.json" > "$T/x" && mv "$T/x" "$T/repo/app-sources.json"
 is "an entry the root still lists for a host is read too" "$(missing gamma)" "Zz Legacy Fixture.app|Zz Shared Fixture.app|"
 printf '{ "apps": ' > "$T/repo/hosts/alpha/app-sources.json"

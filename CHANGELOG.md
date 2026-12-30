@@ -39,7 +39,10 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 - An app skipped with `sc.apps.skip` no longer fails the install step when its
   installer was already in the cache. The entry was gone from the manifest,
   so the installer was refused on every switch and a bootstrap ran the switch
-  again without end. Such an installer is now said once and removed.
+  again without end. Such an installer is now said once and removed
+  (`--keep` and `--adopt` leave it), and a skipped App Store app is no longer
+  asked for: `pending` drops its reminder and bootstrap's App Store step
+  counts it as done.
 
 ## 29 December 2026
 

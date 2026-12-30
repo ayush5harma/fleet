@@ -17,8 +17,10 @@
 #   - SC_APPS_SKIP in the environment wins over paths.env, and an empty list
 #     leaves the manifest exactly as it was;
 #   - xcode-signin offers no sign-in for a skipped Xcode.
-# Scratch roots only: no installer runs, install-apps runs with --dry-run and
-# a scratch HOME.
+#   - an installer a skipped app left in the cache is removed, not refused.
+# Scratch roots only: no installer runs. install-apps runs with --dry-run and
+# a scratch HOME, and once for real with --no-uninstall on a cache that holds
+# only a skipped app's file, so there is nothing for it to install.
 set -u
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
@@ -131,6 +133,16 @@ is  "a real run: no failure" "$rc" "0"
 has "  it says so" "$out" "Store.mas: its app is skipped (sc.apps.skip); removed from the cache"
 hasnt "  nothing is refused" "$out" "not installed"
 [ -e "$T/cache2/common/Store.mas" ] || [ -e "$T/cache2/.stamps/common__Store.mas" ] && bad "  the installer and its stamp are gone" || ok "  the installer and its stamp are gone"
+# --keep and --adopt delete nothing: the file stays, and is still not installed.
+for flag in --keep --adopt; do
+  printf 'mas_id=4242\n' > "$T/cache2/common/Store.mas"
+  out=$(SC_APPS_SKIP="Store" HOME="$T/home2" APPS_ROOT="$T/Applications2" bash "$W/scripts/install-apps.sh" "$flag" \
+    --no-uninstall --manifest "$T/repo2/app-sources.json" --host testhost "$T/cache2" 2>&1); rc=$?
+  is  "$flag: no failure" "$rc" "0"
+  [ -f "$T/cache2/common/Store.mas" ] && ok "  the file stays" || bad "  the file stays"
+  has   "  it says the file is left" "$out" "Store.mas: its app is skipped (sc.apps.skip); left in the cache"
+  hasnt "  and is not refused" "$out" "ERROR"
+done
 # The control: the same file with the app NOT skipped is this run's installer.
 printf 'mas_id=4242\n' > "$T/cache2/common/Store.mas"
 out=$(SC_APPS_SKIP="" HOME="$T/home2" APPS_ROOT="$T/Applications2" bash "$W/scripts/install-apps.sh" --dry-run \
