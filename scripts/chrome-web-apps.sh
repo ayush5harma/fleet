@@ -30,10 +30,17 @@
 #
 # Usage: chrome-web-apps.sh <apps.tsv> <profile.mobileconfig>
 #        chrome-web-apps.sh --check <apps.tsv>
+#        chrome-web-apps.sh --adopt <apps.tsv>
 #   apps.tsv: name<TAB>url per line. --check (for `pending`) prints nothing
 #   and exits 0 when the installed profile carries exactly that list, every
 #   shim exists and is this profile's, and none opens a sign-in page; else it
-#   prints one line per finding and exits 1.
+#   prints one line per finding and exits 1. --adopt (for the folder's
+#   watcher, chrome-web-app-icons.sh --watch) only renames this profile's
+#   shims to their declared names, the moment Chrome has built them: Chrome
+#   builds a shim whenever it likes (a first sign-in, an update), a switch is
+#   the only other thing that names it, and until then its Dock tile is "?"
+#   (measured 2026-12-31: a shim built half an hour after the switch kept its
+#   host name). It starts nothing, offers nothing and moves nothing away.
 
 set -uo pipefail
 
@@ -53,10 +60,16 @@ RUNNING_WAIT="${CHROME_WEB_APPS_RUNNING_WAIT:-30}"
 CHROME_DATA_DIR="${CHROME_WEB_APPS_DATA_DIR:-$HOME/Library/Application Support/Google/Chrome}"
 TRASH_DIR="${CHROME_WEB_APPS_TRASH:-$HOME/.Trash}"
 
-check=0
-if [ "${1:-}" = --check ]; then check=1; shift; fi
+check=0; adopt=0
+case "${1:-}" in
+  --check) check=1; shift ;;
+  --adopt) adopt=1; shift ;;
+esac
 tsv="${1:-}"; profile="${2:-}"
-[ -r "$tsv" ] || { [ "$check" -eq 1 ] && exit 0; echo "  NOTE: no Chrome web-app list at ${tsv:-<none>}"; exit 0; }
+if [ ! -r "$tsv" ]; then
+  [ "$check$adopt" != 00 ] || echo "  NOTE: no Chrome web-app list at ${tsv:-<none>}"
+  exit 0
+fi
 
 names=(); urls=()
 while IFS=$'\t' read -r n u; do
@@ -138,8 +151,12 @@ signin_url() {
 }
 shim_url() { /usr/bin/plutil -extract CrAppModeShortcutURL raw -o - "$1/Contents/Info.plist" 2>/dev/null; }
 
-gap="$(policy_gap)"
-extra_gap="$(extra_policy_gap)"
+# --adopt only gives shims their names: the policy is the switch's business.
+gap=""; extra_gap=""
+if [ "$adopt" -eq 0 ]; then
+  gap="$(policy_gap)"
+  extra_gap="$(extra_policy_gap)"
+fi
 if [ "$check" -eq 1 ]; then
   [ -n "$gap" ] && { echo "$gap"; exit 1; }
   [ -n "$extra_gap" ] && { echo "$extra_gap"; exit 1; }
@@ -250,8 +267,10 @@ adopt_shims() {
   local i shim url base n declared pass
   for i in "${!names[@]}"; do
     if [ -d "$APPS_DIR/${names[$i]}.app" ]; then
-      # Once per run: the wait loop calls this every 2 s.
-      if ! ours "$APPS_DIR/${names[$i]}.app" && [[ $foreign_noted != *"|$i|"* ]]; then
+      # Once per run: the wait loop calls this every 2 s. Not from --adopt:
+      # the watcher runs at every change of the folder, and `pending` (--check)
+      # already names such a tile.
+      if [ "$adopt" -eq 0 ] && ! ours "$APPS_DIR/${names[$i]}.app" && [[ $foreign_noted != *"|$i|"* ]]; then
         echo "  NOTE: \"${names[$i]}.app\" belongs to another Chrome profile ($(shim_data_dir "$APPS_DIR/${names[$i]}.app" || echo unknown)); left alone"
         foreign_noted+="|$i|"
       fi
@@ -281,6 +300,12 @@ missing_names() {   # prints the declared names with no shim yet
   for n in "${names[@]}"; do [ -d "$APPS_DIR/$n.app" ] || printf '%s\n' "$n"; done
 }
 join() { local IFS=', '; printf '%s' "$*"; }
+
+if [ "$adopt" -eq 1 ]; then
+  adopt_shims
+  [ -z "$changed" ] || restart_dock
+  exit 0
+fi
 
 prune_orphans
 adopt_shims

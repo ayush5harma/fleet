@@ -117,6 +117,12 @@ if [ "${1:-}" = --watch ]; then
     [ -n "$n" ] && names+=("$n")
   done <"$WEB_APPS_TSV"
   [ "${#names[@]}" -gt 0 ] || exit 0
+  # A shim Chrome has just built carries the name Chrome gave it, and the
+  # Dock tile and the icon below go by the declared one: name it first.
+  out="$("${BASH:-bash}" "$SELFDIR/chrome-web-apps.sh" --adopt "$WEB_APPS_TSV" 2>&1)"
+  if [ -n "$out" ]; then
+    while IFS= read -r line; do log "${line#  }"; done <<<"$out"
+  fi
   # A pass with nothing to do prints nothing, so the log holds only repairs.
   out="$("${BASH:-bash}" "$SELFDIR/chrome-web-app-icons.sh" --reattach "${names[@]}" 2>&1)"
   if [ -n "$out" ]; then
