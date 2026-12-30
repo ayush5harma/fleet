@@ -108,6 +108,36 @@ out=$(SC_APPS_SKIP="" HOME="$T/home" APPS_ROOT="$T/Applications" bash "$W/script
   --manifest "$T/removed.json" --host testhost "$T/cache" 2>&1)
 has "a removed entry still is (control)" "$out" "would trash: Gemini.app"
 
+echo "== an installer already in the cache when its app is skipped"
+# Measured 2026-12-31: an App Store app was skipped while its queued marker
+# sat in the cache. The entry was gone from the manifest, so the install was
+# refused ("the manifest none"), the step failed, and bootstrap ran the
+# switch again, for good. A skipped app's installer is not this run's: it is
+# said once and removed, and a skipped app is still not a failure.
+mkdir -p "$T/cache2/common" "$T/cache2/.stamps" "$T/home2" "$T/Applications2"
+printf 'mas_id=4242\n' > "$T/cache2/common/Store.mas"
+: > "$T/cache2/.stamps/common__Store.mas"
+jq '.apps["common/Store.mas"] = { "resolver": "mas", "mas_id": "4242", "produces": ["Store.app"] }' "$D/app-sources.json" > "$T/store.json"
+mkdir -p "$T/repo2"; cp "$T/store.json" "$T/repo2/app-sources.json"
+out=$(SC_APPS_SKIP="Store" HOME="$T/home2" APPS_ROOT="$T/Applications2" bash "$W/scripts/install-apps.sh" --dry-run \
+  --no-uninstall --manifest "$T/repo2/app-sources.json" --host testhost "$T/cache2" 2>&1); rc=$?
+is  "dry run: no failure" "$rc" "0"
+has "  it says what it would do" "$out" "Store.mas: its app is skipped (sc.apps.skip); would be removed from the cache"
+has "  and counts no failure" "$out" " 0 failed"
+[ -f "$T/cache2/common/Store.mas" ] && ok "  a dry run removes nothing" || bad "  a dry run removes nothing"
+out=$(SC_APPS_SKIP="Store" HOME="$T/home2" APPS_ROOT="$T/Applications2" bash "$W/scripts/install-apps.sh" \
+  --no-uninstall --manifest "$T/repo2/app-sources.json" --host testhost "$T/cache2" 2>&1); rc=$?
+is  "a real run: no failure" "$rc" "0"
+has "  it says so" "$out" "Store.mas: its app is skipped (sc.apps.skip); removed from the cache"
+hasnt "  nothing is refused" "$out" "not installed"
+[ -e "$T/cache2/common/Store.mas" ] || [ -e "$T/cache2/.stamps/common__Store.mas" ] && bad "  the installer and its stamp are gone" || ok "  the installer and its stamp are gone"
+# The control: the same file with the app NOT skipped is this run's installer.
+printf 'mas_id=4242\n' > "$T/cache2/common/Store.mas"
+out=$(SC_APPS_SKIP="" HOME="$T/home2" APPS_ROOT="$T/Applications2" bash "$W/scripts/install-apps.sh" --dry-run \
+  --no-uninstall --manifest "$T/repo2/app-sources.json" --host testhost "$T/cache2" 2>&1)
+hasnt "not skipped: the installer stays this run's (control)" "$out" "its app is skipped"
+[ -f "$T/cache2/common/Store.mas" ] && ok "  and stays in the cache" || bad "  and stays in the cache"
+
 echo "== xcode-signin offers nothing for a skipped Xcode"
 out=$(SC_APPS_SKIP="Xcode_27_beta" bash "$W/scripts/xcode-signin.sh" --check "$D/app-sources.json" "$T/cache" 2>&1); rc=$?
 is "check passes with no Xcode entry" "$rc" "0"

@@ -2084,7 +2084,7 @@ if [ -f "$appstore_missing" ]; then
     rm -f "$appstore_missing"
   else
     item "The App Store is waiting for you: mas could not install ${as_names:-the App Store entries}" \
-         "open -a 'App Store'    # sign in, or get the app there once; then: nix-switch"
+         "open -a 'App Store'    # sign in, or get the app there once (or leave it out: sc.apps.skip); then: nix-switch"
   fi
   unset as_names as_all_present _n
 fi

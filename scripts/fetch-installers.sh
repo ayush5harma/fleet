@@ -1259,8 +1259,7 @@ mas_fetch() {   # mas_fetch <dest> <target>
     # happened: clear its marker, or `pending` nags about it for good. This
     # half runs as the user (activation fetches as the user), which is whose
     # cache the marker lives in.
-    rm -f "$HOME/.cache/system-config/appstore-session.missing" \
-          "$HOME/.cache/system-config/appstore-noanswer.$id" 2>/dev/null
+    rm -f "$HOME/.cache/system-config/appstore-session.missing" 2>/dev/null
     return 2
   fi
   if [ -f "$target" ] && [ "$(cat "$target" 2>/dev/null)" = "mas_id=$id" ]; then

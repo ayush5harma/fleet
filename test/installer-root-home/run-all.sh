@@ -86,7 +86,6 @@ is "H1: with the directory a symlink, still no chown and the write is the user's
 
 lift install_mas
 APPSTORE_SESSION_MARKER="$T/h1b/.cache/system-config/appstore-session.missing"
-APPSTORE_NOANSWER_MARKER="$T/h1b/.cache/system-config/appstore-noanswer"
 INSTALLER_PREFIX=(); CURRENT_DEST=common/Tool.mas
 manifest_field() { case "$2" in *mas_id*) echo 4242 ;; *) printf 'Tool.app\n' ;; esac; }
 ensure_sudo() { return 0; }
@@ -104,7 +103,7 @@ install_mas "$T/Tool.mas" > "$T/mas.out" 2>&1
 is "H1: a good install removes the marker, as the user" "$(test -e "$APPSTORE_SESSION_MARKER" && echo there || echo gone) $(grep -c '/bin/rm -f' "$T/user_run.calls" | tr -d ' ')" "gone 1"
 
 echo "== the App Store does not answer"
-# Measured 2026-12-31: `mas get` printed nothing and waited out its 900 s on
+# Measured 2026-12-31: `mas get` printed nothing and waited out its bound on
 # every switch, which read as a hang at the sudo prompt, and each cancelled
 # switch left its `mas get` running.
 lift bounded_capture
@@ -112,41 +111,21 @@ printf '#!/bin/sh\necho $$ > "%s/mas.pid"\nexec sleep 30\n' "$T" > "$T/mas"
 : > "$T/user_run.calls"
 MAS_WAIT_SECS=2 install_mas "$T/Tool.mas" > "$T/mas.out" 2>&1; rc=$?
 is "no answer inside the bound fails the entry" "$rc" "1"
-says "it says beforehand what it waits for, and that it is not sudo" "$(cat "$T/mas.out")" "Waiting for the App Store, up to 2 s"
-says "  (not sudo)" "$(cat "$T/mas.out")" "not waiting for sudo"
+says "it says beforehand what it waits for" "$(cat "$T/mas.out")" "Waiting for the App Store, up to 2 s"
+says "  and that it is not sudo" "$(cat "$T/mas.out")" "not waiting for sudo"
 says "it says what to do" "$(cat "$T/mas.out")" "the App Store did not answer in 2 s"
+says "  and how to leave the app out" "$(cat "$T/mas.out")" "sc.apps.skip"
 is "the marker names the waiting bundle, for pending" "$(cat "$APPSTORE_SESSION_MARKER" 2>/dev/null)" "Tool.app"
 says "  written through the user" "$(cat "$T/user_run.calls")" "$APPSTORE_SESSION_MARKER"
 is "the mas it started is stopped" "$(kill -0 "$(cat "$T/mas.pid")" 2>/dev/null && echo running || echo stopped)" "stopped"
-is "  and this app is marked as left unanswered" "$(test -e "$APPSTORE_NOANSWER_MARKER.4242" && echo there || echo gone)" "there"
-# That app's marker is there now: the next switch gives the Store the short wait.
-t0=$(date +%s)
-MAS_WAIT_SECS=30 MAS_RETRY_WAIT_SECS=2 install_mas "$T/Tool.mas" > "$T/mas.out" 2>&1; rc=$?
-took=$(( $(date +%s) - t0 ))
-says "a switch after one that waited in vain waits the short time" "$(cat "$T/mas.out")" "up to 2 s"
-is "  and is done in it" "$rc $([ "$took" -lt 15 ] && echo short || echo "long: ${took} s")" "1 short"
-# A missing sign-in alone keeps the long wait: after the sign-in a download
-# may need all of it.
-rm -f "$APPSTORE_NOANSWER_MARKER.4242"
-printf '#!/bin/sh\necho "Error: Please sign in to the App Store" ; exit 1\n' > "$T/mas"
-install_mas "$T/Tool.mas" > "$T/mas.out" 2>&1
-is "a missing sign-in does not mark the app unanswered" "$(test -e "$APPSTORE_SESSION_MARKER" && echo there || echo gone) $(test -e "$APPSTORE_NOANSWER_MARKER.4242" && echo there || echo gone)" "there gone"
-MAS_WAIT_SECS=30 MAS_RETRY_WAIT_SECS=2 install_mas "$T/Tool.mas" > "$T/mas.out" 2>&1
-says "  and the next switch waits the long time" "$(cat "$T/mas.out")" "up to 30 s"
-: > "$APPSTORE_NOANSWER_MARKER.4242"
-# A `mas get` an interrupted switch left behind (its parent gone) is stopped.
-printf '#!/bin/sh\necho done; exit 0\n' > "$T/mas"
-mkdir -p "$T/left"; printf '#!/bin/sh\nsleep 30\n' > "$T/left/mas"   # no exec: it keeps its "mas get <id>" arguments
-chmod +x "$T/left/mas"
-( "$T/left/mas" get 4242 >/dev/null 2>&1 & echo $! > "$T/left.pid" )
-sleep 1
-install_mas "$T/Tool.mas" > "$T/mas.out" 2>&1; rc=$?
-is "with a leftover from an interrupted run, the install still goes through" "$rc" "0"
-is "  and a good install clears both markers" "$(test -e "$APPSTORE_SESSION_MARKER" && echo there || echo gone) $(test -e "$APPSTORE_NOANSWER_MARKER.4242" && echo there || echo gone)" "gone gone"
-is "the leftover is stopped" "$(kill -0 "$(cat "$T/left.pid")" 2>/dev/null && echo running || echo stopped)" "stopped"
-kill -9 "$(cat "$T/left.pid")" 2>/dev/null
-says "  and it says so" "$(cat "$T/mas.out")" "left behind"
-# A cancelled run takes the bounded command with it.
+rm -f "$APPSTORE_SESSION_MARKER"
+# A long wait is counted aloud (every 60 s; every second here).
+out="$(BOUNDED_BEAT="the Store" BOUNDED_BEAT_SECS=1 bounded_capture 3 0.5 "$T/beat.out" sleep 30)"; rc=$?
+is "a bounded wait with a beat still ends at its bound" "$rc" "124"
+says "  and says it is still waiting" "$out" "still waiting for the Store (2 s)"
+out="$(bounded_capture 2 0.5 "$T/beat.out" sleep 30)"
+is "  without a beat it says nothing" "$out" ""
+# A cancelled run takes the bounded command with it, and dies of the signal.
 bash -c "$(declare -f bounded_capture); bounded_capture 60 1 '$T/cancel.out' /bin/sh -c 'echo \$\$ > \"$T/cancel.pid\"; exec sleep 60'" &
 runner=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$T/cancel.pid" ] && break; sleep 0.3; done
@@ -173,9 +152,7 @@ is "Ctrl-C: the caller dies of the interrupt too" "$rc" "130"
 is "  and never carries on" "$(cat "$T/outer.said" 2>/dev/null)" ""
 is "  and the bounded command is stopped" "$(kill -0 "$(cat "$T/group.pid")" 2>/dev/null && echo running || echo stopped)" "stopped"
 kill -9 "$(cat "$T/group.pid")" 2>/dev/null
-rm -f "$APPSTORE_SESSION_MARKER" "$APPSTORE_NOANSWER_MARKER.4242"
 
-# ── H3 + M1: root never runs xcodebuild or xcode-select -s ──────────────────
 echo "== H3 xcode"
 mkdir -p "$T/xbin" "$T/xapps/Xcode.app/Contents/Developer" "$T/xhome"
 DEV="$T/xapps/Xcode.app/Contents/Developer"
