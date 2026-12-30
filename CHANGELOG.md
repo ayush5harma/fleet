@@ -27,6 +27,13 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   fault is Finder info is now installed with it removed, and the installed
   copy must pass the full check; a resource fork or a broken seal is refused
   as before.
+- A switch no longer sits silent for 15 minutes on an App Store app. `mas`
+  prints nothing while the Store waits for you, which looked like a hang at
+  the sudo prompt. The step now says it is waiting for the App Store and not
+  for sudo, counts the minutes, and after one wait with no answer later
+  switches give it 3 minutes, not 15, until the app is there; `pending` names
+  the app. Cancelling a switch stops the `mas get` it started, and one left
+  behind by an earlier cancelled switch is stopped before the next try.
 
 ## 29 December 2026
 

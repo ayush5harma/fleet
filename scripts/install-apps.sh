@@ -752,18 +752,30 @@ run_with_app_diff() {
 # dev_capture does it): the pkgutil probes run once per unowned app and a 1 s
 # floor would cost a switch half a minute of sleeping, while a 900 s mas
 # install has no reason to be polled more often than every 2 s.
+# A run that is cancelled takes the command with it: started in the
+# background, the command never sees the terminal's interrupt (measured
+# 2026-12-31: three cancelled switches left three `mas get` behind).
+# BOUNDED_BEAT=<what is awaited>, set for one call, prints a line a minute, so
+# a long silent wait is not read as a hang.
 bounded_capture() {
   local secs="$1" poll="${2:-1}" out="$3"; shift 3
-  local pid n=0 max
+  local pid n=0 max beat=0
   max="$(awk -v s="$secs" -v p="$poll" 'BEGIN { printf "%d", (p > 0 ? s / p : s) }')"
+  [ -z "${BOUNDED_BEAT:-}" ] || beat="$(awk -v p="$poll" 'BEGIN { printf "%d", (p > 0 ? 60 / p : 60) }')"
   "$@" >"$out" 2>&1 </dev/null &
   pid=$!
+  # shellcheck disable=SC2064  # the pid is this call's, fixed when the trap is set
+  trap "kill -9 $pid 2>/dev/null; exit 130" INT TERM HUP
   while kill -0 "$pid" 2>/dev/null; do
     if [ "$n" -ge "$max" ]; then
-      kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; return 124
+      kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; trap - INT TERM HUP; return 124
     fi
     sleep "$poll"; n=$((n + 1))
+    if [ "$beat" -gt 0 ] && [ $((n % beat)) -eq 0 ]; then
+      echo "    still waiting for $BOUNDED_BEAT ($((n / beat)) min)"
+    fi
   done
+  trap - INT TERM HUP
   wait "$pid"
 }
 
@@ -1936,6 +1948,19 @@ install_mas() {
   ensure_sudo || return 1
   out=$(mktemp) || { echo "    ERROR: mktemp failed"; return 1; }
 
+  # The Store answers through windows of its own (a password, Touch ID) or
+  # not at all, and `mas` prints nothing while it waits: on 2026-12-31 every
+  # switch sat here for the whole 900 s, which read as a hang at the sudo
+  # prompt. So the wait is announced and counted aloud, a switch after one
+  # that waited in vain (the marker) waits a short time only, and a `mas get`
+  # an interrupted switch left behind (its parent gone) is stopped first.
+  local wait="${MAS_WAIT_SECS:-900}" stale waiting=0
+  [ ! -e "$APPSTORE_SESSION_MARKER" ] || wait="${MAS_RETRY_WAIT_SECS:-180}"
+  for stale in $(/usr/bin/pgrep -P 1 -f "mas get ${id}\$" 2>/dev/null); do
+    kill -9 "$stale" 2>/dev/null && echo "    stopped a 'mas get $id' that an interrupted run left behind"
+  done
+  echo "    Waiting for the App Store, up to $wait s. If it opens a window (Apple Account password, Touch ID), answer it there; this step is not waiting for sudo."
+
   # A root activation has no sudo parent, but mas 7 still resolves the App
   # Store session through SUDO_UID (measured on the personal Mac, 2026-09-22). Supply
   # the logged-in console user only for that case; interactive sudo sets it.
@@ -1953,20 +1978,24 @@ install_mas() {
          mas_env=(/usr/bin/env "SUDO_UID=$console_uid" "SUDO_GID=$console_gid") ;;
     esac
   fi
-  bounded_capture 900 2 "$out" "${INSTALLER_PREFIX[@]}" "${mas_env[@]}" "$mas" get "$id"
+  BOUNDED_BEAT="the App Store" bounded_capture "$wait" 2 "$out" "${INSTALLER_PREFIX[@]}" "${mas_env[@]}" "$mas" get "$id"
   rc=$?
   sed 's/^/    /' "$out"
 
-  if [ "$rc" -eq 124 ]; then
-    echo "    ERROR: mas get timed out after 900s"; rm -f "$out"; return 1
-  fi
   # "already installed" is the Store telling us there is nothing to do.
   if [ "$rc" -ne 0 ] && grep -qi 'already installed' "$out"; then
     rc=0
   fi
+  if [ "$rc" -eq 124 ]; then
+    echo "    ERROR: the App Store did not answer in $wait s. Open the App Store and get the app there once, then nix-switch (pending names this); until then a switch waits ${MAS_RETRY_WAIT_SECS:-180} s for it"
+    waiting=1
   # The Store's refusals in every spelling mas 7 has used for them.
-  if [ "$rc" -ne 0 ] && grep -qiE 'not signed in|no apple account|apple account|sign in|no account|not logged in' "$out"; then
-    # Record WHICH apps are waiting on the sign-in, for pending-setup.
+  elif [ "$rc" -ne 0 ] && grep -qiE 'not signed in|no apple account|apple account|sign in|no account|not logged in' "$out"; then
+    echo "    App Store sign-in needed: open the App Store, sign in, then nix-switch (pending names this)"
+    waiting=1
+  fi
+  if [ "$waiting" -eq 1 ]; then
+    # Record WHICH apps are waiting on the owner, for pending-setup.
     bundles=$(manifest_field "$CURRENT_DEST" '.produces[]?')
     # Activation runs us as root with HOME=userHome, and the directory and the
     # marker are the user's: they are written BY the user (user_run), so root
@@ -1976,7 +2005,6 @@ install_mas() {
     # is what `pending` (a user shell) needs to clear it.
     user_run /bin/sh -c 'mkdir -p "$(dirname "$2")" && printf "%s\n" "$1" > "$2"' \
       sh "$bundles" "$APPSTORE_SESSION_MARKER" 2>/dev/null || true
-    echo "    App Store sign-in needed: open the App Store, sign in, then nix-switch (pending names this)"
     rm -f "$out"
     return 1
   fi

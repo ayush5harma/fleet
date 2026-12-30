@@ -2065,7 +2065,9 @@ unset switch_host_marker
 # A manifest entry with the "mas" resolver installs through the App Store, and
 # `mas` can only reach a session the user signed in to themselves -- nothing
 # scripts that. install-apps.sh leaves this marker when an install failed for
-# want of one, listing the bundles that are waiting (one per line), and clears
+# want of one, or when the Store gave no answer inside the wait (a window of
+# its own that nobody answered), listing the bundles that are waiting (one per
+# line), and clears
 # it on the next success. Stamp read, network-free.
 appstore_missing="$HOME/.cache/system-config/appstore-session.missing"
 if [ -f "$appstore_missing" ]; then
@@ -2081,8 +2083,8 @@ if [ -f "$appstore_missing" ]; then
     # not a pending step -- drop it and say nothing.
     rm -f "$appstore_missing"
   else
-    item "App Store sign-in needed: mas cannot install ${as_names:-the App Store entries} without it" \
-         "open -a 'App Store'    # sign in, then: nix-switch"
+    item "The App Store is waiting for you: mas could not install ${as_names:-the App Store entries}" \
+         "open -a 'App Store'    # sign in, or get the app there once; then: nix-switch"
   fi
   unset as_names as_all_present _n
 fi

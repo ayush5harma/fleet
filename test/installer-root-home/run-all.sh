@@ -102,6 +102,49 @@ printf '#!/bin/sh\necho done; exit 0\n' > "$T/mas"
 install_mas "$T/Tool.mas" > "$T/mas.out" 2>&1
 is "H1: a good install removes the marker, as the user" "$(test -e "$APPSTORE_SESSION_MARKER" && echo there || echo gone) $(grep -c '/bin/rm -f' "$T/user_run.calls" | tr -d ' ')" "gone 1"
 
+echo "== the App Store does not answer"
+# Measured 2026-12-31: `mas get` printed nothing and waited out its 900 s on
+# every switch, which read as a hang at the sudo prompt, and each cancelled
+# switch left its `mas get` running.
+lift bounded_capture
+printf '#!/bin/sh\necho $$ > "%s/mas.pid"\nexec sleep 30\n' "$T" > "$T/mas"
+: > "$T/user_run.calls"
+MAS_WAIT_SECS=2 install_mas "$T/Tool.mas" > "$T/mas.out" 2>&1; rc=$?
+is "no answer inside the bound fails the entry" "$rc" "1"
+says "it says beforehand what it waits for, and that it is not sudo" "$(cat "$T/mas.out")" "Waiting for the App Store, up to 2 s"
+says "  (not sudo)" "$(cat "$T/mas.out")" "not waiting for sudo"
+says "it says what to do" "$(cat "$T/mas.out")" "the App Store did not answer in 2 s"
+is "the marker names the waiting bundle, for pending" "$(cat "$APPSTORE_SESSION_MARKER" 2>/dev/null)" "Tool.app"
+says "  written through the user" "$(cat "$T/user_run.calls")" "$APPSTORE_SESSION_MARKER"
+is "the mas it started is stopped" "$(kill -0 "$(cat "$T/mas.pid")" 2>/dev/null && echo running || echo stopped)" "stopped"
+# The marker is there now: the next switch gives the Store the short wait.
+t0=$(date +%s)
+MAS_WAIT_SECS=30 MAS_RETRY_WAIT_SECS=2 install_mas "$T/Tool.mas" > "$T/mas.out" 2>&1; rc=$?
+took=$(( $(date +%s) - t0 ))
+says "a switch after one that waited in vain waits the short time" "$(cat "$T/mas.out")" "up to 2 s"
+is "  and is done in it" "$rc $([ "$took" -lt 15 ] && echo short || echo "long: ${took} s")" "1 short"
+# A `mas get` an interrupted switch left behind (its parent gone) is stopped.
+printf '#!/bin/sh\necho done; exit 0\n' > "$T/mas"
+mkdir -p "$T/left"; printf '#!/bin/sh\nsleep 30\n' > "$T/left/mas"   # no exec: it keeps its "mas get <id>" arguments
+chmod +x "$T/left/mas"
+( "$T/left/mas" get 4242 >/dev/null 2>&1 & echo $! > "$T/left.pid" )
+sleep 1
+install_mas "$T/Tool.mas" > "$T/mas.out" 2>&1; rc=$?
+is "with a leftover from an interrupted run, the install still goes through" "$rc" "0"
+is "the leftover is stopped" "$(kill -0 "$(cat "$T/left.pid")" 2>/dev/null && echo running || echo stopped)" "stopped"
+kill -9 "$(cat "$T/left.pid")" 2>/dev/null
+says "  and it says so" "$(cat "$T/mas.out")" "left behind"
+# A cancelled run takes the bounded command with it.
+bash -c "$(declare -f bounded_capture); bounded_capture 60 1 '$T/cancel.out' /bin/sh -c 'echo \$\$ > \"$T/cancel.pid\"; exec sleep 60'" &
+runner=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$T/cancel.pid" ] && break; sleep 0.3; done
+kill -TERM "$runner"; wait "$runner" 2>/dev/null; rc=$?
+is "a terminated run exits as cancelled" "$rc" "130"
+sleep 0.3
+is "and its bounded command is stopped" "$(kill -0 "$(cat "$T/cancel.pid")" 2>/dev/null && echo running || echo stopped)" "stopped"
+kill -9 "$(cat "$T/cancel.pid")" 2>/dev/null
+rm -f "$APPSTORE_SESSION_MARKER"
+
 # ── H3 + M1: root never runs xcodebuild or xcode-select -s ──────────────────
 echo "== H3 xcode"
 mkdir -p "$T/xbin" "$T/xapps/Xcode.app/Contents/Developer" "$T/xhome"
