@@ -198,6 +198,31 @@ signin_case "https://acme.looker.example/ServiceLogin?continue=x" yes "Google's 
 signin_case "https://acme.looker.example/#/login" yes "a hash route to /login is"
 signin_case "https://acme.looker.example/login.html" yes "/login.html is"
 
+# Chrome builds a shim whenever it likes; on 2026-12-31 one built half an hour
+# after the switch kept the host name Chrome gave it, and its Dock tile was
+# "?" until the next switch. --adopt is what the folder's watcher runs.
+echo "8. --adopt names a shim Chrome built after the switch, and does nothing else"
+rm -rf "$APPS/Operations Dashboard.app" "$SCR/offered"
+mkshim "app-in.onepane.example" qqqqqq "https://app-in.onepane.example/" "$REAL"
+mkshim "Stale Scratch" rrrrrr "https://example.net/" "$GONE"
+mkshim "manage.fastpath.example" ssssss "https://manage.fastpath.example/home" "$OTHER"
+trash_before=$(find "$SCR/trash" -maxdepth 1 -name '*.app' | wc -l | tr -d ' ')
+run "$SCR/a1" --adopt "$SCR/apps.tsv"; rc=$?
+[ "$rc" -eq 0 ] && ok "exits 0" || fail "exited $rc" "$SCR/a1"
+[ "$(bid "Operations Dashboard")" = "com.google.Chrome.app.qqqqqq" ] && gone "app-in.onepane.example" \
+  && ok "the new shim has its declared name" || fail "not renamed" "$SCR/a1"
+grep -q 'renamed Chrome.s "app-in.onepane.example.app" to "Operations Dashboard.app"' "$SCR/a1" \
+  && ok "and the run says so" || fail "no rename line" "$SCR/a1"
+present "Stale Scratch" && [ "$(find "$SCR/trash" -maxdepth 1 -name '*.app' | wc -l | tr -d ' ')" = "$trash_before" ] \
+  && ok "nothing is moved to the Trash (that is the switch's)" || fail "it cleaned up" "$SCR/a1"
+present "manage.fastpath.example" && ok "another profile's shim is not taken" || fail "a foreign shim was renamed" "$SCR/a1"
+[ ! -e "$SCR/offered" ] && ! grep -qi "profile" "$SCR/a1" \
+  && ok "no profile is offered, although the installed policy differs" || fail "it dealt with the policy" "$SCR/a1"
+run "$SCR/a2" --adopt "$SCR/apps.tsv"
+[ ! -s "$SCR/a2" ] && ok "the next pass prints nothing" || fail "it printed" "$SCR/a2"
+run "$SCR/a3" --adopt "$SCR/no-such.tsv"; rc=$?
+[ "$rc" -eq 0 ] && [ ! -s "$SCR/a3" ] && ok "no list: silent, exit 0" || fail "missing list rc $rc" "$SCR/a3"
+
 echo
 echo "$passes passed, $fails failed"
 [ "$fails" -eq 0 ]

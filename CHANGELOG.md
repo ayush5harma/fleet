@@ -43,6 +43,11 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   (`--keep` and `--adopt` leave it), and a skipped App Store app is no longer
   asked for: `pending` drops its reminder and bootstrap's App Store step
   counts it as done.
+- A Chrome web app's Dock tile no longer stays "?" until the next switch.
+  Chrome builds an app's shim when it likes (a first sign-in, an update) and
+  names it after the page, and only a switch gave it the declared name. The
+  watcher of the shims folder (`chrome-web-app-icons.sh --watch`) now names
+  it first (`chrome-web-apps.sh --adopt`), then puts its icon back.
 
 ## 29 December 2026
 

@@ -126,7 +126,8 @@ printf 'Looker\thttps://acme.looker.example/dashboards/2642\nFastpath\thttps://m
 watch() {
   CHROME_WEB_APPS_TSV="$SCR/apps.tsv" CHROME_WEB_APP_ICONS_SETTLE=0 \
     CHROME_WEB_APP_ICONS_TSV="$SCR/none.tsv" CHROME_WEB_APP_ICONS_CURL="$SCR/curl" \
-    CHROME_WEB_APP_ICONS_NO_DOCK=1 bash "$REPO/scripts/chrome-web-app-icons.sh" --watch 2>&1
+    CHROME_WEB_APP_ICONS_NO_DOCK=1 CHROME_WEB_APPS_NO_DOCK=1 CHROME_WEB_APPS_DATA_DIR="$SCR/chrome-data" \
+    bash "$REPO/scripts/chrome-web-app-icons.sh" --watch 2>&1
 }
 out="$(watch)"
 [ -z "$out" ] && grep -q "Looker: no rendered icon cached yet" "$LOGF" && [ ! -e "$APPS/Looker.app/Icon"$'\r' ] \
@@ -151,6 +152,18 @@ lines="$(/usr/bin/wc -l <"$LOGF" | /usr/bin/tr -d ' ')"
 watch >/dev/null
 [ "$(/usr/bin/wc -l <"$LOGF" | /usr/bin/tr -d ' ')" = "$lines" ] \
   && ok "and the next pass is a no-op again" || fail "re-attached twice" "$(tail -n 2 "$LOGF")"
+# A shim Chrome built since the switch has Chrome's name for it: the watcher
+# gives it the declared one first, so the tile resolves and the icon applies.
+rm -rf "$APPS/Fastpath.app"; mkshim "manage.fastpath.example"
+/usr/bin/plutil -create xml1 "$APPS/manage.fastpath.example.app/Contents/Info.plist"
+/usr/bin/plutil -insert CFBundleIdentifier -string com.google.Chrome.app.wwwwww "$APPS/manage.fastpath.example.app/Contents/Info.plist"
+/usr/bin/plutil -insert CrAppModeShortcutURL -string "https://manage.fastpath.example/home" "$APPS/manage.fastpath.example.app/Contents/Info.plist"
+/usr/bin/plutil -insert CrAppModeUserDataDir -string "$SCR/chrome-data/-/Web Applications/_crx_wwwwww" "$APPS/manage.fastpath.example.app/Contents/Info.plist"
+watch >/dev/null
+[ -d "$APPS/Fastpath.app" ] && [ ! -e "$APPS/manage.fastpath.example.app" ] && grep -q 'renamed Chrome.s "manage.fastpath.example.app" to "Fastpath.app"' "$LOGF" \
+  && ok "a shim built after the switch gets its declared name, and the log says so" || fail "watch did not name the new shim" "$(tail -n 3 "$LOGF")"
+[ -s "$APPS/Fastpath.app/Icon"$'\r'/..namedfork/rsrc ] \
+  && ok "and its icon in the same pass" || fail "the renamed shim has no icon" "$(tail -n 3 "$LOGF")"
 out="$(CHROME_WEB_APPS_TSV="$SCR/missing.tsv" CHROME_WEB_APP_ICONS_SETTLE=0 \
   bash "$REPO/scripts/chrome-web-app-icons.sh" --watch 2>&1; echo "rc=$?")"
 [ "$out" = "rc=0" ] && ok "no declared apps: silent, exit 0" || fail "missing tsv" "$out"
