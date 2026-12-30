@@ -180,7 +180,7 @@ fi
 # reporting success. One byte is the whole test.
 if ! /usr/bin/head -c 1 "$DB" >/dev/null 2>&1; then
   log "messages-backup: FAILED -- $SRC is there but unreadable from here (TCC)."
-  log "    This process has no Full Disk Access; the launchd agent cannot be given it (its program is /bin/sh)."
+  log "    This process has no Full Disk Access; the launchd agent cannot be given it (it is a shell script that launchd starts)."
   log "    Remedy: the SWITCH makes this copy -- nix-switch runs 'messages-backup --switch' as the user, in a"
   log "    terminal that has the grant. Run nix-switch, or 'messages-backup' by hand from such a terminal."
   status_write false "needs Full Disk Access"

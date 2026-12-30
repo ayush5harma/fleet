@@ -494,7 +494,7 @@ if [ -n "$_res_snap" ]; then
   fi
   if [ "${_res_size:-0}" -lt 512 ]; then
     if [ -f "$_res_hive" ]; then _res_why="is ${_res_size} bytes (empty) in"; else _res_why="is missing from"; fi
-    item "The weekly resilience snapshot has no usable copy of the Claude hive: claude-hive.tgz $_res_why $(basename "$_res_snap") -- the launchd agent cannot read the Drive mount (TCC, and its program /bin/sh can never be granted it), so the SWITCH fills that tar in; seeing this means no switch has completed since that snapshot" \
+    item "The weekly resilience snapshot has no usable copy of the Claude hive: claude-hive.tgz $_res_why $(basename "$_res_snap") -- the launchd agent cannot read the Drive mount (TCC, and a shell script that launchd starts can never be granted it), so the SWITCH fills that tar in; seeing this means no switch has completed since that snapshot" \
          "resilience-backup --hive-only    # or just run nix-switch, which does this"
   else
     # THE HIVE-ONLY FORM IS NOT NEWS, and must be matched FIRST (a `case` takes
@@ -558,7 +558,7 @@ unset _mt_root _mt_host _mt_n _mt_out
 # ── The Messages backup (2026-09-20) ────────────────────────────────────────
 # Same class of problem as the hive tar, and reported the same way: reading
 # ~/Library/Messages is TCC-gated, the weekly launchd agent has no Full Disk
-# Access and never can (its program is /bin/sh), so the copy is made by the
+# Access and never can (it is a shell script that launchd starts), so the copy is made by the
 # switch -- and a copy that has stopped being made is invisible unless
 # something says so. Seeing this means no switch has completed in over a week,
 # or the terminal that ran the last one did not hold the grant.

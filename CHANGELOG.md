@@ -18,6 +18,18 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 
 ## 31 December 2026
 
+### Changed: look at these before you update
+
+- Login Items & Extensions ("Allow in the Background") lists each job under its
+  own name, where every agent and daemon was "sh". A job now starts through a
+  small script named after it, which still waits for the Nix store: your own
+  `launchd.agents` and `launchd.daemons` too. The scripts live in
+  `~/Library/Application Support/system-config/launchd-jobs` and in the same
+  folder under `/Library`. At the switch that brings this, every job is
+  reloaded and macOS may say again that background items were added. It can
+  keep listing an old "sh" row until a restart. Determinate's own
+  `nix-installer.nix-hook` is still "sh".
+
 ### Fixed
 
 - Google Chrome installs again from Google's own disk image. Its current build
