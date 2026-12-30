@@ -25,6 +25,9 @@
 # is one manual step after the first switch: `sudo tailscale up --accept-dns=false`,
 # then open the URL it prints.
 { config, lib, ... }:
-lib.mkIf config.sc.features.tailscale {
-  services.tailscale.enable = true;
+{
+  imports = [ ./launchd-names.nix ];   # names the tailscaled daemon
+  config = lib.mkIf config.sc.features.tailscale {
+    services.tailscale.enable = true;
+  };
 }

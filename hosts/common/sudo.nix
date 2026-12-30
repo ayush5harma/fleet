@@ -59,7 +59,9 @@ let
     ++ [ "auth       sufficient     pam_tid.so" ]
   );
 in
-lib.mkMerge [
+{
+imports = [ ./launchd-names.nix ];   # names the grant reaper's daemon
+config = lib.mkMerge [
 (lib.mkIf touch {
   # /etc/pam.d/sudo is Apple's and includes sudo_local first, so this file
   # runs before pam_smartcard and the password (pam_opendirectory, `required`).
@@ -344,4 +346,5 @@ lib.mkMerge [
     };
   };
 }
-]
+];
+}

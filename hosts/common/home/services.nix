@@ -1,14 +1,13 @@
 # Background launchd agents and the scripts they run, declared together.
 #
-# Why System Settings shows a pile of identical "sh" login items: home-manager
-# renders every agent as `/bin/sh -c "/bin/wait4path /nix/store && exec
-# <script>"`, so a job firing early at boot waits for the store instead of
-# dying on a missing path — and macOS's Background Task Management labels each
-# login item by ProgramArguments[0], /bin/sh for all of them. Not duplicates,
-# not a bug, and do NOT drop the wrapper for prettier names. `sudo sfltool
-# dumpbtm` shows the real identifiers: these agents, nix-darwin's
-# org.nixos.activate-system, Determinate's nix-installer.nix-hook, and
-# network.nix's "sysctl" (same rule, different argv[0]).
+# macOS names a job's row in Login Items after ProgramArguments[0], and
+# home-manager renders every agent as `/bin/sh -c "/bin/wait4path /nix/store &&
+# exec <script>"`, so a job firing early at boot waits for the store instead of
+# dying on a missing path, and every row read "sh". The wait is kept: it moved
+# into a launcher named after the job (./launchd-names.nix). Do not drop it
+# (`waitForNixStore = false`) for a shorter plist. `sudo sfltool dumpbtm` shows
+# what macOS holds; Determinate's nix-installer.nix-hook is not ours and is
+# still "sh".
 { config, userHome, repoSource, scriptsDir, sideProjects, paths, hostname, lib, pkgs, safariUserAgent, osConfig, owner, ... }: let
   # One shape for every agent: run ~/.local/bin/<name> on a schedule in the
   # throttled band. Name, binary and log file all share <name> so nothing can
@@ -148,6 +147,8 @@
     "/usr/bin" "/bin" "/usr/sbin" "/sbin"
   ];
 in {
+  imports = [ ./launchd-names.nix ];
+
   home.file = gated fileGates ({
     ".local/bin/nix-housekeeping"   = { source = "${scriptsDir}/nix-housekeeping.sh"; executable = true; };
     ".local/bin/claude-hive"        = { source = "${scriptsDir}/claude-hive.sh"; executable = true; };

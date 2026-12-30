@@ -16,6 +16,8 @@ let
   maintStateDir = config.sc.maintStateDir;
 in
 {
+  imports = [ ./launchd-names.nix ];
+
   # Root's own state directory, named once: these jobs keep their stamps here
   # and the root activation block its stamps and warnings record
   # (lib/activation-steps.sh, act_root_env).
