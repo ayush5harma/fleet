@@ -93,6 +93,45 @@ is "cleanup: exits 0" "$rc" "0"
 tool prune --dir "$D"
 [ ! -e "$D/audio-route" ] && ok "with no job declared, the last launcher goes" || bad "the last launcher stayed"
 
+# A rename that changes only the case of a name. On the usual (case-insensitive)
+# disk the old file IS the new one, so the cleanup has to know it by the file,
+# not by the spelling.
+mkdir -p "$D"; cp "$LAUNCHER" "$D/MyJob"; chmod 755 "$D/MyJob"
+tool install --dir "$D" --launcher "$LAUNCHER" myjob
+tool prune --dir "$D" myjob
+[ -x "$D/myjob" ] && ok "a job renamed only in case still has its launcher after the cleanup" || bad "the renamed job's launcher is gone: $(ls -A "$D")"
+
+# home-manager keeps a removed agent's plist, still loaded, when it was edited
+# by hand. A job file that is still installed keeps the launcher it names.
+mkdir -p "$T/agents"; cp "$LAUNCHER" "$D/kept-by-hand"; cp "$LAUNCHER" "$D/really-gone"
+printf '<plist><dict><key>ProgramArguments</key><array><string>%s</string><string>/x</string></array></dict></plist>\n' "$D/kept-by-hand" >"$T/agents/org.kept.plist"
+tool prune --dir "$D" --plists "$T/no-such-directory" --plists "$T/agents" myjob
+is "cleanup with job files to look at: exits 0" "$rc" "0"
+[ -e "$D/kept-by-hand" ] && ok "a launcher an installed job file still names stays" || bad "removed a launcher a job file names"
+[ ! -e "$D/really-gone" ] && ok "one that no job file names goes" || bad "an unused launcher stayed"
+rm -f "$T/agents/org.kept.plist"; tool prune --dir "$D" --plists "$T/agents" myjob
+[ ! -e "$D/kept-by-hand" ] && ok "and goes too once that job file is gone" || bad "the launcher outlived its job file"
+rm -rf "$D"
+
+echo "================ root's launchers: nobody else may swap one"
+# Run as root, the tool refuses a directory somebody else could replace from
+# above. The rule is one function, tried here on scratch trees.
+eval "$(awk '/^path_is_closed\(\) \{/,/^}/' "$TOOL")"
+me="$(id -u)"; R="$T/chain"; mkdir -p "$R/a/b"; chmod 755 "$R" "$R/a" "$R/a/b"
+if declare -F path_is_closed >/dev/null; then
+  path_is_closed "$R/a/b" "$me" && ok "directories of the owner's own, closed to others, pass" || bad "a closed chain was refused"
+  chmod 775 "$R/a"
+  path_is_closed "$R/a/b" "$me" && bad "a group-writable directory above passed" || ok "a group-writable directory above is refused"
+  chmod 1777 "$R/a"
+  path_is_closed "$R/a/b" "$me" && ok "a sticky one passes: only an owner renames in it" || bad "a sticky directory above was refused"
+  chmod 755 "$R/a"
+  path_is_closed "$R/a/b" 4242 && bad "directories of another user passed" || ok "a directory above that is another user's is refused"
+  mv "$R/a" "$R/real"; ln -s real "$R/a"
+  path_is_closed "$R/a/b" "$me" && bad "a symlink above passed" || ok "a symbolic link above is refused"
+else
+  bad "scripts/launchd-launchers.sh has no path_is_closed"
+fi
+
 mkdir -p "$T/real"; ln -s "$T/real" "$T/linked"
 tool install --dir "$T/linked" --launcher "$LAUNCHER" a
 is "a directory that is a symlink is refused" "$rc" "1"
@@ -133,6 +172,9 @@ is "a declared agent without a plist fails" "$rc" "1"
 fresh; render '{"org.a.plist": "a", "org.b.plist": "b"}'
 is "a program that is not home-manager's wrapper fails" "$rc" "1"
 case "$out" in *org.b.plist*) ok "and names the plist" ;; *) bad "the failure does not name the plist: $out" ;; esac
+fresh; python3 -I -c 'import plistlib,sys; p=plistlib.load(open(sys.argv[1],"rb")); p["Program"]="/x/bin/a"; plistlib.dump(p,open(sys.argv[2],"wb"))' "$T/store/a.plist" "$T/store/a2.plist"
+ln -sf "$T/store/a2.plist" "$T/store/agents/org.a.plist"; render '{"org.a.plist": "a", "org.b.plist": null}'
+is "a plist that still names a Program fails: launchd would start that and not the launcher" "$rc" "1"
 rm -rf "$T/gen"; mkdir -p "$T/gen"; render '{"org.a.plist": "a"}'
 is "no LaunchAgents directory where one is expected fails" "$rc" "1"
 render '{}'

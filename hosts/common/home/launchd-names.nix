@@ -16,7 +16,8 @@
 { config, lib, pkgs, scriptsDir, ... }:
 let
   dir = "${config.home.homeDirectory}/Library/Application Support/system-config/launchd-jobs";
-  nameOf = n: a: if (a.launcher.name or null) != null then a.launcher.name else lib.strings.sanitizeDerivationName n;
+  jobName = import ../../../helpers/launchd-job-name.nix lib;
+  nameOf = n: a: jobName (if (a.launcher.name or null) != null then a.launcher.name else n);
   # plist file name -> launcher name, or null to leave the plist as rendered.
   jobs = lib.mapAttrs' (n: a: lib.nameValuePair "${a.config.Label}.plist" (if a.waitForNixStore or true then nameOf n a else null))
     (lib.filterAttrs (_: a: a.enable) config.launchd.agents);
@@ -38,9 +39,11 @@ in {
       launchdLaunchers = lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "writeBoundary" ] ''
         run ${launchers "install" "--launcher ${../../../helpers/launchd-job.sh}"}
       '';
-      # Only once the agents this generation dropped are unloaded.
+      # Only once the agents this generation dropped are unloaded. home-manager
+      # leaves a dropped agent's plist, still loaded, when it was changed by
+      # hand: a job file still installed keeps the launcher it names.
       launchdLaunchersPrune = lib.hm.dag.entryAfter [ "setupLaunchAgents" ] ''
-        run ${launchers "prune" ""} || echo "warning: an unused launcher in ${dir} could not be removed" >&2
+        run ${launchers "prune" "--plists ${lib.escapeShellArg "${config.home.homeDirectory}/Library/LaunchAgents"}"} || echo "warning: an unused launcher in ${dir} could not be removed" >&2
       '';
     };
   };

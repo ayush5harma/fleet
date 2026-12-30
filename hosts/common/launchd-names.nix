@@ -13,7 +13,7 @@
 let
   # root's, outside the store: it has to exist before the store is mounted.
   dir = "/Library/Application Support/system-config/launchd-jobs";
-  jobName = lib.strings.sanitizeDerivationName;
+  jobName = import ../../helpers/launchd-job-name.nix lib;
   names = map jobName (lib.attrNames (lib.filterAttrs (_: d: d.command != "") config.launchd.daemons));
   launchers = mode: args: "/bin/bash ${scriptsDir}/launchd-launchers.sh ${mode} --dir ${lib.escapeShellArg dir} ${args} ${lib.escapeShellArgs names}";
 in {
@@ -39,8 +39,9 @@ in {
       ${launchers "install" "--launcher ${../../helpers/launchd-job.sh} --owner root:wheel"}
     '';
     # After nix-darwin has unloaded the daemons this generation dropped.
+    # A job file still in /Library/LaunchDaemons keeps the launcher it names.
     launchd.text = lib.mkAfter ''
-      ${launchers "prune" ""} || echo "warning: an unused launcher in ${dir} could not be removed" >&2
+      ${launchers "prune" "--plists /Library/LaunchDaemons"} || echo "warning: an unused launcher in ${dir} could not be removed" >&2
     '';
   };
 }

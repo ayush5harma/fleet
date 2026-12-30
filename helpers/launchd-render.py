@@ -48,6 +48,9 @@ def main(agents_dir, jobs_file, launcher_dir):
             continue
         with open(source, "rb") as handle:
             plist = plistlib.load(handle)
+        # launchd starts Program when a job has one, whatever its arguments say.
+        if "Program" in plist:
+            fail(f"{file_name} names a Program beside its ProgramArguments")
         args = plist.get("ProgramArguments", [])
         if len(args) != 3 or args[:2] != ["/bin/sh", "-c"] or not args[2].startswith(WAIT):
             fail(f"{file_name} does not start with /bin/sh -c '{WAIT}...': {args[:3]}")

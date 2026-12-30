@@ -23,12 +23,13 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 - Login Items & Extensions ("Allow in the Background") lists each job under its
   own name, where every agent and daemon was "sh". A job now starts through a
   small script named after it, which still waits for the Nix store: your own
-  `launchd.agents` and `launchd.daemons` too. The scripts live in
-  `~/Library/Application Support/system-config/launchd-jobs` and in the same
-  folder under `/Library`. At the switch that brings this, every job is
-  reloaded and macOS may say again that background items were added. It can
-  keep listing an old "sh" row until a restart. Determinate's own
-  `nix-installer.nix-hook` is still "sh".
+  home-manager `launchd.agents` and root `launchd.daemons` too. The scripts
+  live in `~/Library/Application Support/system-config/launchd-jobs` and in the
+  same folder under `/Library`. At the switch that brings this, every job is
+  reloaded and macOS may say again that background items were added. Still
+  "sh": Determinate's own `nix-installer.nix-hook`, and an agent declared
+  through nix-darwin's `launchd.agents` or `launchd.user.agents` (fleet
+  declares none).
 
 ### Fixed
 

@@ -16,7 +16,8 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 # shellcheck source=test/lib/hosts.sh
 . "$W/test/lib/hosts.sh" || { echo "SKIP the host registry cannot be read here"; exit 77; }
 
-# Every toggle that brings a daemon, on.
+# Every toggle that brings a daemon, on, and one daemon of a host's own whose
+# name and command line both need care.
 cat >"$T/wiring.nix" <<'NIX'
 let
   flake = builtins.getFlake (builtins.getEnv "FLAKE");
@@ -24,6 +25,7 @@ let
   c = (flake.darwinConfigurations.${host}.extendModules {
     modules = [ ({ lib, ... }: {
       sc.features = lib.genAttrs [ "nixGc" "tailscale" "claudeCode" "claudeSudoSession" "networkTuning" ] (_: lib.mkForce true);
+      launchd.daemons."c++-index".command = "/bin/echo two words";
     }) ];
   }).config;
   h = c.home-manager.users.${c.system.primaryUser};
@@ -34,6 +36,8 @@ in {
   install = h.home.activation.launchdLaunchers;
   prune = h.home.activation.launchdLaunchersPrune;
   build = h.home.extraBuilderCommands;
+  jobNames = map (import (flake + "/helpers/launchd-job-name.nix") flake.inputs.nixpkgs.lib)
+    [ "ok_1.2-z" "c++-index" "My Job" ".hidden" "-x" "naïve" "" ];
 }
 NIX
 if ! FLAKE="git+file://$W" HOST="$REG_ANY" nix eval --impure --json --file "$T/wiring.nix" >"$T/w.json" 2>"$T/err"; then
@@ -48,14 +52,20 @@ for job in activate-system nix-housekeeping nix-lowdisk-gc claude-sudo-expire ta
   is "$job starts through a launcher of its name" "$(q ".daemons[\"$job\"].args[0]")" "$dir/$job"
   is "$job: then exactly its own command" "$(q ".daemons[\"$job\"] | .args[1:] == [.command]")" "true"
 done
+is "a command line with arguments keeps a shell to read it, behind the launcher" \
+   "$(q '.daemons["c++-index"].args | @json')" "[\"$dir/c---index\",\"/bin/sh\",\"-c\",\"exec /bin/echo two words\"]"
 is "no daemon starts as a shell" "$(q '[.daemons[].args[0] | select(. == "/bin/sh")] | length')" "0"
 is "the sysctl daemon still names its own program" "$(q '.daemons["sysctl-net-tuning"].args[0]')" "/usr/sbin/sysctl"
-names="activate-system claude-sudo-expire nix-housekeeping nix-lowdisk-gc tailscaled"
+# Every daemon this host starts by a command, whatever else its registry adds.
+names="$(q '[.daemons | to_entries[] | select(.value.command != "") | .key | gsub("[^A-Za-z0-9._-]"; "-")] | join(" ")')"
+case " $names " in *" activate-system "*) case " $names " in *" c---index "*) ok "the launcher names are the daemons', in the installer's alphabet" ;;
+  *) bad "the host's own daemon has no launcher name: $names" ;; esac ;;
+  *) bad "unexpected launcher names: $names" ;; esac
 line="$(q .pre | grep 'launchd-launchers.sh install')"
 case "$line" in *"--dir '$dir'"*"--owner root:wheel $names"*) ok "preActivation installs root's launchers, one per daemon" ;;
   *) bad "no such install step in preActivation: '$line'" ;; esac
 is "the launchd step ends by removing the unused ones" \
-   "$(q .launchd | grep -v '^[[:space:]]*$' | tail -n 1 | grep -c "launchd-launchers.sh prune --dir '$dir'  $names ")" "1"
+   "$(q .launchd | grep -v '^[[:space:]]*$' | tail -n 1 | grep -c "launchd-launchers.sh prune --dir '$dir' --plists /Library/LaunchDaemons $names ")" "1"
 is "and nix-darwin's loading comes before that" \
    "$(q .launchd | grep -nE 'launchctl load|launchd-launchers.sh prune' | tail -n 1 | grep -c prune)" "1"
 
@@ -64,6 +74,16 @@ is "launchers go in before home-manager loads the agents" "$(q '.install.before 
 is "and unused ones go after it" "$(q '.prune.after | join(",")')" "setupLaunchAgents"
 case "$(q .build)" in *'ln -s'*'/LaunchAgents'*'launchd-render.py'*) ok "the plists are rewritten after home-manager links them" ;;
   *) bad "the rewrite does not follow home-manager's link" ;; esac
+
+case "$(q '.prune.data')" in *"--plists "*"/Library/LaunchAgents "*) ok "the cleanup looks at the agents still installed" ;;
+  *) bad "the agents' cleanup is not given ~/Library/LaunchAgents" ;; esac
+
+echo "================ a job's launcher name"
+is "a name is kept where the installer takes it, and mapped where it does not" \
+   "$(q '.jobNames | join(" ")')" "ok_1.2-z c---index My-Job job-.hidden job--x na--ve job-"
+mapped=(); while IFS= read -r n; do mapped+=("$n"); done < <(q '.jobNames[]')
+out="$(/bin/bash "$W/scripts/launchd-launchers.sh" install --dir "$T/jobs" --launcher "$W/helpers/launchd-job.sh" "${mapped[@]}" 2>&1)"
+is "the installer takes every mapped name" "$? $out" "0 "
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
