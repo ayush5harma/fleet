@@ -1540,12 +1540,15 @@ identity_grants_ok() {
 act_identity_grants() {
   # Each item with the command that clears it; the walk through the panes only
   # where an item is a grant (an app that is not installed is not one).
+  # Also where nothing can be listed: a terminal that cannot read the
+  # database is told to look with `privacy status`, and the panes still help.
   local out title cmd walk=0
   out=$(bounded_out privacy pending) || out=""
+  [ -n "$out" ] || walk=1
   while IFS="$(printf '\t')" read -r title cmd; do
     [ -n "$title" ] || continue
     say "  $title"
-    case "$cmd" in "privacy grant"*) walk=1 ;; *) say "      \$ $cmd" ;; esac
+    case "$cmd" in "privacy grant"* | "privacy status"*) walk=1 ;; *) say "      \$ $cmd" ;; esac
   done <<EOF
 $out
 EOF
@@ -1558,6 +1561,13 @@ EOF
 # entry, and the same lists are asked for again once the app is there.
 apps_after_switch() { [ "$SIGNING_DEFERRED" -eq 1 ] && command -v privacy >/dev/null 2>&1; }
 privacy_grant_steps() {
+  # That flag is this run's alone. A run started again after an interruption,
+  # or one whose second switch could not sign, has no apps either: they are
+  # installed here, as a switch would, before the steps that name them.
+  if command -v identity-install >/dev/null 2>&1 && ! bounded_out identity-install --check >/dev/null; then
+    say "  Installing the identity apps the grant steps name (identity-install)..."
+    identity-install || say "  They could not be installed: where one is missing the steps below name Anthropic's entry; '$AUTHS_CMD' offers them again."
+  fi
   auth_step "Claude Code privacy grants (carry to new versions)" - act_claude_tcc
   # What claude-tcc does not ask for: the scheduled jobs' app, the tmux app,
   # and whatever the sessions' app must hold to match Anthropic's entry.

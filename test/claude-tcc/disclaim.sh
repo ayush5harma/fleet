@@ -342,6 +342,8 @@ has "grant: three identities, the app for sessions inside tmux"       "$out" "$I
 has "  Anthropic's entry is left with the headless sessions"          "$out" "— headless and --bg sessions"
 has "  each list is asked for Terminal and the app"                   "$out" "1. Full Disk Access — add Terminal and Claude Sessions"
 hasnt "  and not for Anthropic's entry"                               "$out" "add Terminal and Claude Code"
+is "  three lists name the two: Full Disk Access, Accessibility, Screen Recording" \
+   "$(printf '%s\n' "$out" | grep -c 'add Terminal and Claude Sessions')" "3"
 has "  the Screen Recording list too, Terminal included"              "$out" "4. Screen & System Audio Recording — add Terminal and Claude Sessions with the '+' button."
 has "  what to do with a row for an older signature is said"          "$out" "remove it with '-'"
 has "  which is added only for what headless sessions should hold"    "$out" 'add it to a list only for what headless sessions should hold'
@@ -353,6 +355,21 @@ has "the move is not asked for: Anthropic's entry is the one to grant" "$out" "$
 hasnt "  and the app is not named"                                    "$out" "Claude Sessions"
 has "  grant asks for Anthropic's entry"                              "$(idrun grant)" "1. Full Disk Access — add Terminal and Claude Code"
 is "  pane-client: Anthropic's entry" "$(idrun pane-client)" "$(printf 'Claude Code\t')"
+# ... and nothing of a bundle is looked at for a Mac that did not ask: the
+# report is bounded by `pending`, and a signature check has no bound of its own.
+# (Without per-version bundles, so that the bundle looked at is Anthropic's,
+# whose signature is what gets checked.)
+BON="$HOME/.config/system-config/claude-bundles"; rm -f "$BON"
+mv "$T/bin/codesign" "$T/bin/codesign.real"
+printf '#!/bin/sh\necho called >> "%s/codesign.log"\nexec "%s/bin/codesign.real" "$@"\n' "$T" "$T" > "$T/bin/codesign"; chmod 755 "$T/bin/codesign"
+: > "$T/codesign.log"; idrun status --porcelain >/dev/null
+is "  the report checks no signature for it" "$(grep -c . "$T/codesign.log")" "0"
+idtable
+: > "$T/codesign.log"; idrun status --porcelain >/dev/null
+check_called="$(grep -c . "$T/codesign.log")"
+if [ "$check_called" -gt 0 ]; then ok "  (asked for, it does: the case above can tell)"; else bad "  (asked for, it does: the case above can tell)"; fi
+mv "$T/bin/codesign.real" "$T/bin/codesign"; : > "$BON"
+idtable -
 idtable; rm -rf "$IDROOT"
 out="$(idrun status --porcelain)"
 has "asked for and not installed yet: still Anthropic's entry"        "$out" "$(line missing 'Full Disk Access' 'Claude Code')"
@@ -368,7 +385,6 @@ out="$(CLAUDE_TCC_INHERIT=1 idrun status --porcelain)"
 has "CLAUDE_TCC_INHERIT=1: Anthropic's entry is the one reported"     "$out" "$(line missing 'Full Disk Access' 'Claude Code')"
 hasnt "  and the app is not named"                                    "$out" "Claude Sessions"
 is "  pane-client agrees" "$(CLAUDE_TCC_INHERIT=1 idrun pane-client)" "$(printf 'Claude Code\t')"
-BON="$HOME/.config/system-config/claude-bundles"
 rm -f "$T/genuine" "$BON"
 out="$(idrun status --porcelain)"
 has "no bundle that starts: Anthropic's entry is the one reported"    "$out" "$(line missing 'Full Disk Access' 'Claude Code')"

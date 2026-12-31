@@ -264,6 +264,13 @@ check "identity step, a grant among the items: named, and the walk is started" \
   'grep -qF "Grant the app Fleet: Full Disk Access" <<<"$OUT" && grep -q "privacy grant --open" "$H/calls"'
 : > "$T/privacy-pending"
 check "identity step, nothing listed: done" 'actg identity_grants_ok'
+actg act_identity_grants
+check "... and if offered anyway (privacy did not answer): the walk, not a bare pause" 'grep -q "privacy grant --open" "$H/calls"'
+printf 'Cannot tell from this terminal whether Fleet hold their grants (it cannot read the privacy database): look from one with Full Disk Access\tprivacy status\n' > "$T/privacy-pending"
+actg act_identity_grants
+check "identity step, a terminal that cannot read the database: said, and the walk still opens the panes" \
+  'grep -q "Cannot tell from this terminal" <<<"$OUT" && grep -q "privacy grant --open" "$H/calls"'
+: > "$T/privacy-pending"
 check "... never done from a terminal that cannot read the database" '! FDAV=0 actg identity_grants_ok'
 
 # A new Mac gets the identity apps with the SECOND switch (they are signed, and
@@ -276,6 +283,8 @@ ORD="$T/order-harness.sh"
   echo 'agent_screen_host() { return 1; }; drive_who() { echo the work account; }'
   echo 'CHROME_APPS_TSV=/nonexistent/chrome-web-apps.tsv'
   echo 'SIGNING_DEFERRED="${DEFERRED:-0}"'
+  echo 'AUTHS_CMD="bootstrap --auths"'
+  lift bounded_out
   lift apps_after_switch; lift privacy_grant_steps; lift mcp_consent_step
   lift run_auths; lift run_after_switch
   echo '"$@"'
@@ -292,6 +301,23 @@ check "a new Mac, before the second switch: they wait, and it is said" "$NOGRANT
 check "... the other sign-ins do not" 'grep -q "^STEP GitHub CLI" <<<"$OUT" && grep -q "^STEP TCC consents" <<<"$OUT"'
 ord 1 "$PG" run_after_switch
 check "... and are offered once the second switch has installed the apps" "$GRANTS"
+# That wait is one run's own knowledge. A run started again after an
+# interruption, or one whose second switch could not sign, finds the apps
+# missing when the steps come up: they are installed first.
+IDI="$T/idi"; mkdir -p "$IDI"; cp "$PG/privacy" "$IDI/privacy"
+printf '#!/bin/sh\nif [ "$1" = --check ]; then [ -f "%s/apps-installed" ]; exit $?; fi\necho "identity-install $*" >> "$HOME/calls"; : > "%s/apps-installed"\n' "$T" "$T" > "$IDI/identity-install"; chmod +x "$IDI/identity-install"
+rm -f "$T/apps-installed"; : > "$H/calls"
+ord 0 "$IDI" run_auths
+check "the apps are missing when the grant steps come up: installed first, then the steps" \
+  'grep -q "^identity-install $" "$H/calls" && [ "$(grep -n -e "Installing the identity apps" -e "^STEP Claude Code privacy grants" <<<"$OUT" | head -1 | grep -c Installing)" = 1 ] && grep -q "^STEP Claude Code privacy grants" <<<"$OUT"'
+: > "$H/calls"
+ord 0 "$IDI" run_auths
+check "... installed and current: nothing is installed again" '! grep -q identity-install "$H/calls" && ! grep -q "Installing the identity apps" <<<"$OUT"'
+rm -f "$T/apps-installed"; : > "$H/calls"
+ord 1 "$IDI" run_auths
+check "... and not before the second switch of a first run, which installs them itself" '! grep -q identity-install "$H/calls"'
+ord 1 "$IDI" run_after_switch
+check "... after it, if it could not: here" 'grep -q "^identity-install $" "$H/calls"'
 mkdir -p "$T/nopriv"
 ord 1 "$T/nopriv" run_auths
 check "a new Mac without identity apps: Claude Code's grants where they always were, and no step for apps it has not" \

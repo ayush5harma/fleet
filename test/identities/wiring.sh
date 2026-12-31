@@ -386,6 +386,10 @@ row kTCCServiceScreenCapture org.example.fleet.claude 0
 is "  switched off prints 0" "$(lib sc_identity_auth claude kTCCServiceScreenCapture)" "0"
 row kTCCServiceSystemPolicyAllFiles org.example.fleet.claude 2 0 "$OLDLEAF"
 is "  allowed for a certificate the app no longer has: old, not allowed" "$(lib sc_identity_auth claude kTCCServiceSystemPolicyAllFiles)" "old"
+mv "$T/bin/codesign" "$T/bin/codesign.aside"; printf '#!/bin/sh\nexit 1\n' > "$T/bin/codesign"; chmod 755 "$T/bin/codesign"
+is "  the app's certificate cannot be read: nothing says the row is old" \
+   "$(lib sc_identity_auth claude kTCCServiceSystemPolicyAllFiles; echo "rc=$?")" "rc=0"
+mv "$T/bin/codesign.aside" "$T/bin/codesign"
 row kTCCServiceAccessibility org.example.fleet.fleet 2 1
 is "  a row keyed by a path is nobody's" "$(lib sc_identity_auth fleet kTCCServiceAccessibility; echo "rc=$?")" "rc=0"
 lib sc_identity_auth nobody kTCCServiceAccessibility; is "  an identity that is not declared: status 1" "$?" 1

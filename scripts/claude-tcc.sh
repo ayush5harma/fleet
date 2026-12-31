@@ -1063,18 +1063,12 @@ sessions_disclaim() {   # sessions_disclaim <the executable launches exec>
 # back (the work Mac, 2027-01-01: `pending` did, for two permissions).
 PANE_NAME=""; PANE_APP=""
 pane_app() {
-  local lib row exe
+  local lib row exe cur v_keep
   PANE_NAME=""; PANE_APP=""
-  # The launchers start a pane session in the app in the cases they start it
-  # in Anthropic's bundle (lib/claude-bin.sh, sc_claude_disclaim): not with
-  # CLAUDE_TCC_INHERIT=1, and only where a bundle is there and starts. Without
-  # one a session runs the raw binary, and no app is in play.
   [ "${CLAUDE_TCC_INHERIT:-}" = 1 ] && return 1
-  # A per-version bundle where launches use one (read-only: nothing is built).
-  [ -n "$VERSION_EXE" ] || [ -n "$PV_LINE" ] || version_bundle_report "$(resolve_claude || true)"
-  exe="${VERSION_EXE:-$PV_EXE}"
-  if [ -z "$exe" ]; then bundle_is_launchable || return 1; exe="$APP_EXE"; fi
-  case "$exe" in */ClaudeCode.app/Contents/MacOS/claude) ;; *) return 1 ;; esac
+  # What is asked for and installed comes first: two reads of files. A Mac
+  # without the option goes no further, so nothing of a bundle is looked at
+  # or run for it (pending bounds this command, and `--status` writes nothing).
   lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib/identity.sh"
   if ! declare -F sc_identity_auth >/dev/null; then
     [ -r "$lib" ] || return 1
@@ -1083,6 +1077,22 @@ pane_app() {
   fi
   sc_identity_flag claude sessions || return 1
   sc_identity_exe claude >/dev/null || return 1
+  # The launchers start a pane session in the app in the cases they start it
+  # in a bundle (lib/claude-bin.sh, sc_claude_disclaim; `path` here): a
+  # per-version bundle where launches use one (read-only: nothing is built),
+  # else Anthropic's, for a native install, where it starts. Otherwise a
+  # session runs the raw binary, and no app is in play.
+  cur="$(resolve_claude || true)"
+  [ -n "$VERSION_EXE" ] || [ -n "$PV_LINE" ] || version_bundle_report "$cur"
+  exe="${VERSION_EXE:-$PV_EXE}"
+  if [ -z "$exe" ]; then
+    v_keep="${VERSION:-}"
+    if ! native_version "$cur"; then VERSION="$v_keep"; return 1; fi
+    VERSION="$v_keep"
+    bundle_is_launchable || return 1
+    exe="$APP_EXE"
+  fi
+  case "$exe" in */ClaudeCode.app/Contents/MacOS/claude) ;; *) return 1 ;; esac
   row="$(sc_identity_row claude)" || return 1
   PANE_NAME="${row#*"$(printf '\t')"}"
   PANE_APP="$(sc_identity_app claude)"
@@ -1402,7 +1412,8 @@ cmd_grant() {
   say "1. Full Disk Access — add Terminal and $who"
   open_pane Privacy_AllFiles; pause_enter
 
-  say "2. $(override_pane) — add both"
+  if [ "$in_app" -eq 1 ]; then say "2. $(override_pane) — add Terminal and $who"
+  else say "2. $(override_pane) — add both"; fi
   say "   (the pane Accessibility grants live in on this macOS; macOS 27 renamed it)"
   open_pane Privacy_Accessibility; pause_enter
 
