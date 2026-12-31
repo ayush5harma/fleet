@@ -1538,8 +1538,35 @@ identity_grants_ok() {
   [ -z "$out" ]
 }
 act_identity_grants() {
-  privacy grant --open || true
+  # Each item with the command that clears it; the walk through the panes only
+  # where an item is a grant (an app that is not installed is not one).
+  local out title cmd walk=0
+  out=$(bounded_out privacy pending) || out=""
+  while IFS="$(printf '\t')" read -r title cmd; do
+    [ -n "$title" ] || continue
+    say "  $title"
+    case "$cmd" in "privacy grant"*) walk=1 ;; *) say "      \$ $cmd" ;; esac
+  done <<EOF
+$out
+EOF
+  [ "$walk" -eq 0 ] || privacy grant --open || true
   pause_enter
+}
+# The identity apps are signed, so on a new Mac they arrive with the second
+# switch (identity-install leaves them out while signing is deferred). The
+# steps that name them wait for it: offered before, the walk names Anthropic's
+# entry, and the same lists are asked for again once the app is there.
+apps_after_switch() { [ "$SIGNING_DEFERRED" -eq 1 ] && command -v privacy >/dev/null 2>&1; }
+privacy_grant_steps() {
+  auth_step "Claude Code privacy grants (carry to new versions)" - act_claude_tcc
+  # What claude-tcc does not ask for: the scheduled jobs' app, the tmux app,
+  # and whatever the sessions' app must hold to match Anthropic's entry.
+  if command -v privacy >/dev/null 2>&1; then
+    auth_step "The other identity grants: scheduled jobs, tmux panes (privacy pending)" identity_grants_ok act_identity_grants
+  fi
+}
+mcp_consent_step() {
+  auth_step "MCP consents (Reminders, Calendars, Contacts; Automation for Mail, Notes, Messages)" - act_mcp_consents
 }
 # In the order a first agent run meets them; each is idempotent, so a re-run
 # costs only the clicks still missing, and the selftest at the end says
@@ -1625,8 +1652,8 @@ EOF
   [ "$now" = "Claude Code" ] || say "    inside tmux: the same command, typed in a tmux pane"
   say "    headless:    claude-task \"$ask\""
   if [ -n "$next" ]; then
-    say "  Sessions inside tmux move into the app \"$next\" once it holds its grants"
-    say "  (privacy pending), and macOS then asks these again under its name: grant the app first."
+    say "  Sessions inside tmux start inside the app \"$next\" once it is ready"
+    say "  (privacy status), and macOS then asks these again under its name: grant the app first."
   fi
   pause_enter
 }
@@ -1831,12 +1858,13 @@ run_auths() {
   auth_step "Apple ID session for Xcode fetches"     xcodes_ok   act_xcode
   auth_step "App Store signed in (mas entries: Apple Configurator)" appstore_ok act_appstore
   auth_step "MCP OAuth warm (pops each auth page once)" -        act_warm
-  auth_step "Claude Code privacy grants (carry to new versions)" - act_claude_tcc
-  if command -v privacy >/dev/null 2>&1; then
-    auth_step "Privacy grants for the identity apps (Claude Code sessions, scheduled jobs, tmux panes)" identity_grants_ok act_identity_grants
+  if apps_after_switch; then
+    say "  Privacy grants and MCP consents: after the second switch, which installs the identity apps."
+  else
+    privacy_grant_steps
   fi
   auth_step "TCC consents + Optimize Mac Storage + Safari extension" - act_consents
-  auth_step "MCP consents (Reminders, Calendars, Contacts; Automation for Mail, Notes, Messages)" - act_mcp_consents
+  apps_after_switch || mcp_consent_step
   if tailscale_host; then
     auth_step "Tailscale personal tailnet (sudo tailscale up --accept-dns=false)" tailscale_ok act_tailscale
   fi
@@ -1849,6 +1877,7 @@ run_auths() {
 # Safari, the Chrome apps the approved profile lets Chrome build.
 run_after_switch() {
   hdr "After the switch: grants on the signed builds"
+  if apps_after_switch; then privacy_grant_steps; mcp_consent_step; fi
   auth_step "Safari on the current Claude for Safari (quit and reopen)" safari_current_ok act_safari_restart
   if host_has chrome-apps && [ -r "$CHROME_APPS_TSV" ] && chrome_profile_ok; then
     auth_step "Chrome web apps built (Chrome restarts once)" chrome_apps_ok act_chrome_apps
@@ -2022,9 +2051,9 @@ claude_grant_rows() {
 identity_grant_rows() {
   local out title cmd
   command -v privacy >/dev/null 2>&1 || return 0
-  if ! have_fda; then say "  [ ?  ] the identity apps' grants (privacy status): cannot tell without the full grant"; return 0; fi
-  out=$(bounded_out privacy pending) || { say "  [ ?  ] the identity apps' grants: privacy did not answer"; return 0; }
-  if [ -z "$out" ]; then ok "the identity apps hold their grants (privacy status)"; return 0; fi
+  if ! have_fda; then say "  [ ?  ] the other identity grants (privacy pending): cannot tell without the full grant"; return 0; fi
+  out=$(bounded_out privacy pending) || { say "  [ ?  ] the other identity grants: privacy did not answer"; return 0; }
+  if [ -z "$out" ]; then ok "the other identity grants: nothing open (privacy pending)"; return 0; fi
   while IFS="$(printf '\t')" read -r title cmd; do
     [ -z "$title" ] || todo "$title -- $cmd"
   done <<EOF

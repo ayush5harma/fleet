@@ -27,8 +27,12 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   what the app is missing. Until now a new Mac was walked through granting
   Anthropic's entry and then asked for the same again for the app, and a Mac
   whose owner removed Anthropic's entry after the move was told to put it
-  back. `bootstrap --auths` also has a step for the other identity apps, and
-  `--status` a row for them. Nothing changes on a Mac without that option.
+  back. On a new Mac these steps and the MCP consents now come after the
+  second switch, which is the one that installs the identity apps. A row
+  switched on for an older signature of the app is reported as an old row to
+  remove and add again. On every Mac with `sc.features.identities`,
+  `bootstrap --auths` has a step for what `privacy pending` lists and
+  `--status` a row for it. Without identity apps nothing changes.
 
 ## 31 December 2026
 

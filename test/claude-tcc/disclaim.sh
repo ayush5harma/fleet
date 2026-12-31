@@ -320,7 +320,7 @@ hasnt "  so it is not missing (the move is \`privacy pending\`'s item)" "$out" "
 has "one switched off for the app: denied, under its name"            "$out" "$(line denied 'Screen & System Audio Recording' 'Claude Sessions')"
 hasnt "  nothing is missing for Anthropic's entry"                    "$out" "$(printf 'missing\tFull Disk Access\tClaude Code\t')"
 out="$(idrun status)"
-has "status: sessions stay on Anthropic's entry until the app holds the same" "$out" 'move into the app "Claude Sessions" once it holds what this entry holds'
+has "status: sessions stay on Anthropic's entry until the app is ready" "$out" 'start inside the app "Claude Sessions" once it is ready: privacy status'
 has "  and names the app beside what it holds"                        "$out" "granted    Full Disk Access — Claude Sessions"
 is "pane-client: Anthropic's entry now, the app next" "$(idrun pane-client)" "$(printf 'Claude Code\tClaude Sessions')"
 
@@ -334,6 +334,7 @@ is "pane-client: the app, and no move left" "$(idrun pane-client)" "$(printf 'Cl
 iddb; idrow SystemPolicyAllFiles "$APPID" 2 "$OLDLEAF"
 out="$(idrun status --porcelain)"
 has "a grant made for an earlier signature is not a grant"            "$out" "$(line missing 'Full Disk Access' 'Claude Sessions')"
+has "  and status says what to do with the row"                       "$(idrun status)" "OLD ROW    Full Disk Access — Claude Sessions (switched on for an older signature"
 
 iddb
 out="$(idrun grant)"
@@ -341,6 +342,8 @@ has "grant: three identities, the app for sessions inside tmux"       "$out" "$I
 has "  Anthropic's entry is left with the headless sessions"          "$out" "— headless and --bg sessions"
 has "  each list is asked for Terminal and the app"                   "$out" "1. Full Disk Access — add Terminal and Claude Sessions"
 hasnt "  and not for Anthropic's entry"                               "$out" "add Terminal and Claude Code"
+has "  the Screen Recording list too, Terminal included"              "$out" "4. Screen & System Audio Recording — add Terminal and Claude Sessions with the '+' button."
+has "  what to do with a row for an older signature is said"          "$out" "remove it with '-'"
 has "  which is added only for what headless sessions should hold"    "$out" 'add it to a list only for what headless sessions should hold'
 
 # Not asked for, or asked for and not installed yet: as it was.
@@ -353,6 +356,28 @@ is "  pane-client: Anthropic's entry" "$(idrun pane-client)" "$(printf 'Claude C
 idtable; rm -rf "$IDROOT"
 out="$(idrun status --porcelain)"
 has "asked for and not installed yet: still Anthropic's entry"        "$out" "$(line missing 'Full Disk Access' 'Claude Code')"
+
+# The app is in play only where the launchers would start a session in it:
+# not with the opt-out, and not where no bundle starts (a session then runs
+# the raw binary). status, grant and pane-client say the same in each case.
+# (Anthropic's entry holds nothing in this database, so the app holds all of
+# it: sessions are the app's.)
+idapp
+is "the app is back: named again" "$(idrun pane-client)" "$(printf 'Claude Sessions\t')"
+out="$(CLAUDE_TCC_INHERIT=1 idrun status --porcelain)"
+has "CLAUDE_TCC_INHERIT=1: Anthropic's entry is the one reported"     "$out" "$(line missing 'Full Disk Access' 'Claude Code')"
+hasnt "  and the app is not named"                                    "$out" "Claude Sessions"
+is "  pane-client agrees" "$(CLAUDE_TCC_INHERIT=1 idrun pane-client)" "$(printf 'Claude Code\t')"
+BON="$HOME/.config/system-config/claude-bundles"
+rm -f "$T/genuine" "$BON"
+out="$(idrun status --porcelain)"
+has "no bundle that starts: Anthropic's entry is the one reported"    "$out" "$(line missing 'Full Disk Access' 'Claude Code')"
+hasnt "  and the app is not named"                                    "$out" "Claude Sessions"
+has "  grant agrees"                                                  "$(idrun grant)" "1. Full Disk Access — add Terminal and Claude Code"
+is "  and so does pane-client" "$(idrun pane-client)" "$(printf 'Claude Code\t')"
+: > "$T/genuine"; : > "$BON"
+claude-tcc refresh >/dev/null 2>&1 || true
+is "the bundle is back: so is the app" "$(idrun pane-client)" "$(printf 'Claude Sessions\t')"
 
 echo
 echo "================ the helper itself (helpers/disclaim-exec.c) ================"

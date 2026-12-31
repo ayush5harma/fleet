@@ -222,8 +222,9 @@ _sc_identity_req_ok() {
 # identity's app and one permission, as macOS would honour it: 2 allowed, 0
 # switched off, nothing when it was never asked. A row that says allowed for a
 # certificate the app is no longer signed with grants nothing
-# (sc_identity_leaf), so it reads as never asked. Status 1 when the identity is
-# not declared here or the database does not answer.
+# (sc_identity_leaf): `old`, because the list shows it switched on and only
+# removing the row and adding the app again helps. Status 1 when the identity
+# is not declared here or the database does not answer.
 sc_identity_auth() {
   local row id out a="" hex="" leaf
   row="$(sc_identity_row "$1")" || return 1
@@ -239,7 +240,7 @@ $out
 EOF
   if [ "$a" -ge 2 ] 2>/dev/null; then
     leaf="$(sc_identity_leaf "$1")" || leaf=""
-    _sc_identity_req_ok "$hex" "$leaf" || return 0
+    _sc_identity_req_ok "$hex" "$leaf" || { printf 'old\n'; return 0; }
   fi
   printf '%s\n' "$a"
 }

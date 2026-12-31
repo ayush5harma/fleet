@@ -37,11 +37,11 @@ BASE_PATH="/run/current-system/sw/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 DB="$T/TCC.db"
 db() {   # db <service|client|auth>...: a fresh fixture holding exactly these rows
   rm -f "$DB"
-  /usr/bin/sqlite3 "$DB" "CREATE TABLE access (service TEXT, client TEXT, client_type INTEGER, auth_value INTEGER);"
+  /usr/bin/sqlite3 "$DB" "CREATE TABLE access (service TEXT, client TEXT, client_type INTEGER, auth_value INTEGER, csreq BLOB);"
   local r s c a
   for r in "$@"; do
     IFS='|' read -r s c a <<<"$r"
-    /usr/bin/sqlite3 "$DB" "INSERT INTO access VALUES ('$s','$c',0,$a);"
+    /usr/bin/sqlite3 "$DB" "INSERT INTO access (service, client, client_type, auth_value) VALUES ('$s','$c',0,$a);"
   done
 }
 garbage_db() { rm -f "$DB"; printf 'not a database\n' > "$DB"; }
@@ -145,7 +145,7 @@ check "nothing was opened" '[ ! -s "$H/calls" ]'
 
 # The identity apps: `privacy` is installed only on a Mac that has them, and
 # its `pending` lines are the rows. A stub stands for it.
-check "no privacy command (a Mac without the apps): no row about them" '! grep -qi "identity apps" <<<"$OUT"'
+check "no privacy command (a Mac without the apps): no row about them" '! grep -qi "identity grants" <<<"$OUT"'
 PRIV="$T/priv"; mkdir -p "$PRIV"
 printf '#!/bin/sh\n[ "$1" = pending ] && cat "%s/privacy-pending" 2>/dev/null\nexit 0\n' "$T" > "$PRIV/privacy"; chmod +x "$PRIV/privacy"
 stp() { OUT=$(HOME="$H" FDA="${1:-1}" PATH="$PRIV:$STUB:$BASE_PATH" CLAUDE_TCC_DB="$DB" CLAUDE_TCC_ROOT="$T/claude-root" bash "$HARNESS" 2>&1); }
@@ -155,23 +155,38 @@ check "an app still needs a grant: a todo with its command" \
   'grep -qF "[    ] Grant the app Claude Sessions: Accessibility -- privacy grant claude --open" <<<"$OUT"'
 : > "$T/privacy-pending"
 stp 1
-check "nothing pending for the apps: one [done] row" 'grep -qF "[done] the identity apps hold their grants" <<<"$OUT"'
+check "nothing pending for the apps: one [done] row, which claims no more than that" 'grep -qF "[done] the other identity grants: nothing open (privacy pending)" <<<"$OUT"'
 stp 0
 check "no Full Disk Access: unknown, never a todo or a [done]" \
-  'grep -qF "[ ?  ] the identity apps" <<<"$OUT" && ! grep -qF "[done] the identity apps" <<<"$OUT"'
+  'grep -qF "[ ?  ] the other identity grants" <<<"$OUT" && ! grep -qF "[done] the other identity grants" <<<"$OUT"'
 
 # A Mac that starts sessions inside tmux in an app: the rows are the app's.
 IDS="$T/ids"; IDR="$T/Applications/Fleet"; mkdir -p "$IDS" "$IDR/Claude Sessions.app/Contents/MacOS"
 printf 'claude\torg.example.fleet.claude\tsessions\tClaude Sessions\n' > "$IDS/identities.tsv"
 printf '#!/bin/sh\nexit 0\n' > "$IDR/Claude Sessions.app/Contents/MacOS/Claude Sessions"; chmod +x "$IDR/Claude Sessions.app/Contents/MacOS/Claude Sessions"
-sta() { OUT=$(HOME="$H" FDA=1 PATH="$STUB:$BASE_PATH" CLAUDE_TCC_DB="$DB" CLAUDE_TCC_ROOT="$T/claude-root" \
-              SC_IDENTITIES_SRC="$IDS" SC_IDENTITY_APP_ROOT="$IDR" SC_IDENTITY_STATE_DIR="$T/idstate" SC_IDENTITY_CODESIGN=/usr/bin/false \
-              bash "$HARNESS" 2>&1); }
+# The app is in play only where a Claude Code bundle starts (claude-tcc's
+# pane_app): a stub program, a stub codesign that calls its bundle Anthropic's,
+# and the bundle claude-tcc builds from the two. The app's own "signature"
+# reports the certificate its rows carry.
+CS="$T/cs"; LEAF=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+mkdir -p "$CS" "$T/claude-root/versions"
+printf '#!/bin/sh\n[ "$1" = "--version" ] && { echo "1.0.0 (stub)"; exit 0; }\nexit 0\n' > "$T/claude-root/versions/1.0.0"; chmod +x "$T/claude-root/versions/1.0.0"
+ln -sf "$T/claude-root/versions/1.0.0" "$CS/claude"
+printf '#!/bin/sh\necho "designated => identifier \\"com.anthropic.claude-code\\" and anchor apple generic and certificate leaf[subject.OU] = Q6L2SF6YDW"\n' > "$CS/codesign"; chmod +x "$CS/codesign"
+printf '#!/bin/sh\necho "designated => identifier \\"org.example.fleet.claude\\" and certificate leaf = H\\"%s\\""\n' "$LEAF" > "$T/idcs"; chmod +x "$T/idcs"
+sta_env() { HOME="$H" FDA=1 PATH="$CS:$STUB:$BASE_PATH" CLAUDE_TCC_DB="$DB" CLAUDE_TCC_ROOT="$T/claude-root" \
+              SC_IDENTITIES_SRC="$IDS" SC_IDENTITY_APP_ROOT="$IDR" SC_IDENTITY_STATE_DIR="$T/idstate" SC_IDENTITY_CODESIGN="$T/idcs" "$@"; }
+sta_env claude-tcc refresh >/dev/null 2>&1 || true
+sta() { OUT=$(sta_env bash "$HARNESS" 2>&1); }
 db 'kTCCServiceSystemPolicyAllFiles|com.apple.Terminal|2' 'kTCCServiceAccessibility|com.apple.Terminal|2' 'kTCCServiceScreenCapture|com.apple.Terminal|2'
 sta
 check "sessions inside tmux start in an app: what is missing is asked for the app" \
   'grep -F "[    ] Claude Code grants, Claude Sessions:" <<<"$OUT" | grep -q "Full Disk Access (never asked).*claude-tcc grant"'
 check "... and not for Anthropic's entry" '! grep -qF "Claude Code grants, Claude Code:" <<<"$OUT"'
+/usr/bin/sqlite3 "$DB" "INSERT INTO access (service, client, client_type, auth_value, csreq) VALUES ('kTCCServiceSystemPolicyAllFiles','org.example.fleet.claude',0,2,X'fade0c00${LEAF}00');"
+sta
+check "what the app holds is no longer asked for, and the rest still is" \
+  'grep -F "Claude Code grants, Claude Sessions:" <<<"$OUT" | grep -q "Accessibility (never asked)" && ! grep -F "Claude Code grants, Claude Sessions:" <<<"$OUT" | grep -q "Full Disk Access (never asked)"'
 
 echo "2. the real --status: no prompt, nothing opened, exit 0"
 mkdir -p "$H/.local/bin"
@@ -203,7 +218,8 @@ ACTS="$T/acts-harness.sh"
   echo 'drive_who() { echo the work account; }; drive_accounts() { echo w@x; }'
   echo 'CHROME_APPS_TSV=/nonexistent/chrome-web-apps.tsv'
   echo "REPO='$T/no-repo'"
-  lift bounded_out; lift tcc_q
+  echo 'have_fda() { [ "${FDA:-1}" = 1 ]; }'
+  lift bounded_out; lift tcc_q; lift identity_grants_ok; lift act_identity_grants
   lift act_mcp_consents; lift act_consents; lift host_has; lift step_handover
   lift viewer_kind; lift say_still_manual
   echo '"$@"'
@@ -228,11 +244,59 @@ check "MCP consents, sessions inside an app: the app is the client, with its own
 printf 'Claude Code\tClaude Sessions\n' > "$T/pane-client"
 actp act_mcp_consents
 check "MCP consents, the move still ahead: said, so the consents are not given twice" \
-  'grep -q "move into the app \"Claude Sessions\" once it holds its grants" <<<"$OUT" && grep -q "grant the app first" <<<"$OUT"'
+  'grep -q "start inside the app \"Claude Sessions\" once it is ready" <<<"$OUT" && grep -q "grant the app first" <<<"$OUT"'
 printf '#!/bin/sh\necho "usage: claude-tcc <refresh|path|status>"\nexit 2\n' > "$PC/claude-tcc"
 actp act_mcp_consents
 check "MCP consents, a claude-tcc from before the question: Anthropic's entry, and no usage text" \
   'grep -q "bundle for a session inside tmux and for headless ones" <<<"$OUT" && ! grep -q "usage" <<<"$OUT"'
+# The step for what claude-tcc does not ask for: `privacy pending` is its list.
+PG="$T/pg"; mkdir -p "$PG"
+printf '#!/bin/sh\nif [ "$1" = pending ]; then cat "%s/privacy-pending"; exit 0; fi\necho "privacy $*" >> "$HOME/calls"\n' "$T" > "$PG/privacy"; chmod +x "$PG/privacy"
+actg() { : > "$H/calls"; OUT=$(HOME="$H" FDA="${FDAV:-1}" PATH="$PG:$BASE_PATH" bash "$ACTS" "$@" 2>&1); }
+printf 'The identity app Fleet is not installed yet\tidentity-install\n' > "$T/privacy-pending"
+actg act_identity_grants
+check "identity step, an app that is not installed: its own command, and no walk through the panes" \
+  'grep -qF "\$ identity-install" <<<"$OUT" && ! grep -q "privacy grant" "$H/calls"'
+check "... so the step is still open" '! actg identity_grants_ok'
+printf 'Grant the app Fleet: Full Disk Access\tprivacy grant fleet --open\n' >> "$T/privacy-pending"
+actg act_identity_grants
+check "identity step, a grant among the items: named, and the walk is started" \
+  'grep -qF "Grant the app Fleet: Full Disk Access" <<<"$OUT" && grep -q "privacy grant --open" "$H/calls"'
+: > "$T/privacy-pending"
+check "identity step, nothing listed: done" 'actg identity_grants_ok'
+check "... never done from a terminal that cannot read the database" '! FDAV=0 actg identity_grants_ok'
+
+# A new Mac gets the identity apps with the SECOND switch (they are signed, and
+# the first switch defers signing), so the steps that name them wait for it.
+ORD="$T/order-harness.sh"
+{
+  echo 'say() { printf "%s\n" "$*"; }; hdr() { printf "== %s ==\n" "$*"; }'
+  echo 'auth_step() { printf "STEP %s\n" "$1"; }'
+  echo 'host_has() { return 1; }; netbird_wanted() { return 1; }; tailscale_host() { return 1; }'
+  echo 'agent_screen_host() { return 1; }; drive_who() { echo the work account; }'
+  echo 'CHROME_APPS_TSV=/nonexistent/chrome-web-apps.tsv'
+  echo 'SIGNING_DEFERRED="${DEFERRED:-0}"'
+  lift apps_after_switch; lift privacy_grant_steps; lift mcp_consent_step
+  lift run_auths; lift run_after_switch
+  echo '"$@"'
+} > "$ORD"
+ord() { OUT=$(HOME="$H" DEFERRED="$1" PATH="$2:/usr/bin:/bin" bash "$ORD" "$3" 2>&1); }
+GRANTS='grep -q "^STEP Claude Code privacy grants" <<<"$OUT" && grep -q "^STEP The other identity grants" <<<"$OUT" && grep -q "^STEP MCP consents" <<<"$OUT"'
+NOGRANTS='! grep -q -e "^STEP Claude Code privacy grants" -e "^STEP The other identity grants" -e "^STEP MCP consents" <<<"$OUT"'
+ord 0 "$PG" run_auths
+check "sign-ins on a Mac that has its apps: the grant steps and the MCP consents are offered" "$GRANTS"
+ord 0 "$PG" run_after_switch
+check "... and not a second time after the switch" "$NOGRANTS"
+ord 1 "$PG" run_auths
+check "a new Mac, before the second switch: they wait, and it is said" "$NOGRANTS"' && grep -q "after the second switch" <<<"$OUT"'
+check "... the other sign-ins do not" 'grep -q "^STEP GitHub CLI" <<<"$OUT" && grep -q "^STEP TCC consents" <<<"$OUT"'
+ord 1 "$PG" run_after_switch
+check "... and are offered once the second switch has installed the apps" "$GRANTS"
+mkdir -p "$T/nopriv"
+ord 1 "$T/nopriv" run_auths
+check "a new Mac without identity apps: Claude Code's grants where they always were, and no step for apps it has not" \
+  'grep -q "^STEP Claude Code privacy grants" <<<"$OUT" && grep -q "^STEP MCP consents" <<<"$OUT" && ! grep -q "identity grants" <<<"$OUT"'
+
 act act_consents
 check "act_consents points at docs/quickstart.md" 'grep -q "docs/quickstart.md" <<<"$OUT" && ! grep -q "README" <<<"$OUT"'
 HOSTV=workhost STEPSV=mdm,chrome-apps act step_handover

@@ -385,7 +385,7 @@ is "  allowed prints 2" "$(lib sc_identity_auth claude kTCCServiceAccessibility)
 row kTCCServiceScreenCapture org.example.fleet.claude 0
 is "  switched off prints 0" "$(lib sc_identity_auth claude kTCCServiceScreenCapture)" "0"
 row kTCCServiceSystemPolicyAllFiles org.example.fleet.claude 2 0 "$OLDLEAF"
-is "  allowed for a certificate the app no longer has: nothing" "$(lib sc_identity_auth claude kTCCServiceSystemPolicyAllFiles; echo "rc=$?")" "rc=0"
+is "  allowed for a certificate the app no longer has: old, not allowed" "$(lib sc_identity_auth claude kTCCServiceSystemPolicyAllFiles)" "old"
 row kTCCServiceAccessibility org.example.fleet.fleet 2 1
 is "  a row keyed by a path is nobody's" "$(lib sc_identity_auth fleet kTCCServiceAccessibility; echo "rc=$?")" "rc=0"
 lib sc_identity_auth nobody kTCCServiceAccessibility; is "  an identity that is not declared: status 1" "$?" 1
