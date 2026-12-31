@@ -75,7 +75,71 @@ esac
 out="$(/bin/sh -c 'echo "$$"; exec "$0" /bin/sh -c "echo \$PPID"' "$H")"
 is "exec into the helper keeps the pid" "$(printf '%s\n' "$out" | sed -n 2p)" "$(printf '%s\n' "$out" | sed -n 1p)"
 
-echo "================ 3. signals"
+echo "================ 3. whose grants the program uses"
+# macOS is asked which program it holds responsible for the hosted one: the
+# host, under the host's own file, wherever this is started from.
+cat >"$T/who.c" <<'EOF'
+#include <limits.h>
+#include <spawn.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <unistd.h>
+extern int responsibility_get_responsible_for_pid(pid_t, pid_t *, uint64_t *, size_t *, char *)
+    __attribute__((weak_import));
+extern int responsibility_spawnattrs_setdisclaim(posix_spawnattr_t *, int) __attribute__((weak_import));
+int main(void) {
+  pid_t rpid = 0; uint64_t unique = 0; char path[PATH_MAX] = ""; size_t len = sizeof path;
+  if (responsibility_get_responsible_for_pid == NULL || responsibility_spawnattrs_setdisclaim == NULL) return 77;
+  if (responsibility_get_responsible_for_pid(getpid(), &rpid, &unique, &len, path) != 0) return 77;
+  printf("%s\n%s\n", rpid == getppid() ? "parent" : rpid == getpid() ? "itself" : "other", path);
+  return 0;
+}
+EOF
+responsible() {   # responsible <label> <who's two lines>
+  is "$1: the responsible process is the helper, the program's parent" "$(printf '%s\n' "$2" | sed -n 1p)" parent
+  if [ "$(printf '%s\n' "$2" | sed -n 2p)" -ef "$H" ]; then ok "$1: macOS records the helper's own file"
+  else bad "$1: macOS records [$(printf '%s\n' "$2" | sed -n 2p)]"; fi
+}
+if ! "$CC" -O2 -Wall -Wextra -Werror "$T/who.c" -o "$T/who" 2>"$T/cc.err"; then
+  bad "the program that asks macOS compiles: $(head -3 "$T/cc.err")"
+elif ! "$T/who" >/dev/null 2>&1; then
+  echo "  SKIP  macOS does not say here who is responsible for a process, or cannot be told"
+else
+  responsible "started as a child" "$("$H" "$T/who")"
+  # The helper takes the place of a process that already is its own
+  # responsible process: nothing changes hands, and nothing may be lost.
+  if "$CC" -O2 -Wall -Wextra -Werror "$W/helpers/disclaim-exec.c" -o "$T/disclaim-exec" 2>"$T/cc.err"; then
+    responsible "started in place of its starter" "$("$T/disclaim-exec" /bin/sh -c 'exec "$0" "$1"' "$H" "$T/who")"
+  else
+    bad "helpers/disclaim-exec.c compiles: $(head -3 "$T/cc.err")"
+  fi
+  # Left behind: a helper is killed outright and its program lives on. macOS
+  # then reports that program, and what it starts, as its own responsible
+  # process under the path of the helper that is gone. A helper that believed
+  # that answer did not take over. (A pane of a tmux server whose starter has
+  # exited is the same state, with the starter's path.)
+  "$H" /bin/sh -c '
+    echo "$$" >"$1.tmp" && mv "$1.tmp" "$1"
+    n=0; while [ ! -e "$2" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+    "$3" >"$4" 2>/dev/null
+    "$0" "$3" >"$5" 2>/dev/null
+    echo done >"$6"' "$H" "$T/left.pid" "$T/left.go" "$T/who" "$T/left.alone" "$T/left.hosted" "$T/left.done" &
+  hp=$!
+  if wait_for "$T/left.pid"; then
+    kill -KILL "$hp"; wait "$hp" 2>/dev/null
+    : >"$T/left.go"
+    if ! wait_for "$T/left.done"; then bad "left behind: the program never finished"
+    elif [ "$(sed -n 1p "$T/left.alone")" != itself ]; then
+      echo "  SKIP  left behind: macOS reports [$(sed -n 1p "$T/left.alone")] here, not the state this case is about"
+    else
+      responsible "left behind by a helper that was killed" "$(cat "$T/left.hosted")"
+    fi
+  else
+    bad "left behind: the program never started"; kill -KILL "$hp" 2>/dev/null; wait "$hp" 2>/dev/null
+  fi
+fi
+
+echo "================ 4. signals"
 # sig <name>: the program traps it and says so; the signal goes to the HOST.
 sig() {
   local name="$1" hp
@@ -128,7 +192,7 @@ else
   bad "stop: the program never started"; kill -KILL "$hp" 2>/dev/null
 fi
 
-echo "================ 4. --detach"
+echo "================ 5. --detach"
 rm -f "$T/pid" "$T/done"
 start=$(date +%s)
 "$H" --detach /bin/sh -c 'echo "$$ $PPID" > "$1/pid"; sleep 3; echo done > "$1/done"' _ "$T"; rc=$?
@@ -166,7 +230,7 @@ is "--detach closes what the starter had open above stderr" "$(cat "$T/fd" 2>/de
 is "without --detach an open file is passed on, as before" \
    "$("$H" /bin/sh -c '{ : >&9; } 2>/dev/null && echo open || echo closed' 9>"$T/lock")" open
 
-echo "================ 5. what is not passed on, and --probe"
+echo "================ 6. what is not passed on, and --probe"
 # A program of our own prints them: the system's are protected, and the loader
 # strips the variables for those before anything could be seen.
 cat > "$T/penv.c" <<'EOF'
@@ -186,7 +250,7 @@ rm -f "$T/ran"
 "$H" --probe /bin/sh -c 'echo ran > "$1/ran"' _ "$T"; is "--probe with a program answers 0 where nothing is sealed" "$?" 0
 [ ! -e "$T/ran" ] && ok "  and does not run it" || bad "--probe ran the program"
 
-echo "================ 6. a restricted app runs only its sealed list"
+echo "================ 7. a restricted app runs only its sealed list"
 # Built the way hosts/common/identity-apps.nix builds the `fleet` app, with a
 # scratch folder standing for the store (IDENTITY_STORE exists for this test).
 S="$(cd "$T" && pwd -P)/store"

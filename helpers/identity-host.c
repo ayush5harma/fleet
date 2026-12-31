@@ -36,15 +36,22 @@
 // in a session of its own is not in it (tmux's own daemon() does the same).
 //
 // BECOMING ITS OWN RESPONSIBLE PROCESS. A process answers to whatever started
-// its ancestors unless it was spawned with the disclaim attribute. When this
-// one finds that somebody else is responsible for it, it re-executes itself
-// with `responsibility_spawnattrs_setdisclaim` and POSIX_SPAWN_SETEXEC (same
-// pid, same open files). The environment variable below carries the pid across
-// that one exec so that it cannot loop, and is removed before PROGRAM starts:
-// a host started later inside the hosted tool (Claude Code in a pane of the
-// hosted tmux) must disclaim for itself. Both functions are exported by
-// libSystem and are in no public header, so they are declared here and
-// weak-imported; without them this continues as it is.
+// its ancestors unless it was spawned with the disclaim attribute, so this one
+// re-executes itself once with `responsibility_spawnattrs_setdisclaim` and
+// POSIX_SPAWN_SETEXEC (same pid, same open files), every time it starts.
+// It does not first ask macOS whether that is needed, because the answer
+// cannot be relied on (macOS 27.4, 2026-12-31). Once the process that was
+// responsible is gone, macOS reports each process under it as its own
+// responsible process, still under the path of the one that is gone: in a
+// pane of a tmux server that a launchd job's script had started, a host that
+// went by that answer did not take over, and the session answered to
+// `<store>/bin/bash`. The same holds for the child of a host that was killed,
+// where the path that is left is this very file. The environment variable
+// below carries the pid across that one exec so that it cannot loop, and is
+// removed before PROGRAM starts: a host started later inside the hosted tool
+// (Claude Code in a pane of the hosted tmux) must disclaim for itself. The
+// function is exported by libSystem and is in no public header, so it is
+// declared here and weak-imported; without it this continues as it is.
 //
 // SIGNALS. SIGTERM, SIGHUP, SIGUSR1 and SIGUSR2 are passed on to PROGRAM
 // (launchd stops a job with SIGTERM; tmux reads the two user signals).
@@ -110,7 +117,6 @@
 extern char **environ;
 extern int responsibility_spawnattrs_setdisclaim(posix_spawnattr_t *attrs, int disclaim)
     __attribute__((weak_import));
-extern pid_t responsibility_get_pid_responsible_for_pid(pid_t pid) __attribute__((weak_import));
 
 #define GUARD "FLEET_IDENTITY_HOST_PID"
 
@@ -267,9 +273,6 @@ static void disclaim_self(char **target) {
   int n = 0;
 
   if (responsibility_spawnattrs_setdisclaim == NULL) return;
-  if (responsibility_get_pid_responsible_for_pid != NULL &&
-      responsibility_get_pid_responsible_for_pid(getpid()) == getpid())
-    return;
   if (_NSGetExecutablePath(path, &size) != 0) return;
   while (target[n] != NULL) n++;
   char **argv = calloc((size_t)n + 2, sizeof *argv);
