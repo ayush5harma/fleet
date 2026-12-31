@@ -376,6 +376,27 @@ is "  so the session keeps disclaim-exec" "$(disclaim "$BUNDLE")" "$T/bin/discla
 mkdb
 ready; is "Anthropic's entry holds nothing: nothing to lose, ready" "$?" 0
 
+# One permission of one app, as macOS would honour it (sc_identity_auth): what
+# the grant steps ask about.
+mkdb
+is "sc_identity_auth: never asked prints nothing" "$(lib sc_identity_auth claude kTCCServiceAccessibility; echo "rc=$?")" "rc=0"
+row kTCCServiceAccessibility org.example.fleet.claude 2
+is "  allowed prints 2" "$(lib sc_identity_auth claude kTCCServiceAccessibility)" "2"
+row kTCCServiceScreenCapture org.example.fleet.claude 0
+is "  switched off prints 0" "$(lib sc_identity_auth claude kTCCServiceScreenCapture)" "0"
+row kTCCServiceSystemPolicyAllFiles org.example.fleet.claude 2 0 "$OLDLEAF"
+is "  allowed for a certificate the app no longer has: old, not allowed" "$(lib sc_identity_auth claude kTCCServiceSystemPolicyAllFiles)" "old"
+mv "$T/bin/codesign" "$T/bin/codesign.aside"; printf '#!/bin/sh\nexit 1\n' > "$T/bin/codesign"; chmod 755 "$T/bin/codesign"
+is "  the app's certificate cannot be read: nothing says the row is old" \
+   "$(lib sc_identity_auth claude kTCCServiceSystemPolicyAllFiles; echo "rc=$?")" "rc=0"
+mv "$T/bin/codesign.aside" "$T/bin/codesign"
+row kTCCServiceAccessibility org.example.fleet.fleet 2 1
+is "  a row keyed by a path is nobody's" "$(lib sc_identity_auth fleet kTCCServiceAccessibility; echo "rc=$?")" "rc=0"
+lib sc_identity_auth nobody kTCCServiceAccessibility; is "  an identity that is not declared: status 1" "$?" 1
+lib sc_identity_auth claude "x' OR 1=1 --"; is "  something that is not a service: status 1" "$?" 1
+printf 'not a database\n' > "$DB"
+lib sc_identity_auth claude kTCCServiceAccessibility; is "  a database that does not answer: status 1, never 'never asked'" "$?" 1
+
 # The launcher itself: its dry run names the app.
 rm -rf "$STATE"; mkdb; row kTCCServiceAccessibility com.anthropic.claude-code 2; row kTCCServiceAccessibility org.example.fleet.claude 2
 out="$(E "$T/paths.env" PATH="$T/bin:/usr/bin:/bin" TMUX=/tmp/x,1,0 /bin/bash -c \

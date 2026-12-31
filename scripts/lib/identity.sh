@@ -218,6 +218,38 @@ _sc_identity_req_ok() {
   return 1
 }
 
+# sc_identity_auth KEY SERVICE: what the system database holds for the
+# identity's app and one permission, as macOS would honour it: 2 allowed, 0
+# switched off, nothing when it was never asked. A row that says allowed for a
+# certificate the app is no longer signed with grants nothing
+# (sc_identity_leaf): `old`, because the list shows it switched on and only
+# removing the row and adding the app again helps. Where the app's certificate
+# cannot be read at all, nothing says the row is old: it reads as never asked.
+# Status 1 when the identity is not declared here or the database does not
+# answer.
+sc_identity_auth() {
+  local row id out a="" hex="" leaf
+  row="$(sc_identity_row "$1")" || return 1
+  id="${row%%"$_SC_ID_TAB"*}"
+  case "$id" in '' | *[!A-Za-z0-9._-]*) return 1 ;; esac
+  case "$2" in kTCCService?*) ;; *) return 1 ;; esac
+  case "$2" in *[!A-Za-z0-9]*) return 1 ;; esac
+  out="$(sc_identity_tcc "SELECT auth_value, hex(csreq) FROM access
+       WHERE service = '$2' AND client = '$id' AND client_type = 0 LIMIT 1;")" || return 1
+  [ -n "$out" ] || return 0
+  IFS="$_SC_ID_TAB" read -r a hex <<EOF
+$out
+EOF
+  if [ "$a" -ge 2 ] 2>/dev/null; then
+    leaf="$(sc_identity_leaf "$1")" || leaf=""
+    if ! _sc_identity_req_ok "$hex" "$leaf"; then
+      [ -z "$leaf" ] || printf 'old\n'
+      return 0
+    fi
+  fi
+  printf '%s\n' "$a"
+}
+
 # _sc_identity_remember FILE STATE: written only when it changed.
 _sc_identity_remember() {
   local dir have=""

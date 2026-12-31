@@ -25,3 +25,10 @@ guard_claude_root() {
     esac
   done
 }
+
+# No suite here reads this Mac's own identity apps (2027-01-01). What
+# claude-tcc reports depends on them, and on a Mac that starts pane sessions
+# inside one, the cases written for Anthropic's entry failed. Set, even empty,
+# this wins over paths.env (scripts/lib/identity.sh); a suite that is about
+# the apps points it at its own table.
+export SC_IDENTITIES_SRC=""

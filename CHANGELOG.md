@@ -16,6 +16,25 @@ inputs.fleet.url = "github:ayush5harma/fleet/<commit>";
 switching and `nvd diff /run/current-system ./result` lists the difference.
 `git log <old>..<new>` in a clone of fleet has the reason for each change.
 
+## 1 January 2027
+
+### Fixed
+
+- On a Mac with `sc.identities.claude.claudeSessions`, the grant steps ask for
+  the app its sessions start in, not for Anthropic's "Claude Code" entry.
+  `claude-tcc grant` (the step in `bootstrap --auths`) names Terminal and
+  Claude Sessions for each list, and `bootstrap --status` and `pending` count
+  what the app is missing. Until now a new Mac was walked through granting
+  Anthropic's entry and then asked for the same again for the app, and a Mac
+  whose owner removed Anthropic's entry after the move was told to put it
+  back. On a new Mac these steps and the MCP consents now come after the
+  second switch, which is the one that installs the identity apps, and the
+  steps install the apps themselves where they are still missing. A row
+  switched on for an older signature of the app is reported as an old row to
+  remove and add again. On every Mac with `sc.features.identities`,
+  `bootstrap --auths` has a step for what `privacy pending` lists and
+  `--status` a row for it. Without identity apps nothing changes.
+
 ## 31 December 2026
 
 ### Changed: look at these before you update

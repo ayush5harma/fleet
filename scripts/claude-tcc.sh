@@ -141,6 +141,8 @@
 #   prune     remove old per-version bundles; list the path-keyed rows and say
 #             how a human removes them
 #   grant     open the macOS 27 panes that still need a human click
+#   pane-client  who answers for a session inside tmux now, and the app such
+#             sessions move into where that is still ahead (tab-separated)
 #   auth      one client's auth_value for one service (read-only)
 #
 # NOTE: no supported way exists to grant TCC without a click on a non-MDM Mac.
@@ -175,6 +177,8 @@ BUNDLES_OFF="${XDG_CONFIG_HOME:-$HOME/.config}/system-config/no-claude-bundles"
 # test/claude-tcc points it at a fixture database so the suite can prove what
 # `status` and `prune` say without reading this Mac's real privacy state.
 SYS_TCC="${CLAUDE_TCC_DB:-/Library/Application Support/com.apple.TCC/TCC.db}"
+# lib/identity.sh reads the same database, here and in what this starts.
+export SC_IDENTITY_TCC_DB="${SC_IDENTITY_TCC_DB:-$SYS_TCC}"
 SQLITE="$(command -v sqlite3 2>/dev/null || echo /usr/bin/sqlite3)"
 
 # QUIET silences the progress lines, never a warning: `path --refresh` runs
@@ -1049,6 +1053,70 @@ sessions_disclaim() {   # sessions_disclaim <the executable launches exec>
   return 1
 }
 
+# The app the launchers start a session inside tmux in, where this Mac asks
+# for that (sc.identities.claude.claudeSessions) and the app is installed:
+# PANE_NAME and PANE_APP. From then on a grant for those sessions belongs to
+# the app, whether or not they have moved yet. They move once the app holds
+# what Anthropic's entry holds (sc_identity_claude_ready), so a grant made to
+# Anthropic's entry in the meantime is one more for the app to match, and a
+# person who removed that entry after the move must not be asked to put it
+# back (the work Mac, 2027-01-01: `pending` did, for two permissions).
+PANE_NAME=""; PANE_APP=""
+pane_app() {
+  local lib row exe cur v_keep
+  PANE_NAME=""; PANE_APP=""
+  [ "${CLAUDE_TCC_INHERIT:-}" = 1 ] && return 1
+  # What is asked for and installed comes first: two reads of files. A Mac
+  # without the option goes no further, so nothing of a bundle is looked at
+  # or run for it (pending bounds this command, and `--status` writes nothing).
+  lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/lib/identity.sh"
+  if ! declare -F sc_identity_auth >/dev/null; then
+    [ -r "$lib" ] || return 1
+    # shellcheck source=lib/identity.sh
+    . "$lib"
+  fi
+  sc_identity_flag claude sessions || return 1
+  sc_identity_exe claude >/dev/null || return 1
+  # The launchers start a pane session in the app in the cases they start it
+  # in a bundle (lib/claude-bin.sh, sc_claude_disclaim; `path` here): a
+  # per-version bundle where launches use one (read-only: nothing is built),
+  # else Anthropic's, for a native install, where it starts. Otherwise a
+  # session runs the raw binary, and no app is in play.
+  cur="$(resolve_claude || true)"
+  [ -n "$VERSION_EXE" ] || [ -n "$PV_LINE" ] || version_bundle_report "$cur"
+  exe="${VERSION_EXE:-$PV_EXE}"
+  if [ -z "$exe" ]; then
+    v_keep="${VERSION:-}"
+    if ! native_version "$cur"; then VERSION="$v_keep"; return 1; fi
+    VERSION="$v_keep"
+    bundle_is_launchable || return 1
+    exe="$APP_EXE"
+  fi
+  case "$exe" in */ClaudeCode.app/Contents/MacOS/claude) ;; *) return 1 ;; esac
+  row="$(sc_identity_row claude)" || return 1
+  PANE_NAME="${row#*"$(printf '\t')"}"
+  PANE_APP="$(sc_identity_app claude)"
+}
+
+# One line of the report for one permission and one client:
+# grant_row <auth_value> <permission> <who> <anchor> <pane> <unasked> <porcelain>.
+# A granted row is in the porcelain too, for bootstrap --status's [done] rows
+# (2026-10-07); pending reads only the states it acts on.
+grant_row() {
+  case "$1" in
+    2) if [ "$7" -eq 1 ]; then printf 'granted\t%s\t%s\t%s\t%s\n' "$2" "$3" "$4" "$5"
+       else say "  granted    $2 — $3"; fi ;;
+    0) if [ "$7" -eq 1 ]; then printf 'denied\t%s\t%s\t%s\t%s\n' "$2" "$3" "$4" "$5"
+       else say "  DENIED     $2 — $3"; fi ;;
+    *) if [ "$7" -eq 1 ]; then printf '%s\t%s\t%s\t%s\t%s\n' "${6:-missing}" "$2" "$3" "$4" "$5"
+       elif [ "$1" = old ]; then
+         say "  OLD ROW    $2 — $3 (switched on for an older signature of the app: remove the row and add the app again)"
+       elif [ "$6" = unasked ]; then
+         say "  never asked $2 — $3 (prompt-only: the first computer-use run asks)"
+       else say "  never asked $2 — $3"; fi ;;
+  esac
+}
+
 # Read-only: builds nothing and runs nothing of a version. PV_EXE is the
 # current version's bundle executable when launches use one, PV_LINE the
 # report's answer to "do launches here use per-version bundles".
@@ -1135,9 +1203,15 @@ cmd_status() {
       say "  interactive     : $TERMINAL_ID for a session in a plain window"
     elif [ -n "${SC_CLAUDE_DISCLAIM:-}" ]; then
       say "                    headless and --bg sessions, and every session the launchers start inside tmux"
+      if pane_app; then
+        say "                    (those start inside the app \"$PANE_NAME\" once it is ready: privacy status)"
+      fi
       say "  interactive     : $TERMINAL_ID for a session in a plain window; a command typed in a tmux pane answers to the tmux binary"
     else
       say "                    headless and --bg sessions only ($DISCLAIM_WHY)"
+      if pane_app; then
+        say "                    (sessions inside tmux start inside the app \"$PANE_NAME\" once it is ready: privacy status)"
+      fi
       say "  interactive     : $TERMINAL_ID in a plain window; inside tmux a session answers to the tmux binary"
     fi
     say "  running binary  : ${cur:-not found}"
@@ -1146,36 +1220,32 @@ cmd_status() {
     say ""
   fi
 
-  local svc label anchor pane unasked who wholabel v services
+  # Whose rows: Terminal's always. For sessions inside tmux, the app where
+  # this Mac starts them in one (pane_app), Anthropic's entry everywhere else.
+  # With the app, what Anthropic's entry holds is still reported, since
+  # headless sessions use it, and what it lacks is not asked for. A permission
+  # only Anthropic's entry holds is one sessions have today: the app matching
+  # it is `privacy pending`'s item, not a second one here.
+  local svc label anchor pane unasked a b in_app=0 services
   services="$(tcc_services)"
   if tcc_unreadable; then
     services=""
     [ "$porcelain" -eq 1 ] || say "  grants: cannot tell without the full grant (the privacy database did not answer)"
   fi
+  pane_app && in_app=1
   while IFS='|' read -r svc label anchor pane unasked; do
     [ -n "$svc" ] || continue
-    for who in "$BUNDLE_ID" "$TERMINAL_ID"; do
-      case "$who" in
-        "$BUNDLE_ID") wholabel="Claude Code" ;;
-        *)            wholabel="Terminal" ;;
-      esac
-      v="$(tcc_auth "$svc" "$who")"
-      # A granted row is in the porcelain too, for bootstrap --status's [done]
-      # rows (2026-10-07); pending reads only the states it acts on.
-      case "$v" in
-        2) if [ "$porcelain" -eq 1 ]; then
-             printf 'granted\t%s\t%s\t%s\t%s\n' "$label" "$wholabel" "$anchor" "$pane"
-           else say "  granted    $label — $wholabel"; fi ;;
-        0) if [ "$porcelain" -eq 1 ]; then
-             printf 'denied\t%s\t%s\t%s\t%s\n' "$label" "$wholabel" "$anchor" "$pane"
-           else say "  DENIED     $label — $wholabel"; fi ;;
-        *) if [ "$porcelain" -eq 1 ]; then
-             printf '%s\t%s\t%s\t%s\t%s\n' "${unasked:-missing}" "$label" "$wholabel" "$anchor" "$pane"
-           elif [ "$unasked" = unasked ]; then
-             say "  never asked $label — $wholabel (prompt-only: the first computer-use run asks)"
-           else say "  never asked $label — $wholabel"; fi ;;
-      esac
-    done
+    b="$(tcc_auth "$svc" "$BUNDLE_ID")"
+    if [ "$in_app" -eq 1 ]; then
+      a="$(sc_identity_auth claude "$svc" 2>/dev/null || true)"
+      [ "$b" != 2 ] || grant_row 2 "$label" "Claude Code" "$anchor" "$pane" "$unasked" "$porcelain"
+      if [ "$a" = 2 ] || [ "$b" != 2 ]; then
+        grant_row "$a" "$label" "$PANE_NAME" "$anchor" "$pane" "$unasked" "$porcelain"
+      fi
+    else
+      grant_row "$b" "$label" "Claude Code" "$anchor" "$pane" "$unasked" "$porcelain"
+    fi
+    grant_row "$(tcc_auth "$svc" "$TERMINAL_ID")" "$label" "Terminal" "$anchor" "$pane" "$unasked" "$porcelain"
   done <<EOF
 $services
 EOF
@@ -1284,6 +1354,19 @@ EOF
   return 0
 }
 
+# pane-client: who answers for a session the launchers start inside tmux, as
+# `<the name now><TAB><the app they move into, where that is still ahead>`.
+# For text that has to name the client a consent is given to (bootstrap
+# --auths): a consent macOS cannot be asked about is given again after a move.
+cmd_pane_client() {
+  local now="Claude Code" next=""
+  if pane_app; then
+    if sessions_disclaim "$APP_EXE" && [ -n "${SC_CLAUDE_IDENTITY:-}" ]; then now="$SC_CLAUDE_IDENTITY"
+    else next="$PANE_NAME"; fi
+  fi
+  printf '%s\t%s\n' "$now" "$next"
+}
+
 cmd_grant() {
   cmd_refresh >/dev/null 2>&1 || true
   # Either bundle carries the same identity to a grant; name the one launches
@@ -1294,15 +1377,21 @@ cmd_grant() {
   elif bundle_is_launchable; then
     runs=1
   fi
-  say "Two identities need grants, and neither can be granted without a click:"
-  if [ "$runs" -eq 1 ] && sessions_disclaim "$exe" && [ -n "${SC_CLAUDE_IDENTITY:-}" ]; then
+  # The app a pane session is started in is asked for in place of Anthropic's
+  # entry (pane_app has why), before sessions have moved into it as after.
+  local who="Claude Code" in_app=0
+  if pane_app; then in_app=1; who="$PANE_NAME"; fi
+  if [ "$in_app" -eq 1 ]; then
+    say "Three identities answer for Claude Code here, and none can be granted without a click:"
     say "  Terminal                      — a session in a plain Terminal window inherits its grants"
-    say "  $app  — every headless session"
-    say "  (a session the launchers start inside tmux answers to the app \"$SC_CLAUDE_IDENTITY\": privacy grant)"
-  elif [ "$runs" -eq 1 ] && [ -n "${SC_CLAUDE_DISCLAIM:-}" ]; then
+    say "  $PANE_APP  — every session the launchers start inside tmux"
+    say "  $app  — headless and --bg sessions"
+  elif [ "$runs" -eq 1 ] && sessions_disclaim "$exe"; then
+    say "Two identities need grants, and neither can be granted without a click:"
     say "  Terminal                      — a session in a plain Terminal window inherits its grants"
     say "  $app  — every headless session, and every session the launchers start inside tmux"
   else
+    say "Two identities need grants, and neither can be granted without a click:"
     say "  Terminal                      — every interactive session inherits its grants"
     say "  $app  — every headless session"
   fi
@@ -1310,25 +1399,44 @@ cmd_grant() {
     say "  (a per-version bundle: the grant is kept under its bundle id, not this path)"
   fi
   say ""
-  say "In each '+' picker use Shift-Cmd-G and paste the bundle path above."
+  if [ "$in_app" -eq 1 ]; then
+    say "In each '+' picker use Shift-Cmd-G and paste the path of $who above."
+    say "A list that shows $who switched on while 'claude-tcc status' calls it an"
+    say "OLD ROW holds a row for an older signature of the app: remove it with '-'"
+    say "and add the app again."
+  else
+    say "In each '+' picker use Shift-Cmd-G and paste the bundle path above."
+  fi
   say ""
 
-  say "1. Full Disk Access — add Terminal and Claude Code"
+  say "1. Full Disk Access — add Terminal and $who"
   open_pane Privacy_AllFiles; pause_enter
 
-  say "2. $(override_pane) — add both"
+  if [ "$in_app" -eq 1 ]; then say "2. $(override_pane) — add Terminal and $who"
+  else say "2. $(override_pane) — add both"; fi
   say "   (the pane Accessibility grants live in on this macOS; macOS 27 renamed it)"
   open_pane Privacy_Accessibility; pause_enter
 
   say "3. Input Monitoring — only if a tool needs raw key events"
   open_pane Privacy_ListenEvent; pause_enter
 
-  say "4. Screen & System Audio Recording and Sending keystrokes and clicks — PROMPT ONLY."
-  say "   Neither can be pre-added: the Screen Recording pane has no usable '+'"
-  say "   for a non-running app, and Sending keystrokes is raised only by the"
-  say "   first computer-use run (nothing in this flake posts events). Trigger"
-  say "   the prompt instead and approve the entry named 'Claude Code':"
-  say "     claude-task \"take a screenshot and describe it\""
+  if [ "$in_app" -eq 1 ]; then
+    # An app under /Applications is taken by this pane's '+' (the work Mac's
+    # owner added three on macOS 27.4, 2027-01-01, and the system database
+    # showed each row afterwards). Anthropic's bundle below is not: it sits
+    # in a hidden folder and is not running when the pane is open.
+    say "4. Screen & System Audio Recording — add Terminal and $who with the '+' button."
+    say "   Sending keystrokes and clicks is PROMPT ONLY: it is raised by the first"
+    say "   computer-use run of a session inside tmux (nothing in this flake posts"
+    say "   events). Approve the entry named '$who' then."
+  else
+    say "4. Screen & System Audio Recording and Sending keystrokes and clicks — PROMPT ONLY."
+    say "   Neither can be pre-added: the Screen Recording pane has no usable '+'"
+    say "   for a non-running app, and Sending keystrokes is raised only by the"
+    say "   first computer-use run (nothing in this flake posts events). Trigger"
+    say "   the prompt instead and approve the entry named 'Claude Code':"
+    say "     claude-task \"take a screenshot and describe it\""
+  fi
   open_pane Privacy_ScreenCapture; pause_enter
 
   say "5. Automation — one row per target app (System Events, Safari, Mail,"
@@ -1337,8 +1445,19 @@ cmd_grant() {
   open_pane Privacy_Automation; pause_enter
 
   say ""
-  say "After this, a Claude Code update never costs a click again: the grants"
-  say "are keyed to bundle ids whose requirement names a Team ID, not a cdhash."
+  if [ "$in_app" -eq 1 ]; then
+    say "Anthropic's own \"Claude Code\" entry is left with the headless and --bg"
+    say "sessions: add it to a list only for what headless sessions should hold."
+    say "Whatever it holds, $who has to hold too before sessions inside tmux"
+    say "move into the app; privacy status says where that stands."
+    say ""
+    say "After this, a Claude Code update never costs a click again: the app's"
+    say "grants are kept under its bundle id and this Mac's signing certificate,"
+    say "and Anthropic's under a requirement that names a Team ID, not a cdhash."
+  else
+    say "After this, a Claude Code update never costs a click again: the grants"
+    say "are keyed to bundle ids whose requirement names a Team ID, not a cdhash."
+  fi
 }
 
 # THE LAST LOOKUP IS THE BUNDLE'S, on every subcommand and every early return
@@ -1385,9 +1504,10 @@ case "${1:-}" in
   prune)   cmd_prune ;;
   fallback) cmd_fallback ;;
   grant)   cmd_grant ;;
+  pane-client) cmd_pane_client ;;
   auth)    shift; cmd_auth "$@" ;;
   *)
-    say "usage: claude-tcc <refresh|path [--refresh]|status [--porcelain]|fallback|prune|grant|auth <service> <client>>"
+    say "usage: claude-tcc <refresh|path [--refresh]|status [--porcelain]|fallback|prune|grant|pane-client|auth <service> <client>>"
     say ""
     say "  refresh  make the current version's bundle ready (or relink Anthropic's)"
     say "  path     print the executable a launch should exec; --refresh"
@@ -1396,6 +1516,7 @@ case "${1:-}" in
   say "  fallback why launches do not use a per-version bundle, if they do not"
     say "  prune    remove old bundles; list the path-keyed rows and their one click"
     say "  grant    open the panes that still need a human click"
+    say "  pane-client  who answers for a session inside tmux, and the app it moves into"
     say "  auth     print one client's auth_value for one service (read-only)"
     [ -z "${1:-}" ] && exit 0 || exit 2
     ;;

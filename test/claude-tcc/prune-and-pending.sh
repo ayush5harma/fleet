@@ -231,6 +231,12 @@ hasnt "... and not the headless identity" "$out" "headless identity"
 mkstub "$(printf '%s\n%s' "$P_SR_G" "$P_SR_H")"
 out="$(pend)"
 has "two clients missing grants are both named" "$out" "Terminal and Claude Code lack a privacy grant"
+# Where sessions inside tmux start in an identity app, claude-tcc's rows name
+# the app (test/claude-tcc/disclaim.sh), and so does the item.
+mkstub "$(printf 'missing\tFull Disk Access\tClaude Sessions\tPrivacy_AllFiles\tpane\ngranted\tAccessibility\tClaude Code\tPrivacy_Accessibility\tpane')"
+out="$(pend)"
+has   "the app a session starts in is the one named" "$out" "Claude Sessions lacks a privacy grant: Full Disk Access (missing for Claude Sessions)"
+hasnt "... and Anthropic's entry is not asked for" "$out" "Claude Code lack"
 
 out="$(env CLAUDE_TCC_ROOT="$T/root" CLAUDE_TCC_DB="$GRANTS" CLAUDE_TCC_NO_OPEN=1 bash "$TCC" grant </dev/null)"
 has "grant says Sending keystrokes is prompt-only too" "$out" "Screen & System Audio Recording and Sending keystrokes and clicks — PROMPT ONLY"

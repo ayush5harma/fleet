@@ -114,6 +114,17 @@ off as shipped. Anthropic's app in `~/.local/share/claude` is not modified,
 and stays what Claude Code's own background sessions (`--bg`) answer to.
 `CLAUDE_TCC_INHERIT=1` still makes one launch answer to whatever started it.
 
+From then on the grant steps ask for the app in place of Anthropic's entry:
+`claude-tcc grant`, which `bootstrap --auths` runs, names Terminal and Claude
+Sessions for each list, and `bootstrap --status` and `pending` count what
+Claude Sessions is missing. A new Mac therefore grants once, to the app: its
+bootstrap offers these steps after the second switch, the one that installs
+the apps. A Mac whose sessions have moved is not asked to put Anthropic's
+entry back after you remove it. That entry is left with headless and `--bg`
+sessions: keep it in a list only for what those should hold. The app is asked
+for only where the launchers would start a session in it: not with
+`CLAUDE_TCC_INHERIT=1`, and not while no Claude Code bundle starts.
+
 **Scheduled jobs.** The agents that read a protected folder
 (`downloads-sweep`, `filing-sweep`, `resilience-backup`, `git-wip-backup`,
 `claude-hive`, `archive-backfill`, `icloud-drive-mirror`) run through
