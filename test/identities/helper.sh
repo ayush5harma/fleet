@@ -75,6 +75,45 @@ esac
 out="$(/bin/sh -c 'echo "$$"; exec "$0" /bin/sh -c "echo \$PPID"' "$H")"
 is "exec into the helper keeps the pid" "$(printf '%s\n' "$out" | sed -n 2p)" "$(printf '%s\n' "$out" | sed -n 1p)"
 
+echo "================ 2. whose grants the program uses"
+# macOS is asked which program it holds responsible for the hosted one: the
+# host, under the host's own file, wherever this is started from. Where that
+# matters is a process tree whose starter is gone (a pane of a tmux server a
+# launchd job started): there macOS reports every process as its own
+# responsible process under the starter's path, and a host that went by the
+# pid did not take over (macOS 27.4, 2026-12-31). So this fails without the
+# fix when it is run from such a pane, and passes anywhere with it.
+cat >"$T/who.c" <<'EOF'
+#include <limits.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <unistd.h>
+extern int responsibility_get_responsible_for_pid(pid_t, pid_t *, uint64_t *, size_t *, char *)
+    __attribute__((weak_import));
+int main(void) {
+  pid_t rpid = 0; uint64_t unique = 0; char path[PATH_MAX] = ""; size_t len = sizeof path;
+  if (responsibility_get_responsible_for_pid == NULL) return 77;
+  if (responsibility_get_responsible_for_pid(getpid(), &rpid, &unique, &len, path) != 0) return 77;
+  printf("%s\n%s\n", rpid == getppid() ? "parent" : rpid == getpid() ? "itself" : "other", path);
+  return 0;
+}
+EOF
+if "$CC" -O2 -Wall -Wextra -Werror "$T/who.c" -o "$T/who" 2>/dev/null && "$T/who" >/dev/null 2>&1; then
+  responsible() {   # responsible <label> <who's two lines>
+    is "$1: the responsible process is the helper, the program's parent" "$(printf '%s\n' "$2" | sed -n 1p)" parent
+    if [ "$(printf '%s\n' "$2" | sed -n 2p)" -ef "$H" ]; then ok "$1: macOS records the helper's own file"
+    else bad "$1: macOS records [$(printf '%s\n' "$2" | sed -n 2p)]"; fi
+  }
+  responsible "started as a child" "$("$H" "$T/who")"
+  # No re-exec is needed here, and none may be missed: the helper takes the
+  # place of a process that already is its own responsible process.
+  if "$CC" -O2 -Wall -Wextra -Werror "$W/helpers/disclaim-exec.c" -o "$T/disclaim-exec" 2>/dev/null; then
+    responsible "started in place of its starter" "$("$T/disclaim-exec" /bin/sh -c 'exec "$0" "$1"' "$H" "$T/who")"
+  fi
+else
+  echo "  SKIP  macOS does not answer who is responsible for a process here"
+fi
+
 echo "================ 3. signals"
 # sig <name>: the program traps it and says so; the signal goes to the HOST.
 sig() {

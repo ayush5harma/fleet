@@ -36,10 +36,18 @@
 // in a session of its own is not in it (tmux's own daemon() does the same).
 //
 // BECOMING ITS OWN RESPONSIBLE PROCESS. A process answers to whatever started
-// its ancestors unless it was spawned with the disclaim attribute. When this
-// one finds that somebody else is responsible for it, it re-executes itself
+// its ancestors unless it was spawned with the disclaim attribute. Unless
+// macOS already holds this very file responsible for it, it re-executes itself
 // with `responsibility_spawnattrs_setdisclaim` and POSIX_SPAWN_SETEXEC (same
-// pid, same open files). The environment variable below carries the pid across
+// pid, same open files). The pid macOS reports does not answer that question.
+// Measured on macOS 27.4, 2026-12-31, in a pane of a tmux server that a launchd
+// job had started (a bash script that ends in `tmux start-server`, long gone):
+// for every process under that server, this host and the program it ran
+// included, macOS answered "responsible pid: the process itself, path:
+// <store>/bin/bash". The pid said there was nothing to do, so the host did not
+// take over and the session answered to that bash. The recorded path is what
+// is compared; the same start then read "responsible: the host, path: the
+// host's file". The environment variable below carries the pid across
 // that one exec so that it cannot loop, and is removed before PROGRAM starts:
 // a host started later inside the hosted tool (Claude Code in a pane of the
 // hosted tmux) must disclaim for itself. Both functions are exported by
@@ -101,16 +109,21 @@
 #include <pwd.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 extern char **environ;
 extern int responsibility_spawnattrs_setdisclaim(posix_spawnattr_t *attrs, int disclaim)
     __attribute__((weak_import));
-extern pid_t responsibility_get_pid_responsible_for_pid(pid_t pid) __attribute__((weak_import));
+extern int responsibility_get_responsible_for_pid(pid_t pid, pid_t *responsible_pid,
+                                                  uint64_t *responsible_unique_pid,
+                                                  size_t *path_len, char *path)
+    __attribute__((weak_import));
 
 #define GUARD "FLEET_IDENTITY_HOST_PID"
 
@@ -258,7 +271,23 @@ static int probe(void) {
   return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
-// Returns only when the re-exec could not be done.
+// 1 when macOS already holds the file at SELF responsible for this process:
+// its own pid, and the recorded path is that file. Anything else, a call that
+// fails or is not there included, is 0, and costs one re-exec.
+static int responsible_is(const char *self) {
+  pid_t rpid = 0;
+  uint64_t unique = 0;
+  char recorded[PATH_MAX] = "";
+  size_t len = sizeof recorded;
+  struct stat a, b;
+
+  if (responsibility_get_responsible_for_pid == NULL) return 0;
+  if (responsibility_get_responsible_for_pid(getpid(), &rpid, &unique, &len, recorded) != 0) return 0;
+  if (rpid != getpid()) return 0;
+  return stat(recorded, &a) == 0 && stat(self, &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+
+// Returns only when the re-exec could not be done, or is not needed.
 static void disclaim_self(char **target) {
   char path[PATH_MAX];
   uint32_t size = sizeof path;
@@ -267,10 +296,8 @@ static void disclaim_self(char **target) {
   int n = 0;
 
   if (responsibility_spawnattrs_setdisclaim == NULL) return;
-  if (responsibility_get_pid_responsible_for_pid != NULL &&
-      responsibility_get_pid_responsible_for_pid(getpid()) == getpid())
-    return;
   if (_NSGetExecutablePath(path, &size) != 0) return;
+  if (responsible_is(path)) return;
   while (target[n] != NULL) n++;
   char **argv = calloc((size_t)n + 2, sizeof *argv);
   if (argv == NULL) return;

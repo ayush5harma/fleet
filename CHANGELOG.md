@@ -33,6 +33,13 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 
 ### Fixed
 
+- An identity app now becomes what macOS asks about in a pane of a tmux server
+  that started before the app did. There macOS reports every process as its
+  own responsible process, under the path of the script that started the
+  server, so the app's host concluded it had nothing to do: a session started
+  "inside Claude Sessions" still answered to that script's `bash` in the Nix
+  store, and the app's grants were not used. The host now compares the
+  recorded program, not the process id.
 - Google Chrome installs again from Google's own disk image. Its current build
   carries Finder info on every file, which the strict signature check refused:
   "Google Chrome.app is not validly signed by Developer ID team EQHXZ8M8AV",
