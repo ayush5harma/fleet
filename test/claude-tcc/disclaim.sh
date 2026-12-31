@@ -267,6 +267,94 @@ has "grant names the bundle for sessions inside tmux"        "$out" "every headl
 has "and Terminal for a plain window"                        "$out" "a session in a plain Terminal window inherits its grants"
 
 echo
+echo "================ a Mac that starts pane sessions inside an app: the grants are the app's ================"
+# sc.identities.claude.claudeSessions with the app installed. What a person is
+# asked to grant, and what counts as missing, is then the app's: asking for
+# Anthropic's entry would have them grant twice, and would ask again for an
+# entry they removed once sessions had moved. A scratch table, a scratch app
+# that answers --probe and a fixture privacy database; the app's rows carry
+# the certificate its "signature" reports, as macOS stores them.
+ID="$T/id"; IDROOT="$ID/Applications/Fleet"; IDDB="$ID/TCC.db"
+LEAF=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; OLDLEAF=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+APPID=org.example.fleet.claude; ANTHROPIC=com.anthropic.claude-code
+mkdir -p "$ID/src"
+idtable() { printf 'claude\t%s\t%s\tClaude Sessions\n' "$APPID" "${1:-sessions}" > "$ID/src/identities.tsv"; }
+printf '#!/bin/sh\necho "designated => identifier \\"%s\\" and certificate leaf = H\\"%s\\""\n' "$APPID" "$LEAF" > "$ID/codesign"
+chmod 755 "$ID/codesign"
+idapp() {
+  local exe="$IDROOT/Claude Sessions.app/Contents/MacOS/Claude Sessions"
+  mkdir -p "$(dirname "$exe")"
+  printf '#!/bin/sh\n[ "$1" = --probe ] && exit 0\nexec "$@"\n' > "$exe"; chmod 755 "$exe"
+}
+iddb() {
+  rm -rf "$IDDB" "$ID/state"
+  /usr/bin/sqlite3 "$IDDB" "CREATE TABLE access (service TEXT NOT NULL, client TEXT NOT NULL, client_type INTEGER NOT NULL, auth_value INTEGER NOT NULL, auth_reason INTEGER NOT NULL DEFAULT 4, csreq BLOB);"
+}
+# idrow <service> <client> <auth_value> [certificate]
+idrow() { /usr/bin/sqlite3 "$IDDB" "INSERT INTO access (service, client, client_type, auth_value, csreq) VALUES ('kTCCService$1', '$2', 0, $3, X'fade0c00${4:-$LEAF}00');"; }
+# As the Mac, not as this shell: outside tmux, every identity seam on scratch.
+# The helper is found on PATH here, as on a Mac: with SC_DISCLAIM_EXEC set the
+# launchers do not look for the app at all.
+idrun() {
+  ( unset TMUX SC_DISCLAIM_EXEC
+    PATH="$T/helper:$PATH" SC_IDENTITIES_SRC="$ID/src" SC_IDENTITY_APP_ROOT="$IDROOT" SC_IDENTITY_STATE_DIR="$ID/state" \
+      SC_IDENTITY_CODESIGN="$ID/codesign" CLAUDE_TCC_DB="$IDDB" CLAUDE_TCC_NO_OPEN=1 claude-tcc "$@" </dev/null 2>/dev/null )
+}
+line() { printf '%s\t%s\t%s\t' "$1" "$2" "$3"; }   # state, permission, who: the start of a porcelain line
+
+idtable; idapp; iddb
+out="$(idrun status --porcelain)"
+has "nothing granted yet: Full Disk Access is missing for the app"    "$out" "$(line missing 'Full Disk Access' 'Claude Sessions')"
+has "  and so is Accessibility"                                       "$out" "$(line missing 'Accessibility' 'Claude Sessions')"
+has "  a prompt-only permission stays listed and is no step"          "$out" "$(line unasked 'Sending keystrokes and clicks' 'Claude Sessions')"
+hasnt "  Anthropic's entry is not asked for"                          "$out" "$(printf '\tClaude Code\t')"
+has "  Terminal is asked for as it always was"                        "$out" "$(line missing 'Full Disk Access' 'Terminal')"
+
+idrow SystemPolicyAllFiles "$APPID" 2
+idrow Accessibility "$ANTHROPIC" 2
+idrow ScreenCapture "$APPID" 0
+out="$(idrun status --porcelain)"
+has "the app holds one: granted, under its name"                      "$out" "$(line granted 'Full Disk Access' 'Claude Sessions')"
+has "one only Anthropic's entry holds: sessions have it today"        "$out" "$(line granted 'Accessibility' 'Claude Code')"
+hasnt "  so it is not missing (the move is \`privacy pending\`'s item)" "$out" "$(printf '\tAccessibility\tClaude Sessions\t')"
+has "one switched off for the app: denied, under its name"            "$out" "$(line denied 'Screen & System Audio Recording' 'Claude Sessions')"
+hasnt "  nothing is missing for Anthropic's entry"                    "$out" "$(printf 'missing\tFull Disk Access\tClaude Code\t')"
+out="$(idrun status)"
+has "status: sessions stay on Anthropic's entry until the app holds the same" "$out" 'move into the app "Claude Sessions" once it holds what this entry holds'
+has "  and names the app beside what it holds"                        "$out" "granted    Full Disk Access — Claude Sessions"
+is "pane-client: Anthropic's entry now, the app next" "$(idrun pane-client)" "$(printf 'Claude Code\tClaude Sessions')"
+
+idrow Accessibility "$APPID" 2
+out="$(idrun status)"
+has "the app holds what Anthropic's entry holds: sessions are the app's" "$out" 'answers to the app "Claude Sessions"'
+is "pane-client: the app, and no move left" "$(idrun pane-client)" "$(printf 'Claude Sessions\t')"
+
+# Rows made for the certificate the app was signed with before this Mac's was
+# made again: the list says allowed and macOS refuses.
+iddb; idrow SystemPolicyAllFiles "$APPID" 2 "$OLDLEAF"
+out="$(idrun status --porcelain)"
+has "a grant made for an earlier signature is not a grant"            "$out" "$(line missing 'Full Disk Access' 'Claude Sessions')"
+
+iddb
+out="$(idrun grant)"
+has "grant: three identities, the app for sessions inside tmux"       "$out" "$IDROOT/Claude Sessions.app  — every session the launchers start inside tmux"
+has "  Anthropic's entry is left with the headless sessions"          "$out" "— headless and --bg sessions"
+has "  each list is asked for Terminal and the app"                   "$out" "1. Full Disk Access — add Terminal and Claude Sessions"
+hasnt "  and not for Anthropic's entry"                               "$out" "add Terminal and Claude Code"
+has "  which is added only for what headless sessions should hold"    "$out" 'add it to a list only for what headless sessions should hold'
+
+# Not asked for, or asked for and not installed yet: as it was.
+idtable -
+out="$(idrun status --porcelain)"
+has "the move is not asked for: Anthropic's entry is the one to grant" "$out" "$(line missing 'Full Disk Access' 'Claude Code')"
+hasnt "  and the app is not named"                                    "$out" "Claude Sessions"
+has "  grant asks for Anthropic's entry"                              "$(idrun grant)" "1. Full Disk Access — add Terminal and Claude Code"
+is "  pane-client: Anthropic's entry" "$(idrun pane-client)" "$(printf 'Claude Code\t')"
+idtable; rm -rf "$IDROOT"
+out="$(idrun status --porcelain)"
+has "asked for and not installed yet: still Anthropic's entry"        "$out" "$(line missing 'Full Disk Access' 'Claude Code')"
+
+echo
 echo "================ the helper itself (helpers/disclaim-exec.c) ================"
 # /usr/bin/cc on a Mac without the developer tools is a stub that raises their
 # install dialog; xcode-select answers without one.

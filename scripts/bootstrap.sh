@@ -1512,15 +1512,34 @@ act_warm()     { mcp-auth-warm; }
 # every grant has to be made again. `claude-tcc refresh` readies a
 # ClaudeCode.app bundle for the current version (bundle id
 # com.anthropic.claude-code, whose code requirement names Team Q6L2SF6YDW and
-# not a cdhash), and `grant` walks the panes. No check function: TCC cannot be fully read back on macOS 27 (the
-# per-user database moved into a protected container), so this is always
-# offered, like the TCC consents below.
+# not a cdhash), and `grant` walks the panes, naming who to add: Terminal, and
+# for sessions inside tmux Anthropic's entry or, on a Mac that starts them
+# inside an identity app, that app (claude-tcc's pane_app). No check function:
+# TCC cannot be fully read back on macOS 27 (the per-user database moved into
+# a protected container), so this is always offered, like the TCC consents
+# below.
 act_claude_tcc() {
   if ! command -v claude-tcc >/dev/null 2>&1; then
     say "  claude-tcc arrives with the first switch -- re-run --auths after it."; return 1
   fi
   claude-tcc refresh || true
   claude-tcc grant
+}
+# The identity apps (sc.features.identities; the `privacy` command is there
+# only with them). The step above walks the one Claude Code sessions start in;
+# this lists what each app still needs, the scheduled jobs' and tmux's too,
+# and opens the first list one is missing from. Nothing is granted: each is a
+# click. Done when `privacy pending` has no item, which it can only say from a
+# terminal that reads the privacy database.
+identity_grants_ok() {
+  local out
+  have_fda || return 1
+  out=$(bounded_out privacy pending) || return 1
+  [ -z "$out" ]
+}
+act_identity_grants() {
+  privacy grant --open || true
+  pause_enter
 }
 # In the order a first agent run meets them; each is idempotent, so a re-run
 # costs only the clicks still missing, and the selftest at the end says
@@ -1582,13 +1601,33 @@ act_consents() {
 # none of it can be pre-granted or read back on macOS 27, so this names the
 # step and how to raise it; the click stays the person's.
 act_mcp_consents() {
+  # Who answers for a session inside tmux is claude-tcc's to say: Anthropic's
+  # entry, or the identity app such sessions start in, with the app they move
+  # into where that is still ahead. A claude-tcc from before this question
+  # answers with its usage and a non-zero status: then it is Anthropic's entry.
+  local pc now="" next="" ask="count my reminder lists, calendars and contacts, and count my Mail mailboxes, Notes folders and Messages chats. Counts only, open no item"
+  pc="$(tcc_q pane-client)" || pc=""
+  IFS="$(printf '\t')" read -r now next <<EOF
+$pc
+EOF
+  [ -n "$now" ] || now="Claude Code"
   say "  The apple and apple-events MCP servers need Reminders, Calendars, Contacts and"
   say "  Automation for Mail, Notes and Messages. macOS asks on first use, once per"
-  say "  client: Terminal for a session in a plain Terminal window, the Claude Code"
-  say "  bundle for a session inside tmux and for headless ones. Raise them by asking"
+  if [ "$now" = "Claude Code" ]; then
+    say "  client: Terminal for a session in a plain Terminal window, the Claude Code"
+    say "  bundle for a session inside tmux and for headless ones. Raise them by asking"
+  else
+    say "  client: Terminal for a session in a plain Terminal window, the app \"$now\""
+    say "  for a session inside tmux, the Claude Code bundle for headless ones. Raise them by asking"
+  fi
   say "  a session to touch each where you run them, then Allow every prompt:"
-  say "    in Terminal: claude \"count my reminder lists, calendars and contacts, and count my Mail mailboxes, Notes folders and Messages chats. Counts only, open no item\""
-  say "    headless:    claude-task \"count my reminder lists, calendars and contacts, and count my Mail mailboxes, Notes folders and Messages chats. Counts only, open no item\""
+  say "    in Terminal: claude \"$ask\""
+  [ "$now" = "Claude Code" ] || say "    inside tmux: the same command, typed in a tmux pane"
+  say "    headless:    claude-task \"$ask\""
+  if [ -n "$next" ]; then
+    say "  Sessions inside tmux move into the app \"$next\" once it holds its grants"
+    say "  (privacy pending), and macOS then asks these again under its name: grant the app first."
+  fi
   pause_enter
 }
 
@@ -1793,6 +1832,9 @@ run_auths() {
   auth_step "App Store signed in (mas entries: Apple Configurator)" appstore_ok act_appstore
   auth_step "MCP OAuth warm (pops each auth page once)" -        act_warm
   auth_step "Claude Code privacy grants (carry to new versions)" - act_claude_tcc
+  if command -v privacy >/dev/null 2>&1; then
+    auth_step "Privacy grants for the identity apps (Claude Code sessions, scheduled jobs, tmux panes)" identity_grants_ok act_identity_grants
+  fi
   auth_step "TCC consents + Optimize Mac Storage + Safari extension" - act_consents
   auth_step "MCP consents (Reminders, Calendars, Contacts; Automation for Mail, Notes, Messages)" - act_mcp_consents
   if tailscale_host; then
@@ -1912,22 +1954,18 @@ step_final() {
 # cannot be read even then.
 # The tool writes its selftest verdict beside its state directory, not under it.
 AGENT_SCREEN_VERDICT="$HOME/.local/state/agentic-screens-selftest.tsv"
-# tcc_q <claude-tcc args...>: its stdout, bounded at 10 s, because claude-tcc
-# once held `pending` for 35 minutes in the fresh-Mac guest; 127 when there is
-# no claude-tcc at all. No temp file: --status writes nothing.
-tcc_q() {
+# bounded_out <command...>: its stdout, bounded at 10 s (124 past that),
+# because claude-tcc once held `pending` for 35 minutes in the fresh-Mac
+# guest. No temp file: --status writes nothing.
+bounded_out() {
   local pid i
-  local -a cmd
-  if command -v claude-tcc >/dev/null 2>&1; then cmd=(claude-tcc "$@")
-  elif [ -r "${FLEET:-$REPO}/scripts/claude-tcc.sh" ]; then cmd=(bash "${FLEET:-$REPO}/scripts/claude-tcc.sh" "$@")
-  else return 127; fi
   # Its own process group (perl setpgrp, as lib/proc.sh's bounded_capture), so
   # the bound kills a hung grandchild too: killing only the parent left the
   # child holding the $(...) pipe open, and --status hung past the bound.
   if [ -x /usr/bin/perl ]; then
-    /usr/bin/perl -e 'setpgrp; exec {$ARGV[0]} @ARGV or exit 127' "${cmd[@]}" 2>/dev/null </dev/null &
+    /usr/bin/perl -e 'setpgrp; exec {$ARGV[0]} @ARGV or exit 127' "$@" 2>/dev/null </dev/null &
   else
-    "${cmd[@]}" 2>/dev/null </dev/null &
+    "$@" 2>/dev/null </dev/null &
   fi
   pid=$!
   for ((i = 0; i < 100; i++)); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
@@ -1935,6 +1973,13 @@ tcc_q() {
     kill -9 -- "-$pid" 2>/dev/null; kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; return 124
   fi
   wait "$pid"
+}
+# tcc_q <claude-tcc args...>: claude-tcc's stdout, bounded; 127 when there is
+# no claude-tcc at all.
+tcc_q() {
+  if command -v claude-tcc >/dev/null 2>&1; then bounded_out claude-tcc "$@"
+  elif [ -r "${FLEET:-$REPO}/scripts/claude-tcc.sh" ]; then bounded_out bash "${FLEET:-$REPO}/scripts/claude-tcc.sh" "$@"
+  else return 127; fi
 }
 # perm_row <label> <client> <service:name>...: one row for one client; done
 # only when every service reads 2 (allowed).
@@ -1957,7 +2002,7 @@ perm_row() {
 # so not a step.
 claude_grant_rows() {
   local out kind who what
-  if ! have_fda; then say "  [ ?  ] Claude Code grants (Terminal and the Claude Code bundle): cannot tell without the full grant"; return 0; fi
+  if ! have_fda; then say "  [ ?  ] Claude Code grants (Terminal, and what answers for sessions inside tmux): cannot tell without the full grant"; return 0; fi
   out=$(tcc_q status --porcelain) || { say "  [ ?  ] Claude Code grants: claude-tcc did not answer"; return 0; }
   printf '%s\n' "$out" | awk -F'\t' '
     $1 == "granted" || $1 == "missing" || $1 == "denied" { if (!($3 in seen)) { seen[$3] = 1; order[++n] = $3 } }
@@ -1971,9 +2016,25 @@ claude_grant_rows() {
       else todo "Claude Code grants, $who: $what -- claude-tcc grant"; fi
     done
 }
+# The identity apps' grants (sc.features.identities; the `privacy` command is
+# there only with them), as `privacy pending` decides them: a todo per item, a
+# [done] row when there is none, and no row on a Mac without the apps.
+identity_grant_rows() {
+  local out title cmd
+  command -v privacy >/dev/null 2>&1 || return 0
+  if ! have_fda; then say "  [ ?  ] the identity apps' grants (privacy status): cannot tell without the full grant"; return 0; fi
+  out=$(bounded_out privacy pending) || { say "  [ ?  ] the identity apps' grants: privacy did not answer"; return 0; }
+  if [ -z "$out" ]; then ok "the identity apps hold their grants (privacy status)"; return 0; fi
+  while IFS="$(printf '\t')" read -r title cmd; do
+    [ -z "$title" ] || todo "$title -- $cmd"
+  done <<EOF
+$out
+EOF
+}
 print_permissions() {
   local at code reason id
   claude_grant_rows
+  identity_grant_rows
   if agent_screen_host; then
     if id=$(as_bundle_id) && [ -n "$id" ]; then
       perm_row "AgenticScreens: Screen Recording and Accessibility (agent-screen)" "$id" \

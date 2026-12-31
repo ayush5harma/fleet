@@ -165,6 +165,8 @@ fi
 # SYSTEM database, which macOS refuses to a terminal without the whole of Full
 # Disk Access whatever its mode says (measured 2026-09-12, scripts/lib/
 # disk-access.sh): claude-tcc then reports no grants, and nothing is listed.
+# Where sessions inside tmux start in an identity app, claude-tcc reports the
+# app's rows in place of Anthropic's (its pane_app), and the item names it.
 # ONE LINE PER KIND (2026-09-07: was a line per grant plus a line per stale
 # row, six of ten items on a healthy Mac). Grants macOS 27 cannot read back
 # are not listed: a step nobody can verify is not a step.

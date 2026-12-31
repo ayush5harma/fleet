@@ -11,6 +11,9 @@
 set -u
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BS="$W/scripts/bootstrap.sh"
+# This Mac's own identity apps are not read: what claude-tcc reports depends
+# on them. Set, even empty, this wins over paths.env (scripts/lib/identity.sh).
+export SC_IDENTITIES_SRC=""
 # Two hand-over cases pass a declared host's name, to show that no host's name
 # decides anything: the work Mac's where the registry has one, else any.
 # shellcheck disable=SC1091
@@ -67,11 +70,12 @@ HARNESS="$T/status-harness.sh"
   echo 'open() { echo "open $*" >> "$HOME/calls"; }'
   echo "REPO='$T/no-repo'; AS_APP='$AS'"
   grep -E '^AGENT_SCREEN_VERDICT=' "$BS"
-  lift agent_screen_host; lift as_bundle_id; lift tcc_q; lift perm_row; lift claude_grant_rows; lift print_permissions
+  lift agent_screen_host; lift as_bundle_id; lift bounded_out; lift tcc_q; lift perm_row; lift claude_grant_rows
+  lift identity_grant_rows; lift print_permissions
   echo print_permissions
 } > "$HARNESS"
 check "every piece was lifted" \
-  '( for f in as_bundle_id tcc_q perm_row claude_grant_rows print_permissions; do grep -q "^$f() {" "$HARNESS" || exit 1; done )'
+  '( for f in as_bundle_id bounded_out tcc_q perm_row claude_grant_rows identity_grant_rows print_permissions; do grep -q "^$f() {" "$HARNESS" || exit 1; done )'
 st() {   # st [FDA 0|1]: the permission rows, against the fixture
   OUT=$(HOME="$H" FDA="${1:-1}" PATH="$STUB:$BASE_PATH" CLAUDE_TCC_DB="$DB" CLAUDE_TCC_ROOT="$T/claude-root" \
         bash "$HARNESS" 2>&1)
@@ -139,6 +143,36 @@ check "an app whose bundle id cannot be read: unknown, never a todo" \
 mkapp
 check "nothing was opened" '[ ! -s "$H/calls" ]'
 
+# The identity apps: `privacy` is installed only on a Mac that has them, and
+# its `pending` lines are the rows. A stub stands for it.
+check "no privacy command (a Mac without the apps): no row about them" '! grep -qi "identity apps" <<<"$OUT"'
+PRIV="$T/priv"; mkdir -p "$PRIV"
+printf '#!/bin/sh\n[ "$1" = pending ] && cat "%s/privacy-pending" 2>/dev/null\nexit 0\n' "$T" > "$PRIV/privacy"; chmod +x "$PRIV/privacy"
+stp() { OUT=$(HOME="$H" FDA="${1:-1}" PATH="$PRIV:$STUB:$BASE_PATH" CLAUDE_TCC_DB="$DB" CLAUDE_TCC_ROOT="$T/claude-root" bash "$HARNESS" 2>&1); }
+printf 'Grant the app Claude Sessions: Accessibility\tprivacy grant claude --open\n' > "$T/privacy-pending"
+stp 1
+check "an app still needs a grant: a todo with its command" \
+  'grep -qF "[    ] Grant the app Claude Sessions: Accessibility -- privacy grant claude --open" <<<"$OUT"'
+: > "$T/privacy-pending"
+stp 1
+check "nothing pending for the apps: one [done] row" 'grep -qF "[done] the identity apps hold their grants" <<<"$OUT"'
+stp 0
+check "no Full Disk Access: unknown, never a todo or a [done]" \
+  'grep -qF "[ ?  ] the identity apps" <<<"$OUT" && ! grep -qF "[done] the identity apps" <<<"$OUT"'
+
+# A Mac that starts sessions inside tmux in an app: the rows are the app's.
+IDS="$T/ids"; IDR="$T/Applications/Fleet"; mkdir -p "$IDS" "$IDR/Claude Sessions.app/Contents/MacOS"
+printf 'claude\torg.example.fleet.claude\tsessions\tClaude Sessions\n' > "$IDS/identities.tsv"
+printf '#!/bin/sh\nexit 0\n' > "$IDR/Claude Sessions.app/Contents/MacOS/Claude Sessions"; chmod +x "$IDR/Claude Sessions.app/Contents/MacOS/Claude Sessions"
+sta() { OUT=$(HOME="$H" FDA=1 PATH="$STUB:$BASE_PATH" CLAUDE_TCC_DB="$DB" CLAUDE_TCC_ROOT="$T/claude-root" \
+              SC_IDENTITIES_SRC="$IDS" SC_IDENTITY_APP_ROOT="$IDR" SC_IDENTITY_STATE_DIR="$T/idstate" SC_IDENTITY_CODESIGN=/usr/bin/false \
+              bash "$HARNESS" 2>&1); }
+db 'kTCCServiceSystemPolicyAllFiles|com.apple.Terminal|2' 'kTCCServiceAccessibility|com.apple.Terminal|2' 'kTCCServiceScreenCapture|com.apple.Terminal|2'
+sta
+check "sessions inside tmux start in an app: what is missing is asked for the app" \
+  'grep -F "[    ] Claude Code grants, Claude Sessions:" <<<"$OUT" | grep -q "Full Disk Access (never asked).*claude-tcc grant"'
+check "... and not for Anthropic's entry" '! grep -qF "Claude Code grants, Claude Code:" <<<"$OUT"'
+
 echo "2. the real --status: no prompt, nothing opened, exit 0"
 mkdir -p "$H/.local/bin"
 printf '#!/bin/sh\necho "open $*" >> "$HOME/calls"\n' > "$H/.local/bin/open"; chmod +x "$H/.local/bin/open"
@@ -168,6 +202,8 @@ ACTS="$T/acts-harness.sh"
   echo "HANDOVER_WAIT=60"
   echo 'drive_who() { echo the work account; }; drive_accounts() { echo w@x; }'
   echo 'CHROME_APPS_TSV=/nonexistent/chrome-web-apps.tsv'
+  echo "REPO='$T/no-repo'"
+  lift bounded_out; lift tcc_q
   lift act_mcp_consents; lift act_consents; lift host_has; lift step_handover
   lift viewer_kind; lift say_still_manual
   echo '"$@"'
@@ -177,6 +213,26 @@ act() { : > "$H/calls"; OUT=$(HOME="$H" HOST="${HOSTV:-}" BOOTSTRAP_HOST_STEPS="
 act act_mcp_consents
 check "MCP consents: both clients named, the way to trigger it given, no click automated" \
   'grep -q "Terminal" <<<"$OUT" && grep -q "headless" <<<"$OUT" && grep -q "claude-task" <<<"$OUT" && ! grep -q osascript "$H/calls"'
+# Who answers for a session inside tmux is claude-tcc's answer; a stub gives it.
+PC="$T/pc"; mkdir -p "$PC"
+printf '#!/bin/sh\n[ "$1" = pane-client ] && cat "%s/pane-client"\nexit 0\n' "$T" > "$PC/claude-tcc"; chmod +x "$PC/claude-tcc"
+actp() { : > "$H/calls"; OUT=$(HOME="$H" PATH="$PC:$BASE_PATH" bash "$ACTS" "$@" 2>&1); }
+printf 'Claude Code\t\n' > "$T/pane-client"
+actp act_mcp_consents
+check "MCP consents, sessions on Anthropic's entry: the bundle for tmux and headless, as before" \
+  'grep -q "bundle for a session inside tmux and for headless ones" <<<"$OUT" && ! grep -q "inside tmux:" <<<"$OUT"'
+printf 'Claude Sessions\t\n' > "$T/pane-client"
+actp act_mcp_consents
+check "MCP consents, sessions inside an app: the app is the client, with its own way to raise them" \
+  'grep -q "the app \"Claude Sessions\"" <<<"$OUT" && grep -q "inside tmux: the same command, typed in a tmux pane" <<<"$OUT" && grep -q "the Claude Code bundle for headless ones" <<<"$OUT"'
+printf 'Claude Code\tClaude Sessions\n' > "$T/pane-client"
+actp act_mcp_consents
+check "MCP consents, the move still ahead: said, so the consents are not given twice" \
+  'grep -q "move into the app \"Claude Sessions\" once it holds its grants" <<<"$OUT" && grep -q "grant the app first" <<<"$OUT"'
+printf '#!/bin/sh\necho "usage: claude-tcc <refresh|path|status>"\nexit 2\n' > "$PC/claude-tcc"
+actp act_mcp_consents
+check "MCP consents, a claude-tcc from before the question: Anthropic's entry, and no usage text" \
+  'grep -q "bundle for a session inside tmux and for headless ones" <<<"$OUT" && ! grep -q "usage" <<<"$OUT"'
 act act_consents
 check "act_consents points at docs/quickstart.md" 'grep -q "docs/quickstart.md" <<<"$OUT" && ! grep -q "README" <<<"$OUT"'
 HOSTV=workhost STEPSV=mdm,chrome-apps act step_handover
