@@ -31,7 +31,7 @@ lift() {   # one function, a one-line one included
                      p { print } p && /^}/ { exit }' "$BS"
 }
 lift_sub() { awk -v n="$1" '$0 ~ "^"n"\\(\\) \\(" {p=1} p {print} p && /^\)/ {exit}' "$BS"; }
-FNS="declared nix_bin jq_c own_flake fleet_has find_fleet need_fleet self_path self_cmd name_hints
+FNS="declared app_skipped nix_bin jq_c own_flake fleet_has find_fleet need_fleet self_path self_cmd name_hints
      flake_bundle have_bundle settings_folder fetch_settings await_bundle git_c checkout_ref sync_clone materialise clone_from step_clone step_fleet
      manifest_host shared_manifest user_layer manifest_part manifest_merged mas_apps_missing
      xcode_wanted xcode_manifest xcode_signin_cmd xcode_manual_hint step_xcode pick_host

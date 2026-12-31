@@ -3,7 +3,7 @@
 # (sc.identities), or by itself where that app is not installed.
 #
 # WHY. A launchd job is its own responsible process for macOS privacy, and
-# home-manager starts every agent through /bin/sh, so each job that reads a
+# each agent here is a shell script, so each job that reads a
 # protected folder answered to "sh" or "bash": no name the owner could grant
 # anything to, and the nightly iCloud copy copied nothing for a week
 # (measured 2026-12-27, macOS 27.4). Inside the `fleet` app the same job

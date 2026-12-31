@@ -1022,7 +1022,7 @@ pack_hive() {
     logskip "  skip claude-hive: $HIVE is not there (Drive not mounted?)"; return 2
   elif ! hive_readable "$HIVE"; then
     log "  FAILED: claude-hive -- $HIVE is mounted but unreadable from here (TCC)."
-    log "    This process has no Full Disk Access; the launchd agent cannot be given it (its program is /bin/sh)."
+    log "    This process has no Full Disk Access; the launchd agent cannot be given it (it is a shell script that launchd starts)."
     log "    Remedy: the SWITCH copies the hive -- nix-switch runs 'resilience-backup --hive-only' as the user, in a"
     log "    terminal that has the grant. Run nix-switch, or 'resilience-backup' by hand from such a terminal."
     note_fail claude-hive; return 1

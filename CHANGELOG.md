@@ -16,6 +16,52 @@ inputs.fleet.url = "github:ayush5harma/fleet/<commit>";
 switching and `nvd diff /run/current-system ./result` lists the difference.
 `git log <old>..<new>` in a clone of fleet has the reason for each change.
 
+## 31 December 2026
+
+### Changed: look at these before you update
+
+- Login Items & Extensions ("Allow in the Background") lists each job under its
+  own name, where every agent and daemon was "sh". A job now starts through a
+  small script named after it, which still waits for the Nix store: your own
+  home-manager `launchd.agents` and root `launchd.daemons` too. The scripts
+  live in `~/Library/Application Support/system-config/launchd-jobs` and in the
+  same folder under `/Library`. At the switch that brings this, every job is
+  reloaded and macOS may say again that background items were added. Still
+  "sh": Determinate's own `nix-installer.nix-hook`, and an agent declared
+  through nix-darwin's `launchd.agents` or `launchd.user.agents` (fleet
+  declares none).
+
+### Fixed
+
+- Google Chrome installs again from Google's own disk image. Its current build
+  carries Finder info on every file, which the strict signature check refused:
+  "Google Chrome.app is not validly signed by Developer ID team EQHXZ8M8AV",
+  on every switch until Chrome was there some other way. An app whose only
+  fault is Finder info is now installed with it removed, and the installed
+  copy must pass the full check; a resource fork or a broken seal is refused
+  as before.
+- A switch that waits on the App Store now says so. `mas` prints nothing while
+  the Store waits for you, and the wait came right after "sudo will prompt",
+  so it looked like a hang at sudo for up to 15 minutes. The step says it is
+  waiting for the App Store and not for sudo, counts the wait aloud, and when
+  the Store gives no answer `pending` names the app and how to get it or
+  leave it out.
+- Cancelling a switch with Ctrl-C stops the command it was waiting on. A
+  bounded command kept running after its switch was cancelled: three
+  cancelled switches left three `mas get` behind.
+- An app skipped with `sc.apps.skip` no longer fails the install step when its
+  installer was already in the cache. The entry was gone from the manifest,
+  so the installer was refused on every switch and a bootstrap ran the switch
+  again without end. Such an installer is now said once and removed
+  (`--keep` and `--adopt` leave it), and a skipped App Store app is no longer
+  asked for: `pending` drops its reminder and bootstrap's App Store step
+  counts it as done.
+- A Chrome web app's Dock tile no longer stays "?" until the next switch.
+  Chrome builds an app's shim when it likes (a first sign-in, an update) and
+  names it after the page, and only a switch gave it the declared name. The
+  watcher of the shims folder (`chrome-web-app-icons.sh --watch`) now names
+  it first (`chrome-web-apps.sh --adopt`), then puts its icon back.
+
 ## 29 December 2026
 
 ### Changed: look at these before you update

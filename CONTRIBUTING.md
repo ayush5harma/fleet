@@ -43,6 +43,7 @@ nix flake check                             # evaluate and build every check
 nix build --no-link .#checks.aarch64-darwin.lint          # statix, deadnix, shellcheck
 nix build --no-link .#checks.aarch64-darwin.mcp-registry  # the MCP registry is well formed
 nix build --no-link .#checks.aarch64-darwin.bootstrap-block
+nix build --no-link .#checks.aarch64-darwin.launchd-names
 nix build --no-link .#checks.aarch64-darwin.local-bin-libs
 ```
 

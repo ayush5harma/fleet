@@ -1479,11 +1479,17 @@ act_adobe()    {
 # both hosts) is installed by `mas get`, which needs the App
 # Store signed in once. "Done" = no install-apps marker and every such
 # entry's bundle present; a host with no mas entries has nothing to do here.
+# An entry the Mac skips (sc.apps.skip) is not asked for: no switch installs it.
 mas_apps_missing() {
   command -v jq >/dev/null 2>&1 || return 0   # pre-Nix: nothing installable yet either
-  local a
-  manifest_merged "$(manifest_host)" | jq -r '.apps[] | select(.resolver == "mas") | .produces[]?' 2>/dev/null \
-    | while IFS= read -r a; do [ -n "$a" ] && [ ! -d "/Applications/$a" ] && echo "$a"; done
+  local k f a
+  manifest_merged "$(manifest_host)" \
+    | jq -r '.apps | to_entries[] | select(.value.resolver == "mas") | .key as $k | .value.produces[]? | "\($k)\t\(.)"' 2>/dev/null \
+    | while IFS=$'\t' read -r k a; do
+        f="${k##*/}"
+        app_skipped "${f%.*}" "$f" && continue
+        [ -n "$a" ] && [ ! -d "/Applications/$a" ] && echo "$a"
+      done
 }
 # The marker install-apps leaves is stale once every bundle it names exists
 # (installed by hand from the App Store, say): then only the bundles count.

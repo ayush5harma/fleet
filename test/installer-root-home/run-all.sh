@@ -102,6 +102,94 @@ printf '#!/bin/sh\necho done; exit 0\n' > "$T/mas"
 install_mas "$T/Tool.mas" > "$T/mas.out" 2>&1
 is "H1: a good install removes the marker, as the user" "$(test -e "$APPSTORE_SESSION_MARKER" && echo there || echo gone) $(grep -c '/bin/rm -f' "$T/user_run.calls" | tr -d ' ')" "gone 1"
 
+echo "== the App Store does not answer"
+# Measured 2026-12-31: `mas get` printed nothing and waited out its bound on
+# every switch, which read as a hang at the sudo prompt, and each cancelled
+# switch left its `mas get` running.
+lift bounded_capture
+printf '#!/bin/sh\necho $$ > "%s/mas.pid"\nexec sleep 30\n' "$T" > "$T/mas"
+: > "$T/user_run.calls"
+MAS_WAIT_SECS=2 install_mas "$T/Tool.mas" > "$T/mas.out" 2>&1; rc=$?
+is "no answer inside the bound fails the entry" "$rc" "1"
+says "it says beforehand what it waits for" "$(cat "$T/mas.out")" "Waiting for the App Store, up to 2 s"
+says "  and that it is not sudo" "$(cat "$T/mas.out")" "not waiting for sudo"
+says "it says what to do" "$(cat "$T/mas.out")" "the App Store did not answer in 2 s"
+says "  and how to leave the app out" "$(cat "$T/mas.out")" "sc.apps.skip"
+is "the marker names the waiting bundle, for pending" "$(cat "$APPSTORE_SESSION_MARKER" 2>/dev/null)" "Tool.app"
+says "  written through the user" "$(cat "$T/user_run.calls")" "$APPSTORE_SESSION_MARKER"
+is "the mas it started is stopped" "$(kill -0 "$(cat "$T/mas.pid")" 2>/dev/null && echo running || echo stopped)" "stopped"
+rm -f "$APPSTORE_SESSION_MARKER"
+# A long wait is counted aloud (every 60 s; every second here).
+out="$(BOUNDED_BEAT="the Store" BOUNDED_BEAT_SECS=1 bounded_capture 3 0.5 "$T/beat.out" sleep 30)"; rc=$?
+is "a bounded wait with a beat still ends at its bound" "$rc" "124"
+says "  and says it is still waiting" "$out" "still waiting for the Store (2 s)"
+out="$(bounded_capture 2 0.5 "$T/beat.out" sleep 30)"
+is "  without a beat it says nothing" "$out" ""
+# A cancelled run takes the bounded command with it, and dies of the signal.
+bash -c "$(declare -f bounded_capture); bounded_capture 60 1 '$T/cancel.out' /bin/sh -c 'echo \$\$ > \"$T/cancel.pid\"; exec sleep 60'" &
+runner=$!
+for _ in $(seq 1 50); do [ -s "$T/cancel.pid" ] && break; sleep 0.3; done
+is "the bounded command started" "$([ -s "$T/cancel.pid" ] && echo yes || echo no)" "yes"
+kill -TERM "$runner"; wait "$runner" 2>/dev/null; rc=$?
+is "a terminated run dies of the signal, not of an exit" "$rc" "143"
+sleep 0.3
+is "and its bounded command is stopped" "$(kill -0 "$(cat "$T/cancel.pid")" 2>/dev/null && echo running || echo stopped)" "stopped"
+kill -9 "$(cat "$T/cancel.pid")" 2>/dev/null
+# Ctrl-C in a terminal: the whole process group gets SIGINT. The bounded
+# command, started in the background, ignores it; the run must stop it AND
+# still die of the interrupt, or a caller that survives a failed step
+# (activation does: `step || warn`) would carry on past the Ctrl-C.
+cat > "$T/inner.sh" <<EOF
+$(declare -f bounded_capture)
+bounded_capture 60 1 "$T/group.out" /bin/sh -c 'echo \$\$ > "$T/group.pid"; exec sleep 60'
+EOF
+printf 'bash "%s/inner.sh" || echo "step failed rc=$?" >> "%s/outer.said"\necho "carried on" >> "%s/outer.said"\n' "$T" "$T" "$T" > "$T/outer.sh"
+perl -e '$SIG{INT} = "DEFAULT"; setpgrp(0, 0); exec @ARGV' bash "$T/outer.sh" &
+group=$!
+for _ in $(seq 1 50); do [ -s "$T/group.pid" ] && break; sleep 0.3; done
+is "the bounded command started" "$([ -s "$T/group.pid" ] && echo yes || echo no)" "yes"
+kill -INT -- "-$group"; wait "$group" 2>/dev/null; rc=$?
+sleep 0.3
+is "Ctrl-C: the caller dies of the interrupt too" "$rc" "130"
+is "  and never carries on" "$(cat "$T/outer.said" 2>/dev/null)" ""
+is "  and the bounded command is stopped" "$(kill -0 "$(cat "$T/group.pid")" 2>/dev/null && echo running || echo stopped)" "stopped"
+kill -9 "$(cat "$T/group.pid")" 2>/dev/null
+
+echo "== the App Store reminder follows the manifest"
+# The marker names bundles an App Store entry waits to install. An entry that
+# left the manifest (removed, or skipped) can never clear it by installing.
+lift appstore_marker_prune
+HOST=testhost
+cat > "$T/prune.json" <<'EOF'
+{ "apps": {
+    "common/Tool.mas":    { "resolver": "mas", "produces": ["Tool.app"] },
+    "testhost/Own.mas":   { "resolver": "mas", "produces": ["Own.app"] },
+    "otherhost/Far.mas":  { "resolver": "mas", "produces": ["Far.app"] },
+    "common/Plain.dmg":   { "url": "https://example.com/p.dmg", "produces": ["Plain.app"] } } }
+EOF
+MANIFEST="$T/prune.json"
+mkdir -p "$(dirname "$APPSTORE_SESSION_MARKER")"
+printf 'Tool.app\nOwn.app\n' > "$APPSTORE_SESSION_MARKER"; : > "$T/user_run.calls"
+appstore_marker_prune
+is "every name still has its entry: the marker is untouched" "$(tr '\n' '|' < "$APPSTORE_SESSION_MARKER")" "Tool.app|Own.app|"
+saysnt "  and nothing is written" "$(cat "$T/user_run.calls")" "printf"
+printf 'Tool.app\nGone.app\nFar.app\nPlain.app\n' > "$APPSTORE_SESSION_MARKER"; : > "$T/user_run.calls"
+appstore_marker_prune
+is "names no App Store entry of this Mac produces are dropped" "$(tr '\n' '|' < "$APPSTORE_SESSION_MARKER")" "Tool.app|"
+says "  written through the user" "$(cat "$T/user_run.calls")" "$APPSTORE_SESSION_MARKER"
+printf 'Gone.app\n' > "$APPSTORE_SESSION_MARKER"
+appstore_marker_prune
+is "the last name gone: the marker goes too" "$(test -e "$APPSTORE_SESSION_MARKER" && echo there || echo gone)" "gone"
+printf 'Tool.app\n' > "$APPSTORE_SESSION_MARKER"
+MANIFEST="$T/no-such.json" appstore_marker_prune
+is "a manifest that cannot be read changes nothing" "$(tr '\n' '|' < "$APPSTORE_SESSION_MARKER")" "Tool.app|"
+printf '{ "apps": { "common/Plain.dmg": { "url": "https://example.com/p.dmg" } } }' > "$T/nomas.json"
+MANIFEST="$T/nomas.json" appstore_marker_prune
+is "no App Store entry left at all: the marker goes" "$(test -e "$APPSTORE_SESSION_MARKER" && echo there || echo gone)" "gone"
+rm -f "$APPSTORE_SESSION_MARKER"; : > "$T/user_run.calls"
+appstore_marker_prune; rc=$?
+is "no marker: nothing to do" "$rc" "0"
+
 # ── H3 + M1: root never runs xcodebuild or xcode-select -s ──────────────────
 echo "== H3 xcode"
 mkdir -p "$T/xbin" "$T/xapps/Xcode.app/Contents/Developer" "$T/xhome"

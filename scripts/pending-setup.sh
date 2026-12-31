@@ -494,7 +494,7 @@ if [ -n "$_res_snap" ]; then
   fi
   if [ "${_res_size:-0}" -lt 512 ]; then
     if [ -f "$_res_hive" ]; then _res_why="is ${_res_size} bytes (empty) in"; else _res_why="is missing from"; fi
-    item "The weekly resilience snapshot has no usable copy of the Claude hive: claude-hive.tgz $_res_why $(basename "$_res_snap") -- the launchd agent cannot read the Drive mount (TCC, and its program /bin/sh can never be granted it), so the SWITCH fills that tar in; seeing this means no switch has completed since that snapshot" \
+    item "The weekly resilience snapshot has no usable copy of the Claude hive: claude-hive.tgz $_res_why $(basename "$_res_snap") -- the launchd agent cannot read the Drive mount (TCC, and a shell script that launchd starts can never be granted it), so the SWITCH fills that tar in; seeing this means no switch has completed since that snapshot" \
          "resilience-backup --hive-only    # or just run nix-switch, which does this"
   else
     # THE HIVE-ONLY FORM IS NOT NEWS, and must be matched FIRST (a `case` takes
@@ -558,7 +558,7 @@ unset _mt_root _mt_host _mt_n _mt_out
 # ── The Messages backup (2026-09-20) ────────────────────────────────────────
 # Same class of problem as the hive tar, and reported the same way: reading
 # ~/Library/Messages is TCC-gated, the weekly launchd agent has no Full Disk
-# Access and never can (its program is /bin/sh), so the copy is made by the
+# Access and never can (it is a shell script that launchd starts), so the copy is made by the
 # switch -- and a copy that has stopped being made is invisible unless
 # something says so. Seeing this means no switch has completed in over a week,
 # or the terminal that ran the last one did not hold the grant.
@@ -2065,7 +2065,9 @@ unset switch_host_marker
 # A manifest entry with the "mas" resolver installs through the App Store, and
 # `mas` can only reach a session the user signed in to themselves -- nothing
 # scripts that. install-apps.sh leaves this marker when an install failed for
-# want of one, listing the bundles that are waiting (one per line), and clears
+# want of one, or when the Store gave no answer inside the wait (a window of
+# its own that nobody answered), listing the bundles that are waiting (one per
+# line), and clears
 # it on the next success. Stamp read, network-free.
 appstore_missing="$HOME/.cache/system-config/appstore-session.missing"
 if [ -f "$appstore_missing" ]; then
@@ -2081,8 +2083,8 @@ if [ -f "$appstore_missing" ]; then
     # not a pending step -- drop it and say nothing.
     rm -f "$appstore_missing"
   else
-    item "App Store sign-in needed: mas cannot install ${as_names:-the App Store entries} without it" \
-         "open -a 'App Store'    # sign in, then: nix-switch"
+    item "The App Store is waiting for you: mas could not install ${as_names:-the App Store entries}" \
+         "open -a 'App Store'    # sign in, or get the app there once (or leave it out: sc.apps.skip); then: nix-switch"
   fi
   unset as_names as_all_present _n
 fi

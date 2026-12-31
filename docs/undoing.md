@@ -97,6 +97,9 @@ have no toggle.
      `labelPrefix` in your `owner.nix`: root daemons in
      `/Library/LaunchDaemons` and agents in `~/Library/LaunchAgents`
      (`launchctl list` shows the loaded ones);
+   - the `launchd-jobs` folder in `/Library/Application Support/system-config`
+     and in the same place in your home folder, the scripts those jobs start
+     through (only after the jobs are gone: a job cannot start without its own);
    - `/etc/system-config`, `/var/db/system-config`, `/var/db/nix-app-installer`
      and `/Library/Logs/system-config`;
    - in your home folder, `~/.cache/system-config`, `~/.config/system-config`,

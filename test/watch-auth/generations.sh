@@ -155,7 +155,8 @@ real() {
   scratch "$pre" > "$d/etc-preflight.sh"
   awk '/^# sudo_local .*guard, before/ || /^# Set up the statically computed bits of \/etc/ { on = 1 } on && /^# Set defaults/ { exit } on' "$a" > "$d/etc-step.raw"
   scratch "$d/etc-step.raw" > "$d/etc-step"
-  pre=$(grep -o 'exec /nix/store/[^<]*activate-system-start' "$2/Library/LaunchDaemons/org.nixos.activate-system.plist" 2>/dev/null | cut -d' ' -f2)
+  # after `exec` in the /bin/sh shape, an argument of its own behind a launcher
+  pre=$(grep -o '/nix/store/[^<]*activate-system-start' "$2/Library/LaunchDaemons/org.nixos.activate-system.plist" 2>/dev/null | head -n 1)
   [ -r "$pre" ] && bootstep "$pre" "$d/boot-step"
 }
 

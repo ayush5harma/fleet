@@ -752,18 +752,35 @@ run_with_app_diff() {
 # dev_capture does it): the pkgutil probes run once per unowned app and a 1 s
 # floor would cost a switch half a minute of sleeping, while a 900 s mas
 # install has no reason to be polled more often than every 2 s.
+# A run that is cancelled takes the command with it: started in the
+# background, the command never sees the terminal's interrupt (measured
+# 2026-12-31: three cancelled switches left three `mas get` behind). The
+# handler then sends itself the same signal with the default action back, so
+# this shell still DIES of it: an `exit` would be a plain failure to the
+# caller, and activation would warn and carry on past a Ctrl-C.
+# BOUNDED_BEAT=<what is awaited>, set for one call, prints a line every
+# BOUNDED_BEAT_SECS (60), so a long silent wait is not read as a hang.
 bounded_capture() {
   local secs="$1" poll="${2:-1}" out="$3"; shift 3
-  local pid n=0 max
+  local pid n=0 max beat=0 every="${BOUNDED_BEAT_SECS:-60}" sig
   max="$(awk -v s="$secs" -v p="$poll" 'BEGIN { printf "%d", (p > 0 ? s / p : s) }')"
+  [ -z "${BOUNDED_BEAT:-}" ] || beat="$(awk -v e="$every" -v p="$poll" 'BEGIN { printf "%d", (p > 0 ? e / p : e) }')"
   "$@" >"$out" 2>&1 </dev/null &
   pid=$!
+  for sig in INT TERM HUP; do
+    # shellcheck disable=SC2064  # the pid is this call's, fixed when the trap is set
+    trap "kill -9 $pid 2>/dev/null; trap - $sig; kill -$sig \$BASHPID" "$sig"
+  done
   while kill -0 "$pid" 2>/dev/null; do
     if [ "$n" -ge "$max" ]; then
-      kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; return 124
+      kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; trap - INT TERM HUP; return 124
     fi
     sleep "$poll"; n=$((n + 1))
+    if [ "$beat" -gt 0 ] && [ $((n % beat)) -eq 0 ]; then
+      echo "    still waiting for $BOUNDED_BEAT ($((n / beat * every)) s)"
+    fi
   done
+  trap - INT TERM HUP
   wait "$pid"
 }
 
@@ -844,7 +861,8 @@ copy_apps() {
     stage="$APPS_ROOT/.${app_name}.incoming.$$"
     rm -rf "$stage"
     STAGED_VERIFIED=0
-    if ! cp -R "$app" "$stage" || ! staged_bundle_ok "$app" "$stage"; then
+    if ! cp -R "$app" "$stage" || ! staged_bundle_ok "$app" "$stage" \
+       || ! trust_app_strip_sideband "$stage"; then
       echo "    ERROR: could not install $app_name; the previous copy (if any) is untouched"
       rm -rf "$stage"
       return 2
@@ -1904,6 +1922,27 @@ install_zip() {
 # A run with no session returns non-zero on purpose: Phase 1 then keeps the
 # marker in the cache, so the next switch retries once the user has signed in.
 APPSTORE_SESSION_MARKER="$HOME/.cache/system-config/appstore-session.missing"
+# The marker names the bundles an App Store entry is waiting to install. An
+# entry that has left the manifest since (removed, or skipped with
+# sc.apps.skip) can never clear it by installing, so `pending` would name it
+# for good: the names no App Store entry of this Mac produces any more are
+# dropped, and the marker with the last of them. Read and written as the
+# user, whose file it is (see install_mas). A manifest that cannot be read
+# changes nothing.
+appstore_marker_prune() {
+  local wanted had keep
+  had=$(user_run /bin/cat -- "$APPSTORE_SESSION_MARKER" 2>/dev/null) || return 0
+  wanted=$(jq -r --arg h "$HOST" '.apps | to_entries[]
+      | select((.key | startswith("common/")) or (.key | startswith($h + "/")))
+      | select(.value.resolver == "mas") | .value.produces[]?' "$MANIFEST" 2>/dev/null) || return 0
+  keep=$(printf '%s\n' "$had" | grep -Fx -f <(printf '%s\n' "$wanted") 2>/dev/null || true)
+  [ -n "$wanted" ] || keep=""
+  if [ -z "$keep" ]; then
+    user_run /bin/rm -f -- "$APPSTORE_SESSION_MARKER" 2>/dev/null || true
+  elif [ "$keep" != "$had" ]; then
+    user_run /bin/sh -c 'printf "%s\n" "$1" > "$2"' sh "$keep" "$APPSTORE_SESSION_MARKER" 2>/dev/null || true
+  fi
+}
 install_mas() {
   local marker="$1" id mas out rc bundles
   id=$(sed -n 's/^mas_id=//p' "$marker" 2>/dev/null | head -1 | tr -d '[:space:]')
@@ -1935,6 +1974,13 @@ install_mas() {
   ensure_sudo || return 1
   out=$(mktemp) || { echo "    ERROR: mktemp failed"; return 1; }
 
+  # The Store answers through windows of its own (a password, Touch ID) or
+  # not at all, and `mas` prints nothing while it waits: on 2026-12-31 every
+  # switch sat here for the whole bound, which read as a hang at the sudo
+  # prompt. So the wait is announced and counted aloud.
+  local wait="${MAS_WAIT_SECS:-900}" waiting=0
+  echo "    Waiting for the App Store, up to $wait s. If it opens a window (Apple Account password, Touch ID), answer it there; this step is not waiting for sudo."
+
   # A root activation has no sudo parent, but mas 7 still resolves the App
   # Store session through SUDO_UID (measured on the personal Mac, 2026-09-22). Supply
   # the logged-in console user only for that case; interactive sudo sets it.
@@ -1952,20 +1998,24 @@ install_mas() {
          mas_env=(/usr/bin/env "SUDO_UID=$console_uid" "SUDO_GID=$console_gid") ;;
     esac
   fi
-  bounded_capture 900 2 "$out" "${INSTALLER_PREFIX[@]}" "${mas_env[@]}" "$mas" get "$id"
+  BOUNDED_BEAT="the App Store" bounded_capture "$wait" 2 "$out" "${INSTALLER_PREFIX[@]}" "${mas_env[@]}" "$mas" get "$id"
   rc=$?
   sed 's/^/    /' "$out"
 
-  if [ "$rc" -eq 124 ]; then
-    echo "    ERROR: mas get timed out after 900s"; rm -f "$out"; return 1
-  fi
   # "already installed" is the Store telling us there is nothing to do.
   if [ "$rc" -ne 0 ] && grep -qi 'already installed' "$out"; then
     rc=0
   fi
+  if [ "$rc" -eq 124 ]; then
+    echo "    ERROR: the App Store did not answer in $wait s. Get the app in the App Store once, or leave it out with sc.apps.skip; then nix-switch (pending names this)"
+    waiting=1
   # The Store's refusals in every spelling mas 7 has used for them.
-  if [ "$rc" -ne 0 ] && grep -qiE 'not signed in|no apple account|apple account|sign in|no account|not logged in' "$out"; then
-    # Record WHICH apps are waiting on the sign-in, for pending-setup.
+  elif [ "$rc" -ne 0 ] && grep -qiE 'not signed in|no apple account|apple account|sign in|no account|not logged in' "$out"; then
+    echo "    App Store sign-in needed: open the App Store, sign in, then nix-switch (pending names this)"
+    waiting=1
+  fi
+  if [ "$waiting" -ne 0 ]; then
+    # Record WHICH apps are waiting on the owner, for pending-setup.
     bundles=$(manifest_field "$CURRENT_DEST" '.produces[]?')
     # Activation runs us as root with HOME=userHome, and the directory and the
     # marker are the user's: they are written BY the user (user_run), so root
@@ -1975,7 +2025,6 @@ install_mas() {
     # is what `pending` (a user shell) needs to clear it.
     user_run /bin/sh -c 'mkdir -p "$(dirname "$2")" && printf "%s\n" "$1" > "$2"' \
       sh "$bundles" "$APPSTORE_SESSION_MARKER" 2>/dev/null || true
-    echo "    App Store sign-in needed: open the App Store, sign in, then nix-switch (pending names this)"
     rm -f "$out"
     return 1
   fi
@@ -2692,6 +2741,15 @@ declare -A DEST_OF=()     # sha -> manifest dest (common/X.dmg or <host>/X.pkg)
 declare -A ROOT_OF=()     # sha -> the cache root the file sits under
 count_broken=0
 count_dataless=0
+# The entries sc.apps.skip took out of the manifest (merge_manifest_layers
+# lists them in .skipped). An installer one of them left in the cache --
+# fetched, or queued, before the app was skipped -- is not this run's: its
+# entry is gone, so installing it could only be refused, which failed the
+# step on every switch (measured 2026-12-31 on a queued App Store marker).
+declare -A SKIPPED_DEST=()
+while IFS= read -r dest; do
+  [ -n "$dest" ] && SKIPPED_DEST["$dest"]=1
+done < <(jq -r '(.skipped // [])[]' "$MANIFEST" 2>/dev/null)
 
 for dir in "${INSTALLER_DIRS[@]}"; do
   [ -d "$dir" ] || continue   # a cache subtree that has never been written is normal
@@ -2709,6 +2767,20 @@ for dir in "${INSTALLER_DIRS[@]}"; do
   # in fetch-installers' verify_download, which a mas entry never goes through.
   for file in "$dir"/*.dmg "$dir"/*.iso "$dir"/*.pkg "$dir"/*.xip "$dir"/*.zip "$dir"/*.mas; do
     [ -f "$file" ] || continue
+    dest="$(basename "$dir")/$(basename "$file")"
+    if [ -n "${SKIPPED_DEST[$dest]:-}" ]; then
+      # --keep and --adopt delete nothing, here as everywhere else.
+      if [ "$DRY_RUN" -eq 1 ]; then
+        echo "  NOTE: $(basename "$file"): its app is skipped (sc.apps.skip); would be removed from the cache"
+      elif [ "$KEEP" -eq 1 ] || [ "$ADOPT" -eq 1 ]; then
+        echo "  NOTE: $(basename "$file"): its app is skipped (sc.apps.skip); left in the cache"
+      elif user_run /bin/rm -f -- "$file" "$(dirname "$dir")/.stamps/${dest//\//__}" 2>/dev/null; then
+        echo "  NOTE: $(basename "$file"): its app is skipped (sc.apps.skip); removed from the cache"
+      else
+        echo "  NOTE: $(basename "$file"): its app is skipped (sc.apps.skip); could not be removed from the cache"
+      fi
+      continue
+    fi
     # Metadata-only check FIRST: never let a dataless file reach a read.
     if ! has_local_bytes "$file"; then
       echo "  WARNING: installer has no local bytes (dataless) — treating as BROKEN: $file"
@@ -2803,6 +2875,8 @@ finish_installed() {
     echo "    recorded $dest; installer removed from the cache"
   fi
 }
+
+[ "$DRY_RUN" -eq 1 ] || appstore_marker_prune
 
 for sha in "${!EXPECTED_SHA[@]}"; do
   file="${EXPECTED_SHA[$sha]}"

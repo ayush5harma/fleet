@@ -1094,6 +1094,14 @@
           touch $out
         '';
 
+        # Every launchd agent is listed under its own name, not as "sh"
+        # (hosts/common/home/launchd-names.nix).
+        launchd-names = import ./checks/launchd-names.nix {
+          inherit pkgs;
+          inherit (inputs) home-manager;
+          scriptsDir = "${self}/scripts";
+        };
+
         # The checkout's bootstrap.sh host block is the render (see
         # bootstrapBlockCurrent). Fails at evaluation like mcp-registry, so
         # CI's Linux job reports it too, with the lines to paste.

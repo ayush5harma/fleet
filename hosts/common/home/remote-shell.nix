@@ -12,6 +12,8 @@ let
     "/sbin"
   ];
 in {
+  imports = [ ./launchd-names.nix ];
+
   config = lib.mkIf enabled {
     # The tmux server has to start in the login session, not from ssh: a
     # process an ssh login starts cannot read the login Keychain, and every

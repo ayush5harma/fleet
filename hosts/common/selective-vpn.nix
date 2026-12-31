@@ -191,6 +191,8 @@
     install -Dm644 ${builtins.path { path = scriptsDir + "/lib/log.sh"; name = "log.sh"; }} $out/bin/lib/log.sh
   '';
 in {
+  imports = [ ./launchd-names.nix ];
+
   options.sc.selectiveVpn = {
     enable = lib.mkEnableOption "the selective VPN (listed apps and sites through NordVPN, everything else direct)";
     country = lib.mkOption {
