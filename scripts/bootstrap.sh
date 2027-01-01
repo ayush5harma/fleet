@@ -261,12 +261,18 @@ have_fda()    { da_full_grant; }
 # the checkout carries the table. Before that nothing says what this Mac will
 # enable, so only the whole grant passes.
 disk_access_ready() {
+  local lib="$REPO/scripts/lib/disk-access.sh"
   have_fda && return 0
-  [ -r "$STATUS_PATHS_ENV" ] && [ -r "$REPO/scripts/lib/disk-access.sh" ] || return 1
+  # A flake of the owner's own has no scripts: the library is in fleet's tree,
+  # the one the last switch declared (offline, since --status asks this too).
+  # Until 2027-01-01 only the clone was looked in, so on such a Mac the
+  # folders never counted and nothing short of the whole grant was "ready".
+  if [ ! -r "$lib" ] && find_fleet offline; then lib="$FLEET/scripts/lib/disk-access.sh"; fi
+  [ -r "$STATUS_PATHS_ENV" ] && [ -r "$lib" ] || return 1
   # Unattended, folders macOS may raise a dialog for are not opened, and an
   # unopened folder is not ready.
   ( [ -z "${BOOTSTRAP_UNATTENDED:-}" ] || export DA_ATTENDED=0
-    SC_PATHS_ENV="$STATUS_PATHS_ENV" /bin/bash "$REPO/scripts/lib/disk-access.sh" ready )
+    SC_PATHS_ENV="$STATUS_PATHS_ENV" /bin/bash "$lib" ready )
 }
 # Where the installer puts nix, which is all a fresh Mac has until a new shell
 # (or the first switch) puts it on PATH. One name, so have_nix and nix_bin
@@ -439,7 +445,8 @@ step_handover() {
   say "    1. Apple Account: System Settings > sign in, with iCloud Drive ON and"
   say "       Desktop & Documents Folders OFF. iCloud carries the secrets key,"
   say "       the SSH keys and this very script."
-  say "    2. Full Disk Access for this terminal (the pane opens by itself)."
+  say "    2. Full Disk Access for this terminal: asked first, and no carries on"
+  say "       without it (on yes the pane opens by itself)."
   say "    3. Google Drive for Desktop, $(drive_who), Stream files (installed"
   say "       now when absent): $(drive_accounts)"
   say "    4. Apple ID for Xcode: after the clone, xcodes asks on this terminal"
@@ -766,6 +773,39 @@ step_fda() {
     sleep 3; i=$((i + 3))
   done
   say "  Still no FDA after $((HANDOVER_WAIT / 60)) minutes — grant it and re-run."; exit 1
+}
+# What both routes leave behind when the grant is not given.
+fda_left() {
+  hdr "Full Disk Access for this terminal"
+  todo "not granted: the switch leaves the defaults macOS protects for later (pending lists them); with macosDefaults on the switch also writes Reduce Motion, and a Mac that refuses that write stops there"
+}
+# fda_question: 0 = grant it now, 1 = carry on without (fda_left has said so).
+# Asked, never assumed (a newcomer's review, 2026-12-12: the step could only
+# be waited out or killed). Granting it makes macOS quit this terminal, and
+# the switch runs without it, so "no" is a real answer. Return keeps what the
+# step always did.
+fda_question() {
+  say ""
+  say "  Full Disk Access lets the first switch write the settings macOS protects."
+  say "  Granting it makes macOS quit this terminal; run the same command again and"
+  say "  it resumes. Without it the switch still runs and leaves those settings for"
+  say "  later (pending lists them); with macosDefaults on it also writes Reduce"
+  say "  Motion, and a Mac that refuses that write stops there. To give this"
+  say "  terminal only the folders it needs (macOS 27.3 or later), answer no: after"
+  say "  the switch, \`grant-fda\` lists them."
+  ask "  Grant it now?" && return 0
+  fda_left; return 1
+}
+# The owner's route asks too since 2027-01-01. Until then this step was the
+# bare gate: on 2026-12-30 an owner who wanted folder grants on a fresh Mac
+# could not decline it, and the run stopped after the wait. Return still means
+# yes, so a run that grants is what it was. Unattended it stays a wait and is
+# never a question answered no: the VM proof (fresh-mac-vm.sh) runs this route
+# that way while a person grants at the guest's window.
+step_owner_fda() {
+  if have_fda || disk_access_ready || [ -n "${BOOTSTRAP_UNATTENDED:-}" ]; then step_fda; return; fi
+  fda_question || return 0
+  step_fda
 }
 
 step_clt() {
@@ -2164,28 +2204,9 @@ nix_bin() {
 }
 step_new_fda() {
   if disk_access_ready; then hdr "Full Disk Access for this terminal"; ok "granted"; return 0; fi
-  if choices_given || [ -n "${BOOTSTRAP_UNATTENDED:-}" ]; then
-    hdr "Full Disk Access for this terminal"
-    todo "not granted: the switch leaves the defaults macOS protects for later (pending lists them); with macosDefaults on the switch also writes Reduce Motion, and a Mac that refuses that write stops there"
-    return 0
-  fi
-  # On a person's own Mac this is asked, never assumed (a newcomer's review,
-  # 2026-12-12: the step could only be waited out or killed). Granting it
-  # makes macOS quit this terminal, and the switch runs without it, so "no"
-  # is a real answer. Return keeps what the step always did.
-  if [ -t 0 ]; then
-    say ""
-    say "  Full Disk Access lets the first switch write the settings macOS protects."
-    say "  Granting it makes macOS quit this terminal; run the same command again and"
-    say "  it resumes. Without it the switch still runs and leaves those settings for"
-    say "  later (pending lists them); with macosDefaults on it also writes Reduce"
-    say "  Motion, and a Mac that refuses that write stops there."
-    if ! ask "  Grant it now?"; then
-      hdr "Full Disk Access for this terminal"
-      todo "not granted: the switch leaves the defaults macOS protects for later (pending lists them); with macosDefaults on the switch also writes Reduce Motion, and a Mac that refuses that write stops there"
-      return 0
-    fi
-  fi
+  if choices_given || [ -n "${BOOTSTRAP_UNATTENDED:-}" ]; then fda_left; return 0; fi
+  # With no terminal there is nobody to ask, and the gate says so by waiting.
+  if [ -t 0 ]; then fda_question || return 0; fi
   step_fda
 }
 # Installing Rosetta accepts Apple's licence on the person's behalf, so on
@@ -2377,7 +2398,7 @@ step_user
 pick_host
 step_handover
 step_icloud
-step_fda
+step_owner_fda
 step_drive start
 step_clt
 # Only when asked for: every app and installer of the shipped list is native

@@ -434,10 +434,10 @@ says "and names the run that installs it" "$out" "bash $T/ran-bootstrap.sh"
 saysnt "never that fleet cannot be found" "$out" "Cannot find fleet"
 saysnt "no program that is not there is run" "$out" "No such file"
 saysnt "before anything is asked" "$out" "ASKED-THE-HOST"
-is "and nothing is switched" "$(ls "$T" | grep -c 'called$')" 0
+is "and nothing is switched" "$(find "$T" -maxdepth 1 -name '*.called' | grep -c .)" 0
 out="$(PATH_C="$NOPATH" REPO_C="$fork" in_lib "$GLOB; HOST=testhost; do_switch; echo \"rc=\$?\"")"
 says "a fork is told the same: its switch needs Nix too" "$out" "Nix is not installed on this Mac yet"
-is "and is not switched either" "$(ls "$T" | grep -c 'called$')" 0
+is "and is not switched either" "$(find "$T" -maxdepth 1 -name '*.called' | grep -c .)" 0
 out="$(PATH_C="$NOPATH" in_lib "$GLOB; find_fleet; echo \"rc=\$?\"")"
 is "find_fleet without Nix fails quietly" "$out" "rc=1"
 out="$(PATH_C="$NOPATH" in_lib "$GLOB; need_fleet; echo \"rc=\$?\"")"
