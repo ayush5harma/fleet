@@ -268,7 +268,11 @@ disk_access_ready() {
   ( [ -z "${BOOTSTRAP_UNATTENDED:-}" ] || export DA_ATTENDED=0
     SC_PATHS_ENV="$STATUS_PATHS_ENV" /bin/bash "$REPO/scripts/lib/disk-access.sh" ready )
 }
-have_nix()    { command -v nix >/dev/null 2>&1 || [ -x /nix/var/nix/profiles/default/bin/nix ]; }
+# Where the installer puts nix, which is all a fresh Mac has until a new shell
+# (or the first switch) puts it on PATH. One name, so have_nix and nix_bin
+# cannot disagree about it and a test can say the file is absent.
+NIX_DEFAULT_BIN=/nix/var/nix/profiles/default/bin/nix
+have_nix()    { command -v nix >/dev/null 2>&1 || [ -x "$NIX_DEFAULT_BIN" ]; }
 # "The first switch RAN TO THE END", which is what step_switch may skip — not
 # "nix-darwin exists". /run/current-system was the wrong test for that:
 # the activate script links it itself as its last line, but the path is ALSO
@@ -990,6 +994,9 @@ find_fleet() {
   d="$(declared SC_SCRIPTS_DIR)"
   if [ "$(declared SC_SYSTEM_REPO)" = "$REPO" ] && fleet_has "${d%/scripts}"; then FLEET="${d%/scripts}"; return 0; fi
   [ "${1:-}" != offline ] && [ -f "$REPO/flake.nix" ] || return 1
+  # No nix, no inputs to read: the caller says so (need_fleet). Running the
+  # path anyway printed bash's "No such file or directory" (2026-12-30).
+  have_nix || return 1
   out="$("$(nix_bin)" --extra-experimental-features 'nix-command flakes' \
     flake archive --json --no-write-lock-file "$REPO")" || return 1
   # The input named fleet first, then any direct input, then theirs.
@@ -1000,6 +1007,7 @@ find_fleet() {
 }
 need_fleet() {
   find_fleet && return 0
+  if ! have_nix; then no_nix "fleet cannot be read from the inputs of $REPO"; return 1; fi
   say "Cannot find fleet: neither $REPO nor any of its flake inputs has scripts/nix-switch.sh (fix what nix reported above, if anything), then re-run."
   return 1
 }
@@ -1020,6 +1028,12 @@ self_cmd() {   # `bash <that path>`, quoted only where a shell needs it
   case "$p" in *[!A-Za-z0-9/._-]*) printf 'bash "%s"' "$p" ;; *) printf 'bash %s' "$p" ;; esac
 }
 name_hints() { if own_flake; then AUTHS_CMD="$(self_cmd) --auths"; fi; }
+# no_nix <what cannot be done>: the one line for a flag typed on a Mac that
+# has not had its first run. On 2026-12-30 `--switch` on such a Mac asked for
+# the host name, waited for iCloud, and then blamed the flake's inputs.
+no_nix() {
+  say "Nix is not installed on this Mac yet, so $1. Run the script with no flag, which installs Nix and then switches: $(self_cmd)"
+}
 
 # The flake's bundle, <name of the checkout>.bundle: in the machine's area of
 # iCloud, where flake-publish writes it (flake.nix paths.flakeBundle), else
@@ -1383,6 +1397,11 @@ step_xcode() {
 # the old clone (measured 2026-12-26 with --dry-run on such a Mac): run from
 # the clone, --this-checkout is what makes it the target there too.
 do_switch() (
+  # Before anything is asked: without nix no shape of clone can switch.
+  if ! have_nix; then
+    no_nix "there is nothing to switch with (--switch repeats a switch on a Mac that has had its first one)"
+    exit 1
+  fi
   pick_host
   if settings_folder; then fetch_settings || exit 1; fi
   need_fleet || exit 1
@@ -2141,7 +2160,7 @@ new_host_name() {
 }
 nix_bin() {
   if command -v nix >/dev/null 2>&1; then command -v nix
-  else printf '%s' /nix/var/nix/profiles/default/bin/nix; fi
+  else printf '%s' "$NIX_DEFAULT_BIN"; fi
 }
 step_new_fda() {
   if disk_access_ready; then hdr "Full Disk Access for this terminal"; ok "granted"; return 0; fi

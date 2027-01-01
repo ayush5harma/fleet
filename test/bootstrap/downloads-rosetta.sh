@@ -197,7 +197,9 @@ lift_sub() { awk -v n="$1" '$0 ~ "^"n"\\(\\) \\(" {p=1} p {print} p && /^\)/ {ex
 { lift pick_host; grep '^fleet_has() ' "$BS"; lift find_fleet; lift need_fleet; lift_sub do_switch; } > "$T/sw.sh"
 grep -q '^do_switch() (' "$T/sw.sh" && ok "lifted do_switch" || bad "lifted do_switch"
 rm -f "$T/switch-called"
-env PATH="$STUBS:$PATH" bash -c "say() { :; }; REPO='$FR'; HOST=workhost; . '$T/sw.sh'; do_switch" >/dev/null 2>&1
+# have_nix is stubbed true: this case is a Mac with Nix, and the real probe
+# would read the Mac the suite runs on (own-flake.sh has the case without).
+env PATH="$STUBS:$PATH" bash -c "say() { :; }; have_nix() { :; }; REPO='$FR'; HOST=workhost; . '$T/sw.sh'; do_switch" >/dev/null 2>&1
 is "do_switch runs nix-switch --no-update in the checkout for the picked host" "$(cat "$T/switch-called" 2>/dev/null)" "args=--no-update host=workhost pwd=$FR"
 
 echo "== the real script: --rosetta, --status =="
