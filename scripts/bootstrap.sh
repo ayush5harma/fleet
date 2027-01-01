@@ -19,7 +19,8 @@
 #
 # ONE RUN (2026-09-13). The hand-over comes first: every GUI sign-in a switch
 # consumes is listed once and waited for -- the Apple Account with iCloud
-# Drive, Full Disk Access, Google Drive for this host's accounts (the work one
+# Drive, Full Disk Access (asked first since 2027-01-01, and "no" carries on
+# without it), Google Drive for this host's accounts (the work one
 # on both Macs, the personal one too on the personal Mac; installed here when absent),
 # the Apple ID for Xcode (xcodes' own prompt, after the clone) -- so
 # the first switch wires the hive, the artifacts trees, the Downloads sweep,

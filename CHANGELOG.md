@@ -35,8 +35,8 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
   names the command to run instead (the script with no flag, which installs
   Nix and then switches). It used to ask for the host name, wait for iCloud,
   print `No such file or directory` for the missing `nix`, and then say fleet
-  could not be found in the flake's inputs. `--auths` on such a Mac gives the
-  same reason.
+  could not be found in the flake's inputs. A sign-in step of `--auths` that
+  needs fleet's files on such a Mac gives the same reason instead of that one.
 - With a flake of your own, `bootstrap.sh --status` and the Full Disk Access
   step count the folders your terminal can already read. They looked for the
   list of folders only in a clone of fleet, so on a settings folder or a
