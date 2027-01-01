@@ -262,7 +262,11 @@ have_fda()    { da_full_grant; }
 # the checkout carries the table. Before that nothing says what this Mac will
 # enable, so only the whole grant passes.
 disk_access_ready() {
-  local lib="$REPO/scripts/lib/disk-access.sh"
+  # FLEET is local so the lookup below stays in here: this runs before the
+  # clone step, and a fork whose clone is made later in the run must not find
+  # FLEET already set to the last switch's tree (find_fleet keeps a tree that
+  # still has the scripts, and the run would switch with that old script).
+  local lib="$REPO/scripts/lib/disk-access.sh" FLEET="${FLEET:-}"
   have_fda && return 0
   # A flake of the owner's own has no scripts: the library is in fleet's tree,
   # the one the last switch declared (offline, since --status asks this too).
@@ -754,11 +758,21 @@ step_drive() {
   return 0
 }
 
-step_fda() {
+step_fda() {   # step_fda [ask]: with "ask" the question comes before the wait
   hdr "Full Disk Access for this terminal"
   if have_fda; then ok "granted"; return 0; fi
   if disk_access_ready; then ok "the folders this Mac's features need are readable"; return 0; fi
-  say "  The first switch writes TCC-gated defaults, so FDA must come first."
+  # The owner's route asks since 2027-01-01. Until then this step was the bare
+  # gate: on 2026-12-30 an owner who wanted folder grants on a fresh Mac could
+  # not decline it, and the run stopped after the wait. Return still means
+  # yes, so a run that grants is what it was. Unattended it stays a wait and
+  # is never a question answered no: the VM proof (fresh-mac-vm.sh) runs this
+  # route that way while a person grants at the guest's window. Asked here,
+  # after the one survey above, so the folders are not read a second time.
+  if [ "${1:-}" = ask ] && [ -z "${BOOTSTRAP_UNATTENDED:-}" ]; then
+    fda_question || { fda_todo; return 0; }
+  fi
+  say "  The first switch writes TCC-gated defaults, which is why this comes first."
   say "  Toggle THIS terminal app on in the pane that opens. macOS will"
   say "  FORCE-QUIT the terminal when you toggle it — that kills this script;"
   say "  just reopen the terminal and re-run the same command (it resumes)."
@@ -776,11 +790,11 @@ step_fda() {
   say "  Still no FDA after $((HANDOVER_WAIT / 60)) minutes — grant it and re-run."; exit 1
 }
 # What both routes leave behind when the grant is not given.
-fda_left() {
-  hdr "Full Disk Access for this terminal"
+fda_todo() {
   todo "not granted: the switch leaves the defaults macOS protects for later (pending lists them); with macosDefaults on the switch also writes Reduce Motion, and a Mac that refuses that write stops there"
 }
-# fda_question: 0 = grant it now, 1 = carry on without (fda_left has said so).
+fda_left() { hdr "Full Disk Access for this terminal"; fda_todo; }
+# fda_question: the answer to "Grant it now?", 0 = yes.
 # Asked, never assumed (a newcomer's review, 2026-12-12: the step could only
 # be waited out or killed). Granting it makes macOS quit this terminal, and
 # the switch runs without it, so "no" is a real answer. Return keeps what the
@@ -794,19 +808,7 @@ fda_question() {
   say "  Motion, and a Mac that refuses that write stops there. To give this"
   say "  terminal only the folders it needs (macOS 27.3 or later), answer no: after"
   say "  the switch, \`grant-fda\` lists them."
-  ask "  Grant it now?" && return 0
-  fda_left; return 1
-}
-# The owner's route asks too since 2027-01-01. Until then this step was the
-# bare gate: on 2026-12-30 an owner who wanted folder grants on a fresh Mac
-# could not decline it, and the run stopped after the wait. Return still means
-# yes, so a run that grants is what it was. Unattended it stays a wait and is
-# never a question answered no: the VM proof (fresh-mac-vm.sh) runs this route
-# that way while a person grants at the guest's window.
-step_owner_fda() {
-  if have_fda || disk_access_ready || [ -n "${BOOTSTRAP_UNATTENDED:-}" ]; then step_fda; return; fi
-  fda_question || return 0
-  step_fda
+  ask "  Grant it now?"
 }
 
 step_clt() {
@@ -2207,7 +2209,7 @@ step_new_fda() {
   if disk_access_ready; then hdr "Full Disk Access for this terminal"; ok "granted"; return 0; fi
   if choices_given || [ -n "${BOOTSTRAP_UNATTENDED:-}" ]; then fda_left; return 0; fi
   # With no terminal there is nobody to ask, and the gate says so by waiting.
-  if [ -t 0 ]; then fda_question || return 0; fi
+  if [ -t 0 ]; then fda_question || { fda_left; return 0; }; fi
   step_fda
 }
 # Installing Rosetta accepts Apple's licence on the person's behalf, so on
@@ -2399,7 +2401,7 @@ step_user
 pick_host
 step_handover
 step_icloud
-step_owner_fda
+step_fda ask
 step_drive start
 step_clt
 # Only when asked for: every app and installer of the shipped list is native

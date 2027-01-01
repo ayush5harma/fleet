@@ -221,7 +221,7 @@ asked_file() {  # asked_file <the step to run>
     block "$BS"
     grep '^have_fda()' "$BS"
     sed -n '/^ask()/,/^}/p' "$BS"
-    lift disk_access_ready; lift step_fda; lift fda_left; lift fda_question; lift step_owner_fda
+    lift disk_access_ready; lift step_fda; lift fda_todo; lift fda_left; lift fda_question
     lift choices_given; lift step_new_fda
     echo "$1; echo PASSED-THE-GATE"
   } > "$ASKG"
@@ -231,8 +231,8 @@ asked() {  # asked <answer typed> <paths.env> [VAR=value]...
   printf '%s\n' "$a" | env -u BOOTSTRAP_PRESET -u BOOTSTRAP_ENABLE -u BOOTSTRAP_DISABLE -u BOOTSTRAP_SKIP_APPS -u BOOTSTRAP_UNATTENDED \
     HOME="$H" SC_DA_ROOT="$ROOT" GATE_ENV="$e" DA_ATTENDED=1 "$@" /bin/bash "$ASKG" 2>&1
 }
-asked_file step_owner_fda
-for f in ask fda_left fda_question step_owner_fda step_new_fda; do
+asked_file 'step_fda ask'
+for f in ask fda_todo fda_left fda_question step_new_fda; do
   grep -q "^$f()" "$ASKG" && ok "lifted $f" || bad "lifted $f"
 done
 world; penv
@@ -268,7 +268,23 @@ says "unattended: the pane is opened" "$(cat "$T/opened" 2>/dev/null)" "Privacy_
 # The run itself cannot be driven here (it needs a terminal and changes the
 # Mac), so the one thing checked by reading is which step it calls.
 is "the run calls the step that asks, not the bare gate" \
-  "$(grep -c '^step_owner_fda$' "$BS") $(grep -c '^step_fda$' "$BS")" "1 0"
+  "$(grep -c '^step_fda ask$' "$BS") $(grep -c '^step_fda$' "$BS")" "1 0"
+# One survey of the folders a run, whatever the answer: each read of a folder
+# macOS guards can raise its dialog, and a second survey that disagreed with
+# the first would send a run that was asked nothing into the wait.
+CNT="$T/counted"; mkdir -p "$CNT/scripts/lib"
+printf '#!/bin/bash
+echo survey >> "%s/surveys"
+exit 1
+' "$T" > "$CNT/scripts/lib/disk-access.sh"
+sed -i.bak "s|^REPO='$CO'|REPO='$CNT'|" "$ASKG"
+grep -q "^REPO='$CNT'" "$ASKG" && ok "the counting library is in place" || bad "the counting library is in place"
+surveys() { if [ -f "$T/surveys" ]; then grep -c . "$T/surveys"; else echo 0; fi; }
+world; penv; rm -f "$T/surveys"; asked n "$ENVF" >/dev/null
+is "no: the folders were surveyed once" "$(surveys)" "1"
+world; penv; rm -f "$T/surveys"; asked y "$ENVF" >/dev/null
+is "yes: the folders were surveyed once" "$(surveys)" "1"
+rm -f "$T/surveys"
 # A Mac of your own: the same words, and its three ways out are unchanged.
 asked_file step_new_fda
 world; penv
@@ -285,6 +301,20 @@ out="$(asked n /nonexistent)"
 saysnt "a new Mac with no terminal and no choices: the gate" "$out" "PASSED-THE-GATE"
 world; penv
 says "a new Mac after a switch with readable folders: done" "$(asked n "$ENVF")" "[done] granted"
+# At a terminal the question is put. An answer cannot be typed into a
+# pseudo-terminal from a pipe reliably (2027-01-01: the line was consumed
+# before the read and the read saw end of input), so the case is end of
+# input itself, which `ask` takes as no.
+if [ -x /usr/bin/script ]; then
+  world; penv
+  out="$(env -u BOOTSTRAP_PRESET -u BOOTSTRAP_ENABLE -u BOOTSTRAP_DISABLE -u BOOTSTRAP_SKIP_APPS -u BOOTSTRAP_UNATTENDED \
+    HOME="$H" SC_DA_ROOT="$ROOT" GATE_ENV=/nonexistent DA_ATTENDED=1 /usr/bin/script -q /dev/null /bin/bash "$ASKG" </dev/null 2>&1 | tr -d '\r')"
+  says "a new Mac at a terminal: the question is put" "$out" "Grant it now?"
+  says "a new Mac at a terminal: end of input is a no, and the run carries on" "$out" "PASSED-THE-GATE"
+  is "a new Mac at a terminal: no pane for a no" "$(opened)" "0"
+else
+  echo "  SKIP  no /usr/bin/script: the new Mac's question at a terminal is not run"
+fi
 
 # The status row, from the whole script.
 REPO_DIR="$(sed -n 's/^REPO_DIR="\(.*\)"$/\1/p' "$BS")"
@@ -304,6 +334,31 @@ chmod 000 "$SAFARI"
 row="$(status "$ENVF" | grep 'Full Disk Access')"
 says "--status: control, a refused one is not" "$row" "[    ]"
 says "--status: and says Reduce Motion needs the whole grant" "$row" "Reduce Motion needs the whole grant"
+# The lookup of fleet's tree stays inside disk_access_ready. A fork whose
+# clone was deleted is cloned again later in the same run, and a FLEET left on
+# the tree of the last switch would then be kept by find_fleet, so the run
+# would switch with the old script instead of the clone's own (review,
+# 2027-01-01). It is also offline: --status asks this and must evaluate nothing.
+LOOK="$T/lookup.sh"; GONE="$T/fork-gone"; mkdir -p "$GONE" "$T/store/scripts"
+: > "$T/store/scripts/nix-switch.sh"; [ -e "$T/store/scripts/lib" ] || ln -s "$S/lib" "$T/store/scripts/lib"
+{
+  echo "REPO='$GONE'; FLEET=''"
+  echo 'STATUS_PATHS_ENV="$GATE_ENV"'
+  echo 'have_nix() { echo EVALUATED; return 1; }; nix_bin() { echo EVALUATED >&2; echo false; }; jq_c() { :; }'
+  block "$BS"
+  grep '^have_fda()' "$BS"; grep '^declared()' "$BS"; grep '^fleet_has()' "$BS"
+  lift find_fleet; lift disk_access_ready
+  echo 'disk_access_ready; echo "rc=$? FLEET=[$FLEET]"'
+} > "$LOOK"
+look() { env -u BOOTSTRAP_UNATTENDED HOME="$H" SC_DA_ROOT="$ROOT" GATE_ENV="$1" DA_ATTENDED=1 /bin/bash "$LOOK" 2>&1; }
+grep -q '^find_fleet()' "$LOOK" && grep -q '^declared()' "$LOOK" && ok "lifted the lookup" || bad "lifted the lookup"
+world; penv
+grep -v '^SC_SYSTEM_REPO=' "$ENVF" > "$ENVF.new" && mv "$ENVF.new" "$ENVF"
+printf "SC_SYSTEM_REPO='%s'\nSC_SCRIPTS_DIR='%s/store/scripts'\n" "$GONE" "$T" >> "$ENVF"
+is "the declared tree answers, and FLEET is left as it was" "$(look "$ENVF")" "rc=0 FLEET=[]"
+grep -v '^SC_SCRIPTS_DIR=' "$ENVF" > "$ENVF.new" && mv "$ENVF.new" "$ENVF"
+is "no declared tree: not ready, and nothing is evaluated for it" "$(look "$ENVF")" "rc=1 FLEET=[]"
+
 # A flake of the owner's own has no scripts folder, so the library is read
 # from fleet's tree, the one the last switch declared. Until 2027-01-01 the
 # row was never done there without the whole grant, whatever was readable.
@@ -314,6 +369,10 @@ own_world() {
   [ -e "$T/store/scripts/lib" ] || ln -s "$S/lib" "$T/store/scripts/lib"
   printf '{ "apps": {} }\n' > "$T/store/app-sources.json"
   local t; for t in gh gcloud netbird claude-tcc security; do printf '#!/bin/sh\nexit 1\n' > "$H/.local/bin/$t"; chmod +x "$H/.local/bin/$t"; done
+  # First on the script's PATH, so the nix of the Mac the suite runs on is
+  # never reached and every call is seen.
+  : > "$T/nix.calls"
+  printf '#!/bin/sh\necho "nix $*" >> "%s/nix.calls"\nexit 1\n' "$T" > "$H/.local/bin/nix"; chmod +x "$H/.local/bin/nix"
 }
 own_env() {  # penv, as a switch that built this flake from that tree wrote it
   penv
@@ -327,6 +386,7 @@ says "--status, a flake of one's own: control, a refused one is not" "$(status "
 own_world; own_env
 grep -v '^SC_SCRIPTS_DIR=' "$ENVF" > "$ENVF.new" && mv "$ENVF.new" "$ENVF"
 says "--status, a flake of one's own: control, no declared tree and it is not done" "$(status "$ENVF" | grep 'Full Disk Access')" "[    ]"
+is "--status, a flake of one's own: no flake was evaluated to find out" "$(grep -c 'flake ' "$T/nix.calls")" "0"
 
 echo "================ 4. grant-fda =============================================="
 # -u: the suite may itself be run from a pane, on a Mac with identity apps.

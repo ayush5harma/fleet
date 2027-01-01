@@ -486,7 +486,8 @@ settings from the iCloud folder `cloud.config` names, or clones them from
 is no remote or the clone fails), and switches. A clone from the bundle needs no SSH key, and
 its `origin` is the bundle. Run the same copy later with `--status`, `--auths`
 or `--switch`. It also asks whether to grant Full Disk Access (no carries on
-without it) and waits for
+without it; [what that leaves](quickstart.md#what-the-terminal-reads-and-granting-only-that))
+and waits for
 Google Drive to be signed in with the accounts that Mac declares
 (`BOOTSTRAP_DRIVE_WAIT=0` skips that wait).
 [The quickstart](quickstart.md) lists what else it needs.
