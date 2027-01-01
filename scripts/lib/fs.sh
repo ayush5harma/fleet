@@ -79,9 +79,14 @@ has_local_bytes() {
 # iCloud paths (measured 2026-10-16: 13 MB local in under 2 s); this helper
 # keeps the Foundation call because it names the reason a cloud refused (brctl
 # only exits 0) and is the call measured on every file here.
-# NOT measured: a Google Drive (File Provider, ~/Library/CloudStorage) file;
-# the same call may be refused there, and then this returns non-zero with
-# Foundation's own reason, the same outcome the callers had before it existed.
+# A Google Drive (File Provider, ~/Library/CloudStorage) file takes the same
+# call. Measured 2027-01-01 on macOS 27.4 (the personal Mac), Drive set to
+# stream files: a 51 KB PDF was local 3 s after the request and a 42 MB disk
+# image after 11 s, which hdiutil then read; eight disk images of 6 to 353 MB
+# (990 MB together), each evicted first, came back in 298 s with the checksum
+# and modification time they had before. Not measured: the same request from
+# a switch's root step, and a file Drive itself holds as empty (it kept two
+# 62 MB files at 0 bytes on 2026-12-30 while the Mac's copy looked whole).
 #
 # The request itself is bounded too (CLOUD_FETCH_REQUEST_TIMEOUT, 15 s): an
 # osascript wedged on a broken iCloud daemon is killed with its process group
