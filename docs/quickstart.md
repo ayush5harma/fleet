@@ -326,7 +326,9 @@ or Determinate Nix has a newer release.
 ### Every later Mac: the bootstrapper
 
 `scripts/bootstrap.sh` takes a fresh Mac from "signed in to iCloud" to a
-configured system in one resumable run: it waits for Full Disk Access and the
+configured system in one resumable run: it asks whether to grant Full Disk
+Access (no carries on without it;
+[what that leaves](#what-the-terminal-reads-and-granting-only-that)), waits for the
 Google Drive accounts the host declares, installs the Command Line Tools
 and Determinate Nix, restores `~/.ssh` from iCloud, clones your fork,
 offers the Xcode sign-in, runs the first switch, and then walks the one-time

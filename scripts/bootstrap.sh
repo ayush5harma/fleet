@@ -19,7 +19,8 @@
 #
 # ONE RUN (2026-09-13). The hand-over comes first: every GUI sign-in a switch
 # consumes is listed once and waited for -- the Apple Account with iCloud
-# Drive, Full Disk Access, Google Drive for this host's accounts (the work one
+# Drive, Full Disk Access (asked first since 2027-01-01, and "no" carries on
+# without it), Google Drive for this host's accounts (the work one
 # on both Macs, the personal one too on the personal Mac; installed here when absent),
 # the Apple ID for Xcode (xcodes' own prompt, after the clone) -- so
 # the first switch wires the hive, the artifacts trees, the Downloads sweep,
@@ -261,14 +262,28 @@ have_fda()    { da_full_grant; }
 # the checkout carries the table. Before that nothing says what this Mac will
 # enable, so only the whole grant passes.
 disk_access_ready() {
+  # FLEET is local so the lookup below stays in here: this runs before the
+  # clone step, and a fork whose clone is made later in the run must not find
+  # FLEET already set to the last switch's tree (find_fleet keeps a tree that
+  # still has the scripts, and the run would switch with that old script).
+  local lib="$REPO/scripts/lib/disk-access.sh" FLEET="${FLEET:-}"
   have_fda && return 0
-  [ -r "$STATUS_PATHS_ENV" ] && [ -r "$REPO/scripts/lib/disk-access.sh" ] || return 1
+  # A flake of the owner's own has no scripts: the library is in fleet's tree,
+  # the one the last switch declared (offline, since --status asks this too).
+  # Until 2027-01-01 only the clone was looked in, so on such a Mac the
+  # folders never counted and nothing short of the whole grant was "ready".
+  if [ ! -r "$lib" ] && find_fleet offline; then lib="$FLEET/scripts/lib/disk-access.sh"; fi
+  [ -r "$STATUS_PATHS_ENV" ] && [ -r "$lib" ] || return 1
   # Unattended, folders macOS may raise a dialog for are not opened, and an
   # unopened folder is not ready.
   ( [ -z "${BOOTSTRAP_UNATTENDED:-}" ] || export DA_ATTENDED=0
-    SC_PATHS_ENV="$STATUS_PATHS_ENV" /bin/bash "$REPO/scripts/lib/disk-access.sh" ready )
+    SC_PATHS_ENV="$STATUS_PATHS_ENV" /bin/bash "$lib" ready )
 }
-have_nix()    { command -v nix >/dev/null 2>&1 || [ -x /nix/var/nix/profiles/default/bin/nix ]; }
+# Where the installer puts nix, which is all a fresh Mac has until a new shell
+# (or the first switch) puts it on PATH. One name, so have_nix and nix_bin
+# cannot disagree about it and a test can say the file is absent.
+NIX_DEFAULT_BIN=/nix/var/nix/profiles/default/bin/nix
+have_nix()    { command -v nix >/dev/null 2>&1 || [ -x "$NIX_DEFAULT_BIN" ]; }
 # "The first switch RAN TO THE END", which is what step_switch may skip — not
 # "nix-darwin exists". /run/current-system was the wrong test for that:
 # the activate script links it itself as its last line, but the path is ALSO
@@ -435,7 +450,8 @@ step_handover() {
   say "    1. Apple Account: System Settings > sign in, with iCloud Drive ON and"
   say "       Desktop & Documents Folders OFF. iCloud carries the secrets key,"
   say "       the SSH keys and this very script."
-  say "    2. Full Disk Access for this terminal (the pane opens by itself)."
+  say "    2. Full Disk Access for this terminal: asked first, and no carries on"
+  say "       without it (on yes the pane opens by itself)."
   say "    3. Google Drive for Desktop, $(drive_who), Stream files (installed"
   say "       now when absent): $(drive_accounts)"
   say "    4. Apple ID for Xcode: after the clone, xcodes asks on this terminal"
@@ -742,11 +758,21 @@ step_drive() {
   return 0
 }
 
-step_fda() {
+step_fda() {   # step_fda [ask]: with "ask" the question comes before the wait
   hdr "Full Disk Access for this terminal"
   if have_fda; then ok "granted"; return 0; fi
   if disk_access_ready; then ok "the folders this Mac's features need are readable"; return 0; fi
-  say "  The first switch writes TCC-gated defaults, so FDA must come first."
+  # The owner's route asks since 2027-01-01. Until then this step was the bare
+  # gate: on 2026-12-30 an owner who wanted folder grants on a fresh Mac could
+  # not decline it, and the run stopped after the wait. Return still means
+  # yes, so a run that grants is what it was. Unattended it stays a wait and
+  # is never a question answered no: the VM proof (fresh-mac-vm.sh) runs this
+  # route that way while a person grants at the guest's window. Asked here,
+  # after the one survey above, so the folders are not read a second time.
+  if [ "${1:-}" = ask ] && [ -z "${BOOTSTRAP_UNATTENDED:-}" ]; then
+    fda_question || { fda_todo; return 0; }
+  fi
+  say "  The first switch writes TCC-gated defaults, which is why this comes first."
   say "  Toggle THIS terminal app on in the pane that opens. macOS will"
   say "  FORCE-QUIT the terminal when you toggle it — that kills this script;"
   say "  just reopen the terminal and re-run the same command (it resumes)."
@@ -762,6 +788,27 @@ step_fda() {
     sleep 3; i=$((i + 3))
   done
   say "  Still no FDA after $((HANDOVER_WAIT / 60)) minutes — grant it and re-run."; exit 1
+}
+# What both routes leave behind when the grant is not given.
+fda_todo() {
+  todo "not granted: the switch leaves the defaults macOS protects for later (pending lists them); with macosDefaults on the switch also writes Reduce Motion, and a Mac that refuses that write stops there"
+}
+fda_left() { hdr "Full Disk Access for this terminal"; fda_todo; }
+# fda_question: the answer to "Grant it now?", 0 = yes.
+# Asked, never assumed (a newcomer's review, 2026-12-12: the step could only
+# be waited out or killed). Granting it makes macOS quit this terminal, and
+# the switch runs without it, so "no" is a real answer. Return keeps what the
+# step always did.
+fda_question() {
+  say ""
+  say "  Full Disk Access lets the first switch write the settings macOS protects."
+  say "  Granting it makes macOS quit this terminal; run the same command again and"
+  say "  it resumes. Without it the switch still runs and leaves those settings for"
+  say "  later (pending lists them); with macosDefaults on it also writes Reduce"
+  say "  Motion, and a Mac that refuses that write stops there. To give this"
+  say "  terminal only the folders it needs (macOS 27.3 or later), answer no: after"
+  say "  the switch, \`grant-fda\` lists them."
+  ask "  Grant it now?"
 }
 
 step_clt() {
@@ -990,6 +1037,9 @@ find_fleet() {
   d="$(declared SC_SCRIPTS_DIR)"
   if [ "$(declared SC_SYSTEM_REPO)" = "$REPO" ] && fleet_has "${d%/scripts}"; then FLEET="${d%/scripts}"; return 0; fi
   [ "${1:-}" != offline ] && [ -f "$REPO/flake.nix" ] || return 1
+  # No nix, no inputs to read: the caller says so (need_fleet). Running the
+  # path anyway printed bash's "No such file or directory" (2026-12-30).
+  have_nix || return 1
   out="$("$(nix_bin)" --extra-experimental-features 'nix-command flakes' \
     flake archive --json --no-write-lock-file "$REPO")" || return 1
   # The input named fleet first, then any direct input, then theirs.
@@ -1000,6 +1050,7 @@ find_fleet() {
 }
 need_fleet() {
   find_fleet && return 0
+  if ! have_nix; then no_nix "fleet cannot be read from the inputs of $REPO"; return 1; fi
   say "Cannot find fleet: neither $REPO nor any of its flake inputs has scripts/nix-switch.sh (fix what nix reported above, if anything), then re-run."
   return 1
 }
@@ -1020,6 +1071,12 @@ self_cmd() {   # `bash <that path>`, quoted only where a shell needs it
   case "$p" in *[!A-Za-z0-9/._-]*) printf 'bash "%s"' "$p" ;; *) printf 'bash %s' "$p" ;; esac
 }
 name_hints() { if own_flake; then AUTHS_CMD="$(self_cmd) --auths"; fi; }
+# no_nix <what cannot be done>: the one line for a flag typed on a Mac that
+# has not had its first run. On 2026-12-30 `--switch` on such a Mac asked for
+# the host name, waited for iCloud, and then blamed the flake's inputs.
+no_nix() {
+  say "Nix is not installed on this Mac yet, so $1. Run the script with no flag, which installs Nix and then switches: $(self_cmd)"
+}
 
 # The flake's bundle, <name of the checkout>.bundle: in the machine's area of
 # iCloud, where flake-publish writes it (flake.nix paths.flakeBundle), else
@@ -1383,6 +1440,11 @@ step_xcode() {
 # the old clone (measured 2026-12-26 with --dry-run on such a Mac): run from
 # the clone, --this-checkout is what makes it the target there too.
 do_switch() (
+  # Before anything is asked: without nix no shape of clone can switch.
+  if ! have_nix; then
+    no_nix "there is nothing to switch with (--switch repeats a switch on a Mac that has had its first one)"
+    exit 1
+  fi
   pick_host
   if settings_folder; then fetch_settings || exit 1; fi
   need_fleet || exit 1
@@ -2141,32 +2203,13 @@ new_host_name() {
 }
 nix_bin() {
   if command -v nix >/dev/null 2>&1; then command -v nix
-  else printf '%s' /nix/var/nix/profiles/default/bin/nix; fi
+  else printf '%s' "$NIX_DEFAULT_BIN"; fi
 }
 step_new_fda() {
   if disk_access_ready; then hdr "Full Disk Access for this terminal"; ok "granted"; return 0; fi
-  if choices_given || [ -n "${BOOTSTRAP_UNATTENDED:-}" ]; then
-    hdr "Full Disk Access for this terminal"
-    todo "not granted: the switch leaves the defaults macOS protects for later (pending lists them); with macosDefaults on the switch also writes Reduce Motion, and a Mac that refuses that write stops there"
-    return 0
-  fi
-  # On a person's own Mac this is asked, never assumed (a newcomer's review,
-  # 2026-12-12: the step could only be waited out or killed). Granting it
-  # makes macOS quit this terminal, and the switch runs without it, so "no"
-  # is a real answer. Return keeps what the step always did.
-  if [ -t 0 ]; then
-    say ""
-    say "  Full Disk Access lets the first switch write the settings macOS protects."
-    say "  Granting it makes macOS quit this terminal; run the same command again and"
-    say "  it resumes. Without it the switch still runs and leaves those settings for"
-    say "  later (pending lists them); with macosDefaults on it also writes Reduce"
-    say "  Motion, and a Mac that refuses that write stops there."
-    if ! ask "  Grant it now?"; then
-      hdr "Full Disk Access for this terminal"
-      todo "not granted: the switch leaves the defaults macOS protects for later (pending lists them); with macosDefaults on the switch also writes Reduce Motion, and a Mac that refuses that write stops there"
-      return 0
-    fi
-  fi
+  if choices_given || [ -n "${BOOTSTRAP_UNATTENDED:-}" ]; then fda_left; return 0; fi
+  # With no terminal there is nobody to ask, and the gate says so by waiting.
+  if [ -t 0 ]; then fda_question || { fda_left; return 0; }; fi
   step_fda
 }
 # Installing Rosetta accepts Apple's licence on the person's behalf, so on
@@ -2358,7 +2401,7 @@ step_user
 pick_host
 step_handover
 step_icloud
-step_fda
+step_fda ask
 step_drive start
 step_clt
 # Only when asked for: every app and installer of the shipped list is native

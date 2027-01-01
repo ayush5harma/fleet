@@ -18,8 +18,37 @@ switching and `nvd diff /run/current-system ./result` lists the difference.
 
 ## 1 January 2027
 
+### Changed: look at these before you update
+
+- The bootstrapper asks before it waits for Full Disk Access on a Mac your
+  registry declares, as it already did on a new Mac: `Grant it now? [Y/n]`.
+  Return or yes is what the step always did (the pane opens and the run waits
+  for the grant). No carries on without it: the switch leaves the settings
+  macOS protects for later, `pending` lists them, and `grant-fda` then names
+  the folders to give the terminal instead of the whole grant. One thing can
+  still stop a switch after a no: with `macosDefaults` on it writes Reduce
+  Motion, and a Mac that refuses that write stops there (seen on older macOS,
+  not on 27.4). Until now this step could not be declined: the run waited
+  30 minutes and stopped. With `BOOTSTRAP_UNATTENDED` set nothing is asked and
+  the run waits, as before.
+
 ### Fixed
 
+- `bootstrap.sh --switch` on a Mac that has no Nix yet says so at once and
+  names the command to run instead (the script with no flag, which installs
+  Nix and then switches). It used to ask for the host name, wait for iCloud,
+  print `No such file or directory` for the missing `nix`, and then say fleet
+  could not be found in the flake's inputs. A sign-in step of `--auths` that
+  needs fleet's files on such a Mac gives the same reason instead of that one.
+- With a flake of your own, `bootstrap.sh --status` and the Full Disk Access
+  step count the folders your terminal can already read. They looked for the
+  list of folders only in a clone of fleet, so on a settings folder or a
+  starter flake nothing short of the whole grant was ever shown as done.
+- The guide now says an app entry's `path` may name a folder in Google Drive
+  (`"path": "$SC_MY_DRIVE/Installers/MyTool.dmg"`). Nothing in the code
+  changed: the download of a file Drive has not kept on the Mac was written
+  as never measured, and has been now from a terminal (macOS 27.4: 42 MB in
+  11 s), though not yet from inside a switch.
 - On a Mac with `sc.identities.claude.claudeSessions`, the grant steps ask for
   the app its sessions start in, not for Anthropic's "Claude Code" entry.
   `claude-tcc grant` (the step in `bootstrap --auths`) names Terminal and

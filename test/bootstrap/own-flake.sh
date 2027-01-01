@@ -31,7 +31,7 @@ lift() {   # one function, a one-line one included
                      p { print } p && /^}/ { exit }' "$BS"
 }
 lift_sub() { awk -v n="$1" '$0 ~ "^"n"\\(\\) \\(" {p=1} p {print} p && /^\)/ {exit}' "$BS"; }
-FNS="declared app_skipped nix_bin jq_c own_flake fleet_has find_fleet need_fleet self_path self_cmd name_hints
+FNS="declared app_skipped have_nix nix_bin no_nix jq_c own_flake fleet_has find_fleet need_fleet self_path self_cmd name_hints
      flake_bundle have_bundle settings_folder fetch_settings await_bundle git_c checkout_ref sync_clone materialise clone_from step_clone step_fleet
      manifest_host shared_manifest user_layer manifest_part manifest_merged mas_apps_missing
      xcode_wanted xcode_manifest xcode_signin_cmd xcode_manual_hint step_xcode pick_host
@@ -104,11 +104,14 @@ ICL="$T/icloud"; DOCS="$ICL/Documents/[03] Reference Docs"; mkdir -p "$DOCS"
 
 # in_lib <script>: the lifted functions with the globals a run has, under
 # `set -u` as the script runs. REPO, PENV, SCRIPT, URL and HOSTV vary a case.
+# PATH_C is a PATH of the case's own (NONIX below has no nix on it) and
+# NIXDEF_C the file Nix is installed at; by default that file is absent, so
+# no case finds the nix of the Mac the suite runs on.
 in_lib() {
-  env -u HOST -u SC_SYSTEM_REPO -u SC_HOST HOME="$T/h" PATH="$STUB:$PATH" \
-    REPO="${REPO_C:-$own}" PENV="${PENV:-$T/absent.env}" bash -c '
+  env -u HOST -u SC_SYSTEM_REPO -u SC_HOST HOME="$T/h" PATH="${PATH_C:-$STUB:$PATH}" \
+    REPO="${REPO_C:-$own}" PENV="${PENV:-$T/absent.env}" NIXDEF="${NIXDEF_C:-$T/absent/nix}" bash -c '
     set -u
-    REPO="$REPO"; FLEET=""; AUTHS_CMD="bootstrap --auths"; STATUS_PATHS_ENV="$PENV"
+    REPO="$REPO"; FLEET=""; AUTHS_CMD="bootstrap --auths"; STATUS_PATHS_ENV="$PENV"; NIX_DEFAULT_BIN="$NIXDEF"
     . "$0"
     eval "$1"' "$T/lib.sh" "$1" 2>&1
 }
@@ -415,6 +418,40 @@ says "the published bundle counts whatever script runs" "$out" "rc=0"
 mkdir -p "$SYSD/SSH"; printf 'dummy\n' > "$SYSD/SSH/id_ed25519"
 out="$(icloud "" "$DOCS/bootstrap.sh")"
 says "a key that is there is still taken" "$out" "age key + SSH key present"
+
+echo "== a Mac that has no Nix yet =="
+# Seen on a freshly set-up Mac on 2026-12-30: `--switch` asked for the host
+# name, waited for iCloud, ran a nix that was not there ("No such file or
+# directory") and then said fleet could not be found in the flake's inputs.
+NONIX="$T/nonix"; mkdir -p "$NONIX"; ln -s "$(command -v jq)" "$NONIX/jq"
+NOPATH="$NONIX:/usr/bin:/bin:/usr/sbin:/sbin"
+GLOB="ICLOUD='$ICL'; ICLOUD_BOOTSTRAP_REL='Documents/[03] Reference Docs'; SCRIPT_PATH='$T/ran-bootstrap.sh'"
+: > "$T/ran-bootstrap.sh"; rm -f "$DOCS/bootstrap.sh" "$T"/*.called; : > "$T/nix.calls"
+out="$(PATH_C="$NOPATH" in_lib "$GLOB; HOST=testhost; pick_host() { echo ASKED-THE-HOST; }; do_switch; echo \"rc=\$?\"")"
+says "--switch stops" "$out" "rc=1"
+says "it says Nix is not installed" "$out" "Nix is not installed on this Mac yet"
+says "and names the run that installs it" "$out" "bash $T/ran-bootstrap.sh"
+saysnt "never that fleet cannot be found" "$out" "Cannot find fleet"
+saysnt "no program that is not there is run" "$out" "No such file"
+saysnt "before anything is asked" "$out" "ASKED-THE-HOST"
+is "and nothing is switched" "$(find "$T" -maxdepth 1 -name '*.called' | grep -c .)" 0
+out="$(PATH_C="$NOPATH" REPO_C="$fork" in_lib "$GLOB; HOST=testhost; do_switch; echo \"rc=\$?\"")"
+says "a fork is told the same: its switch needs Nix too" "$out" "Nix is not installed on this Mac yet"
+is "and is not switched either" "$(find "$T" -maxdepth 1 -name '*.called' | grep -c .)" 0
+out="$(PATH_C="$NOPATH" in_lib "$GLOB; find_fleet; echo \"rc=\$?\"")"
+is "find_fleet without Nix fails quietly" "$out" "rc=1"
+out="$(PATH_C="$NOPATH" in_lib "$GLOB; need_fleet; echo \"rc=\$?\"")"
+says "need_fleet: status 1" "$out" "rc=1"
+says "need_fleet says Nix is not installed" "$out" "Nix is not installed on this Mac yet"
+saysnt "not that the inputs lack fleet" "$out" "Cannot find fleet"
+is "need_fleet: and only that line" "$(printf '%s\n' "$out" | grep -vc '^rc=')" 1
+is "a fork is still found without Nix" "$(PATH_C="$NOPATH" REPO_C="$fork" in_lib "$GLOB; need_fleet && echo \"\$FLEET\"")" "$fork"
+# Control: Nix installed but not yet on PATH, the Mac --switch is for.
+cp "$STUB/nix" "$T/default-nix"; rm -f "$T"/*.called
+out="$(PATH_C="$NOPATH" NIXDEF_C="$T/default-nix" in_lib "$GLOB; HOST=testhost; do_switch; echo \"rc=\$?\"")"
+saysnt "control: Nix where the installer puts it is enough" "$out" "Nix is not installed"
+says "control: and the switch runs" "$(cat "$T/nix-switch.sh.called" 2>/dev/null)" "script=$FL/scripts/nix-switch.sh"
+rm -f "$T"/*.called
 
 echo "== the whole script: --switch and --status on a flake of one's own =="
 # Its own block's names, so this holds in a fork as well as here.

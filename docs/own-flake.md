@@ -240,7 +240,7 @@ folder, and a field you leave out keeps its default:
 | --- | --- | --- |
 | `cloud.system` | `Documents/[90] System` | The age key, `SSH/`, `Credentials/`, `Certificates/`, `Flake/` (the copy of a folder kept on no git host) and `iOS Setup/`. |
 | `cloud.bootstrap` | `Documents/[03] Reference Docs` | `bootstrap.sh`, republished by every switch, and the MDM profile a managed Mac is enrolled with. |
-| `cloud.apps` | `Custom Apps` | Installers you hand over through iCloud. Declared as `SC_CUSTOM_APPS_DIR`, so an app entry can say `"path": "$SC_CUSTOM_APPS_DIR/MyTool.dmg"` and follow the folder. |
+| `cloud.apps` | `Custom Apps` | Installers you hand over through iCloud. Declared as `SC_CUSTOM_APPS_DIR`, so an app entry can say `"path": "$SC_CUSTOM_APPS_DIR/MyTool.dmg"` and follow the folder. An entry may name any other `$SC_*` folder of `paths.env` instead, one in Google Drive included (`"path": "$SC_MY_DRIVE/Installers/MyTool.dmg"`): a file the cloud has not kept on the Mac is asked for when the switch has to read it. |
 | `cloud.config` | none | Your settings themselves, when they are plain files in iCloud Drive and not a git checkout. Takes the place of `repoDir` and `repoUrl` ([Keep it somewhere](#5-keep-it-somewhere)). |
 
 To keep all of it in one folder, name the same one each time, as the
@@ -485,7 +485,9 @@ settings from the iCloud folder `cloud.config` names, or clones them from
 `repoUrl` (or from the bundle in `[90] System/Flake/`, when there
 is no remote or the clone fails), and switches. A clone from the bundle needs no SSH key, and
 its `origin` is the bundle. Run the same copy later with `--status`, `--auths`
-or `--switch`. It also asks for Full Disk Access and waits for
+or `--switch`. It also asks whether to grant Full Disk Access (no carries on
+without it; [what that leaves](quickstart.md#what-the-terminal-reads-and-granting-only-that))
+and waits for
 Google Drive to be signed in with the accounts that Mac declares
 (`BOOTSTRAP_DRIVE_WAIT=0` skips that wait).
 [The quickstart](quickstart.md) lists what else it needs.
